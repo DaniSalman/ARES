@@ -1,0 +1,23 @@
+name: openspec-validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  openspec-validate:
+    name: openspec-validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate all OpenSpec specs and changes
+        env:
+          OPENSPEC_TELEMETRY: "0"
+        run: npx --yes @fission-ai/openspec@latest validate --all

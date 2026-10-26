@@ -1,0 +1,96 @@
+# ARES — Adversarial Self-Hardening for Application Security
+
+> An autonomous, dual-agent AI security system: a **Red Team agent** runs real
+> CLI security tools against an *authorized, deliberately-vulnerable* staging
+> target to find and **prove** vulnerabilities, paired with a **Blue Team agent**
+> that reads the attack trace, patches the weakness, and hands it back for
+> re-verification — a continuous **exploit → patch → re-test** loop.
+
+**Course:** EECE 503P / 798S (Agentic Systems), AUB — 40% of the grade.
+**Team:** Dani Salman (owner), Ibrahim Khaled, Samer Barakat.
+**Instructor:** Ammar Mohanna.
+
+---
+
+## ⚠️ Authorization first
+
+ARES runs **real** security tooling. It may only ever be pointed at targets we
+are explicitly authorized to test, listed in
+**[`docs/RULES_OF_ENGAGEMENT.md`](docs/RULES_OF_ENGAGEMENT.md)**. Scope is
+enforced **structurally** — a host/IP allowlist checked in code at the
+tool-calling layer before anything runs. Do not run any part of this system
+against a host you do not own or have written permission to test.
+
+## What makes ARES different
+
+- **Tool-orchestrated AI, not a text generator.** The LLM is the reasoning brain
+  that *drives verified tools* (nmap, scanners, fuzzers). A vulnerability is only
+  **confirmed** when an executed proof-of-concept produces an observable side
+  effect — never on an LLM's assertion.
+- **Dynamic, not static.** It proves exploitability against a *running* system,
+  then patches and re-tests — complementary to static SAST/white-box review.
+- **Continuous DevSecOps.** Designed to fit CI/CD, not a once-a-year audit.
+- **Inspectable by design.** Open-weight / self-hosted models and full trajectory
+  tracing, so *how* the agent reached a conclusion is auditable — which is how
+  this course grades agentic systems (trajectory over outcome).
+
+## v1 scope (what we are actually building)
+
+One Red agent + one Blue agent, each a **single internal reasoning loop** (no
+multi-agent handoffs in v1), against a deliberately vulnerable practice app
+(**OWASP Juice Shop** is the primary target), focused on **one or two exploit
+classes (SSRF and/or IDOR)**. Splitting the loop into specialized sub-agents is
+an explicit **v2 stretch goal**. See
+[`docs/ITERATION_PLAN.md`](docs/ITERATION_PLAN.md).
+
+## The hard problems (our real contributions)
+
+1. **Vuln confirmation vs. hallucination** — require an executed PoC with an
+   observable side effect before "confirmed".
+2. **Structural scope enforcement** — the agent *cannot* act outside the
+   authorized target, by construction.
+3. **LLM-as-judge reliability** — force chain-of-thought before any verdict; see
+   [`docs/EVALUATION.md`](docs/EVALUATION.md).
+4. **Authorization as a first-class artifact** — a living rules-of-engagement doc,
+   restated at the top of every agent prompt.
+
+## Repository map
+
+```
+ARES/
+├── AGENTS.md              # ← the contributor/agent contract: READ FIRST
+├── CLAUDE.md              # pointer for Claude Code / AI agents
+├── README.md              # you are here
+├── docs/                  # architecture, RoE, iteration plan, evaluation, decisions
+├── openspec/              # spec-driven-development specs & changes (committed)
+├── backlog/               # backlog.yml → seeded into GitHub issues
+├── src/ares/              # the system: red / blue / scope / tooling / eval
+├── tests/                 # unit + harness tests
+└── .github/               # issue/PR templates, labels, CI & automation workflows
+```
+
+## Getting started
+
+```bash
+git clone https://github.com/DaniSalman/ARES.git && cd ARES
+python -m venv .venv && . .venv/Scripts/activate   # bin/activate on macOS/Linux
+pip install -e ".[dev]"
+cp .env.example .env         # fill in model + target config (never commit .env)
+pytest && openspec validate --all
+```
+
+Then read **[`AGENTS.md`](AGENTS.md)** and
+**[`docs/RULES_OF_ENGAGEMENT.md`](docs/RULES_OF_ENGAGEMENT.md)** before writing
+any code.
+
+## How we work (very short)
+
+- Everything is tracked on **GitHub** (issues + one org Project). No Jira.
+- **OpenSpec** before non-trivial code: propose → apply → archive.
+- **One task = one PR**, linked with `Closes #N`.
+- Full rules: [`AGENTS.md`](AGENTS.md).
+
+## License
+
+MIT — see [`LICENSE`](LICENSE). This is coursework; the offensive capabilities
+are for authorized testing of our own and designated practice targets only.

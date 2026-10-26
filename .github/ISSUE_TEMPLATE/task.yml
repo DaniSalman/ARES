@@ -1,0 +1,48 @@
+name: "✅ Task"
+description: "A concrete unit of work, closeable by a single PR."
+title: "[task] <imperative summary>"
+labels: ["type:task"]
+body:
+  - type: input
+    id: goal
+    attributes:
+      label: Goal (one line)
+    validations:
+      required: true
+  - type: input
+    id: parent
+    attributes:
+      label: Parent story
+      description: "The story this task belongs under (e.g. #12)."
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files / components it touches
+      description: Name them so an agent can start without a full-repo read.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: What "done" looks like — ideally testable.
+      placeholder: |
+        - [ ] ...
+        - [ ] tests added/updated and green
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: ["red", "blue", "scope", "tooling", "eval", "infra"]
+    validations:
+      required: true
+  - type: checkboxes
+    id: spec
+    attributes:
+      label: Spec
+      options:
+        - label: Non-trivial? An OpenSpec proposal exists / will be written before coding.

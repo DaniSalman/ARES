@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: ARES contributor contract (AGENTS.md)
+    url: https://github.com/DaniSalman/ARES/blob/main/AGENTS.md
+    about: Read this before filing — it defines how we file issues and PRs.
+  - name: Rules of Engagement
+    url: https://github.com/DaniSalman/ARES/blob/main/docs/RULES_OF_ENGAGEMENT.md
+    about: Authorization & scope. Security findings must respect this.

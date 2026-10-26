@@ -1,0 +1,28 @@
+name: "🏔️ Epic"
+description: "A large capability (parent of stories)."
+title: "[epic] <capability>"
+labels: ["type:epic"]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What is true when this epic is done.
+    validations:
+      required: true
+  - type: textarea
+    id: stories
+    attributes:
+      label: Stories (checklist)
+      description: The stories under this epic (link them as sub-issues too).
+      placeholder: |
+        - [ ] #...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: ["red", "blue", "scope", "tooling", "eval", "infra"]
+    validations:
+      required: true

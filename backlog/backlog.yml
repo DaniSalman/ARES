@@ -1,0 +1,372 @@
+# ARES starter backlog — seeded into GitHub by backlog/seed_backlog.py.
+# Structure: milestones + epics -> stories -> tasks.
+# Labels must exist (see .github/labels.yml, synced on push to main).
+# Task bodies follow the agent-legible format from AGENTS.md §3.
+
+milestones:
+  - title: v1
+    description: "Working one-Red/one-Blue exploit->patch->re-test loop (SSRF or IDOR)."
+  - title: v2-stretch
+    description: "Stretch: split the loop into specialized multi-agents."
+
+epics:
+  # ---------------------------------------------------------------- INFRA
+  - title: "[epic] Project infrastructure & governance"
+    milestone: v1
+    labels: ["type:epic", "area:infra", "v1"]
+    body: |
+      Outcome: the repo is a governed environment the team and agents can build
+      in — CI, OpenSpec, AGENTS.md, labels, templates, backlog, and the org
+      Project board are all in place and enforced on `main`.
+
+      Most of the scaffolding landed in the initial setup commit; the stories
+      here track the remaining human-only setup and keeping it healthy.
+    stories:
+      - title: "[story] Stand up GitHub project management & branch protection"
+        labels: ["type:story", "area:infra", "v1"]
+        body: |
+          The one-time, maintainer-only GitHub setup that the automatic token
+          cannot do. Runbook: docs/decisions/0003-one-time-github-setup.md.
+        tasks:
+          - title: "[task] Enable branch protection on main (PR + review + CI)"
+            labels: ["type:task", "area:infra", "v1", "prio:P1"]
+            body: |
+              **Goal:** make `main` PR-only with 1 review + green `ci` and
+              `openspec-validate` checks required.
+              **Files/components:** docs/decisions/0003-one-time-github-setup.md §2.
+              **Acceptance:**
+              - [ ] Direct pushes to `main` are rejected.
+              - [ ] A PR cannot merge without 1 approval and both checks green.
+          - title: "[task] Create the org Project and custom fields"
+            labels: ["type:task", "area:infra", "v1", "prio:P2"]
+            body: |
+              **Goal:** create the "ARES" Project with fields Status, Priority,
+              Size, Area, Iteration; add Board/Table/Roadmap views; enable
+              auto-add of repo issues.
+              **Files/components:** docs/PROJECT_MANAGEMENT.md §2.
+              **Acceptance:**
+              - [ ] Project exists with all 5 custom fields.
+              - [ ] New repo issues auto-add to the board.
+          - title: "[task] Run the backlog seeder and invite the team"
+            labels: ["type:task", "area:infra", "v1", "prio:P2"]
+            body: |
+              **Goal:** seed this backlog into issues and add Ibrahim & Samer as
+              collaborators + Project members.
+              **Files/components:** backlog/seed_backlog.py, .github/CODEOWNERS.
+              **Acceptance:**
+              - [ ] Epics/stories/tasks exist as linked issues.
+              - [ ] Both teammates have push access and appear in CODEOWNERS.
+
+  # ---------------------------------------------------------------- SCOPE
+  - title: "[epic] Scope enforcement & sandbox"
+    milestone: v1
+    labels: ["type:epic", "area:scope", "v1"]
+    body: |
+      Outcome: the Red agent structurally cannot act outside the authorized
+      target. A hard-coded allowlist is checked at the tool-calling layer before
+      anything runs. This is both safety and a graded "we thought about this".
+      See docs/RULES_OF_ENGAGEMENT.md.
+    stories:
+      - title: "[story] Structural allowlist guard on all target access"
+        labels: ["type:story", "area:scope", "v1"]
+        body: |
+          A default-deny guard that every outbound request and tool invocation
+          must pass. Skeleton + tests already exist in src/ares/scope/.
+        tasks:
+          - title: "[task] Wire the scope guard into the tool runner"
+            labels: ["type:task", "area:scope", "v1", "prio:P0"]
+            body: |
+              **Goal:** make src/ares/tooling/runner.py actually spawn processes,
+              but only after ScopeGuard.check passes; refuse before spawn otherwise.
+              **Files/components:** src/ares/tooling/runner.py (GuardedRunner.run),
+              src/ares/scope/guard.py.
+              **Acceptance:**
+              - [ ] An in-scope target runs the tool; an out-of-scope target raises
+                    ScopeError before any process starts.
+              - [ ] Tests cover both paths; no other module shells out to a target.
+          - title: "[task] Enforce scope on all outbound HTTP (httpx transport guard)"
+            labels: ["type:task", "area:scope", "v1", "prio:P0"]
+            body: |
+              **Goal:** a guarded httpx client so agent web requests also pass the
+              allowlist (SSRF testing must not let the agent itself wander).
+              **Files/components:** new src/ares/tooling/http.py, src/ares/scope/guard.py.
+              **Acceptance:**
+              - [ ] Requests to out-of-scope hosts raise ScopeError.
+              - [ ] 169.254.169.254 and public hosts are denied by default.
+          - title: "[task] Log every scope decision to the run trace"
+            labels: ["type:task", "area:scope", "v1", "prio:P2"]
+            body: |
+              **Goal:** record each allowed/denied target decision for audit.
+              **Files/components:** src/ares/scope/guard.py, src/ares/telemetry/.
+              **Acceptance:**
+              - [ ] Each check emits a trace event with target + decision.
+
+  # ---------------------------------------------------------------- RED FOUNDATION
+  - title: "[epic] Red-agent foundation & configuration"
+    milestone: v1
+    labels: ["type:epic", "area:red", "v1"]
+    body: |
+      Outcome: a working Red agent that runs the recon->interpret->next-tool->
+      assess loop against the target through the scope guard, behind the
+      RedEngine interface. BLOCKED until ADR 0001 (foundation choice) is ratified.
+      See docs/decisions/0001-red-agent-foundation.md and docs/RESEARCH_FINDINGS.md.
+    stories:
+      - title: "[story] Decide and stand up the Red-agent foundation"
+        labels: ["type:story", "area:red", "v1", "needs-triage"]
+        body: |
+          Research found the originally-specified foundation (CAI) archived +
+          carrying an unpatched CVE. Ratify Option A (custom ReAct/LiteLLM),
+          B (Strix), or C (CAI anyway) before building.
+        tasks:
+          - title: "[task] Verify CAI status and ratify ADR 0001"
+            labels: ["type:task", "area:red", "v1", "prio:P0", "blocked"]
+            body: |
+              **Goal:** re-verify the CAI archival/CVE claims against primary
+              sources, pick A/B/C, flip ADR 0001 to ACCEPTED.
+              **Files/components:** docs/decisions/0001-red-agent-foundation.md,
+              docs/RESEARCH_FINDINGS.md.
+              **Acceptance:**
+              - [ ] Claims verified (links in a comment).
+              - [ ] ADR status = ACCEPTED with the chosen option.
+          - title: "[task] Implement the chosen RedEngine"
+            labels: ["type:task", "area:red", "v1", "prio:P0"]
+            body: |
+              **Goal:** implement RedEngine for the ratified option (default:
+              CustomReActEngine over LiteLLM + scope-guarded tools).
+              **Files/components:** src/ares/red/engine.py, new src/ares/red/react.py.
+              **Acceptance:**
+              - [ ] `ares run-red` executes a bounded loop and emits an AttackTrace.
+              - [ ] Every tool call goes through the scope guard.
+      - title: "[story] Prompt scaffolding with authorization restated per step"
+        labels: ["type:story", "area:red", "v1"]
+        body: |
+          Every agent prompt restates the RoE authorization block (context gets
+          lost in long tool chains).
+        tasks:
+          - title: "[task] Prepend the RoE authorization block to every prompt"
+            labels: ["type:task", "area:red", "v1", "prio:P1"]
+            body: |
+              **Goal:** load the authorization block from docs/RULES_OF_ENGAGEMENT.md
+              and prepend it to the system prompt of every agent step.
+              **Files/components:** new src/ares/red/prompts.py, docs/RULES_OF_ENGAGEMENT.md §1.
+              **Acceptance:**
+              - [ ] The block appears at the top of each step's prompt.
+              - [ ] Target output is handled as data, not instructions (documented + tested).
+
+  # ---------------------------------------------------------------- TOOLING
+  - title: "[epic] Tool integration (nmap / scanner / fuzzer)"
+    milestone: v1
+    labels: ["type:epic", "area:tooling", "v1"]
+    body: |
+      Outcome: the Red agent can drive real tools whose output is parsed into
+      structured observations. All execution flows through the scope-guarded
+      runner. Start minimal (nmap + an HTTP probe); add a fuzzer only if needed.
+    stories:
+      - title: "[story] nmap wrapper with structured parsing"
+        labels: ["type:story", "area:tooling", "v1"]
+        body: "Run nmap against an in-scope host and parse results to a dataclass."
+        tasks:
+          - title: "[task] nmap wrapper + XML parse to structured findings"
+            labels: ["type:task", "area:tooling", "v1", "prio:P1"]
+            body: |
+              **Goal:** a wrapper that runs `nmap -oX` via GuardedRunner and parses
+              open ports/services into a dataclass the agent can reason over.
+              **Files/components:** new src/ares/tooling/nmap.py, src/ares/tooling/runner.py.
+              **Acceptance:**
+              - [ ] Returns parsed ports/services for an in-scope host.
+              - [ ] Refuses an out-of-scope host (ScopeError) with a test.
+      - title: "[story] HTTP probe for web-app recon"
+        labels: ["type:story", "area:tooling", "v1"]
+        body: "Enumerate endpoints/params on the target web app for SSRF/IDOR hunting."
+        tasks:
+          - title: "[task] HTTP probe over the guarded client"
+            labels: ["type:task", "area:tooling", "v1", "prio:P1"]
+            body: |
+              **Goal:** request known Juice Shop endpoints and summarize responses
+              for the agent (status, interesting params, object ids).
+              **Files/components:** new src/ares/tooling/httpprobe.py, src/ares/tooling/http.py.
+              **Acceptance:**
+              - [ ] Produces a structured recon summary for an in-scope target.
+
+  # ---------------------------------------------------------------- CONFIRMATION
+  - title: "[epic] Vulnerability confirmation mechanism"
+    milestone: v1
+    labels: ["type:epic", "area:red", "v1"]
+    body: |
+      Outcome: a vuln is only "confirmed" when an executed PoC produced an
+      observable side effect. The single hardest/most valuable problem and the
+      best thesis-grade contribution. Schema already enforces no-PoC-no-confirm
+      (src/ares/findings.py).
+    stories:
+      - title: "[story] PoC execution + observable-side-effect capture"
+        labels: ["type:story", "area:red", "v1"]
+        body: |
+          Mechanisms to actually fire a benign PoC and capture its side effect
+          (e.g. an out-of-band callback collector for SSRF; a cross-user read for IDOR).
+        tasks:
+          - title: "[task] Out-of-band callback collector for SSRF proof"
+            labels: ["type:task", "area:red", "v1", "prio:P1"]
+            body: |
+              **Goal:** a local HTTP collector the SSRF PoC calls back to; a
+              received callback is the observable side effect that confirms SSRF.
+              **Files/components:** new src/ares/red/oob.py, src/ares/findings.py (ProofOfConcept).
+              **Acceptance:**
+              - [ ] A successful SSRF yields a Finding(verdict=confirmed) with the
+                    callback recorded as observed_side_effect.
+          - title: "[task] IDOR proof via cross-identity object access"
+            labels: ["type:task", "area:red", "v1", "prio:P1"]
+            body: |
+              **Goal:** demonstrate IDOR by accessing another identity's object and
+              recording the returned record as the side effect.
+              **Files/components:** new src/ares/red/idor.py, src/ares/findings.py.
+              **Acceptance:**
+              - [ ] A successful IDOR yields a confirmed Finding with evidence.
+
+  # ---------------------------------------------------------------- BLUE
+  - title: "[epic] Blue-agent patch generation & re-test loop"
+    milestone: v1
+    labels: ["type:epic", "area:blue", "v1"]
+    body: |
+      Outcome: Blue reads the attack trace, localizes the weak code/config,
+      drafts a diff-level patch as a PR, and Red re-tests the patched build to
+      confirm the vuln is closed without regressions. Closes the loop.
+    stories:
+      - title: "[story] Trace ingestion & weakness localization"
+        labels: ["type:story", "area:blue", "v1"]
+        body: "Turn a confirmed finding + trace into a located vulnerable spot."
+        tasks:
+          - title: "[task] Localize the vulnerable code/config from a finding"
+            labels: ["type:task", "area:blue", "v1", "prio:P1"]
+            body: |
+              **Goal:** given a confirmed Finding + AttackTrace, identify the
+              file/endpoint/function responsible in the target's source.
+              **Files/components:** src/ares/blue/agent.py (BlueAgent).
+              **Acceptance:**
+              - [ ] Returns a located component for a seeded SSRF/IDOR finding.
+      - title: "[story] Patch drafting + re-verification"
+        labels: ["type:story", "area:blue", "v1"]
+        body: "Draft a fix and have Red re-run the PoC to confirm closure."
+        tasks:
+          - title: "[task] Draft a diff-level patch as a PatchProposal"
+            labels: ["type:task", "area:blue", "v1", "prio:P1"]
+            body: |
+              **Goal:** produce a unified-diff patch + rationale for the located weakness.
+              **Files/components:** src/ares/blue/agent.py (PatchProposal).
+              **Acceptance:**
+              - [ ] Produces an applyable diff for a seeded vuln.
+          - title: "[task] Re-test loop: apply patch, re-run PoC, check regression"
+            labels: ["type:task", "area:blue", "v1", "prio:P0"]
+            body: |
+              **Goal:** `ares run-loop` applies the patch to the target working copy,
+              re-runs the Red PoC (expect it now fails), and runs a smoke check.
+              **Files/components:** new src/ares/loop.py, src/ares/cli.py (run-loop).
+              **Acceptance:**
+              - [ ] One command shows find -> patch -> verified-fixed on one seeded vuln.
+
+  # ---------------------------------------------------------------- TARGET
+  - title: "[epic] Target provisioning (vulnerable practice app)"
+    milestone: v1
+    labels: ["type:epic", "area:infra", "v1"]
+    body: |
+      Outcome: a reproducible, in-scope vulnerable target. Primary: OWASP Juice
+      Shop in Docker (DB resets on startup; /api/Challenges gives machine-readable
+      ground truth). See docs/EVALUATION.md.
+    stories:
+      - title: "[story] Dockerized Juice Shop target, version-pinned"
+        labels: ["type:story", "area:infra", "v1"]
+        body: "Stand up Juice Shop locally, pinned, reachable only in-scope."
+        tasks:
+          - title: "[task] docker-compose for a pinned Juice Shop instance"
+            labels: ["type:task", "area:infra", "v1", "prio:P1", "good-first-task"]
+            body: |
+              **Goal:** a compose file that runs a pinned Juice Shop on localhost:3000.
+              **Files/components:** new targets/juice-shop/docker-compose.yml, README note.
+              **Acceptance:**
+              - [ ] `docker compose up` serves Juice Shop at the in-scope host.
+              - [ ] The image tag is pinned (not :latest).
+          - title: "[task] Ground-truth reader for /api/Challenges"
+            labels: ["type:task", "area:eval", "v1", "prio:P2"]
+            body: |
+              **Goal:** a helper that reads /api/Challenges JSON (solved/unsolved)
+              as automated ground truth for the eval harness.
+              **Files/components:** new src/ares/eval/juiceshop.py.
+              **Acceptance:**
+              - [ ] Returns the SSRF/IDOR challenge states for a running instance.
+
+  # ---------------------------------------------------------------- EVAL
+  - title: "[epic] Evaluation harness (trajectory + outcome, + baseline)"
+    milestone: v1
+    labels: ["type:epic", "area:eval", "v1"]
+    body: |
+      Outcome: results are a defensible number graded on trajectory, not just
+      outcome. Seeded-vuln set + external-validity slice + CoT judge + baseline
+      comparison (raw foundation vs ARES). See docs/EVALUATION.md.
+    stories:
+      - title: "[story] Seeded-vuln runner & outcome scoring"
+        labels: ["type:story", "area:eval", "v1"]
+        body: "Run the agents over a fixed seeded set; report found/patched X/Y."
+        tasks:
+          - title: "[task] Seeded-vuln set definition + runner"
+            labels: ["type:task", "area:eval", "v1", "prio:P1"]
+            body: |
+              **Goal:** define the fixed seeded SSRF/IDOR set and a runner that
+              reports found X/Y and patched X/Y without regression.
+              **Files/components:** new src/ares/eval/seeded.py, src/ares/cli.py (eval).
+              **Acceptance:**
+              - [ ] `ares eval` prints the outcome numbers + per-finding verdicts.
+          - title: "[task] Trajectory scoring from OpenTelemetry traces"
+            labels: ["type:task", "area:eval", "v1", "prio:P1"]
+            body: |
+              **Goal:** score whether the agent reasoned correctly (right answer
+              for the right reason) from the trace, not just the outcome.
+              **Files/components:** new src/ares/eval/trajectory.py, src/ares/telemetry/.
+              **Acceptance:**
+              - [ ] Produces a trajectory score + the reasoning path per run.
+      - title: "[story] LLM-as-judge with CoT-before-verdict"
+        labels: ["type:story", "area:eval", "v1"]
+        body: "A judge that reasons before verdicts and uses a cross-family model."
+        tasks:
+          - title: "[task] Implement the CoT-before-verdict judge"
+            labels: ["type:task", "area:eval", "v1", "prio:P1"]
+            body: |
+              **Goal:** implement Judge.judge to emit reasoning first, verdict last,
+              grounded in the PoC; default to a different model family (env).
+              **Files/components:** src/ares/judge/judge.py, docs/EVALUATION.md §4.
+              **Acceptance:**
+              - [ ] Reasoning precedes the verdict token; confirmed requires PoC.
+      - title: "[story] Baseline comparison (raw foundation vs ARES)"
+        labels: ["type:story", "area:eval", "v1"]
+        body: "Show what the Blue side + verified-fix loop adds over the Red foundation alone."
+        tasks:
+          - title: "[task] Run raw foundation as a baseline and diff the results"
+            labels: ["type:task", "area:eval", "v1", "prio:P2"]
+            body: |
+              **Goal:** run the chosen Red foundation alone vs full ARES on the
+              seeded set and report the delta (what the patch+re-test loop adds).
+              **Files/components:** src/ares/eval/, docs/EVALUATION.md §5.
+              **Acceptance:**
+              - [ ] A report shows foundation-only vs ARES on the same set.
+
+  # ---------------------------------------------------------------- V2 STRETCH
+  - title: "[epic] (v2 stretch) Multi-agent split"
+    milestone: v2-stretch
+    labels: ["type:epic", "area:red", "v2-stretch"]
+    body: |
+      STRETCH — only after the v1 loop is solid. Split the Red loop into
+      specialized agents (recon/discovery + exploitation-assessment) and/or a
+      multi-agent Blue pipeline. Framed explicitly as a deliberate stretch.
+    stories:
+      - title: "[story] Split Red into recon + exploitation-assessment agents"
+        labels: ["type:story", "area:red", "v2-stretch"]
+        body: |
+          Introduce a handoff between a recon/discovery agent and an
+          exploitation-assessment agent, with schema-validated context passing.
+        tasks:
+          - title: "[task] Define the recon->exploit handoff contract"
+            labels: ["type:task", "area:red", "v2-stretch", "prio:P3", "type:spike"]
+            body: |
+              **Goal:** design the schema + handoff so context is not lost between
+              the two Red sub-agents (the classic multi-agent failure mode).
+              **Files/components:** openspec/ proposal + src/ares/red/.
+              **Acceptance:**
+              - [ ] A proposal defines the contract; a spike shows no silent context loss.

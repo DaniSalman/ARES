@@ -1,0 +1,36 @@
+name: seed-backlog
+
+# Manual run (Actions -> "seed-backlog" -> Run workflow). Reads backlog/backlog.yml
+# and creates milestones + epics/stories/tasks as linked issues. Idempotent:
+# issues are matched by title, so re-running does not duplicate them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print what would be created without creating it"
+        type: boolean
+        default: false
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  seed-backlog:
+    name: seed-backlog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml
+      - name: Seed the backlog
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python backlog/seed_backlog.py \
+            --repo "${{ github.repository }}" \
+            --backlog backlog/backlog.yml \
+            ${{ inputs.dry_run && '--dry-run' || '' }}

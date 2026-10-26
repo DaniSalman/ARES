@@ -1,0 +1,46 @@
+schema: spec-driven
+
+# Project context — constraints an agent cannot infer from the code alone.
+context: |
+  ARES (Adversarial Self-Hardening for Application Security) is a dual-agent
+  security system for EECE 503P / 798S (Agentic Systems) at AUB.
+
+  Hard constraints every proposal and task MUST respect:
+  - The Red agent runs REAL security tools, but ONLY against the authorized
+    target(s) listed in docs/RULES_OF_ENGAGEMENT.md. Scope enforcement is
+    STRUCTURAL (a host/IP allowlist checked at the tool-calling layer BEFORE
+    anything reaches the model), never merely prompted. No proposal may weaken
+    or bypass this allowlist.
+  - A vulnerability is only "confirmed" when an executed proof-of-concept
+    produced an observable side effect. An LLM claiming a vuln is never
+    sufficient. Use the verdict taxonomy: confirmed / needs_validation / rejected.
+  - Any LLM-as-judge step (e.g. "is this vuln real?", "did this patch fix it?")
+    must force chain-of-thought BEFORE emitting a verdict.
+  - v1 scope is ONE Red agent + ONE Blue agent (each a single internal reasoning
+    loop), targeting ONE or TWO exploit classes (SSRF and/or IDOR) against a
+    deliberately vulnerable practice app. Multi-agent splits are a labeled v2
+    stretch goal, out of scope for v1 unless a proposal explicitly targets v2.
+  - The Red agent is built ON TOP OF CAI (cai-framework); do not re-implement an
+    agent loop or tool-calling layer from scratch.
+  - Every agent prompt must restate authorization + scope at the top.
+
+# Per-artifact rules
+rules:
+  proposal:
+    - State explicitly what is out of scope, and whether it is v1 or v2.
+    - If the change touches the Red agent's tool access, state how the scope
+      allowlist (docs/RULES_OF_ENGAGEMENT.md) still constrains it.
+  tasks:
+    - Each task must be closeable by a single pull request.
+    - Break tasks into chunks of at most ~half a day of work.
+    - Write each task so an agent can act on it WITHOUT reading the whole
+      codebase (name the files/components involved).
+
+operations:
+  apply:
+    guidance:
+      - Keep test/eval summaries concise and cite the seeded-vuln result
+        (found X/Y, patched X/Y without regression) where relevant.
+  archive:
+    guidance:
+      - Summarize the archive outcome and confirm specs were updated.

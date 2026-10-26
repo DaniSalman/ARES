@@ -1,0 +1,15 @@
+# Normalize line endings so the team doesn't get CRLF/LF churn across OSes.
+* text=auto eol=lf
+
+# Explicitly LF for code, config, and shell-interpreted files.
+*.py   text eol=lf
+*.md   text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.sh   text eol=lf
+
+# Binaries (none yet, but future-proof).
+*.png binary
+*.jpg binary
+*.pdf binary

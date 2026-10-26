@@ -1,0 +1,68 @@
+name: "🐞 Bug report"
+description: "A defect. Must be understandable without reading the whole codebase."
+title: "[bug] <one-line summary>"
+labels: ["type:bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill every field. The goal (see AGENTS.md §3) is that a contributor —
+        human or agent — can act on this bug **without reading the whole repo**.
+  - type: input
+    id: summary
+    attributes:
+      label: Summary
+      description: One line.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction / attack vector
+      description: >
+        Exact steps, commands, or the request that triggers it. For a security
+        finding, include the PoC and the observable side effect.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. actual
+    validations:
+      required: true
+  - type: input
+    id: component
+    attributes:
+      label: Component / file(s)
+      description: Directory/file involved and, if known, the suspect function.
+      placeholder: "src/ares/scope/guard.py — ScopeGuard.check"
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options: ["critical", "high", "medium", "low"]
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / trace excerpt
+      description: The relevant lines only, not the whole log.
+      render: shell
+  - type: input
+    id: openspec
+    attributes:
+      label: OpenSpec change / area
+      description: The change name if one applies, and the area (red/blue/scope/tooling/eval/infra).
+  - type: checkboxes
+    id: scope_ack
+    attributes:
+      label: Scope
+      options:
+        - label: This bug and its repro stay within the authorized scope (docs/RULES_OF_ENGAGEMENT.md).
+          required: true
