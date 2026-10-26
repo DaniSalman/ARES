@@ -21,6 +21,6 @@ jobs:
       - name: Apply labels from .github/labels.yml
         uses: crazy-max/ghaction-github-labeler@v5
         with:
-          yaml_file: .github/labels.yml
-          skip_delete: true   # don't delete labels not in the file (safe default)
-          dry_run: false
+          yaml-file: .github/labels.yml
+          skip-delete: true   # don't delete labels not in the file (safe default)
+          dry-run: false
