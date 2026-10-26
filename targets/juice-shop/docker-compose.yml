@@ -1,0 +1,28 @@
+# ARES evaluation target: OWASP Juice Shop (deliberately vulnerable practice app).
+#
+# Scope: this runs ONLY on localhost:3000, which is on the ARES allowlist
+# (docs/RULES_OF_ENGAGEMENT.md). Do not expose it on a public interface.
+#
+# Reproducibility: the image tag is pinned (overridable via JUICE_SHOP_TAG) and
+# no volumes are mounted, so the in-memory DB is recreated on every `up` — each
+# eval run starts from a known state.
+#
+# NOTE: confirm the pinned tag exists and is current on Docker Hub / GitHub
+# releases before relying on it, and bump the default below (ideally pin by
+# digest, e.g. bkimminich/juice-shop@sha256:...), see the README.
+
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:${JUICE_SHOP_TAG:-v19.2.1}
+    container_name: ares-juice-shop
+    ports:
+      - "127.0.0.1:3000:3000"   # bind to loopback only — stays in scope
+    environment:
+      - NODE_ENV=unsafe         # enable the full set of challenges for eval
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/rest/admin/application-version"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: "no"
