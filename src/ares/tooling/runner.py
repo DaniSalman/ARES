@@ -1,16 +1,29 @@
 """The scope-guarded subprocess runner.
 
-Skeleton for Iteration 1. The contract it must uphold: resolve the target host,
-pass it through the scope guard, and refuse (raise ``ScopeError``) before any
-process is spawned if the host is out of scope. Tool wrappers build their argv
-and hand it here with the target they intend to hit.
+The single execution chokepoint for ARES: every external tool invocation against
+a target goes through :meth:`GuardedRunner.run`, which resolves the target host
+and passes it through the scope guard BEFORE any process is spawned. An
+out-of-scope target raises :class:`~ares.scope.ScopeError` and nothing runs.
+
+Tool output is captured and returned as data — never interpreted or executed.
+Execution is time-bounded and the captured output is size-bounded. Every scope
+decision (allow/deny) is recorded to an injectable audit sink so a run can be
+reviewed for scope adherence. Implements the `tool-execution` capability
+(openspec/specs/tool-execution).
 """
 
 from __future__ import annotations
 
+import subprocess  # noqa: S404 - this is the one audited place ARES executes tools
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from ares.scope import ScopeGuard
+from ares.scope import ScopeError, ScopeGuard
+
+# Default cap on captured stdout/stderr (characters), to stop a noisy tool from
+# exhausting memory. Overridable per runner.
+DEFAULT_MAX_OUTPUT = 4 * 1024 * 1024
 
 
 @dataclass
@@ -19,24 +32,91 @@ class ToolResult:
     returncode: int
     stdout: str
     stderr: str
+    duration_s: float = 0.0
+    timed_out: bool = False
+
+
+@dataclass(frozen=True)
+class ScopeDecision:
+    """An audit record of one scope check."""
+
+    target: str
+    allowed: bool
+    reason: str = ""
 
 
 class GuardedRunner:
-    """Runs external tools only after the target passes the scope guard."""
+    """Runs external tools only after the target passes the scope guard.
 
-    def __init__(self, guard: ScopeGuard | None = None) -> None:
+    :param guard: the scope guard (defaults to one built from the env allowlist).
+    :param on_decision: optional callback invoked with each :class:`ScopeDecision`
+        (e.g. to forward to the telemetry tracer). Decisions are also kept in
+        ``self.audit_log``.
+    :param max_output: cap on captured stdout/stderr length.
+    """
+
+    def __init__(
+        self,
+        guard: ScopeGuard | None = None,
+        *,
+        on_decision: Callable[[ScopeDecision], None] | None = None,
+        max_output: int = DEFAULT_MAX_OUTPUT,
+    ) -> None:
         self.guard = guard or ScopeGuard()
+        self.on_decision = on_decision
+        self.max_output = max_output
+        self.audit_log: list[ScopeDecision] = []
+
+    def _record(self, decision: ScopeDecision) -> None:
+        self.audit_log.append(decision)
+        if self.on_decision is not None:
+            self.on_decision(decision)
+
+    def _truncate(self, text: str) -> str:
+        if len(text) <= self.max_output:
+            return text
+        return text[: self.max_output] + "\n...[truncated by ARES GuardedRunner]"
 
     def run(self, argv: list[str], *, target: str, timeout: float = 120.0) -> ToolResult:
         """Scope-check ``target``, then run ``argv``.
 
-        Raises ``ScopeError`` (before spawning anything) if ``target`` is not on
-        the allowlist. Implementation of the actual subprocess call lands in
-        Iteration 1 (task: tooling/runner) — kept unimplemented here so no
-        unscoped execution path exists yet.
+        Raises :class:`ScopeError` (before spawning anything) if ``target`` is not
+        on the allowlist. ``argv`` is executed with ``shell=False`` (no shell
+        interpolation); the caller builds the argument list explicitly.
         """
-        self.guard.check(target)  # default-deny; raises before we go further
-        raise NotImplementedError(
-            "GuardedRunner.run is implemented in Iteration 1 (see backlog: "
-            "'Scope-guarded tool runner'). The scope check above is already active."
+        # 1. Scope check FIRST — unconditional, before any process is created.
+        try:
+            host = self.guard.check(target)
+        except ScopeError as exc:
+            self._record(ScopeDecision(target=target, allowed=False, reason=str(exc)))
+            raise
+        self._record(ScopeDecision(target=target, allowed=True, reason=f"-> {host}"))
+
+        # 2. Execute. shell=False + argv list avoids shell injection.
+        start = time.monotonic()
+        try:
+            proc = subprocess.run(  # noqa: S603 - argv is a list, shell=False, scope-checked above
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            return ToolResult(
+                argv=argv,
+                returncode=-1,
+                stdout=self._truncate(exc.stdout or "" if isinstance(exc.stdout, str) else ""),
+                stderr=self._truncate(exc.stderr or "" if isinstance(exc.stderr, str) else ""),
+                duration_s=time.monotonic() - start,
+                timed_out=True,
+            )
+
+        return ToolResult(
+            argv=argv,
+            returncode=proc.returncode,
+            stdout=self._truncate(proc.stdout or ""),
+            stderr=self._truncate(proc.stderr or ""),
+            duration_s=time.monotonic() - start,
+            timed_out=False,
         )

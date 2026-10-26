@@ -41,7 +41,7 @@ class GitHub:
     # --- low-level REST / GraphQL ---
     def _req(self, method: str, url: str, body: dict | None = None) -> dict:
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(url, data=data, method=method)
+        req = urllib.request.Request(url, data=data, method=method)  # noqa: S310 - github api https only
         req.add_header("Authorization", f"Bearer {self.token}")
         req.add_header("Accept", "application/vnd.github+json")
         req.add_header("User-Agent", "ares-backlog-seeder")
@@ -110,7 +110,12 @@ class GitHub:
         return out
 
     def ensure_issue(
-        self, title: str, body: str, labels: list[str], milestone: int | None, cache: dict[str, dict]
+        self,
+        title: str,
+        body: str,
+        labels: list[str],
+        milestone: int | None,
+        cache: dict[str, dict],
     ) -> dict | None:
         if title in cache:
             return cache[title]
@@ -168,9 +173,10 @@ def seed(gh: GitHub, backlog: dict) -> None:
             if epic_rec and story_rec:
                 gh.link_sub_issue(epic_rec["node_id"], story_rec["node_id"])
             for task in story.get("tasks", []):
+                task_ms = task.get("milestone") or story.get("milestone") or epic.get("milestone")
                 task_rec = gh.ensure_issue(
                     task["title"], task.get("body", ""), task.get("labels", []),
-                    ms_number(task.get("milestone") or story.get("milestone") or epic.get("milestone")),
+                    ms_number(task_ms),
                     issue_cache,
                 )
                 if story_rec and task_rec:
