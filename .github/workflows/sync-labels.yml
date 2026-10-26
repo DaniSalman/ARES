@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  contents: read   # required for actions/checkout (an explicit permissions block drops the defaults)
   issues: write
 
 jobs:
