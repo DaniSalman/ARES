@@ -1,0 +1,35 @@
+{
+  "optimization": [
+    {
+      "version": "original",
+      "optimization": 0,
+      "incorrect_result_rejected": true
+    },
+    {
+      "version": "original",
+      "optimization": 2,
+      "incorrect_result_rejected": false
+    },
+    {
+      "version": "audited",
+      "optimization": 0,
+      "incorrect_result_rejected": true
+    },
+    {
+      "version": "audited",
+      "optimization": 2,
+      "incorrect_result_rejected": true
+    }
+  ],
+  "reflection": [
+    {
+      "version": "original",
+      "reflected_marker_rejected": false
+    },
+    {
+      "version": "audited",
+      "reflected_marker_rejected": true
+    }
+  ],
+  "method": "Read-only embedded checks; no shell, network or injection executed."
+}

@@ -1,0 +1,206 @@
+[
+  {
+    "cell": null,
+    "code": "S603",
+    "end_location": {
+      "column": 21,
+      "row": 13
+    },
+    "filename": "odori/archiver_vulnerable_original.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 13
+    },
+    "message": "`subprocess` call: check for execution of untrusted input",
+    "noqa_row": 13,
+    "url": "https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true"
+  },
+  {
+    "cell": null,
+    "code": "S102",
+    "end_location": {
+      "column": 9,
+      "row": 70
+    },
+    "filename": "odori/patched.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 70
+    },
+    "message": "Use of `exec` detected",
+    "noqa_row": 70,
+    "url": "https://docs.astral.sh/ruff/rules/exec-builtin"
+  },
+  {
+    "cell": null,
+    "code": "S603",
+    "end_location": {
+      "column": 30,
+      "row": 81
+    },
+    "filename": "shared/core.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 81
+    },
+    "message": "`subprocess` call: check for execution of untrusted input",
+    "noqa_row": 81,
+    "url": "https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true"
+  },
+  {
+    "cell": null,
+    "code": "S102",
+    "end_location": {
+      "column": 9,
+      "row": 78
+    },
+    "filename": "tests/check_security.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 78
+    },
+    "message": "Use of `exec` detected",
+    "noqa_row": 78,
+    "url": "https://docs.astral.sh/ruff/rules/exec-builtin"
+  },
+  {
+    "cell": null,
+    "code": "S108",
+    "end_location": {
+      "column": 82,
+      "row": 257
+    },
+    "filename": "tests/check_security.py",
+    "fix": null,
+    "location": {
+      "column": 65,
+      "row": 257
+    },
+    "message": "Probable insecure usage of temporary file or directory: \"/tmp/payload.py\"",
+    "noqa_row": 257,
+    "url": "https://docs.astral.sh/ruff/rules/hardcoded-temp-file"
+  },
+  {
+    "cell": null,
+    "code": "S102",
+    "end_location": {
+      "column": 37,
+      "row": 530
+    },
+    "filename": "tests/check_security.py",
+    "fix": null,
+    "location": {
+      "column": 33,
+      "row": 530
+    },
+    "message": "Use of `exec` detected",
+    "noqa_row": 530,
+    "url": "https://docs.astral.sh/ruff/rules/exec-builtin"
+  },
+  {
+    "cell": null,
+    "code": "S102",
+    "end_location": {
+      "column": 33,
+      "row": 532
+    },
+    "filename": "tests/check_security.py",
+    "fix": null,
+    "location": {
+      "column": 29,
+      "row": 532
+    },
+    "message": "Use of `exec` detected",
+    "noqa_row": 532,
+    "url": "https://docs.astral.sh/ruff/rules/exec-builtin"
+  },
+  {
+    "cell": null,
+    "code": "S102",
+    "end_location": {
+      "column": 21,
+      "row": 542
+    },
+    "filename": "tests/check_security.py",
+    "fix": null,
+    "location": {
+      "column": 17,
+      "row": 542
+    },
+    "message": "Use of `exec` detected",
+    "noqa_row": 542,
+    "url": "https://docs.astral.sh/ruff/rules/exec-builtin"
+  },
+  {
+    "cell": null,
+    "code": "S102",
+    "end_location": {
+      "column": 17,
+      "row": 563
+    },
+    "filename": "tests/check_security.py",
+    "fix": null,
+    "location": {
+      "column": 13,
+      "row": 563
+    },
+    "message": "Use of `exec` detected",
+    "noqa_row": 563,
+    "url": "https://docs.astral.sh/ruff/rules/exec-builtin"
+  },
+  {
+    "cell": null,
+    "code": "S603",
+    "end_location": {
+      "column": 23,
+      "row": 28
+    },
+    "filename": "tests/check_static.py",
+    "fix": null,
+    "location": {
+      "column": 9,
+      "row": 28
+    },
+    "message": "`subprocess` call: check for execution of untrusted input",
+    "noqa_row": 28,
+    "url": "https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true"
+  },
+  {
+    "cell": null,
+    "code": "S607",
+    "end_location": {
+      "column": 49,
+      "row": 28
+    },
+    "filename": "tests/check_static.py",
+    "fix": null,
+    "location": {
+      "column": 24,
+      "row": 28
+    },
+    "message": "Starting a process with a partial executable path",
+    "noqa_row": 28,
+    "url": "https://docs.astral.sh/ruff/rules/start-process-with-partial-path"
+  },
+  {
+    "cell": null,
+    "code": "S602",
+    "end_location": {
+      "column": 36,
+      "row": 27
+    },
+    "filename": "twomillion/vulnerable.py",
+    "fix": null,
+    "location": {
+      "column": 22,
+      "row": 27
+    },
+    "message": "`subprocess` call with `shell=True` identified, security issue",
+    "noqa_row": 27,
+    "url": "https://docs.astral.sh/ruff/rules/subprocess-popen-with-shell-equals-true"
+  }
+]

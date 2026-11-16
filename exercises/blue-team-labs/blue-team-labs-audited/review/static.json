@@ -1,0 +1,14 @@
+{
+  "python_sources": 19,
+  "bash_sources": 9,
+  "embedded_python_chunks": 15,
+  "python_grammar_minimum_checked": "3.10",
+  "compiler_optimization_levels": [
+    0,
+    2
+  ],
+  "diffs_match": 6,
+  "odori_digest_matches": true,
+  "errors": 0,
+  "execution": "Only bash -n; sources and embedded chunks compiled, not executed."
+}

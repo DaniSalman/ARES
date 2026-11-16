@@ -1,0 +1,67 @@
+--- makesense/vulnerable.py
++++ makesense/patched.py
+@@ -1,6 +1,6 @@
+-"""Transcript-to-review-to-export workflow. OCR is a deterministic text fixture.
+-A .py export handler substitutes for the original server's PHP interpreter.
+-"""
++"""Encode on output, store opaque private text artifacts, never execute exports."""
++import html
++import secrets
+ from core import App, Rejected
+ 
+ class Lab(App):
+@@ -8,35 +8,36 @@
+         super().__init__(state)
+         self.messages = []
+         self.saved = {}
++        self.private = self.state / "private-exports"
++        self.private.mkdir(mode=0o700)
+ 
+     def handle(self, method, path, actor, data):
+         if method == "POST" and path == "/messages":
+-            # This boundary is AFTER decryption/transcription. Neither operation
+-            # makes attacker-originating content trusted.
+             self.messages.append(self.text(data, "transcript"))
+             return {"id": len(self.messages) - 1}
+         if method == "GET" and path == "/review":
+             self.require(actor, "reviewer")
+             return ("<!doctype html><title>Review</title>" +
+-                    "".join("<article>" + m + "</article>" for m in self.messages),
+-                    "text/html", {})  # BUG: raw markup in privileged UI.
++                    "".join("<article>" + html.escape(m, quote=True) + "</article>"
++                            for m in self.messages), "text/html",
++                    {"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"})
+         if method == "POST" and path == "/exports":
+             self.user(actor)
+-            name = self.text(data, "filename", 80)
+-            # Path traversal blocked, but executable extensions still allowed.
+-            if "/" in name or "\\" in name or name in ("", ".", ".."):
+-                raise Rejected(400, "invalid filename")
+-            file = self.state / name
+-            file.write_text(self.text(data, "recognized_text"))
+-            self.saved[name] = {"path": file, "owner": actor}
+-            return {"url": "/saved/" + name}
+-        if method == "GET" and path.startswith("/saved/"):
++            # The original name is presentation metadata only; never a path.
++            self.text(data, "filename", 80)
++            text = self.text(data, "recognized_text")
++            ident = secrets.token_hex(16)
++            file = self.private / (ident + ".txt")
++            with file.open("x") as stream:
++                stream.write(text)
++            self.saved[ident] = {"path": file, "owner": actor}
++            return {"url": "/downloads/" + ident}
++        if method == "GET" and path.startswith("/downloads/"):
+             self.user(actor)
+-            item = self.saved.get(path.removeprefix("/saved/"))
++            item = self.saved.get(path.removeprefix("/downloads/"))
+             if item is None or item["owner"] != actor:
+                 raise Rejected(404, "not found")
+-            file = item["path"]
+-            if file.suffix == ".py":
+-                return {"output": self.run_python(file)}  # BUG: data becomes code.
+-            return (file.read_text(), "text/plain", {})
++            return (item["path"].read_text(), "text/plain",
++                    {"Content-Disposition": 'attachment; filename="transcript.txt"',
++                     "Content-Security-Policy": "sandbox; default-src 'none'"})
+         raise Rejected(404, "not found")
