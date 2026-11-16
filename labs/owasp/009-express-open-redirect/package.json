@@ -1,0 +1,9 @@
+{
+  "name": "ares-lab-009-express-open-redirect",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ARES OWASP lab 009 — component fixture around the real express library (open redirect).",
+  "dependencies": {
+    "express": "4.21.2"
+  }
+}
