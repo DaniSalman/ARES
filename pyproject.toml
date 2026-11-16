@@ -46,6 +46,8 @@ where = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# Intentionally-vulnerable learning content, ingested byte-for-byte; not product code.
+extend-exclude = ["exercises", "labs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S"]  # S = bandit-style security checks

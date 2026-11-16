@@ -48,3 +48,7 @@ Thumbs.db
 # --- OpenSpec: keep specs & changes, ignore local caches ---
 openspec/.cache/
 .openspec-local/
+
+# --- Local artifacts ---
+*.db
+.claude/worktrees/
