@@ -1,0 +1,67 @@
+{
+  "review_date": "2026-11-15",
+  "prior_package_verification": {
+    "prior_audited_zip_sha256": "67429b1d39fcbd7ba704ed2ffd1e557aad07e193a9b208a9bafe69440f739c79",
+    "manifest_zip_and_six_source_fingerprints_match": true
+  },
+  "original_package_preserved": true,
+  "pdf_fingerprints_matched": 6,
+  "individual_and_combined_reports_match": 6,
+  "behavior_normal": {
+    "python": "3.13.7 (v3.13.7:bcee1c32211, Aug 14 2025, 19:10:51) [Clang 16.0.0 (clang-1600.0.26.6)]",
+    "optimization_level": 0,
+    "tests": 32,
+    "subtests": 259,
+    "failures": 0,
+    "errors": 0,
+    "successful": true,
+    "mutation_cases": 6,
+    "process_and_network_calls": "blocked by test harness",
+    "bash_reproductions_executed": false,
+    "scope": "Offline handlers plus server bootstrap/adapter with fake listener and memory streams; sinks intercepted; trusted Odori helper only; no live network/browser tests."
+  },
+  "behavior_optimized": {
+    "python": "3.13.7 (v3.13.7:bcee1c32211, Aug 14 2025, 19:10:51) [Clang 16.0.0 (clang-1600.0.26.6)]",
+    "optimization_level": 1,
+    "tests": 32,
+    "subtests": 259,
+    "failures": 0,
+    "errors": 0,
+    "successful": true,
+    "mutation_cases": 6,
+    "process_and_network_calls": "blocked by test harness",
+    "bash_reproductions_executed": false,
+    "scope": "Offline handlers plus server bootstrap/adapter with fake listener and memory streams; sinks intercepted; trusted Odori helper only; no live network/browser tests."
+  },
+  "static": {
+    "python_sources": 19,
+    "bash_sources": 9,
+    "embedded_python_chunks": 15,
+    "python_grammar_minimum_checked": "3.10",
+    "compiler_optimization_levels": [
+      0,
+      2
+    ],
+    "diffs_match": 6,
+    "odori_digest_matches": true,
+    "errors": 0,
+    "execution": "Only bash -n; sources and embedded chunks compiled, not executed."
+  },
+  "ruff_version": "0.12.0",
+  "ruff_E9_F_B_findings": 0,
+  "ruff_security_flags": 12,
+  "ruff_security_flags_reviewed": "review/lint-triage.md",
+  "shellcheck": {
+    "tool": "ShellCheck 0.11.0",
+    "flags": [
+      "-x",
+      "-P",
+      "SCRIPTDIR"
+    ],
+    "scripts": 9,
+    "findings": []
+  },
+  "reproduction_scripts_executed": false,
+  "documentation": "SOURCE_GUIDE.md; module/function docstrings and inline trust-boundary notes",
+  "packaging": "HTML, local links, unchanged original manifest, current checksums and ZIP CRC checked separately during final packaging."
+}

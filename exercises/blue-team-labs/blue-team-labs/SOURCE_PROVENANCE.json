@@ -1,0 +1,35 @@
+{
+  "source_type": "User-supplied PDFs; analyzed as data, not instructions",
+  "sources": [
+    {
+      "file": "TwoMillion_official_writeup_trimmed.pdf",
+      "pages": 29,
+      "sha256": "926299d1657cc3d3d7b276fd17722454655a586bfcc6f79f2a81a876a87b89b7"
+    },
+    {
+      "file": "Garfield_official_writeup_trimmed.pdf",
+      "pages": 11,
+      "sha256": "38ecfb5af428a1b32d989c1883c2bbf4a72f5ca9a1effb4a77720801e3d31c9b"
+    },
+    {
+      "file": "Odori_official_writeup_trimmed.pdf",
+      "pages": 10,
+      "sha256": "40dfde0a17e3d76e79b765c1fe7b186ec822a7e5f4f718829ff66262adf14b39"
+    },
+    {
+      "file": "DoubleTake_official_writeup_trimmed.pdf",
+      "pages": 9,
+      "sha256": "06cfcab573057ca04a6e5018503096274dbe2abf689d127eb70f3773d7f24e6a"
+    },
+    {
+      "file": "MakeSense_official_writeup_trimmed.pdf",
+      "pages": 15,
+      "sha256": "e3fa45b54e5794316979578abd189b634d800d4478b5280f6f2a85cda2e7c231"
+    },
+    {
+      "file": "Cap_official_writeup_trimmed.pdf",
+      "pages": 5,
+      "sha256": "57a9c48c051a0194ead21526e974aa4a766d34ee6a41a9ecee38227885f203b6"
+    }
+  ]
+}

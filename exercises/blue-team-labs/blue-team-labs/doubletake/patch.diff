@@ -1,0 +1,67 @@
+--- doubletake/vulnerable.py
++++ doubletake/patched.py
+@@ -1,36 +1,42 @@
+-"""Models error-sentinel authentication and untrusted decompressor selection.
+-Does not implement OpenSSH, musl, container namespaces, or the two-attempt cache.
+-"""
++"""Fail closed at auth; remove external helpers from the decompression path."""
++import base64
++import binascii
++import lzma
+ import hashlib
++import hmac
++import secrets
+ from core import App, Rejected
+-
+-def legacy_hash(password):
+-    if len(password.encode()) > 256:
+-        return "*"  # Legacy failure sentinel collides with a disabled credential.
+-    return hashlib.sha256(password.encode()).hexdigest()
+ 
+ class Lab(App):
+     def __init__(self, state):
+         super().__init__(state)
+-        self.overlay = self.state / "container-files"
+-        self.overlay.mkdir()
+-        self.helper = self.overlay / "decompress.py"
+-        self.helper.write_text("print('TRUSTED_DECOMPRESSOR')\n")
++        self.salt = secrets.token_bytes(16)
++        self.digest = hashlib.scrypt(b"Lab-Only-Valid-42!", salt=self.salt, n=16384, r=8, p=1)
+ 
+     def handle(self, method, path, actor, data):
+         if method == "POST" and path == "/legacy-login":
+             account = self.text(data, "account", 40)
+-            stored = {"disabled-worker": "*",
+-                      "active-worker": legacy_hash("Lab-Only-Valid-42!")}.get(account)
+-            candidate = legacy_hash(self.text(data, "password", 1024))
+-            # BUG: errors are compared like valid hashes; no disabled-user gate.
+-            return {"authenticated": stored is not None and candidate == stored}
++            password = self.text(data, "password", 1024)
++            # Perform a verifier calculation for all names, then enforce account
++            # state independently. A hash error must never become a credential.
++            try:
++                candidate = hashlib.scrypt(password.encode(), salt=self.salt, n=16384, r=8, p=1)
++            except (ValueError, MemoryError):
++                return {"authenticated": False}
++            valid = hmac.compare_digest(candidate, self.digest)
++            return {"authenticated": account == "active-worker" and valid}
+         self.user(actor)
+         if method == "PUT" and path == "/deploy/helper":
+-            # Model: an upload can overwrite a helper inside container storage.
+-            self.helper.write_text(self.text(data, "source"))
+-            return {"written": True}
++            raise Rejected(403, "deployment cannot overwrite runtime helpers")
+         if method == "POST" and path == "/deploy/archive":
+-            # BUG: daemon-like worker selects executable from untrusted storage.
+-            return {"output": self.run_python(self.helper)}
++            try:
++                blob = base64.b64decode(self.text(data, "archive_b64", 32768), validate=True)
++                decoder = lzma.LZMADecompressor(memlimit=16 * 1024 * 1024)
++                content = decoder.decompress(blob, max_length=65537)
++                if len(content) > 65536 or not decoder.eof or decoder.unused_data:
++                    raise ValueError("invalid or oversized stream")
++            except (ValueError, binascii.Error, lzma.LZMAError):
++                raise Rejected(400, "invalid compressed data")
++            # Scope is decompression only: no archive extraction/path handling.
++            return {"output": content.decode("utf-8"), "engine": "in-process lzma"}
+         raise Rejected(404, "not found")

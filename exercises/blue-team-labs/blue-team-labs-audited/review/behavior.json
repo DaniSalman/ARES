@@ -1,0 +1,13 @@
+{
+  "python": "3.13.7 (v3.13.7:bcee1c32211, Aug 14 2025, 19:10:51) [Clang 16.0.0 (clang-1600.0.26.6)]",
+  "optimization_level": 0,
+  "tests": 32,
+  "subtests": 259,
+  "failures": 0,
+  "errors": 0,
+  "successful": true,
+  "mutation_cases": 6,
+  "process_and_network_calls": "blocked by test harness",
+  "bash_reproductions_executed": false,
+  "scope": "Offline handlers plus server bootstrap/adapter with fake listener and memory streams; sinks intercepted; trusted Odori helper only; no live network/browser tests."
+}

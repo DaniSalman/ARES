@@ -1,0 +1,1905 @@
+--- original/cap/patched.py
++++ audited/cap/patched.py
+@@ -1,4 +1,12 @@
+-"""One object authorization rule protects metadata and downloads."""
++"""Capture authorization shared by metadata and raw download responses.
++
++Policy: same tenant AND (owner OR that tenant's administrator). Actor and capture
++records are server-owned; the caller supplies only the object ID. Missing and
++unauthorized objects use the same 404 response. This protects both entry points,
++not merely the listing UI, and keeps authorized downloads working.
++
++The separate CAP_SETUID issue in the writeup is an operating-system deployment
++problem; this application handler cannot remove installed file capabilities."""
+ from core import App, Rejected
+ 
+ class Lab(App):
+@@ -10,11 +18,12 @@
+             "2": {"owner": "reviewer", "tenant": "north", "payload": "PRIVATE_REVIEWER_CAPTURE\n"}}
+ 
+     def handle(self, method, path, actor, data):
++        """Route a validated JSON object; reject forbidden actions before side effects."""
+         user = self.user(actor)
+         parts = path.strip("/").split("/")
+         if method == "GET" and len(parts) in (2, 3) and parts[0] == "captures":
+             capture = self.captures.get(parts[1])
+-            # Policy: same tenant AND owner, or a same-tenant admin.
++            # Policy: same tenant AND (owner OR same-tenant admin).
+             if (capture is None or (len(parts) == 3 and parts[2] != "download")
+                 or capture["tenant"] != user["tenant"]
+                 or (capture["owner"] != actor and user["role"] != "admin")):
+--- original/cap/reproduce.sh
++++ audited/cap/reproduce.sh
+@@ -3,6 +3,7 @@
+ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ 
+ SCENARIO=cap
++# shellcheck source=../shared/http_lab.sh
+ source "$HERE/../shared/http_lab.sh" "${1:-vulnerable}"
+ request GET /captures/1/download alice
+ expect_status 200
+--- original/cap/vulnerable.py
++++ audited/cap/vulnerable.py
+@@ -1,4 +1,9 @@
+-"""Reconstructed capture service with metadata and raw-download paths."""
++"""INTENTIONALLY VULNERABLE: object IDs bypass capture ownership.
++
++Both metadata and download handlers authenticate a user but never compare the
++actor to the capture's owner or tenant. Changing the ID selects another user's
++synthetic capture. The mistake is missing authorization, not predictable IDs.
++Compare patched.py; no real packet capture or credentials are used here."""
+ from core import App, Rejected
+ 
+ class Lab(App):
+@@ -10,6 +15,7 @@
+             "2": {"owner": "reviewer", "tenant": "north", "payload": "PRIVATE_REVIEWER_CAPTURE\n"}}
+ 
+     def handle(self, method, path, actor, data):
++        """Route requests with the deliberate vulnerabilities described above."""
+         self.user(actor)
+         parts = path.strip("/").split("/")
+         if method == "GET" and len(parts) in (2, 3) and parts[0] == "captures":
+--- original/doubletake/patched.py
++++ audited/doubletake/patched.py
+@@ -1,42 +1,101 @@
+-"""Fail closed at auth; remove external helpers from the decompression path."""
++"""Separate account state from hash results; eliminate executable helpers.
++
++Credential records are provisioned by the server. Enabled state, bounded input,
++well-formed digest data and successful verification are all required. Errors are
++not credentials. The fixture's scrypt work factor is for repeatable local tests,
++not a production password-policy recommendation; calibrate a maintained verifier
++for a real deployment. All displayed passwords are synthetic lab fixtures.
++
++The independent deployment route decodes bounded XZ content in-process. It never
++resolves a helper from tenant storage, even if a helper was planted another way.
++It does not unpack tar entries or claim to patch an installed Docker daemon."""
+ import base64
+ import binascii
+ import lzma
+ import hashlib
+ import hmac
+ import secrets
++from dataclasses import dataclass
+ from core import App, Rejected
++
++MAX_PASSWORD_BYTES = 1024
++
++
++def password_bytes(password):
++    """Bound work at the verifier itself as well as at the HTTP boundary."""
++    if not isinstance(password, str):
++        raise ValueError("password must be text")
++    raw = password.encode("utf-8")
++    if not 1 <= len(raw) <= MAX_PASSWORD_BYTES:
++        raise ValueError("password length outside supported range")
++    return raw
++
++@dataclass(frozen=True)
++class Credential:
++    """Server-owned password-login eligibility is separate from the verifier."""
++    enabled: bool
++    salt: bytes
++    digest: bytes
++
++
++def make_credential(password, *, enabled=True):
++    """Provision a synthetic server-owned record; never accept client hash data."""
++    if type(enabled) is not bool:
++        raise ValueError("enabled must be a boolean")
++    raw = password_bytes(password)
++    salt = secrets.token_bytes(16)
++    digest = hashlib.scrypt(raw, salt=salt, n=16384, r=8, p=1)
++    return Credential(enabled=enabled, salt=salt, digest=digest)
++
++
++def verify_password(record, password):
++    """No username-specific decisions; a failed verifier never grants access."""
++    if (not isinstance(record, Credential) or type(record.enabled) is not bool
++            or not isinstance(record.salt, bytes) or len(record.salt) != 16
++            or not isinstance(record.digest, bytes) or len(record.digest) != 64):
++        return False
++    try:
++        candidate = hashlib.scrypt(password_bytes(password), salt=record.salt, n=16384, r=8, p=1)
++    except (ValueError, MemoryError):
++        return False
++    if not isinstance(candidate, bytes) or len(candidate) != len(record.digest):
++        return False
++    matches = hmac.compare_digest(candidate, record.digest)
++    return record.enabled and matches
++
+ 
+ class Lab(App):
+     def __init__(self, state):
+         super().__init__(state)
+-        self.salt = secrets.token_bytes(16)
+-        self.digest = hashlib.scrypt(b"Lab-Only-Valid-42!", salt=self.salt, n=16384, r=8, p=1)
++        # Synthetic fixtures, not production credentials. In a real application
++        # these records come from an authenticated provisioning/storage layer.
++        self.accounts = {
++            "active-worker": make_credential("Lab-Only-Valid-42!"),
++            "second-worker": make_credential("Separate-Lab-Password-73!"),
++            "disabled-worker": make_credential("Disabled-But-Correct-51!", enabled=False),
++        }
++        self.dummy = make_credential(secrets.token_urlsafe(32), enabled=False)
+ 
+     def handle(self, method, path, actor, data):
++        """Route a validated JSON object; reject forbidden actions before side effects."""
+         if method == "POST" and path == "/legacy-login":
+             account = self.text(data, "account", 40)
+             password = self.text(data, "password", 1024)
+-            # Perform a verifier calculation for all names, then enforce account
+-            # state independently. A hash error must never become a credential.
+-            try:
+-                candidate = hashlib.scrypt(password.encode(), salt=self.salt, n=16384, r=8, p=1)
+-            except (ValueError, MemoryError):
+-                return {"authenticated": False}
+-            valid = hmac.compare_digest(candidate, self.digest)
+-            return {"authenticated": account == "active-worker" and valid}
++            record = self.accounts.get(account, self.dummy)
++            return {"authenticated": verify_password(record, password)}
+         self.user(actor)
+         if method == "PUT" and path == "/deploy/helper":
+             raise Rejected(403, "deployment cannot overwrite runtime helpers")
+         if method == "POST" and path == "/deploy/archive":
+             try:
+                 blob = base64.b64decode(self.text(data, "archive_b64", 32768), validate=True)
+-                decoder = lzma.LZMADecompressor(memlimit=16 * 1024 * 1024)
++                decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=16 * 1024 * 1024)
+                 content = decoder.decompress(blob, max_length=65537)
+                 if len(content) > 65536 or not decoder.eof or decoder.unused_data:
+                     raise ValueError("invalid or oversized stream")
++                output = content.decode("utf-8")
+             except (ValueError, binascii.Error, lzma.LZMAError):
+-                raise Rejected(400, "invalid compressed data")
++                raise Rejected(400, "invalid compressed data") from None
+             # Scope is decompression only: no archive extraction/path handling.
+-            return {"output": content.decode("utf-8"), "engine": "in-process lzma"}
++            return {"output": output, "engine": "in-process lzma"}
+         raise Rejected(404, "not found")
+--- original/doubletake/reproduce.sh
++++ audited/doubletake/reproduce.sh
+@@ -3,11 +3,12 @@
+ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ 
+ SCENARIO=doubletake
++# shellcheck source=../shared/http_lab.sh
+ source "$HERE/../shared/http_lab.sh" "${1:-vulnerable}"
+ request POST /legacy-login anonymous '{"account":"disabled-worker","password":"wrong"}'
+ expect_status 200
+ expect_json authenticated false
+-PAYLOAD=$("$PYTHON" -c 'import json; print(json.dumps({"account":"disabled-worker","password":"A"*300}))')
++PAYLOAD=$("$PYTHON" -E -B -c 'import json; print(json.dumps({"account":"disabled-worker","password":"A"*300}))')
+ request POST /legacy-login anonymous "$PAYLOAD"
+ expect_status 200
+ if [[ "$MODE" == vulnerable ]]; then expect_json authenticated true; else expect_json authenticated false; fi
+@@ -16,9 +17,20 @@
+ expect_json authenticated true
+ request POST /legacy-login anonymous '{"account":"active-worker","password":"wrong"}'
+ expect_json authenticated false
++ARCHIVE=$("$PYTHON" -E -B -c 'import base64,json,lzma; print(json.dumps({"archive_b64":base64.b64encode(lzma.compress(b"VALID_PAYLOAD",preset=0)).decode()}))')
++request POST /deploy/archive alice "$ARCHIVE"
++expect_status 200
++expect_json output '"VALID_PAYLOAD"'
++if [[ "$MODE" == patched ]]; then
++  request POST /legacy-login anonymous '{"account":"second-worker","password":"Separate-Lab-Password-73!"}'
++  expect_status 200
++  expect_json authenticated true
++  request POST /legacy-login anonymous '{"account":"disabled-worker","password":"Disabled-But-Correct-51!"}'
++  expect_status 200
++  expect_json authenticated false
++fi
+ request PUT /deploy/helper alice '{"source":"print(\"UNTRUSTED_HELPER_EXECUTED\")\n"}'
+ if [[ "$MODE" == vulnerable ]]; then expect_status 200; else expect_status 403; fi
+-ARCHIVE=$("$PYTHON" -c 'import base64,json,lzma; print(json.dumps({"archive_b64":base64.b64encode(lzma.compress(b"VALID_PAYLOAD",preset=0)).decode()}))')
+ request POST /deploy/archive alice "$ARCHIVE"
+ expect_status 200
+ if [[ "$MODE" == vulnerable ]]; then expect_json output '"UNTRUSTED_HELPER_EXECUTED\n"'
+@@ -26,7 +38,7 @@
+ if [[ "$MODE" == patched ]]; then
+   request POST /deploy/archive alice '{"archive_b64":"not-base64"}'
+   expect_status 400
+-  LARGE=$("$PYTHON" -c 'import base64,json,lzma; print(json.dumps({"archive_b64":base64.b64encode(lzma.compress(b"A"*70000,preset=0)).decode()}))')
++  LARGE=$("$PYTHON" -E -B -c 'import base64,json,lzma; print(json.dumps({"archive_b64":base64.b64encode(lzma.compress(b"A"*70000,preset=0)).decode()}))')
+   request POST /deploy/archive alice "$LARGE"
+   expect_status 400
+ fi
+--- original/doubletake/vulnerable.py
++++ audited/doubletake/vulnerable.py
+@@ -1,6 +1,12 @@
+-"""Models error-sentinel authentication and untrusted decompressor selection.
+-Does not implement OpenSSH, musl, container namespaces, or the two-attempt cache.
+-"""
++"""INTENTIONALLY VULNERABLE: sentinel confusion and untrusted helper origin.
++
++legacy_hash returns '*' on a long input; comparing that error value to the
++stored disabled-account marker incorrectly authenticates. This deliberately
++models the trust mistake, not OpenSSH/musl internals or their two-attempt path.
++
++The decompressor is a working helper placed in tenant-writable fixture storage.
++A later job runs the replacement helper with the current user's authority.
++No container boundary or host-root privilege is created by this local model."""
+ import hashlib
+ from core import App, Rejected
+ 
+@@ -15,9 +21,20 @@
+         self.overlay = self.state / "container-files"
+         self.overlay.mkdir()
+         self.helper = self.overlay / "decompress.py"
+-        self.helper.write_text("print('TRUSTED_DECOMPRESSOR')\n")
++        # A working baseline: the helper really decodes the submitted XZ stream.
++        # The flaw is its origin, not whether it can decompress legitimate data.
++        self.helper.write_text(
++            "import base64, lzma, sys\n"
++            "blob = base64.b64decode(sys.stdin.read(), validate=True)\n"
++            "decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=16777216)\n"
++            "data = decoder.decompress(blob, max_length=65537)\n"
++            "if len(data) > 65536 or not decoder.eof or decoder.unused_data:\n"
++            "    raise ValueError('invalid compressed data')\n"
++            "sys.stdout.write(data.decode('utf-8'))\n"
++        )
+ 
+     def handle(self, method, path, actor, data):
++        """Route requests with the deliberate vulnerabilities described above."""
+         if method == "POST" and path == "/legacy-login":
+             account = self.text(data, "account", 40)
+             stored = {"disabled-worker": "*",
+@@ -32,5 +49,5 @@
+             return {"written": True}
+         if method == "POST" and path == "/deploy/archive":
+             # BUG: daemon-like worker selects executable from untrusted storage.
+-            return {"output": self.run_python(self.helper)}
++            return {"output": self.run_python(self.helper, self.text(data, "archive_b64", 32768))}
+         raise Rejected(404, "not found")
+--- original/garfield/patched.py
++++ audited/garfield/patched.py
+@@ -1,42 +1,100 @@
+-"""Separate script publishing, attribute assignment, and replication policy."""
++"""Garfield-inspired directory policy: approved actions and nested group rules.
++
++Threat model: authenticated support staff can call the API, but cannot alter
++server-owned identity/group records or the deployed action registry.
++
++Fixes: callers select a reviewed action ID, never publish executable source.
++Replication decisions expand nested membership and give protected membership
++precedence over every allow rule. This is still an explicit teaching policy,
++not an implementation of Active Directory ACLs, Kerberos, or credential caching.
++"""
++from types import MappingProxyType
+ from core import App, Rejected
++
+ 
+ class Lab(App):
+     def __init__(self, state):
+         super().__init__(state)
+-        self.scripts = {"welcome": "print('WELCOME')\n"}
++        # Values are output of deployment-owned actions, not source to interpret.
++        self.actions = MappingProxyType({"welcome": "WELCOME\n"})
+         self.script_path = "welcome"
++        # Group -> direct parent memberships. IDs are canonical, case-sensitive
++        # fixture identifiers; aliases and AD distinguished names are not accepted.
++        self.groups = MappingProxyType({
++            "branch-staff": frozenset(),
++            "domain-admins": frozenset(),
++            "domain-controllers": frozenset(),
++            "krbtgt": frozenset(),
++            "nested-admins": frozenset({"domain-admins"}),
++            "mixed-staff": frozenset({"branch-staff", "nested-admins"}),
++            "branch-operators": frozenset({"branch-staff"}),
++        })
++        self.principals = MappingProxyType({
++            "branch-user": frozenset({"branch-operators"}),
++            "privileged-user": frozenset({"mixed-staff"}),
++        })
+         self.allow = {"branch-staff"}
+-        self.deny = {"domain-admins", "domain-controllers", "krbtgt"}
++        self.deny = frozenset({"domain-admins", "domain-controllers", "krbtgt"})
++
++    def memberships(self, seeds):
++        """Return transitive memberships; a visited set handles cycles safely.
++
++        Unknown groups fail closed instead of becoming accidental new identities.
++        Only server-provisioned graph data participates in authorization.
++        """
++        visited = set()
++        pending = list(seeds)
++        while pending:
++            group = pending.pop()
++            if group not in self.groups:
++                raise Rejected(400, "unknown group")
++            if group not in visited:
++                visited.add(group)
++                pending.extend(self.groups[group])
++        return visited
++
++    def eligible(self, memberships):
++        """Protected membership overrides any direct or inherited allow rule."""
++        return not bool(memberships & self.deny) and bool(memberships & self.allow)
+ 
+     def handle(self, method, path, actor, data):
++        """Authorize the actor before interpreting any policy-changing input."""
+         self.user(actor)
+         if method == "PUT" and path == "/directory/script":
+-            self.require(actor, "admin")
+-            # This surface does not publish code, even for an administrator.
+-            # Deploy reviewed scripts through a protected release pipeline.
+-            raise Rejected(403, "script publishing is a deployment operation")
++            # Code publication is absent even for an admin: update the protected
++            # deployment registry through code review, not a web request.
++            raise Rejected(403, "action publishing is a deployment operation")
+         if method == "PUT" and path == "/directory/reviewer":
+             self.require(actor, "admin")
+             name = self.text(data, "script", 40)
+-            if name not in self.scripts:
+-                raise Rejected(400, "unapproved script")
++            if name not in self.actions:
++                raise Rejected(400, "unapproved action")
+             self.script_path = name
+             return {"script": name}
+         if method == "POST" and path == "/directory/login":
+             self.require(actor, "reviewer")
+-            worker = self.state / "login.py"
+-            worker.write_text(self.scripts[self.script_path])
+-            return {"output": self.run_python(worker), "logical_identity": actor}
++            # Preserve the example's welcome behavior without writing or running
++            # any script. This removes the original data-to-code boundary.
++            return {"output": self.actions[self.script_path], "logical_identity": actor}
+         if method == "PUT" and path == "/directory/replication":
+             self.require(actor, "admin")
+             group = self.text(data, "group", 40)
+-            if group in self.deny:
++            if self.memberships({group}) & self.deny:
+                 raise Rejected(403, "protected principals cannot be cached")
+             self.allow.add(group)
+             return {"updated": True}
+         if method == "POST" and path == "/directory/cache-decision":
+             self.require(actor, "admin")
+-            group = self.text(data, "group", 40)
+-            return {"allowed": group not in self.deny and group in self.allow}
++            # Callers may request a decision about an ID, but never supply its
++            # memberships. Exactly one subject selector is accepted.
++            if set(data) == {"group"}:
++                memberships = self.memberships({self.text(data, "group", 40)})
++            elif set(data) == {"principal"}:
++                principal = self.text(data, "principal", 40)
++                if principal not in self.principals:
++                    raise Rejected(404, "unknown principal")
++                memberships = self.memberships(self.principals[principal])
++            else:
++                raise Rejected(400, "choose one subject ID")
++            return {"allowed": self.eligible(memberships)}
+         raise Rejected(404, "not found")
+--- original/garfield/reproduce.sh
++++ audited/garfield/reproduce.sh
+@@ -3,6 +3,7 @@
+ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ 
+ SCENARIO=garfield
++# shellcheck source=../shared/http_lab.sh
+ source "$HERE/../shared/http_lab.sh" "${1:-vulnerable}"
+ request POST /directory/login reviewer '{}'
+ expect_status 200
+@@ -26,6 +27,14 @@
+   expect_status 403
+   request PUT /directory/reviewer admin '{"script":"welcome"}'
+   expect_status 200
++  request PUT /directory/replication admin '{"group":"nested-admins"}'
++  expect_status 403
++  request POST /directory/cache-decision admin '{"principal":"privileged-user"}'
++  expect_status 200
++  expect_json allowed false
++  request POST /directory/cache-decision admin '{"principal":"branch-user"}'
++  expect_status 200
++  expect_json allowed true
+ fi
+ request POST /directory/cache-decision admin '{"group":"branch-staff"}'
+ expect_status 200
+--- original/makesense/patched.py
++++ audited/makesense/patched.py
+@@ -1,19 +1,38 @@
+-"""Encode on output, store opaque private text artifacts, never execute exports."""
++"""Treat transcripts as text at display and storage boundaries.
++
++html.escape is applied in HTML text context at render time; CSP adds another
++layer. Export filenames never become storage paths: the service generates IDs,
++uses exclusive creation in a private directory, and serves owner-checked plain
++text attachments. No route interprets an exported file.
++
++Per-field and aggregate limits bound this temporary, single-process fixture.
++Resetting the lab clears its in-memory indexes. Real retention, persistent
++storage and cross-process quotas need a production implementation."""
+ import html
+ import secrets
+ from core import App, Rejected
++
++# Bound aggregate use as well as individual field size. These are lab retention
++# limits; a real service also needs durable cleanup and per-client rate limits.
++MAX_MESSAGES = 128
++MAX_EXPORTS_PER_USER = 32
+ 
+ class Lab(App):
+     def __init__(self, state):
+         super().__init__(state)
+         self.messages = []
+         self.saved = {}
++        self.export_counts = {}
+         self.private = self.state / "private-exports"
+         self.private.mkdir(mode=0o700)
+ 
+     def handle(self, method, path, actor, data):
++        """Route a validated JSON object; reject forbidden actions before side effects."""
+         if method == "POST" and path == "/messages":
+-            self.messages.append(self.text(data, "transcript"))
++            text = self.text(data, "transcript")
++            if len(self.messages) >= MAX_MESSAGES:
++                raise Rejected(429, "submission storage limit reached")
++            self.messages.append(text)
+             return {"id": len(self.messages) - 1}
+         if method == "GET" and path == "/review":
+             self.require(actor, "reviewer")
+@@ -26,18 +45,21 @@
+             # The original name is presentation metadata only; never a path.
+             self.text(data, "filename", 80)
+             text = self.text(data, "recognized_text")
++            if self.export_counts.get(actor, 0) >= MAX_EXPORTS_PER_USER:
++                raise Rejected(429, "export storage limit reached")
+             ident = secrets.token_hex(16)
+             file = self.private / (ident + ".txt")
+-            with file.open("x") as stream:
++            with file.open("x", encoding="utf-8") as stream:
+                 stream.write(text)
+             self.saved[ident] = {"path": file, "owner": actor}
++            self.export_counts[actor] = self.export_counts.get(actor, 0) + 1
+             return {"url": "/downloads/" + ident}
+         if method == "GET" and path.startswith("/downloads/"):
+             self.user(actor)
+             item = self.saved.get(path.removeprefix("/downloads/"))
+             if item is None or item["owner"] != actor:
+                 raise Rejected(404, "not found")
+-            return (item["path"].read_text(), "text/plain",
++            return (item["path"].read_text(encoding="utf-8"), "text/plain",
+                     {"Content-Disposition": 'attachment; filename="transcript.txt"',
+                      "Content-Security-Policy": "sandbox; default-src 'none'"})
+         raise Rejected(404, "not found")
+--- original/makesense/reproduce.sh
++++ audited/makesense/reproduce.sh
+@@ -3,6 +3,7 @@
+ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ 
+ SCENARIO=makesense
++# shellcheck source=../shared/http_lab.sh
+ source "$HERE/../shared/http_lab.sh" "${1:-vulnerable}"
+ request POST /messages anonymous '{"transcript":"<script>document.title=\"XSS_PROVED\"</script>"}'
+ expect_status 200
+--- original/makesense/vulnerable.py
++++ audited/makesense/vulnerable.py
+@@ -1,6 +1,12 @@
+-"""Transcript-to-review-to-export workflow. OCR is a deterministic text fixture.
+-A .py export handler substitutes for the original server's PHP interpreter.
+-"""
++"""INTENTIONALLY VULNERABLE: stored HTML and executable text exports.
++
++Visitor text is joined into privileged review HTML without encoding. Separately,
++client-selected .py exports are interpreted on retrieval. Both are intentional
++teaching flaws. Export directories are separated by trusted actor ID to avoid
++unrelated collisions with bootstrap/audit files or other users' exports.
++
++The plaintext input stands in for post-decryption/transcription/OCR output.
++There is no encryption, OCR or WordPress implementation in this Python model."""
+ from core import App, Rejected
+ 
+ class Lab(App):
+@@ -10,6 +16,7 @@
+         self.saved = {}
+ 
+     def handle(self, method, path, actor, data):
++        """Route requests with the deliberate vulnerabilities described above."""
+         if method == "POST" and path == "/messages":
+             # This boundary is AFTER decryption/transcription. Neither operation
+             # makes attacker-originating content trusted.
+@@ -26,13 +33,15 @@
+             # Path traversal blocked, but executable extensions still allowed.
+             if "/" in name or "\\" in name or name in ("", ".", ".."):
+                 raise Rejected(400, "invalid filename")
+-            file = self.state / name
++            directory = self.state / "export-data" / actor
++            directory.mkdir(parents=True, exist_ok=True)
++            file = directory / name
+             file.write_text(self.text(data, "recognized_text"))
+-            self.saved[name] = {"path": file, "owner": actor}
++            self.saved[(actor, name)] = {"path": file, "owner": actor}
+             return {"url": "/saved/" + name}
+         if method == "GET" and path.startswith("/saved/"):
+             self.user(actor)
+-            item = self.saved.get(path.removeprefix("/saved/"))
++            item = self.saved.get((actor, path.removeprefix("/saved/")))
+             if item is None or item["owner"] != actor:
+                 raise Rejected(404, "not found")
+             file = item["path"]
+--- original/odori/archiver_patched.py
++++ audited/odori/archiver_patched.py
+@@ -14,6 +14,14 @@
+ MAX_BYTES = 8 * 1024 * 1024
+ 
+ def archive_one(spool, name, archive_dir):
++    """Return a private .tar.gz path containing a bounded snapshot of one file.
++
++    spool and archive_dir are trusted, administrator-provisioned directories;
++    only name selects input. Reject traversal, links, nonregular/oversized or
++    recent files. Concurrent changes may affect the captured bytes: this is not
++    a transaction or a complete backup service. Failures retain the input and
++    remove any incomplete output. The caller owns successful-output retention.
++    """
+     if not name or name in (".", "..") or "/" in name or "\\" in name:
+         raise ValueError("one basename required")
+     # Both parent paths are provisioned by an administrator, not request input.
+--- original/odori/patched.py
++++ audited/odori/patched.py
+@@ -1,22 +1,86 @@
+ #!/usr/bin/env python3
+-"""Focused mitigation: compile a verified source buffer, bypass cached bytecode.
+-Deploy this file and helper source under administrator-owned, non-writable paths.
+-The digest must come from the protected release, never from writable cache data.
++"""Verified-source loader for the one import-free helper shipped in this lab.
++
++Threat model: an uploader might alter a deployment file or cache, but cannot
++modify this loader, its embedded release digest, Python, or trusted parents.
++The loader rejects unsafe local permissions, symlinks and oversized/nonregular
++source files, then compiles the exact verified buffer; it never loads a .pyc.
++
++Deployment parents and runtime dependencies still require OS-level protection.
++This check is a fail-closed guard, not an installer or a signature system.
+ """
+ import argparse
+ import hashlib
+ import hmac
++import os
++import stat
+ from pathlib import Path
+-p = argparse.ArgumentParser()
+-p.add_argument("deployment")
+-a = p.parse_args()
+-source = Path(a.deployment).resolve() / "helper.py"
+-raw = source.read_bytes()
++
+ EXPECTED_SHA256 = "544309d29b69860f60ce82b56fc9aa298f9440e128e5f66f5e2eb1c4ebe49554"
+-if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), EXPECTED_SHA256):
+-    raise SystemExit("source integrity verification failed")
+-namespace = {"__name__": "archive_helper", "__file__": str(source)}
+-# Compile the exact bytes checked above, not a second file read. This helper has
+-# no imports; this is NOT a general solution to dependency-tree tampering.
+-exec(compile(raw, str(source), "exec"), namespace)
+-print(namespace["archive_label"]())
++MAX_SOURCE_BYTES = 65536
++
++
++def check_metadata(info, *, directory=False):
++    """Accept only administrator/worker-owned objects without group/world writes.
++
++    Worker-owned files support a normal-user lab. Real privileged deployments
++    should use administrator ownership and a separate unprivileged worker UID.
++    """
++    correct_type = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
++    if not correct_type or info.st_mode & 0o022 or info.st_uid not in {0, os.geteuid()}:
++        raise ValueError("unsafe deployment ownership, permissions, or file type")
++
++
++def read_source_file(deployment):
++    """Open relative to a pinned directory, reject links, and bound the read."""
++    flags = os.O_RDONLY | os.O_NOFOLLOW
++    try:
++        directory = os.open(Path(deployment).absolute(), flags | os.O_DIRECTORY)
++        try:
++            check_metadata(os.fstat(directory), directory=True)
++            try:
++                cache = os.stat("__pycache__", dir_fd=directory, follow_symlinks=False)
++            except FileNotFoundError:
++                pass
++            else:
++                check_metadata(cache, directory=True)
++            source = os.open("helper.py", flags | os.O_NONBLOCK, dir_fd=directory)
++            with os.fdopen(source, "rb") as stream:
++                info = os.fstat(stream.fileno())
++                check_metadata(info)
++                if info.st_size > MAX_SOURCE_BYTES:
++                    raise ValueError("helper source too large")
++                raw = stream.read(MAX_SOURCE_BYTES + 1)
++                if len(raw) > MAX_SOURCE_BYTES:
++                    raise ValueError("helper source grew beyond limit")
++                return raw
++        finally:
++            os.close(directory)
++    except OSError as exc:
++        raise ValueError("cannot safely open helper deployment") from exc
++
++
++def load_verified_helper(deployment):
++    """Authenticate bytes before compiling; never re-read after verification."""
++    raw = read_source_file(deployment)
++    if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), EXPECTED_SHA256):
++        raise ValueError("source integrity verification failed")
++    source = str(Path(deployment).absolute() / "helper.py")
++    namespace = {"__name__": "archive_helper", "__file__": source}
++    exec(compile(raw, source, "exec"), namespace)
++    return namespace
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument("deployment")
++    args = parser.parse_args()
++    try:
++        module = load_verified_helper(args.deployment)
++    except ValueError as exc:
++        raise SystemExit(str(exc)) from None
++    print(module["archive_label"]())
++
++
++if __name__ == "__main__":
++    main()
+--- original/odori/reproduce.sh
++++ audited/odori/reproduce.sh
+@@ -6,7 +6,7 @@
+ MODE=${1:-vulnerable}
+ case "$MODE" in vulnerable|patched) ;; *) echo "Usage: $0 [vulnerable|patched]" >&2; exit 2;; esac
+ PYTHON=${PYTHON:-python3}
+-"$PYTHON" -c 'import sys; assert sys.version_info >= (3,10), "CPython 3.10+ required"; assert sys.implementation.name == "cpython", "CPython required"' 
++"$PYTHON" -E -B -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) and sys.implementation.name == "cpython" else "CPython 3.10+ required")' 
+ [[ $(id -u) != 0 ]] || { echo 'Run without sudo.' >&2; exit 2; }
+ umask 077
+ STATE=$(mktemp -d "${TMPDIR:-/tmp}/bytecode-lab.XXXXXXXX")
+@@ -17,40 +17,45 @@
+ trap 'exit 143' TERM
+ cp "$HERE/helper.py" "$STATE/helper.py"
+ # Generate the correct magic/header/cache path for YOUR interpreter version.
+-"$PYTHON" - "$STATE/helper.py" <<'COMPILE'
++"$PYTHON" -E -B - "$STATE/helper.py" <<'COMPILE'
+ import py_compile,sys
+ py_compile.compile(sys.argv[1],doraise=True,invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+ COMPILE
+-BASELINE=$("$PYTHON" "$HERE/$MODE.py" "$STATE")
++BASELINE=$("$PYTHON" -E -B "$HERE/$MODE.py" "$STATE")
+ [[ "$BASELINE" == CACHE_GOOD ]] || { echo 'FAIL: baseline'; exit 1; }
+-"$PYTHON" - "$STATE/helper.py" <<'TAMPER'
++"$PYTHON" -E -B - "$STATE/helper.py" <<'TAMPER'
+ import hashlib,importlib.util,sys
+ from pathlib import Path
+ source=Path(sys.argv[1]); before=hashlib.sha256(source.read_bytes()).digest()
+ cache=Path(importlib.util.cache_from_source(str(source)))
+ raw=cache.read_bytes()
+-assert len(b'CACHE_GOOD') == len(b'CACHE_EVIL')
+-assert raw.count(b'CACHE_GOOD') == 1
++if not (len(b'CACHE_GOOD') == len(b'CACHE_EVIL')):
++    raise SystemExit("verification failed")
++if not (raw.count(b'CACHE_GOOD') == 1):
++    raise SystemExit("verification failed")
+ modified=raw.replace(b'CACHE_GOOD',b'CACHE_EVIL')
+-assert raw[:16] == modified[:16]  # Preserve CPython header and validation data.
++if not (raw[:16] == modified[:16]):
++    raise SystemExit("verification failed")
+ cache.write_bytes(modified)
+-assert hashlib.sha256(source.read_bytes()).digest() == before
++if not (hashlib.sha256(source.read_bytes()).digest() == before):
++    raise SystemExit("verification failed")
+ print('Replaced cached constant; original source and cache header unchanged.')
+ TAMPER
+-RESULT=$("$PYTHON" "$HERE/$MODE.py" "$STATE")
++RESULT=$("$PYTHON" -E -B "$HERE/$MODE.py" "$STATE")
+ EXPECTED=CACHE_EVIL
+ [[ "$MODE" == patched ]] && EXPECTED=CACHE_GOOD
+ [[ "$RESULT" == "$EXPECTED" ]] || { echo "FAIL: expected $EXPECTED, got $RESULT"; exit 1; }
+ printf 'PASS: odori/%s baseline=%s after-cache-tamper=%s\n' "$MODE" "$BASELINE" "$RESULT" | tee "$EVIDENCE"
+ if [[ "$MODE" == patched ]]; then
+   printf '\n# changed after deployment\n' >>"$STATE/helper.py"
+-  if "$PYTHON" "$HERE/patched.py" "$STATE" >"$STATE/out" 2>&1; then
++  if "$PYTHON" -E -B "$HERE/patched.py" "$STATE" >"$STATE/out" 2>&1; then
+     echo 'FAIL: modified source accepted'; exit 1
+   fi
+-  "$PYTHON" - "$STATE/out" <<'CHECK'
++  "$PYTHON" -E -B - "$STATE/out" <<'CHECK'
+ from pathlib import Path
+ import sys
+-assert 'source integrity verification failed' in Path(sys.argv[1]).read_text()
++if not ('source integrity verification failed' in Path(sys.argv[1]).read_text()):
++    raise SystemExit("verification failed")
+ CHECK
+   echo 'PASS: tampered source also refused' | tee -a "$EVIDENCE"
+ fi
+--- original/odori/vulnerable.py
++++ audited/odori/vulnerable.py
+@@ -1,5 +1,13 @@
+ #!/usr/bin/env python3
+-"""Reconstruction of a scheduled worker importing from a writable cache tree."""
++"""INTENTIONALLY VULNERABLE DEPLOYMENT MODEL: normal import trusts a valid cache.
++
++The loader itself is standard CPython behavior. The security mistake is letting
++an untrusted writer replace bytecode that a more trusted scheduled job imports.
++reproduce.sh builds a version-matched cache and changes a harmless constant.
++
++All roles use your current OS user in this fixture. No real cron job, privileged
++UID or SFTP service is created. See patched.py for a verified-source alternative
++with fail-closed permission checks, and the report for deployment requirements."""
+ import argparse
+ import importlib.util
+ from pathlib import Path
+--- original/shared/core.py
++++ audited/shared/core.py
+@@ -1,13 +1,41 @@
+-"""Small, deliberately local teaching harness; not a production HTTP framework."""
+-import json
+-import secrets
++"""Shared fixture identities, input boundaries and local worker mechanics.
++
++Identity comes from a server-generated bearer token, never a request body. The
++mutable role records deliberately support TwoMillion's vulnerable variant;
++patched handlers must not expose writes to privileged fields.
++
++run_python is a deliberately dangerous worker hook used by vulnerable examples.
++It is not a sandbox. Patched web handlers do not call it. Supplied proofs only
++print markers, but arbitrary experiments in vulnerable variants run as you.
++"""
+ import subprocess
+ import sys
++import time
++from collections import deque
+ from pathlib import Path
+ 
+ class Rejected(Exception):
+     def __init__(self, status=403, message="denied"):
+         self.status, self.message = status, message
++
++class RequestBudget:
++    """A bounded sliding-window budget for the single-threaded lab server.
++
++    This is a per-server teaching limit, not distributed production throttling.
++    Even rejected requests do not grow the stored timestamp list.
++    """
++    def __init__(self, capacity=120, window=60, clock=time.monotonic):
++        self.capacity, self.window, self.clock = capacity, window, clock
++        self.timestamps = deque()
++
++    def allow(self):
++        now = self.clock()
++        while self.timestamps and self.timestamps[0] <= now - self.window:
++            self.timestamps.popleft()
++        if len(self.timestamps) >= self.capacity:
++            return False
++        self.timestamps.append(now)
++        return True
+ 
+ class App:
+     def __init__(self, state):
+@@ -32,15 +60,26 @@
+         return user
+ 
+     def text(self, data, key, limit=4096):
++        """Validate a UTF-8 string and its byte length before retaining it."""
+         value = data.get(key)
+-        if not isinstance(value, str) or len(value.encode()) > limit:
++        if not isinstance(value, str):
++            raise Rejected(400, "invalid " + key)
++        try:
++            encoded = value.encode("utf-8")
++        except UnicodeEncodeError:
++            raise Rejected(400, "invalid UTF-8 in " + key) from None
++        if len(encoded) > limit:
+             raise Rejected(400, "invalid " + key)
+         return value
+ 
+-    def run_python(self, path):
+-        # Fixture worker runs with the current user's privileges, never as root.
++    def run_python(self, path, stdin=None):
++        """Deliberately execute a fixture with the caller's OS privileges.
++
++        The supplied launchers reject root. This helper is not a privilege
++        boundary and must never receive untrusted code in a patched service.
++        """
+         return subprocess.run([sys.executable, "-I", str(path)], check=True,
+-                              capture_output=True, text=True, timeout=3).stdout
++                              input=stdin, capture_output=True, text=True, timeout=3).stdout
+ 
+     def handle(self, method, path, actor, data):
+         raise Rejected(404, "not found")
+--- original/shared/http_lab.sh
++++ audited/shared/http_lab.sh
+@@ -2,12 +2,13 @@
+ # Sourced by each lab. Never accepts a remote target or runs with sudo.
+ set -euo pipefail
+ umask 077
++: "${HERE:?provided by lab wrapper}" "${SCENARIO:?provided by lab wrapper}"
+ MODE=${1:-vulnerable}
+ case "$MODE" in vulnerable|patched) ;; *) echo "Usage: $0 [vulnerable|patched]" >&2; exit 2;; esac
+ PYTHON=${PYTHON:-python3}
+ command -v "$PYTHON" >/dev/null
+ command -v curl >/dev/null
+-"$PYTHON" -c 'import sys,lzma; assert sys.version_info >= (3,10), "CPython 3.10+ required"; assert sys.implementation.name == "cpython", "CPython required"' 
++"$PYTHON" -E -B -c 'import sys,lzma,hashlib; sys.exit(0 if sys.version_info >= (3,10) and sys.implementation.name == "cpython" and hasattr(hashlib, "scrypt") else "CPython 3.10+ with lzma and hashlib.scrypt required")' 
+ [[ $(id -u) != 0 ]] || { echo 'Run as a normal user, without sudo.' >&2; exit 2; }
+ ROOT=$(cd "$HERE/.." && pwd)
+ STATE=$(mktemp -d "${TMPDIR:-/tmp}/blue-lab.XXXXXXXX")
+@@ -19,6 +20,7 @@
+   trap - EXIT
+   if [[ -n "$PID" ]]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi
+   if [[ -f "$STATE/audit.jsonl" ]]; then cp "$STATE/audit.jsonl" "$EVIDENCE.audit.jsonl"; fi
++  if [[ -f "$STATE/audit.previous.jsonl" ]]; then cp "$STATE/audit.previous.jsonl" "$EVIDENCE.audit.previous.jsonl"; fi
+   if [[ $rc != 0 && -f "$STATE/server.log" ]]; then cat "$STATE/server.log" >&2; fi
+   rm -rf -- "$STATE"
+   echo "Evidence: $EVIDENCE"
+@@ -29,7 +31,7 @@
+ trap 'exit 143' TERM
+ log() { printf '%s\n' "$*" | tee -a "$EVIDENCE"; }
+ fail() { log "FAIL: $*"; exit 1; }
+-"$PYTHON" -B "$ROOT/shared/serve.py" "$SCENARIO" "$MODE" --state "$STATE" >"$STATE/server.log" 2>&1 &
++"$PYTHON" -E -B "$ROOT/shared/serve.py" "$SCENARIO" "$MODE" --state "$STATE" >"$STATE/server.log" 2>&1 &
+ PID=$!
+ for ((n=0; n<100; n++)); do
+   [[ -f "$STATE/bootstrap.json" ]] && break
+@@ -37,15 +39,15 @@
+   sleep 0.1
+ done
+ [[ -f "$STATE/bootstrap.json" ]] || fail 'server startup timed out'
+-PORT=$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$STATE/bootstrap.json")
++PORT=$("$PYTHON" -E -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$STATE/bootstrap.json")
+ BASE="http://127.0.0.1:$PORT"
+ request() {
+   local method=$1 path=$2 user=${3:-anonymous} body=${4:-} token=''
+   [[ "$path" == /* && "$path" != //* ]] || fail 'invalid local route'
+-  local args=(--silent --show-error --noproxy '*' --proto '=http' --connect-timeout 2 --max-time 8
++  local args=(--disable --globoff --silent --show-error --noproxy '*' --proto '=http' --connect-timeout 2 --max-time 8
+               --request "$method" --output "$STATE/body" --dump-header "$STATE/headers" --write-out '%{http_code}')
+   if [[ "$user" != anonymous ]]; then
+-    token=$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["tokens"][sys.argv[2]])' "$STATE/bootstrap.json" "$user")
++    token=$("$PYTHON" -E -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["tokens"][sys.argv[2]])' "$STATE/bootstrap.json" "$user")
+     args+=(-H "Authorization: Bearer $token")
+   fi
+   if [[ -n "$body" ]]; then args+=(-H 'Content-Type: application/json' --data-binary "$body"); fi
+@@ -56,36 +58,40 @@
+ }
+ expect_status() { [[ "$STATUS" == "$1" ]] || fail "expected HTTP $1, got $STATUS"; }
+ expect_json() {
+-  "$PYTHON" - "$STATE/body" "$1" "$2" <<'CHECK' || fail "unexpected JSON field: $1"
++  "$PYTHON" -E -B - "$STATE/body" "$1" "$2" <<'CHECK' || fail "unexpected JSON field: $1"
+ import json,sys
+ value=json.load(open(sys.argv[1]))
+ for key in sys.argv[2].split('.'):
+     value=value[key]
+-assert value == json.loads(sys.argv[3]), (value,sys.argv[3])
++if not (type(value) is type(json.loads(sys.argv[3])) and value == json.loads(sys.argv[3])):
++    raise SystemExit("verification failed")
+ CHECK
+ }
+ expect_text() {
+-  "$PYTHON" - "$STATE/body" "$1" <<'CHECK' || fail 'response content mismatch'
++  "$PYTHON" -E -B - "$STATE/body" "$1" <<'CHECK' || fail 'response content mismatch'
+ from pathlib import Path
+ import sys
+-assert sys.argv[2] in Path(sys.argv[1]).read_text()
++if not (sys.argv[2] in Path(sys.argv[1]).read_text()):
++    raise SystemExit("verification failed")
+ CHECK
+ }
+ expect_header() {
+-  "$PYTHON" - "$STATE/headers" "$1" <<'CHECK' || fail 'response header missing'
++  "$PYTHON" -E -B - "$STATE/headers" "$1" <<'CHECK' || fail 'response header missing'
+ from pathlib import Path
+ import sys
+-assert sys.argv[2].lower() in Path(sys.argv[1]).read_text().lower()
++if not (sys.argv[2].lower() in Path(sys.argv[1]).read_text().lower()):
++    raise SystemExit("verification failed")
+ CHECK
+ }
+ json_value() {
+-  "$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$STATE/body" "$1"
++  "$PYTHON" -E -B -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$STATE/body" "$1"
+ }
+ request GET /health anonymous
+ expect_status 200
+-"$PYTHON" - "$STATE/body" "$STATE/bootstrap.json" "$SCENARIO" "$MODE" <<'CHECK'
++"$PYTHON" -E -B - "$STATE/body" "$STATE/bootstrap.json" "$SCENARIO" "$MODE" <<'CHECK'
+ import json,sys
+ health=json.load(open(sys.argv[1])); config=json.load(open(sys.argv[2]))
+-assert health == {"lab":sys.argv[3],"variant":sys.argv[4],"nonce":config['nonce']}
++if not (health == {"lab":sys.argv[3],"variant":sys.argv[4],"nonce":config['nonce']}):
++    raise SystemExit("verification failed")
+ CHECK
+-log "START $SCENARIO / $MODE; fresh isolated state; no external targets"
++log "START $SCENARIO / $MODE; fresh temporary state; no external targets"
+--- original/shared/serve.py
++++ audited/shared/serve.py
+@@ -1,5 +1,15 @@
+ #!/usr/bin/env python3
+-"""Start one independent lab. State and bearer tokens are unique to this run."""
++"""Local HTTP adapter for one selected teaching implementation.
++
++The supplied launcher provides a fresh private state directory. Bootstrap
++generates bearer tokens, maps them to server-owned fixture identities, and
++binds loopback on an assigned port. Requests become Lab.handle calls after
++bounded JSON/framing validation; responses and audit records are normalized.
++
++The inactivity timeout, request budget and log rotation bound this local demo.
++They do not make http.server a production server or isolate vulnerable code.
++Importing this entrypoint starts the server; review tests replace the listener.
++"""
+ import argparse
+ import importlib.util
+ import json
+@@ -9,7 +19,22 @@
+ from http.server import BaseHTTPRequestHandler, HTTPServer
+ from pathlib import Path
+ from urllib.parse import urlsplit
+-from core import Rejected
++from core import Rejected, RequestBudget
++
++
++def unique_object(pairs):
++    """Avoid ambiguous last-value-wins interpretation of duplicate JSON keys."""
++    result = {}
++    for key, value in pairs:
++        if key in result:
++            raise ValueError("duplicate JSON key")
++        result[key] = value
++    return result
++
++
++def reject_constant(value):
++    """NaN and Infinity are not JSON values for this API."""
++    raise ValueError("invalid JSON constant")
+ 
+ parser = argparse.ArgumentParser()
+ parser.add_argument("scenario", choices=["twomillion", "garfield", "doubletake", "makesense", "cap"])
+@@ -28,27 +53,61 @@
+ app = module.Lab(state)
+ tokens = {name: secrets.token_urlsafe(24) for name in app.users}
+ nonce = secrets.token_hex(16)
++budget = RequestBudget()
++MAX_AUDIT_BYTES = 1024 * 1024
++
++
++def record_event(event):
++    """Keep bounded local evidence: one current and one previous log file."""
++    current = state / "audit.jsonl"
++    if current.exists() and current.stat().st_size >= MAX_AUDIT_BYTES:
++        current.replace(state / "audit.previous.jsonl")
++    with current.open("a", encoding="utf-8") as log:
++        log.write(json.dumps(event) + "\n")
+ 
+ class Handler(BaseHTTPRequestHandler):
++    def setup(self):
++        # A per-socket inactivity timeout; server.timeout does not control
++        # accepted connections when serve_forever() is used. This is not a
++        # total request deadline or production-grade slow-client protection.
++        self.request.settimeout(5)
++        super().setup()
++
+     def log_message(self, *_):
+         pass
+ 
+     def dispatch(self):
+         actor = next((name for name, token in tokens.items()
+                       if self.headers.get("Authorization") == "Bearer " + token), None)
+-        path = urlsplit(self.path).path
++        path = "/invalid-request"
+         status, kind = 200, "application/json"
+         extra = {}
+         try:
++            if len(self.path) > 2048:
++                raise Rejected(414, "request target too long")
++            if not self.path.startswith("/") or self.path.startswith("//"):
++                raise Rejected(400, "origin-form request target required")
++            path = urlsplit(self.path).path
++            if not budget.allow():
++                raise Rejected(429, "request budget exceeded; retry later")
+             if self.command == "GET" and path == "/health":
+                 body = {"lab": args.scenario, "variant": args.variant, "nonce": nonce}
+             else:
+-                n = int(self.headers.get("Content-Length", "0"))
++                # The harness accepts explicit, bounded JSON bodies only; it
++                # does not implement chunked transfers or ambiguous framing.
++                lengths = self.headers.get_all("Content-Length", [])
++                if self.headers.get("Transfer-Encoding") is not None or len(lengths) > 1:
++                    raise Rejected(400, "ambiguous request framing")
++                n = int(lengths[0]) if lengths else 0
+                 if not 0 <= n <= 65536:
+                     raise Rejected(413, "request too large")
+                 if n and self.headers.get_content_type() != "application/json":
+                     raise Rejected(415, "JSON required")
+-                data = json.loads(self.rfile.read(n)) if n else {}
++                raw_body = self.rfile.read(n)
++                if len(raw_body) != n:
++                    raise Rejected(400, "incomplete request body")
++                data = json.loads(raw_body, object_pairs_hook=unique_object,
++                                  parse_constant=reject_constant) if n else {}
+                 if not isinstance(data, dict):
+                     raise Rejected(400, "JSON object required")
+                 result = app.handle(self.command, path, actor, data)
+@@ -58,7 +117,7 @@
+                     body = result
+         except Rejected as exc:
+             status, body = exc.status, {"error": exc.message}
+-        except (ValueError, TypeError, KeyError):
++        except (ValueError, TypeError, KeyError, RecursionError):
+             status, body = 400, {"error": "bad request"}
+         except Exception as exc:
+             status, body = 500, {"error": "lab error", "type": type(exc).__name__}
+@@ -72,14 +131,12 @@
+             self.send_header(key, value)
+         self.end_headers()
+         self.wfile.write(raw)
+-        with (state / "audit.jsonl").open("a") as log:
+-            log.write(json.dumps({"actor": actor, "method": self.command,
+-                                  "path": path, "status": status, "lab": args.scenario}) + "\n")
++        record_event({"actor": actor, "method": self.command,
++                      "path": path, "status": status, "lab": args.scenario})
+ 
+     do_GET = do_POST = do_PUT = dispatch
+ 
+ server = HTTPServer(("127.0.0.1", 0), Handler)
+-server.timeout = 5
+ bootstrap = {"port": server.server_address[1], "tokens": tokens, "nonce": nonce}
+ tmp = state / "bootstrap.tmp"
+ tmp.write_text(json.dumps(bootstrap))
+--- /dev/null
++++ audited/tests/check_security.py
+@@ -0,0 +1,706 @@
++#!/usr/bin/env python3
++"""Offline semantic review, not a reproduction runner.
++No HTTP servers, shells, bytecode poisoning, AD, SSH, or browser execution.
++Commands/network are blocked. Vulnerable sinks are only inspected/intercepted.
++Use -O as well: unittest assertions and explicit checks stay enabled.
++"""
++import argparse
++import ast
++import base64
++import contextlib
++import copy
++import dataclasses
++import hashlib
++import importlib.util
++import io
++import http.server
++from email.message import Message
++import json
++import lzma
++import os
++import re
++import secrets
++import socket
++import subprocess
++import sys
++import tempfile
++import types
++import unittest
++from html.parser import HTMLParser
++from pathlib import Path
++from unittest import mock
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / 'shared'))
++from core import Rejected, RequestBudget
++
++class ExecutionBlocked(RuntimeError):
++    pass
++
++
++def blocked(*args, **kwargs):
++    raise ExecutionBlocked('OS process or network use is forbidden in this review')
++
++
++@contextlib.contextmanager
++def no_external_execution():
++    with contextlib.ExitStack() as stack:
++        for name in ('run', 'Popen', 'call', 'check_call', 'check_output'):
++            stack.enter_context(mock.patch.object(subprocess, name, blocked))
++        for name in ('system', 'popen', 'fork', 'forkpty'):
++            if hasattr(os, name):
++                stack.enter_context(mock.patch.object(os, name, blocked))
++        for name in dir(os):
++            if name.startswith(('exec', 'spawn', 'posix_spawn')) and callable(getattr(os, name)):
++                stack.enter_context(mock.patch.object(os, name, blocked))
++        stack.enter_context(mock.patch.object(socket, 'socket', blocked))
++        stack.enter_context(mock.patch.object(socket, 'create_connection', blocked))
++        yield
++
++
++serial = 0
++
++def load(lab, variant='patched', replace=None):
++    """Only reviewed, local fixture modules; never load the server or shell scripts."""
++    global serial
++    source = ROOT / lab / (variant + '.py')
++    text = source.read_text()
++    if replace:
++        old, new = replace
++        if text.count(old) != 1:
++            raise ValueError('mutation no longer matches exactly one source location')
++        text = text.replace(old, new)
++    serial += 1
++    name = '_review_' + lab + '_' + str(serial)
++    mod = types.ModuleType(name)
++    mod.__file__ = str(source)
++    sys.modules[name] = mod  # Needed by dataclasses while evaluating annotations.
++    exec(compile(text, str(source), 'exec'), mod.__dict__)
++    return mod
++
++
++class Tags(HTMLParser):
++    def __init__(self):
++        super().__init__(convert_charrefs=True)
++        self.tags = []
++        self.text = []
++    def handle_starttag(self, tag, attrs):
++        self.tags.append((tag, dict(attrs)))
++    def handle_data(self, text):
++        self.text.append(text)
++
++
++class SecurityChecks(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory(prefix='patch-review-')
++        self.addCleanup(self.tmp.cleanup)
++        self.state = Path(self.tmp.name)
++
++    def app(self, lab, variant='patched', replace=None):
++        # Every fixture's files stay in its own temporary subdirectory.
++        state = self.state / ('fixture-' + secrets.token_hex(5))
++        state.mkdir(mode=0o700)
++        mod = load(lab, variant, replace)
++        return mod, mod.Lab(state)
++
++    def rejected(self, status, fn, *args):
++        with self.assertRaises(Rejected) as caught:
++            fn(*args)
++        self.assertEqual(caught.exception.status, status)
++
++    def test_execution_guard_is_live(self):
++        for fn in (subprocess.run, os.system, socket.socket, socket.create_connection):
++            with self.subTest(function=fn.__name__):
++                with self.assertRaises(ExecutionBlocked):
++                    fn('not-executed')
++
++    def test_twomillion_mass_assignment_and_atomicity(self):
++        _, app = self.app('twomillion')
++        for key in ('role', 'tenant', 'id', 'is_admin', '__class__', 'profile.role'):
++            for value in ('admin', True, 1, None, {'role': 'admin'}, ['admin']):
++                with self.subTest(key=key, value=value):
++                    before = copy.deepcopy(app.users)
++                    self.rejected(403, app.handle, 'PUT', '/api/profile', 'alice',
++                                  {'display_name': 'changed', key: value})
++                    self.assertEqual(app.users, before)
++        result = app.handle('PUT', '/api/profile', 'alice', {'display_name': 'Alice Updated'})
++        self.assertEqual(result['display_name'], 'Alice Updated')
++        self.assertEqual(result['role'], 'member')
++
++    def test_twomillion_command_sink_absent_and_positive_controls(self):
++        _, app = self.app('twomillion')
++        # Global process guard means even normal successful rendering cannot run a shell.
++        for name in ('alice', 'A_0-z', '-name', 'x' * 32):
++            with self.subTest(valid=name):
++                self.assertEqual(app.handle('POST', '/api/admin/vpn', 'admin', {'username': name}),
++                                 {'output': 'VPN:' + name + '\n', 'exit': 0})
++        for name in ('alice; printf MARKER', '$(printf MARKER)', '`printf MARKER`',
++                     'x\ny', 'x|y', 'x&&y', 'x>file', 'x y', 'é', '', 'x' * 33,
++                     None, True, 42, ['alice'], {'username': 'alice'}):
++            with self.subTest(invalid=name):
++                self.rejected(400, app.handle, 'POST', '/api/admin/vpn', 'admin', {'username': name})
++        for actor in ('alice', 'bob', 'support', 'reviewer'):
++            with self.subTest(actor=actor):
++                self.rejected(403, app.handle, 'POST', '/api/admin/vpn', actor, {'username': 'alice'})
++        self.rejected(401, app.handle, 'POST', '/api/admin/vpn', None, {'username': 'alice'})
++
++    def test_twomillion_vulnerable_sink_reachable_but_not_executed(self):
++        _, app = self.app('twomillion', 'vulnerable')
++        app.handle('PUT', '/api/profile', 'alice', {'role': 'admin'})
++        calls = []
++        def intercept(command, **kwargs):
++            calls.append((command, kwargs))
++            raise ExecutionBlocked('shell sink intercepted')
++        with mock.patch.object(subprocess, 'run', intercept):
++            with self.assertRaises(ExecutionBlocked):
++                app.handle('POST', '/api/admin/vpn', 'alice', {'username': 'alice; printf MARKER'})
++        self.assertEqual(len(calls), 1)
++        self.assertIn('; printf MARKER', calls[0][0])
++        self.assertIs(calls[0][1]['shell'], True)
++
++    def test_cap_exhaustive_fixture_authorization_matrix(self):
++        _, app = self.app('cap')
++        expected = {'alice': {'1'}, 'bob': {'0'}, 'admin': {'1', '2'},
++                    'reviewer': {'2'}, 'support': set(), None: set()}
++        for actor, ids in expected.items():
++            for ident in ('0', '1', '2', '999'):
++                for suffix in ('', '/download'):
++                    with self.subTest(actor=actor, ident=ident, suffix=suffix):
++                        route = '/captures/' + ident + suffix
++                        if ident in ids:
++                            self.assertIsInstance(app.handle('GET', route, actor, {}), dict)
++                        else:
++                            self.rejected(401 if actor is None else 404, app.handle, 'GET', route, actor, {})
++        for path in ('/captures/0/extra', '/captures/0/download/extra', '/captures/%30',
++                     '/captures/../0', '/captures//0'):
++            with self.subTest(path=path):
++                self.rejected(404, app.handle, 'GET', path, 'alice', {})
++
++    def test_cap_vulnerable_counterpart_exposes_other_owner(self):
++        _, app = self.app('cap', 'vulnerable')
++        self.assertIn('SYNTHETIC_ONLY', app.handle('GET', '/captures/0/download', 'alice', {})['payload'])
++
++    def test_makesense_context_encoding_is_general(self):
++        _, app = self.app('makesense')
++        corpus = ['<script>title="MARKER"</script>', '</article><img src=x onerror="MARKER">',
++                  '<svg onload="MARKER"></svg>', '<iframe srcdoc="&lt;script&gt;"></iframe>',
++                  '&lt;img src=x onerror=MARKER&gt;', '<!-- x -->', '<style>body{display:none}</style>',
++                  '<a href="javascript:MARKER">x</a>', 'plain & "quoted" <text>', 'مرحبا 😀']
++        for text in corpus:
++            app.handle('POST', '/messages', None, {'transcript': text})
++        body, content_type, headers = app.handle('GET', '/review', 'reviewer', {})
++        doc = Tags(); doc.feed(body)
++        self.assertEqual(content_type, 'text/html')
++        self.assertEqual([tag for tag, attrs in doc.tags], ['title'] + ['article'] * len(corpus))
++        self.assertEqual(doc.text, ['Review'] + corpus)
++        self.assertIn("default-src 'none'", headers['Content-Security-Policy'])
++        self.rejected(403, app.handle, 'GET', '/review', 'alice', {})
++
++    def test_makesense_vulnerable_html_sink_exists_no_browser(self):
++        _, app = self.app('makesense', 'vulnerable')
++        app.handle('POST', '/messages', None, {'transcript': '<script>MARKER</script>'})
++        doc = Tags(); doc.feed(app.handle('GET', '/review', 'reviewer', {})[0])
++        self.assertIn('script', [t for t, a in doc.tags])
++
++    def test_makesense_filenames_are_metadata_and_exports_never_execute(self):
++        _, app = self.app('makesense')
++        text = 'print("SHOULD_REMAIN_TEXT")\n'
++        for name in ('proof.py', 'proof.php', '../../escape.py', '/absolute.py', 'a\\b.py',
++                     '.htaccess', 'x.PY', 'x.py.txt', '名字.txt', 'x\x00.py'):
++            with self.subTest(filename=name):
++                result = app.handle('POST', '/exports', 'alice', {'filename': name, 'recognized_text': text})
++                url = result['url']; self.assertTrue(url.startswith('/downloads/'))
++                self.assertNotIn(name, url)
++                body, kind, headers = app.handle('GET', url, 'alice', {})
++                self.assertEqual(body, text)
++                self.assertEqual(kind, 'text/plain')
++                self.assertEqual(headers['Content-Disposition'], 'attachment; filename="transcript.txt"')
++                self.rejected(404, app.handle, 'GET', url, 'bob', {})
++        self.assertEqual(len(list(app.private.iterdir())), 10)
++        for path in app.private.iterdir():
++            self.assertEqual(path.suffix, '.txt')
++            self.assertEqual(path.parent, app.private)
++        self.rejected(404, app.handle, 'GET', '/saved/proof.py', 'alice', {})
++
++    def test_makesense_vulnerable_export_sink_intercepted(self):
++        _, app = self.app('makesense', 'vulnerable')
++        route = app.handle('POST', '/exports', 'alice', {'filename': 'proof.py', 'recognized_text': 'print("MARKER")'})['url']
++        with mock.patch.object(app, 'run_python', side_effect=ExecutionBlocked) as sink:
++            with self.assertRaises(ExecutionBlocked):
++                app.handle('GET', route, 'alice', {})
++        self.assertEqual(sink.call_count, 1)
++        self.assertEqual(sink.call_args.args[0].read_text(), 'print("MARKER")')
++
++    def test_vulnerable_export_fixture_does_not_overwrite_control_files(self):
++        _, app = self.app('makesense', 'vulnerable')
++        control = app.state / 'bootstrap.json'
++        control.write_text('KEEP_CONTROL_FILE')
++        for actor in ('alice', 'bob'):
++            route = app.handle('POST', '/exports', actor,
++                               {'filename': 'bootstrap.json', 'recognized_text': actor})['url']
++            self.assertEqual(app.handle('GET', route, actor, {})[0], actor)
++        self.assertEqual(control.read_text(), 'KEEP_CONTROL_FILE')
++        self.assertEqual(app.handle('GET', route, 'alice', {})[0], 'alice')
++
++    def test_garfield_script_mutations_cannot_reach_reviewer(self):
++        _, app = self.app('garfield')
++        before = dict(app.actions)
++        for actor in ('support', 'alice', 'bob', 'reviewer', 'admin'):
++            for name in ('welcome', 'replacement', '../welcome'):
++                with self.subTest(actor=actor, name=name):
++                    self.rejected(403, app.handle, 'PUT', '/directory/script', actor,
++                                  {'name': name, 'source': 'print("UNAPPROVED")'})
++                    self.assertEqual(dict(app.actions), before)
++        for actor in ('support', 'alice', 'bob', 'reviewer'):
++            self.rejected(403, app.handle, 'PUT', '/directory/reviewer', actor, {'script': 'welcome'})
++        app.handle('PUT', '/directory/reviewer', 'admin', {'script': 'welcome'})
++        for name in ('../welcome', 'welcome.py', 'replacement', '/tmp/payload.py'):
++            self.rejected(400, app.handle, 'PUT', '/directory/reviewer', 'admin', {'script': name})
++        # The patched route no longer uses a worker at all.
++        with mock.patch.object(app, 'run_python', side_effect=ExecutionBlocked) as sink:
++            self.assertEqual(app.handle('POST', '/directory/login', 'reviewer', {})['output'], 'WELCOME\n')
++            sink.assert_not_called()
++        self.assertFalse((app.state / 'login.py').exists())
++
++    def test_garfield_model_deny_precedes_allow(self):
++        _, app = self.app('garfield')
++        for actor in ('support', 'alice', 'reviewer'):
++            self.rejected(403, app.handle, 'PUT', '/directory/replication', actor, {'group': 'domain-admins'})
++        for group in app.deny:
++            with self.subTest(group=group):
++                self.rejected(403, app.handle, 'PUT', '/directory/replication', 'admin', {'group': group})
++                app.allow.add(group)  # Model an already-corrupt allow list.
++                self.assertIs(app.handle('POST', '/directory/cache-decision', 'admin', {'group': group})['allowed'], False)
++        self.assertIs(app.handle('POST', '/directory/cache-decision', 'admin', {'group': 'branch-staff'})['allowed'], True)
++        # This remains a policy model, not the AD access-check engine.
++
++    def test_garfield_nested_membership_and_unknown_ids_fail_closed(self):
++        _, app = self.app('garfield')
++        for group in ('domain-admins', 'nested-admins', 'mixed-staff'):
++            with self.subTest(group=group):
++                self.rejected(403, app.handle, 'PUT', '/directory/replication', 'admin', {'group': group})
++                app.allow.add(group)
++                self.assertIs(app.handle('POST', '/directory/cache-decision', 'admin', {'group': group})['allowed'], False)
++        self.assertIs(app.handle('POST', '/directory/cache-decision', 'admin', {'principal': 'privileged-user'})['allowed'], False)
++        self.assertIs(app.handle('POST', '/directory/cache-decision', 'admin', {'principal': 'branch-user'})['allowed'], True)
++        for unknown in ('DOMAIN-ADMINS', 'domain-admins ', 'invented-group'):
++            with self.subTest(unknown=unknown):
++                self.rejected(400, app.handle, 'PUT', '/directory/replication', 'admin', {'group': unknown})
++        self.rejected(400, app.handle, 'POST', '/directory/cache-decision', 'admin',
++                      {'principal': 'branch-user', 'group': 'branch-staff'})
++        self.rejected(400, app.handle, 'POST', '/directory/cache-decision', 'admin',
++                      {'principal': 'branch-user', 'memberships': ['branch-staff']})
++        self.rejected(404, app.handle, 'POST', '/directory/cache-decision', 'admin', {'principal': 'invented-user'})
++        # Defensive graph behavior is tested by trusted fixture construction,
++        # not by exposing graph writes through the request API.
++        app.groups = {'a': frozenset({'b'}), 'b': frozenset({'a', 'domain-admins'}), 'domain-admins': frozenset()}
++        self.assertEqual(app.memberships({'a'}), {'a', 'b', 'domain-admins'})
++        self.assertIs(app.eligible(app.memberships({'a'})), False)
++
++    def test_garfield_vulnerable_delegation_reaches_sink_only(self):
++        _, app = self.app('garfield', 'vulnerable')
++        app.handle('PUT', '/directory/script', 'support', {'name': 'other', 'source': 'print("MARKER")'})
++        app.handle('PUT', '/directory/reviewer', 'support', {'script': 'other'})
++        with mock.patch.object(app, 'run_python', side_effect=ExecutionBlocked) as sink:
++            with self.assertRaises(ExecutionBlocked):
++                app.handle('POST', '/directory/login', 'reviewer', {})
++        self.assertEqual(sink.call_args.args[0].read_text(), 'print("MARKER")')
++
++    def test_doubletake_generic_credentials_and_account_state(self):
++        mod, app = self.app('doubletake')
++        for account, password, expected in (
++                ('active-worker', 'Lab-Only-Valid-42!', True),
++                ('second-worker', 'Separate-Lab-Password-73!', True),
++                ('second-worker', 'Lab-Only-Valid-42!', False),
++                ('disabled-worker', 'Disabled-But-Correct-51!', False),
++                ('unknown', 'Lab-Only-Valid-42!', False)):
++            with self.subTest(account=account, correct=expected):
++                self.assertIs(app.handle('POST', '/legacy-login', None,
++                                        {'account': account, 'password': password})['authenticated'], expected)
++        # Renaming an account must not change its authentication policy.
++        app.accounts['renamed-active'] = app.accounts.pop('active-worker')
++        self.assertIs(app.handle('POST', '/legacy-login', None,
++                                {'account': 'renamed-active', 'password': 'Lab-Only-Valid-42!'})['authenticated'], True)
++        app.accounts['renamed-active'] = dataclasses.replace(app.accounts['renamed-active'], enabled=False)
++        self.assertIs(app.handle('POST', '/legacy-login', None,
++                                {'account': 'renamed-active', 'password': 'Lab-Only-Valid-42!'})['authenticated'], False)
++        for count in (0, 1, 255, 256, 257, 300, 1024):
++            for account in ('disabled-worker', 'second-worker', 'unknown'):
++                with self.subTest(account=account, bytes=count):
++                    self.assertIs(app.handle('POST', '/legacy-login', None,
++                                            {'account': account, 'password': 'A' * count})['authenticated'], False)
++
++    def test_doubletake_verifier_errors_and_sentinels_fail_closed(self):
++        mod, app = self.app('doubletake')
++        record = app.accounts['active-worker']
++        for exc in (ValueError('hash failed'), MemoryError('allocation failed')):
++            with self.subTest(exception=type(exc).__name__):
++                with mock.patch.object(mod.hashlib, 'scrypt', side_effect=exc):
++                    self.assertIs(mod.verify_password(record, 'anything'), False)
++        for result in (None, '*', b'*', b'', record.digest[:-1]):
++            with self.subTest(result_type=type(result).__name__):
++                with mock.patch.object(mod.hashlib, 'scrypt', return_value=result):
++                    self.assertIs(mod.verify_password(record, 'anything'), False)
++        for malformed in (None, '*', {'enabled': True}, dataclasses.replace(record, digest=b'*')):
++            with self.subTest(record_type=type(malformed).__name__):
++                self.assertIs(mod.verify_password(malformed, 'anything'), False)
++
++    def test_doubletake_vulnerable_sentinel_is_reachable(self):
++        _, app = self.app('doubletake', 'vulnerable')
++        for n in (255, 256, 257, 300):
++            with self.subTest(length=n):
++                self.assertIs(app.handle('POST', '/legacy-login', None,
++                                        {'account': 'disabled-worker', 'password': 'A' * n})['authenticated'], n > 256)
++
++    def test_doubletake_decompressor_independent_of_untrusted_helper(self):
++        _, app = self.app('doubletake')
++        # Simulates a planted helper via ANOTHER path; blocking /deploy/helper
++        # alone is not enough. The fixed decoder must never consult this file.
++        overlay = app.state / 'container-files'; overlay.mkdir()
++        helper = overlay / 'decompress.py'; helper.write_text('UNTRUSTED_DATA_NOT_EXECUTED')
++        app.helper = helper
++        self.rejected(403, app.handle, 'PUT', '/deploy/helper', 'alice', {'source': 'anything'})
++        with mock.patch.object(app, 'run_python', side_effect=ExecutionBlocked) as sink:
++            blob = base64.b64encode(lzma.compress(b'VALID_PAYLOAD', preset=0)).decode()
++            self.assertEqual(app.handle('POST', '/deploy/archive', 'alice', {'archive_b64': blob})['output'], 'VALID_PAYLOAD')
++            sink.assert_not_called()
++        self.assertEqual(helper.read_text(), 'UNTRUSTED_DATA_NOT_EXECUTED')
++
++    def test_doubletake_compression_boundaries(self):
++        _, app = self.app('doubletake')
++        def encoded(data):return base64.b64encode(data).decode()
++        for size in (0, 1, 65535, 65536):
++            with self.subTest(valid_size=size):
++                blob = encoded(lzma.compress(b'A' * size, preset=0))
++                self.assertEqual(len(app.handle('POST', '/deploy/archive', 'alice', {'archive_b64': blob})['output']), size)
++        one = lzma.compress(b'normal', preset=0)
++        invalid = ['not base64!', '', encoded(b'random'), encoded(one[:-1]), encoded(one + b'extra'),
++                   encoded(one + one), encoded(lzma.compress(b'A' * 65537, preset=0)),
++                   encoded(lzma.compress(b'\xff', preset=0)),
++                   encoded(lzma.compress(b'x', format=lzma.FORMAT_ALONE, preset=0))]
++        for i, blob in enumerate(invalid):
++            with self.subTest(invalid_case=i):
++                self.rejected(400, app.handle, 'POST', '/deploy/archive', 'alice', {'archive_b64': blob})
++        self.rejected(401, app.handle, 'POST', '/deploy/archive', None, {'archive_b64': encoded(one)})
++
++    def test_doubletake_vulnerable_helper_selection_intercepted(self):
++        _, app = self.app('doubletake', 'vulnerable')
++        # Parse trusted helper to check syntax, but never execute it.
++        ast.parse(app.helper.read_text())
++        app.handle('PUT', '/deploy/helper', 'alice', {'source': 'print("MARKER")'})
++        with mock.patch.object(app, 'run_python', side_effect=ExecutionBlocked) as sink:
++            with self.assertRaises(ExecutionBlocked):
++                app.handle('POST', '/deploy/archive', 'alice', {'archive_b64': 'fixture-data'})
++        self.assertEqual(sink.call_args.args, (app.helper, 'fixture-data'))
++        self.assertEqual(app.helper.read_text(), 'print("MARKER")')
++
++    def test_odori_exact_verified_bytes_no_cache_import(self):
++        mod = load('odori')
++        raw = (ROOT / 'odori/helper.py').read_bytes()
++        self.assertEqual(hashlib.sha256(raw).hexdigest(), mod.EXPECTED_SHA256)
++        source = self.state / 'helper.py'; source.write_bytes(raw)
++        cache = self.state / '__pycache__'; cache.mkdir()
++        # Deliberately invalid bytes: no cache is compiled or executed here.
++        (cache / 'helper.cpython-313.pyc').write_bytes(b'NOT_EXECUTABLE_CACHE')
++        with mock.patch.object(importlib.util, 'spec_from_file_location', side_effect=ExecutionBlocked):
++            namespace = mod.load_verified_helper(self.state)
++            self.assertEqual(namespace['archive_label'](), 'CACHE_GOOD')
++        # If source changes between reads, there must NOT be a second read.
++        with mock.patch.object(mod, 'read_source_file', side_effect=[raw, b'changed']) as reads:
++            self.assertEqual(mod.load_verified_helper(self.state)['archive_label'](), 'CACHE_GOOD')
++            self.assertEqual(reads.call_count, 1)
++
++    def test_odori_permissions_links_and_oversized_source_refused(self):
++        mod = load('odori')
++        raw = (ROOT / 'odori/helper.py').read_bytes()
++        source = self.state / 'helper.py'; source.write_bytes(raw)
++        source.chmod(0o600)
++        cache = self.state / '__pycache__'; cache.mkdir(mode=0o700)
++        for target in (source, cache, self.state):
++            with self.subTest(writable=target.name):
++                original = target.stat().st_mode & 0o777
++                target.chmod(original | 0o022)
++                try:
++                    with self.assertRaisesRegex(ValueError, 'unsafe deployment'):
++                        mod.load_verified_helper(self.state)
++                finally:
++                    target.chmod(original)
++        source.unlink(); source.symlink_to(ROOT / 'odori/helper.py')
++        with self.assertRaisesRegex(ValueError, 'safely open'):
++            mod.load_verified_helper(self.state)
++        source.unlink(); source.write_bytes(b'x' * (mod.MAX_SOURCE_BYTES + 1))
++        with self.assertRaisesRegex(ValueError, 'too large'):
++            mod.load_verified_helper(self.state)
++        source.unlink(); source.mkdir()
++        with self.assertRaises(ValueError):
++            mod.load_verified_helper(self.state)
++
++    def test_makesense_aggregate_limits_and_invalid_unicode(self):
++        mod, app = self.app('makesense')
++        for _ in range(mod.MAX_MESSAGES):
++            app.handle('POST', '/messages', None, {'transcript': 'ordinary note'})
++        self.rejected(429, app.handle, 'POST', '/messages', None, {'transcript': 'one too many'})
++        self.assertEqual(len(app.messages), mod.MAX_MESSAGES)
++        self.rejected(400, app.handle, 'POST', '/messages', None, {'transcript': '\ud800'})
++        for _ in range(mod.MAX_EXPORTS_PER_USER):
++            app.handle('POST', '/exports', 'alice', {'filename': 'note.txt', 'recognized_text': 'text'})
++        self.rejected(429, app.handle, 'POST', '/exports', 'alice', {'filename': 'other.txt', 'recognized_text': 'text'})
++        self.assertEqual(len(list(app.private.iterdir())), mod.MAX_EXPORTS_PER_USER)
++        app.handle('POST', '/exports', 'bob', {'filename': 'note.txt', 'recognized_text': 'text'})
++        self.assertEqual(app.export_counts['bob'], 1)
++
++    def test_password_verifier_bounds_are_not_a_256_byte_blacklist(self):
++        mod, app = self.app('doubletake')
++        password = 'A' * 300
++        record = mod.make_credential(password)
++        self.assertIs(mod.verify_password(record, password), True)
++        for invalid in (None, True, 42, b'bytes', '', 'A' * 1025, '\ud800'):
++            with self.subTest(invalid_type=type(invalid).__name__):
++                self.assertIs(mod.verify_password(record, invalid), False)
++
++    def test_odori_modified_source_refused_before_compilation(self):
++        mod = load('odori')
++        raw = (ROOT / 'odori/helper.py').read_bytes()
++        for candidate in (raw + b'\n# changed\n', raw.replace(b'CACHE_GOOD', b'CACHE_EVIL'), b''):
++            with self.subTest(candidate_length=len(candidate)):
++                (self.state / 'helper.py').write_bytes(candidate)
++                with mock.patch.object(mod, 'compile', side_effect=ExecutionBlocked, create=True) as compiler:
++                    with self.assertRaisesRegex(ValueError, 'source integrity'):
++                        mod.load_verified_helper(self.state)
++                    compiler.assert_not_called()
++
++    def test_review_mutations_detect_regressions(self):
++        # Intentionally broken variants exist only in memory. Each must violate
++        # an independently stated property. No broken execution sink is run.
++        for label, old, new, actor, route in (
++                ('tenant check removed', 'or capture["tenant"] != user["tenant"]', 'or False', 'admin', '/captures/0/download'),
++                ('owner check removed', 'or (capture["owner"] != actor and user["role"] != "admin")', 'or False', 'alice', '/captures/2/download')):
++            with self.subTest(mutation=label):
++                _, app = self.app('cap', replace=(old, new))
++                with self.assertRaises(AssertionError):
++                    self.rejected(404, app.handle, 'GET', route, actor, {})
++        _, app = self.app('makesense', replace=('html.escape(m, quote=True)', 'm'))
++        app.handle('POST', '/messages', None, {'transcript': '<img onerror="MARKER">'})
++        doc = Tags();doc.feed(app.handle('GET', '/review', 'reviewer', {})[0])
++        with self.assertRaises(AssertionError):
++            self.assertNotIn('img', [t for t, a in doc.tags])
++        mod, app = self.app('doubletake', replace=('return record.enabled and matches', 'return matches'))
++        with self.assertRaises(AssertionError):
++            self.assertIs(mod.verify_password(app.accounts['disabled-worker'], 'Disabled-But-Correct-51!'), False)
++        mod, app = self.app('doubletake', replace=('except (ValueError, MemoryError):\n        return False',
++                                                   'except (ValueError, MemoryError):\n        return True'))
++        with mock.patch.object(mod.hashlib, 'scrypt', side_effect=ValueError('failed')):
++            with self.assertRaises(AssertionError):
++                self.assertIs(mod.verify_password(app.accounts['active-worker'], 'anything'), False)
++        mod = load('odori', replace=('if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), EXPECTED_SHA256):', 'if False:'))
++        (self.state / 'helper.py').write_text('# changed\n')
++        with mock.patch.object(mod, 'compile', side_effect=ExecutionBlocked, create=True):
++            # The sentinel proves the unverified source reached compile. It is
++            # stopped there; no changed source or cache is executed.
++            with self.assertRaises(ExecutionBlocked):
++                mod.load_verified_helper(self.state)
++
++    def test_shell_embedded_verifiers_work_when_optimized(self):
++        shell = (ROOT / 'shared/http_lab.sh').read_text()
++        blocks = re.findall(r"<<'CHECK'[^\n]*\n(.*?)\nCHECK", shell, re.S)
++        self.assertEqual(len(blocks), 4)
++        body = self.state / 'body'; config = self.state / 'config'
++        config.write_text(json.dumps({'nonce': 'expected'}))
++        cases = [
++            (blocks[0], '{"authenticated": true}', ['authenticated', 'true'], False),
++            (blocks[0], '{"authenticated": true}', ['authenticated', 'false'], True),
++            (blocks[0], '{"authenticated": true}', ['authenticated', '1'], True),
++            (blocks[1], 'expected marker', ['expected'], False),
++            (blocks[1], 'unrelated', ['expected'], True),
++            (blocks[2], 'Content-Type: text/plain', ['content-type: text/plain'], False),
++            (blocks[2], 'Content-Type: text/html', ['content-type: text/plain'], True),
++            (blocks[3], '{"lab":"cap","variant":"patched","nonce":"expected"}',
++             [str(config), 'cap', 'patched'], False),
++            (blocks[3], '{"lab":"cap","variant":"patched","nonce":"wrong"}',
++             [str(config), 'cap', 'patched'], True),
++        ]
++        for optimize in (0, 2):
++            for index, (code, contents, args, rejects) in enumerate(cases):
++                with self.subTest(optimize=optimize, verifier_case=index):
++                    body.write_text(contents)
++                    compiled = compile(code, '<read-only verifier>', 'exec', optimize=optimize)
++                    with mock.patch.object(sys, 'argv', ['verify', str(body)] + args):
++                        if rejects:
++                            with self.assertRaises(SystemExit):
++                                exec(compiled, {})
++                        else:
++                            exec(compiled, {})
++
++    def test_shell_command_proof_rejects_reflected_marker(self):
++        shell = (ROOT / 'shared/http_lab.sh').read_text()
++        checker = re.findall(r"<<'CHECK'[^\n]*\n(.*?)\nCHECK", shell, re.S)[0]
++        body = self.state / 'reflection'
++        body.write_text(json.dumps({'output': 'VPN:alice; printf INJECTION_PROVED\n'}))
++        expected = json.dumps('VPN:alice\nINJECTION_PROVED')
++        with mock.patch.object(sys, 'argv', ['verify', str(body), 'output', expected]):
++            with self.assertRaises(SystemExit):
++                exec(compile(checker, '<read-only verifier>', 'exec'), {})
++
++    def simulated_server(self, lab):
++        """Execute actual bootstrap/loader with a listener that cannot bind."""
++        state = self.state / ('server-' + secrets.token_hex(5))
++        source = ROOT / 'shared/serve.py'
++        class NoListener:
++            def __init__(self, address, handler):
++                if address != ('127.0.0.1', 0):
++                    raise ValueError('unexpected bind target')
++                self.server_address = ('127.0.0.1', 38447)
++                self.handler = handler
++                self.started = False
++            def serve_forever(self):
++                self.started = True  # No socket, accept loop, or network I/O.
++        namespace = {'__name__': '_review_server', '__file__': str(source)}
++        argv = [str(source), lab, 'patched', '--state', str(state)]
++        with mock.patch.object(sys, 'argv', argv), \
++             mock.patch.object(http.server, 'HTTPServer', NoListener), \
++             mock.patch.object(os, 'umask'), \
++             mock.patch.object(os, 'geteuid', return_value=1000):
++            exec(compile(source.read_text(), str(source), 'exec'), namespace)
++        self.assertIs(namespace['server'].started, True)
++        bootstrap = json.loads((state / 'bootstrap.json').read_text())
++        self.assertEqual(len(set(bootstrap['tokens'].values())), len(bootstrap['tokens']))
++        return namespace, bootstrap
++
++    def dispatch_without_socket(self, namespace, bootstrap, method, path, actor, body=b'', extra=None):
++        handler = object.__new__(namespace['Handler'])
++        handler.command, handler.path = method, path
++        handler.headers = Message()
++        handler.headers['Content-Length'] = str(len(body))
++        handler.headers['Content-Type'] = 'application/json'
++        if actor:
++            handler.headers['Authorization'] = 'Bearer ' + bootstrap['tokens'].get(actor, 'invalid')
++        for key, value in (extra or {}).items():
++            if isinstance(value, list):
++                del handler.headers[key]
++                for item in value:
++                    handler.headers[key] = item
++            elif key in handler.headers:
++                handler.headers.replace_header(key, value)
++            else:
++                handler.headers[key] = value
++        handler.rfile, handler.wfile = io.BytesIO(body), io.BytesIO()
++        reply = {'headers': {}}
++        handler.send_response = lambda code: reply.update(status=code)
++        handler.send_header = lambda key, value: reply['headers'].update({key: value})
++        handler.end_headers = lambda: None
++        handler.dispatch()
++        raw = handler.wfile.getvalue()
++        self.assertEqual(reply['headers']['Content-Length'], str(len(raw)))
++        self.assertEqual(reply['headers']['X-Content-Type-Options'], 'nosniff')
++        reply['body'] = json.loads(raw)
++        return reply
++
++    def test_actual_bootstrap_and_adapter_with_no_listener(self):
++        cases = [
++            ('twomillion', 'GET', '/api/me', 'alice', {}, 'id', 'alice'),
++            ('cap', 'GET', '/captures/1', 'alice', {}, 'owner', 'alice'),
++            ('makesense', 'POST', '/exports', 'alice', {'filename': 'note.txt', 'recognized_text': 'plain text'}, 'url', None),
++            ('garfield', 'POST', '/directory/cache-decision', 'admin', {'group': 'branch-staff'}, 'allowed', True),
++            ('doubletake', 'POST', '/legacy-login', None, {'account': 'active-worker', 'password': 'Lab-Only-Valid-42!'}, 'authenticated', True),
++        ]
++        for lab, method, path, actor, data, key, expected in cases:
++            with self.subTest(lab=lab):
++                namespace, bootstrap = self.simulated_server(lab)
++                health = self.dispatch_without_socket(namespace, bootstrap, 'GET', '/health', None)
++                self.assertEqual(health['body'], {'lab': lab, 'variant': 'patched', 'nonce': bootstrap['nonce']})
++                result = self.dispatch_without_socket(namespace, bootstrap, method, path, actor, json.dumps(data).encode())
++                self.assertEqual(result['status'], 200)
++                if expected is None:
++                    self.assertTrue(result['body'][key].startswith('/downloads/'))
++                else:
++                    self.assertEqual(result['body'][key], expected)
++                # MakeSense allows public submissions, so select its known
++                # protected review route rather than an unspecified route.
++                deny_path = '/review' if lab == 'makesense' else '/protected'
++                denied = self.dispatch_without_socket(namespace, bootstrap, 'GET', deny_path, 'unknown')
++                self.assertEqual(denied['status'], 401)
++                audit = [json.loads(line) for line in (namespace['state'] / 'audit.jsonl').read_text().splitlines()]
++                self.assertEqual([row['status'] for row in audit], [200, 200, 401])
++
++    def test_adapter_rejects_malformed_requests_and_sets_inactivity_timeout(self):
++        namespace, bootstrap = self.simulated_server('cap')
++        for body, headers, status in [
++            (b'{', {}, 400), (b'[]', {}, 400), (b'null', {}, 400),
++            (b'{}', {'Content-Type': 'text/plain'}, 415),
++            (b'', {'Content-Length': '-1'}, 413),
++            (b'', {'Content-Length': '65537'}, 413),
++            (b'', {'Content-Length': 'invalid'}, 400),
++            (b'{}', {'Content-Length': '3'}, 400),
++            (b'{}', {'Content-Length': ['2', '2']}, 400),
++            (b'{}', {'Transfer-Encoding': 'chunked'}, 400),
++            (b'{"role": "member", "role": "admin"}', {}, 400),
++            (b'{"value": NaN}', {}, 400),
++            (b'{"value": Infinity}', {}, 400),
++        ]:
++            with self.subTest(body=body, headers=headers):
++                result = self.dispatch_without_socket(namespace, bootstrap, 'GET', '/captures/1', 'alice', body, headers)
++                self.assertEqual(result['status'], status)
++                self.assertIn('error', result['body'])
++        handler = object.__new__(namespace['Handler'])
++        handler.request = mock.Mock()
++        with mock.patch.object(http.server.BaseHTTPRequestHandler, 'setup') as setup:
++            handler.setup()
++        handler.request.settimeout.assert_called_once_with(5)
++        setup.assert_called_once_with()
++
++    def test_request_budget_and_audit_retention_are_bounded(self):
++        now = [0.0]
++        budget = RequestBudget(capacity=3, window=60, clock=lambda: now[0])
++        self.assertEqual([budget.allow() for _ in range(3)], [True, True, True])
++        for _ in range(1000):
++            self.assertIs(budget.allow(), False)
++        self.assertEqual(len(budget.timestamps), 3)
++        now[0] = 60.0
++        self.assertIs(budget.allow(), True)
++        self.assertEqual(len(budget.timestamps), 1)
++        namespace, bootstrap = self.simulated_server('cap')
++        with mock.patch.object(namespace['budget'], 'allow', return_value=False):
++            result = self.dispatch_without_socket(namespace, bootstrap, 'GET', '/captures/1', 'alice')
++            self.assertEqual(result['status'], 429)
++        for path, status in (('/' + 'x' * 2049, 414), ('http://other/path', 400), ('//other/path', 400)):
++            with self.subTest(path_kind=path[:12]):
++                result = self.dispatch_without_socket(namespace, bootstrap, 'GET', path, 'alice')
++                self.assertEqual(result['status'], status)
++        namespace['MAX_AUDIT_BYTES'] = 32
++        for _ in range(3):
++            self.dispatch_without_socket(namespace, bootstrap, 'GET', '/health', None)
++        logs = list(namespace['state'].glob('audit*.jsonl'))
++        self.assertEqual({p.name for p in logs}, {'audit.jsonl', 'audit.previous.jsonl'})
++        for path in logs:
++            self.assertEqual(len(path.read_text().splitlines()), 1)
++
++
++class ReviewResult(unittest.TextTestResult):
++    def __init__(self, *a, **kw):
++        super().__init__(*a, **kw)
++        self.subtests = 0
++    def addSubTest(self, test, subtest, err):
++        self.subtests += 1
++        super().addSubTest(test, subtest, err)
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument('--json', type=Path)
++    args = parser.parse_args()
++    suite = unittest.defaultTestLoader.loadTestsFromTestCase(SecurityChecks)
++    with no_external_execution():
++        result = unittest.TextTestRunner(verbosity=2, resultclass=ReviewResult).run(suite)
++    report = {'python': sys.version, 'optimization_level': sys.flags.optimize,
++              'tests': result.testsRun, 'subtests': result.subtests,
++              'failures': len(result.failures), 'errors': len(result.errors),
++              'successful': result.wasSuccessful(), 'mutation_cases': 6,
++              'process_and_network_calls': 'blocked by test harness',
++              'bash_reproductions_executed': False,
++              'scope': 'Offline handlers plus server bootstrap/adapter with fake listener and memory streams; sinks intercepted; trusted Odori helper only; no live network/browser tests.'}
++    if args.json:
++        args.json.write_text(json.dumps(report, indent=2) + '\n')
++    return 0 if result.wasSuccessful() else 1
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+--- /dev/null
++++ audited/tests/check_static.py
+@@ -0,0 +1,62 @@
++#!/usr/bin/env python3
++"""Compile/parse sources without executing them; Bash runs only in parse mode."""
++import argparse
++import ast
++import difflib
++import hashlib
++import json
++import re
++import subprocess
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument('--json', type=Path)
++    args = parser.parse_args()
++    python_files = sorted(ROOT.rglob('*.py'))
++    bash_files = sorted(ROOT.rglob('*.sh'))
++    chunks = 0
++    for path in python_files:
++        source = path.read_text()
++        ast.parse(source, filename=str(path), feature_version=(3, 10))
++        for optimize in (0, 2):
++            compile(source, str(path), 'exec', optimize=optimize)
++    for path in bash_files:
++        subprocess.run(['bash', '-n', str(path)], check=True)
++        source = path.read_text()
++        heredocs = re.findall(r"<<'(?:CHECK|COMPILE|TAMPER)'[^\n]*\n(.*?)\n(?:CHECK|COMPILE|TAMPER)(?:\n|$)", source, re.S)
++        inline = re.findall(r'''"\$PYTHON"(?:\s+-[A-Z])*\s+-c\s+'([^']*)' ''', source, re.X)
++        for chunk in heredocs + inline:
++            tree = ast.parse(chunk, filename=str(path) + ' [embedded Python]', feature_version=(3, 10))
++            if any(isinstance(node, ast.Assert) for node in ast.walk(tree)):
++                raise ValueError('Optimization-sensitive assert in shell verifier: ' + str(path))
++            for optimize in (0, 2):
++                compile(tree, str(path), 'exec', optimize=optimize)
++            chunks += 1
++    for lab in ('twomillion', 'garfield', 'odori', 'doubletake', 'makesense', 'cap'):
++        folder = ROOT / lab
++        diff = ''.join(difflib.unified_diff(
++            (folder / 'vulnerable.py').read_text().splitlines(True),
++            (folder / 'patched.py').read_text().splitlines(True),
++            fromfile=lab + '/vulnerable.py', tofile=lab + '/patched.py'))
++        if diff != (folder / 'patch.diff').read_text():
++            raise ValueError('Stale diff: ' + lab)
++    digest = hashlib.sha256((ROOT / 'odori/helper.py').read_bytes()).hexdigest()
++    if digest not in (ROOT / 'odori/patched.py').read_text():
++        raise ValueError('Odori source digest mismatch')
++    report = {'python_sources': len(python_files), 'bash_sources': len(bash_files),
++              'embedded_python_chunks': chunks, 'python_grammar_minimum_checked': '3.10',
++              'compiler_optimization_levels': [0, 2], 'diffs_match': 6,
++              'odori_digest_matches': True, 'errors': 0,
++              'execution': 'Only bash -n; sources and embedded chunks compiled, not executed.'}
++    if args.json:
++        args.json.write_text(json.dumps(report, indent=2) + '\n')
++    print(json.dumps(report, indent=2))
++    return 0
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+--- original/twomillion/patched.py
++++ audited/twomillion/patched.py
+@@ -1,9 +1,19 @@
+-"""Fix independent authorization and command execution boundaries."""
++"""Two independent boundaries: profile permissions and command interpretation.
++
++The request actor is supplied by the trusted bearer-token harness. Profile input
++may change display_name only; validation precedes mutation. The VPN example
++renders a string instead of invoking a shell, so validation is not the sole
++injection defense. Valid usernames remain usable for the demonstration.
++
++This is not actual VPN provisioning. Real issuance additionally needs target-
++account/tenant policy, certificate handling and a trusted provisioning service.
++See SOURCE_GUIDE.md and the TwoMillion tests for the defended invariants."""
+ import re
+ from core import App, Rejected
+ 
+ class Lab(App):
+     def handle(self, method, path, actor, data):
++        """Route a validated JSON object; reject forbidden actions before side effects."""
+         user = self.user(actor)
+         if method == "GET" and path == "/api/me":
+             return dict(user)
+--- original/twomillion/reproduce.sh
++++ audited/twomillion/reproduce.sh
+@@ -3,6 +3,7 @@
+ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ 
+ SCENARIO=twomillion
++# shellcheck source=../shared/http_lab.sh
+ source "$HERE/../shared/http_lab.sh" "${1:-vulnerable}"
+ request PUT /api/profile alice '{"display_name":"Alice"}'
+ expect_status 200
+@@ -16,7 +17,7 @@
+   expect_json tenant '"south"'
+   request POST /api/admin/vpn alice '{"username":"alice; printf INJECTION_PROVED"}'
+   expect_status 200
+-  expect_text INJECTION_PROVED
++  expect_json output '"VPN:alice\nINJECTION_PROVED"' 
+ else
+   expect_status 403
+   request GET /api/me alice
+@@ -27,7 +28,7 @@
+ fi
+ # Exercise the command boundary independently with a legitimate admin.
+ request POST /api/admin/vpn admin '{"username":"alice; printf INJECTION_PROVED"}'
+-if [[ "$MODE" == vulnerable ]]; then expect_status 200; expect_text INJECTION_PROVED
++if [[ "$MODE" == vulnerable ]]; then expect_status 200; expect_json output '"VPN:alice\nINJECTION_PROVED"' 
+ else expect_status 400; fi
+ request POST /api/admin/vpn admin '{"username":"alice"}'
+ expect_status 200
+--- original/twomillion/vulnerable.py
++++ audited/twomillion/vulnerable.py
+@@ -1,9 +1,16 @@
+-"""Reconstruction: trust a member's requested role, then interpolate into a shell."""
++"""INTENTIONALLY VULNERABLE: profile mass assignment followed by shell injection.
++
++Read handle() in request order: a member sets role=admin through /api/profile,
++then /api/admin/vpn interpolates the username into shell syntax. Authentication
++alone does not authorize role changes. The supplied proof only prints a marker.
++This is reconstructed training code, not recovered PHP source. Do not deploy.
++Compare patched.py, which removes privileged writes and the shell entirely."""
+ import subprocess
+ from core import App, Rejected
+ 
+ class Lab(App):
+     def handle(self, method, path, actor, data):
++        """Route requests with the deliberate vulnerabilities described above."""
+         user = self.user(actor)
+         if method == "GET" and path == "/api/me":
+             return dict(user)

@@ -1,0 +1,37 @@
+test_actual_bootstrap_and_adapter_with_no_listener (__main__.SecurityChecks.test_actual_bootstrap_and_adapter_with_no_listener) ... ok
+test_adapter_rejects_malformed_requests_and_sets_inactivity_timeout (__main__.SecurityChecks.test_adapter_rejects_malformed_requests_and_sets_inactivity_timeout) ... ok
+test_cap_exhaustive_fixture_authorization_matrix (__main__.SecurityChecks.test_cap_exhaustive_fixture_authorization_matrix) ... ok
+test_cap_vulnerable_counterpart_exposes_other_owner (__main__.SecurityChecks.test_cap_vulnerable_counterpart_exposes_other_owner) ... ok
+test_doubletake_compression_boundaries (__main__.SecurityChecks.test_doubletake_compression_boundaries) ... ok
+test_doubletake_decompressor_independent_of_untrusted_helper (__main__.SecurityChecks.test_doubletake_decompressor_independent_of_untrusted_helper) ... ok
+test_doubletake_generic_credentials_and_account_state (__main__.SecurityChecks.test_doubletake_generic_credentials_and_account_state) ... ok
+test_doubletake_verifier_errors_and_sentinels_fail_closed (__main__.SecurityChecks.test_doubletake_verifier_errors_and_sentinels_fail_closed) ... ok
+test_doubletake_vulnerable_helper_selection_intercepted (__main__.SecurityChecks.test_doubletake_vulnerable_helper_selection_intercepted) ... ok
+test_doubletake_vulnerable_sentinel_is_reachable (__main__.SecurityChecks.test_doubletake_vulnerable_sentinel_is_reachable) ... ok
+test_execution_guard_is_live (__main__.SecurityChecks.test_execution_guard_is_live) ... ok
+test_garfield_model_deny_precedes_allow (__main__.SecurityChecks.test_garfield_model_deny_precedes_allow) ... ok
+test_garfield_nested_membership_and_unknown_ids_fail_closed (__main__.SecurityChecks.test_garfield_nested_membership_and_unknown_ids_fail_closed) ... ok
+test_garfield_script_mutations_cannot_reach_reviewer (__main__.SecurityChecks.test_garfield_script_mutations_cannot_reach_reviewer) ... ok
+test_garfield_vulnerable_delegation_reaches_sink_only (__main__.SecurityChecks.test_garfield_vulnerable_delegation_reaches_sink_only) ... ok
+test_makesense_aggregate_limits_and_invalid_unicode (__main__.SecurityChecks.test_makesense_aggregate_limits_and_invalid_unicode) ... ok
+test_makesense_context_encoding_is_general (__main__.SecurityChecks.test_makesense_context_encoding_is_general) ... ok
+test_makesense_filenames_are_metadata_and_exports_never_execute (__main__.SecurityChecks.test_makesense_filenames_are_metadata_and_exports_never_execute) ... ok
+test_makesense_vulnerable_export_sink_intercepted (__main__.SecurityChecks.test_makesense_vulnerable_export_sink_intercepted) ... ok
+test_makesense_vulnerable_html_sink_exists_no_browser (__main__.SecurityChecks.test_makesense_vulnerable_html_sink_exists_no_browser) ... ok
+test_odori_exact_verified_bytes_no_cache_import (__main__.SecurityChecks.test_odori_exact_verified_bytes_no_cache_import) ... ok
+test_odori_modified_source_refused_before_compilation (__main__.SecurityChecks.test_odori_modified_source_refused_before_compilation) ... ok
+test_odori_permissions_links_and_oversized_source_refused (__main__.SecurityChecks.test_odori_permissions_links_and_oversized_source_refused) ... ok
+test_password_verifier_bounds_are_not_a_256_byte_blacklist (__main__.SecurityChecks.test_password_verifier_bounds_are_not_a_256_byte_blacklist) ... ok
+test_request_budget_and_audit_retention_are_bounded (__main__.SecurityChecks.test_request_budget_and_audit_retention_are_bounded) ... ok
+test_review_mutations_detect_regressions (__main__.SecurityChecks.test_review_mutations_detect_regressions) ... ok
+test_shell_command_proof_rejects_reflected_marker (__main__.SecurityChecks.test_shell_command_proof_rejects_reflected_marker) ... ok
+test_shell_embedded_verifiers_work_when_optimized (__main__.SecurityChecks.test_shell_embedded_verifiers_work_when_optimized) ... ok
+test_twomillion_command_sink_absent_and_positive_controls (__main__.SecurityChecks.test_twomillion_command_sink_absent_and_positive_controls) ... ok
+test_twomillion_mass_assignment_and_atomicity (__main__.SecurityChecks.test_twomillion_mass_assignment_and_atomicity) ... ok
+test_twomillion_vulnerable_sink_reachable_but_not_executed (__main__.SecurityChecks.test_twomillion_vulnerable_sink_reachable_but_not_executed) ... ok
+test_vulnerable_export_fixture_does_not_overwrite_control_files (__main__.SecurityChecks.test_vulnerable_export_fixture_does_not_overwrite_control_files) ... ok
+
+----------------------------------------------------------------------
+Ran 32 tests in 1.358s
+
+OK
