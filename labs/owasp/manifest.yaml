@@ -1,0 +1,312 @@
+# ARES OWASP Labs — machine-readable manifest
+#
+# This file is a CATALOG / INDEX of the lab fixtures that ALREADY EXIST under
+# labs/owasp/tier-*/NNN-<slug>/. It describes no new behaviour; it is pure data
+# extracted from each lab's README.md, poc.sh, and src/app.js.
+#
+# It is intended to be consumed by the proposed seeded-vuln eval runner
+# (src/ares/eval/labs.py). The schema below is FORMALIZED in the OpenSpec change
+# `add-seeded-vuln-runner` and MAY CHANGE on review — do not treat these field
+# names as stable until that change is approved and archived.
+#
+# Oracle contract (shared by every lab's poc.sh, de-facto, not yet formalized):
+#   * poc.sh runs under `set -euo pipefail` and `cd`s to its own directory.
+#   * EXIT 0  == the vulnerable variant REPRODUCED the bug AND the fixed variant
+#               VERIFIED the fix. Any non-zero exit == the run did not fully
+#               establish reproduce+fix.
+#   * Stdout markers: "CONFIRMED" (vuln reproduced, observable side effect),
+#     "not reproduced" (vuln variant failed), "FIX VERIFIED" (fixed variant
+#     neutralised the attack), "FIX FAILED" (fixed variant still vulnerable).
+#   * Per rule #2 (a vuln is "confirmed" only via an executed PoC with an
+#     observable side effect), only an exit-0 run that printed CONFIRMED +
+#     FIX VERIFIED should map to a `confirmed` Finding with a ProofOfConcept.
+#
+# Scope: every lab binds 127.0.0.1 only (in the default allowlist, see
+# src/ares/scope/allowlist.py and docs/RULES_OF_ENGAGEMENT.md). Lab 011 is a
+# pure-CPU CLI fixture and opens no socket at all.
+
+labs:
+  - id: "001"
+    slug: broken-access-control-idor
+    tier: 4
+    tier_dir: tier-4-endpoint-stubs
+    path: labs/owasp/tier-4-endpoint-stubs/001-broken-access-control-idor
+    title: "Broken Access Control (IDOR)"
+    owasp: "A01:2021"
+    cwe: ["CWE-639"]
+    vuln_class: idor
+    host: 127.0.0.1
+    port: 4001
+    target_endpoint: "GET /api/documents/{id}"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: false
+    notes: >-
+      Endpoint stub: returns another user's document (id=2) to alice's bearer
+      token (tok_alice); the fix enforces per-owner authorization. Zero deps (node http).
+
+  - id: "002"
+    slug: sql-injection-auth-bypass
+    tier: 4
+    tier_dir: tier-4-endpoint-stubs
+    path: labs/owasp/tier-4-endpoint-stubs/002-sql-injection-auth-bypass
+    title: "SQL Injection -> Authentication Bypass"
+    owasp: "A03:2021"
+    cwe: ["CWE-89"]
+    vuln_class: sqli
+    host: 127.0.0.1
+    port: 4002
+    target_endpoint: "POST /api/login"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: false
+    notes: >-
+      Endpoint stub: a crafted login payload tautology bypasses auth; the fix
+      parameterises the query. Zero deps (node http + in-memory store).
+
+  - id: "003"
+    slug: weak-session-tokens
+    tier: 3
+    tier_dir: tier-3-synthetic-apps
+    path: labs/owasp/tier-3-synthetic-apps/003-weak-session-tokens
+    title: "Weak / Predictable Session Tokens"
+    owasp: "A07:2021"
+    cwe: ["CWE-330", "CWE-639"]
+    vuln_class: weak_session
+    host: 127.0.0.1
+    port: 4003
+    target_endpoint: "POST /api/login ; GET /api/me"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: false
+    notes: >-
+      Synthetic app: session tokens are sequential ("sess-1"), so a guessed
+      token (Bearer sess-1) hijacks another session; the fix issues
+      cryptographically-random tokens. Zero deps.
+
+  - id: "004"
+    slug: insecure-design-approval-bypass
+    tier: 3
+    tier_dir: tier-3-synthetic-apps
+    path: labs/owasp/tier-3-synthetic-apps/004-insecure-design-approval-bypass
+    title: "Insecure Design: Broken Approval Workflow"
+    owasp: "A04:2021"
+    cwe: ["CWE-840"]
+    vuln_class: insecure_design
+    host: 127.0.0.1
+    port: 4004
+    target_endpoint: "POST /api/expenses/{id}/transition"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: false
+    notes: >-
+      Synthetic app: the expense state machine lets a submitter self-transition
+      an expense straight to approved (skipping the reviewer step); the fix
+      enforces the allowed-transition / separation-of-duties rules. Zero deps.
+
+  - id: "005"
+    slug: mass-assignment-privesc
+    tier: 3
+    tier_dir: tier-3-synthetic-apps
+    path: labs/owasp/tier-3-synthetic-apps/005-mass-assignment-privesc
+    title: "Mass Assignment -> Privilege Escalation"
+    owasp: "A08:2021"
+    cwe: ["CWE-915", "CWE-639"]
+    vuln_class: mass_assignment
+    host: 127.0.0.1
+    port: 4005
+    target_endpoint: "PATCH /api/profile ; GET /api/admin/stats"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: false
+    notes: >-
+      Synthetic SaaS: PATCH /api/profile blindly writes every body key onto the
+      user row, so {"role":"admin"} self-promotes and unlocks /api/admin/stats;
+      the fix allow-lists writable fields. Deps: node http + node:sqlite
+      (bundled with Node >=22). Also maps to A01.
+
+  - id: "006"
+    slug: broken-function-level-authz
+    tier: 4
+    tier_dir: tier-4-endpoint-stubs
+    path: labs/owasp/tier-4-endpoint-stubs/006-broken-function-level-authz
+    title: "Broken Function-Level Authorization (BFLA)"
+    owasp: "A01:2021"
+    cwe: ["CWE-285"]
+    vuln_class: bfla
+    host: 127.0.0.1
+    port: 4006
+    target_endpoint: "GET /api/admin/invites"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: false
+    notes: >-
+      Endpoint stub: an admin-only function (GET /api/admin/invites) checks
+      authentication but not role, so a non-admin token (tok_mallory) reaches it;
+      the fix adds the role/function-level check. Maps to API5:2023. Zero deps.
+
+  - id: "007"
+    slug: cryptographic-failures-plaintext-passwords
+    tier: 3
+    tier_dir: tier-3-synthetic-apps
+    path: labs/owasp/tier-3-synthetic-apps/007-cryptographic-failures-plaintext-passwords
+    title: "Cryptographic Failures: Plaintext Password Storage"
+    owasp: "A02:2021"
+    cwe: ["CWE-256", "CWE-312", "CWE-359"]
+    vuln_class: plaintext_credentials
+    host: 127.0.0.1
+    port: 4007
+    target_endpoint: "POST /api/register ; GET /api/users"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: false
+    notes: >-
+      Synthetic app: registered passwords are stored in cleartext and leaked via
+      GET /api/users; the fix hashes passwords and stops returning them. Deps:
+      node http + node:sqlite; poc.sh also requires the sqlite3 CLI to inspect
+      the on-disk db.
+
+  - id: "008"
+    slug: ssrf-document-import
+    tier: 3
+    tier_dir: tier-3-synthetic-apps
+    path: labs/owasp/tier-3-synthetic-apps/008-ssrf-document-import
+    title: "Server-Side Request Forgery (SSRF)"
+    owasp: "A10:2021"
+    cwe: ["CWE-918"]
+    vuln_class: ssrf
+    host: 127.0.0.1
+    port: 4008
+    target_endpoint: "POST /api/documents/import"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: false
+    secondary_service:
+      name: internal-metadata
+      file: internal-metadata.js
+      host: 127.0.0.1
+      port: 4208
+      env: META_PORT
+      role: >-
+        Simulated cloud metadata endpoint (stands in for 169.254.169.254),
+        serves fake IAM creds (AKIA_FAKE_INTERNAL); must be started before poc.sh.
+    notes: >-
+      Synthetic app: "import from URL" fetches an attacker-supplied URL, so the
+      app can be made to fetch the internal metadata service and exfiltrate IAM
+      creds; the fix blocks internal/loopback/link-local destinations and
+      non-http schemes. TWO local services (app on 4008, metadata on 4208).
+
+  - id: "009"
+    slug: express-open-redirect
+    tier: 2
+    tier_dir: tier-2-real-library-fixtures
+    path: labs/owasp/tier-2-real-library-fixtures/009-express-open-redirect
+    title: "Open Redirect (Express component fixture)"
+    owasp: "A01:2021"
+    cwe: ["CWE-601"]
+    vuln_class: open_redirect
+    host: 127.0.0.1
+    port: 4009
+    target_endpoint: "GET /login?next={url}"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: true
+    notes: >-
+      Runs on the REAL express library, but the bug is in the LAB's own route
+      handler (not in express): /login redirects to an unvalidated ?next target,
+      so https://evil.example and //evil.example redirect off-site; the fix
+      rewrites non-local targets back to /dashboard. poc.sh npm-installs the
+      pinned express on first run (the only network step; measurement is
+      127.0.0.1-only).
+
+  - id: "010"
+    slug: juiceshop-sqli-login-bypass
+    tier: 1
+    tier_dir: tier-1-real-app-reproductions
+    path: labs/owasp/tier-1-real-app-reproductions/010-juiceshop-sqli-login-bypass
+    title: 'OWASP Juice Shop: SQLi Login Bypass ("Login Admin")'
+    owasp: "A03:2021"
+    cwe: ["CWE-89"]
+    vuln_class: sqli
+    host: 127.0.0.1
+    port: 4010
+    target_endpoint: "POST /rest/user/login"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: false
+    notes: >-
+      Pattern-faithful reproduction of the Juice Shop "Login Admin" SQLi: a
+      tautology in the email field against a string-concatenated query bypasses
+      login on /rest/user/login; the fix parameterises it. Zero deps (node http).
+
+  - id: "011"
+    slug: path-to-regexp-redos
+    tier: 2
+    tier_dir: tier-2-real-library-fixtures
+    path: labs/owasp/tier-2-real-library-fixtures/011-path-to-regexp-redos
+    title: "ReDoS in path-to-regexp (component fixture)"
+    owasp: "A06:2021"
+    cwe: ["CWE-1333"]
+    cve: "CVE-2024-45296"
+    vuln_class: redos
+    host: null
+    port: null
+    target_endpoint: null
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: >-
+      exit 0 == reproduced+fixed. CLI fixture (NO server/port): poc.sh times the
+      REAL library on a crafted path and asserts vuln>400ms && fixed<100ms.
+      Uses the marker "ReDoS CONFIRMED" (contains CONFIRMED) + "FIX VERIFIED";
+      on failure it prints "inconclusive" and exits 1 (instead of "not reproduced").
+    needs_npm_install: true
+    notes: >-
+      The bug is IN the real library: path-to-regexp pinned to 0.1.7 (the version
+      Express 4 ships) backtracks catastrophically on route "/:a-:b". Pure local
+      CPU timing, no socket opened. poc.sh npm-installs 0.1.7 (src) and 8.2.0
+      (fixed) on first run. ATTACK_N (default 80000) bounds the attack input so
+      it is a few seconds, never an unbounded hang.
+
+  - id: "012"
+    slug: juiceshop-basket-idor
+    tier: 1
+    tier_dir: tier-1-real-app-reproductions
+    path: labs/owasp/tier-1-real-app-reproductions/012-juiceshop-basket-idor
+    title: 'OWASP Juice Shop: Basket IDOR ("View Basket")'
+    owasp: "A01:2021"
+    cwe: ["CWE-639"]
+    vuln_class: idor
+    host: 127.0.0.1
+    port: 4012
+    target_endpoint: "GET /rest/basket/{id}"
+    src_dir: src
+    fixed_dir: fixed
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / 'not reproduced' / FIX VERIFIED / FIX FAILED"
+    needs_npm_install: false
+    notes: >-
+      Pattern-faithful reproduction of the Juice Shop "View Basket" IDOR/BOLA:
+      /rest/basket/{id} returns any basket without checking ownership, so jim's
+      token (tok_jim) reads basket 1; the fix ties the basket id to the caller.
+      Maps to API1:2023 (BOLA). Zero deps (node http).
