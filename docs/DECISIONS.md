@@ -9,17 +9,17 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 | ID | Decision point | Status | Comes from | Benchmark |
 |---|---|---|---|---|
 | [ADR-0001](decisions/0001-red-agent-foundation.md) | What the Red agent is built on (custom ReAct / Strix / CAI) | evaluating — PR #63 on hold (draft) | #11–#13 | [BENCH-001](benchmarks/BENCH-001-red-foundation-a-vs-b.md) planned |
-| [ADR-0005](decisions/0005-tool-execution-model.md) | How external tools are executed and contained | proposed | PR #47 | [BENCH-002](benchmarks/BENCH-002-scope-escape-suite.md) planned |
-| [ADR-0006](decisions/0006-scope-granularity-host-vs-port.md) | Allow hosts, or host + port pairs | proposed | `main` + PRs #47, #49 | [BENCH-002](benchmarks/BENCH-002-scope-escape-suite.md) planned |
+| [ADR-0006](decisions/0006-scope-granularity-host-vs-port.md) | Allow hosts, or host + port pairs | proposed (partly dissolved by ADR-0005) | `main` + PRs #47, #49 | [BENCH-002](benchmarks/BENCH-002-scope-escape-suite.md) planned |
 | [ADR-0007](decisions/0007-v1-practice-target.md) | Which practice target(s) v1 runs against | proposed | PRs #48, #56 | small timing test (needs image pull) |
 | [ADR-0008](decisions/0008-juice-shop-pin-and-runtime-config.md) | Juice Shop version, safety mode, health check | proposed | PR #48 | run test (needs image pull) |
 | [ADR-0009](decisions/0009-ground-truth-source.md) | Ground truth for "found" and "fixed" | proposed | PR #48, #57 | oracle-agreement check (after #57) |
-| [ADR-0010](decisions/0010-http-scope-enforcement-layer.md) | Where outbound HTTP scope is enforced | proposed | PR #49 | [BENCH-002](benchmarks/BENCH-002-scope-escape-suite.md) planned |
+| [ADR-0010](decisions/0010-http-scope-enforcement-layer.md) | Where outbound HTTP scope is enforced | proposed (reframed by ADR-0005: container is primary) | PR #49 | [BENCH-002](benchmarks/BENCH-002-scope-escape-suite.md) planned |
 
 ## Settled decisions
 
 | ID | Decision | Status |
 |---|---|---|
+| [ADR-0005](decisions/0005-tool-execution-model.md) | Red agent's interface: full shell in a network-isolated container (reaches only the target) | accepted 2026-11-20 (Dani) |
 | [ADR-0004](decisions/0004-decision-log-in-obsidian.md) | The decision vault lives in the ARES repo; the repo root is the Obsidian vault | accepted 2026-11-20 (Dani) |
 | [ADR-0002](decisions/0002-github-not-jira.md) | Project management on GitHub, not Jira | accepted (pre-dates this process) |
 | [ADR-0003](decisions/0003-one-time-github-setup.md) | One-time GitHub setup | accepted (pre-dates this process) |
@@ -32,6 +32,7 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 - The structured PoC format and `replay()` contract between Red and Blue (#57, #50).
 - Model choice for the Red agent and a judge from a different family (#59).
 - The Red tool set exposed to the model (#60) and the trace format (#61).
+- The tool container + no-egress network design, and reconstructing the replayable PoC from shell history — the sub-decisions ADR-0005 created.
 - The eval baseline (#43) and whether to use the RvB paper's TDSR/FDSR/SDR metrics.
 
 ## Map

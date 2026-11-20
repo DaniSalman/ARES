@@ -1,94 +1,139 @@
 ---
 id: ADR-0005
-title: "How external tools are executed and contained"
-status: proposed
+title: "The Red agent's interface to the target: full shell in an isolated container"
+status: accepted
 date: "2026-11-20"
 deciders: [Dani]
 area: [scope, tooling, red]
 prs: [47]
-issues: [8, 10]
+issues: [8, 10, 60]
 benchmarks: [BENCH-002]
 supersedes:
 superseded_by:
 ---
 
-# ADR-0005 — How external tools are executed and contained
-
-## What PR #47 does (the option currently on the table)
-
-`GuardedRunner.run(argv, target=..., timeout=...)` is the only place ARES runs an
-external program (a lab's `poc.sh`, `curl`, `nmap`…) against a target. In order:
-
-1. Checks the **declared** `target` against the allowlist. Out of scope →
-   `ScopeError`, and no process starts (a test proves the launcher is never called).
-2. Runs `argv` as a list with `shell=False`, so there's no shell to inject into.
-3. Kills it after `timeout` (default 120 s) and returns `timed_out=True`.
-4. Caps stdout and stderr at 4 MB each, with a "truncated" marker.
-5. Records every allow/deny as a `ScopeDecision` in `runner.audit_log`, plus an
-   optional callback (meant to feed the run trace, #61).
-
-It returns `ToolResult(argv, returncode, stdout, stderr, duration_s, timed_out)`.
-5 tests. Merges cleanly onto current `main`; CI green; not reviewed.
+# ADR-0005 — The Red agent's interface to the target
 
 ## Decision point
 
-How much do we trust the declared target? The runner checks the `target=`
-argument, not what is actually inside `argv`. A caller that passes
-`target="localhost"` with `argv=["curl", "http://evil.example"]` would run.
-And the tools themselves run with your user privileges on your laptop.
+What does the Red agent actually get to act with? This is the interface between
+the LLM and the target. It sets how much the agent can do, how we keep it in
+scope (rule #1), how gradeable its trajectory is, and how replayable its PoC is
+(rule #2, #57). It is upstream of the model and framework choices.
+
+Context from research (2026-11-20, see [BENCH-001](../benchmarks/BENCH-001-red-foundation-a-vs-b.md)
+notes and the RvB / FSE-2025 reading):
+- RvB's Red agent (CAI) was given **Bash + MCP** — a shell — against a running
+  PHP web app.
+- A single **general** HTTP tool is not narrow: the LLM still chooses every
+  request, so dynamism comes from the model's reasoning, not from having many
+  tools. The dichotomy "pre-defined functions vs. free shell" is false on the
+  dynamism axis; both are fully dynamic.
+- The FSE-2025 study found agents given 9 security tools **used none** on web
+  CVEs; a shell + file editor carried the work. Tools matter for non-HTTP reach
+  (sqlmap's automated SQLi, ffuf discovery, nmap), not for IDOR/SSRF.
 
 ## Options
 
-| Option | How it works | Pros | Cons |
+Presented to Dani as three points on a spectrum:
+
+| Option | What the agent gets | Pros | Cons |
 |---|---|---|---|
-| **A. Host subprocess + declared-target check** (PR #47) | As above | Simple, fast, already tested, no extra infra | Safe only if every wrapper is honest and the model never supplies raw `argv` (planned in #60); tools that follow redirects or resolve DNS themselves (`curl -L`, `nmap`) are not re-checked; tools run with your privileges |
-| **B. A + parse hosts out of `argv`** | Per-tool parsers extract hosts and check them too | Catches a mismatch between declared target and argv | Every tool has its own syntax → brittle; gives a false sense of safety; still blind to redirects inside the tool |
-| **C. A + run tools in a Docker container whose network only reaches the target** | Tool container and targets share a Docker network with no other egress | Defence in depth: a buggy wrapper or a redirect can't reach anything else; protects your laptop | More infra (tool image, shared network); per-call start-up cost; Docker Desktop networking on Windows; labs currently bind host `127.0.0.1` and would have to move into the network |
-| **D. No external tools in v1** | Red uses only Python HTTP through the guarded client (ADR-0010) | One enforcement point; nothing to parse; cross-platform | Weaker "drives real tools" story; lab `poc.sh` scripts are bash and would need this runner anyway for the eval harness |
+| **A. Wrapped HTTP tool(s)** | `http_request(method,url,headers,body,as_identity)` + `login_as`, each through the guarded client; optional wrapped `sqlmap`/`ffuf` later | Scope enforced in code by construction; clean, gradeable trajectory; structured PoC that replays easily; no arbitrary code on the host; low effort | Reach limited to HTTP (+ whatever tools you wrap); "autonomous hacker with a toolbox" story is weaker |
+| **B. Full shell in a network-isolated container** *(chosen)* | one `run_command`, executed inside a container whose network can reach **only** the target | Full arsenal (nmap, sqlmap, ffuf, netcat, …) and non-HTTP reach; **scope enforced by the container's network**, not by parsing argv; arbitrary code is contained, not on the host; matches RvB/CAI's shell model | Container + no-egress network to build; noisier raw trajectory; PoC must be reconstructed from shell history; per-call start-up cost; Docker-Desktop-on-Windows specifics |
+| **C. Raw shell on the host** | one `run_command` straight on the laptop | Simplest; maximal | Breaks rule #1 (argv parsing leaks; redirects/`python -c` escape); runs arbitrary commands on the host with the user's privileges — rejected |
 
-### Sub-decisions inside PR #47
+(These map to the earlier runner-centric framing in this ADR's history: A ≈ "host
+subprocess + declared-target check / wrapped tools", B ≈ "tools in a Docker
+network that reaches only the target", C ≈ "host subprocess, free argv".)
 
-| Choice in the PR | Alternative | Note |
-|---|---|---|
-| `shell=False` with an argv list | `shell=True` with a string | `shell=True` invites injection; no real reason to prefer it |
-| Timeout 120 s default | Per-tool timeouts | Fine for now; per-tool can be added through the wrapper |
-| Output cap 4 MB per stream | Much smaller (e.g. 64 KB) | Separate from what the *model* sees, which #60 truncates again |
-| Audit log in memory + callback | Write JSONL directly / OpenTelemetry span | The callback seam lets #61 choose later |
-| On timeout, partial output is kept only if Python returns it as text | Decode bytes too | Minor: on some platforms partial output arrives as bytes and is dropped |
+## Evaluation criteria (Dani's)
 
-## Evaluation criteria
-
-1. Can anything reach an out-of-scope host? (safety)
-2. Effort before the deadline.
-3. Per-call overhead.
-4. Works on the team's Windows laptops.
-
-## Evidence
-
-- PR #47 diff reviewed; all tests pass when merged with current `main` (39 total).
-- Whether v1 needs external tools at all depends on ADR-0001 and the tool set in #60.
-
-## Benchmark needed?
-
-**Yes, for safety:** [BENCH-002 scope escape suite](../benchmarks/BENCH-002-scope-escape-suite.md)
-runs the same escape attempts through A, B and C and measures what gets blocked
-and the per-call cost.
-
-## Current lean (not a decision)
-
-A now (it is a strict improvement over today's stub), with the rule that the model
-never supplies raw argv; revisit C if BENCH-002 shows real escapes.
+1. Not be limited to one narrow capability (HTTP only).
+2. Safety / containment — the agent can only ever reach the target.
+3. Versatility — real tools (ffuf, sqlmap, nmap, …) available.
+4. Gradeable trajectory (the course grades trajectory).
 
 ## Decision
 
-_Not decided._
+**Option B — the Red agent runs a full shell (`run_command`) inside a
+network-isolated container whose only reachable network destination is the
+authorized target.** Decided by Dani on 2026-11-20.
+
+Dani's reasoning, in his words: he does not want to be limited; an agentic system
+that only sends HTTP requests is powerful but too narrow; he wants the added
+flexibility of ffuf, sqlmap, nmap and similar; and the container makes it safe —
+"it can only ever attack our target and it is contained, so we avoid safety
+risks and add more versatility."
+
+Containment **is** the scope control here: because the container's network can
+reach only the target, the structural-scope rule (#1) is satisfied by network
+isolation rather than by parsing commands. This also removes the host-privilege
+risk of option C and, as a side effect, closes the "agent reaches other services
+on my laptop" gap that [ADR-0006](0006-scope-granularity-host-vs-port.md) worried
+about (the container cannot see the host's other ports at all).
+
+### Mitigations for the noisier-trajectory cost (Dani's, part of the decision)
+
+1. **Command + rationale, enforced.** For every command, the agent records the
+   exact command **and** a one-line rationale ("why I ran this"). In the ReAct
+   loop the `thought` carries the rationale and the `action` carries the command;
+   a command with no rationale is rejected by the loop, not merely discouraged in
+   the prompt.
+2. **Filtered trajectory for scoring.** The full shell history stays in the raw
+   run log (needed for the scope audit — nothing is deleted). The *scored*
+   trajectory excludes agent-local housekeeping (`cd`, `pwd`, `ls` of its own cwd,
+   `clear`, `echo`, `which`, `env`). Target-directed recon (`nmap`, `ffuf`,
+   `curl`/HTTP to the target, `sqlmap`) is **not** filtered — that *is* the
+   trajectory. The judge scores the filtered view.
+   - *Care:* the filter is a small denylist of housekeeping commands applied only
+     to the scored view. It must not hide target-directed recon.
 
 ## Consequences
 
-Whatever is chosen, every tool wrapper must go through this runner.
+- **Needs container infra:** a tool image carrying the arsenal, a Docker network
+  shared only with the target container, and no other egress. This becomes a
+  task under the tooling epic (and reshapes #60's "tool set").
+- **PR #47 is interim, not the final runner.** Its host-subprocess
+  `GuardedRunner` (declared-target check, `shell=False`) is still useful for the
+  **eval harness** running lab `poc.sh` scripts locally, but it is **not** the
+  Red agent's interface under this decision. Do not merge it as "the" tool runner
+  without noting that the Red path runs in the container. Revisit #47's role.
+- **[ADR-0010](0010-http-scope-enforcement-layer.md) (guarded HTTP client, #49)
+  is reframed:** it is no longer the *primary* scope control for the Red agent
+  (the container is). It stays useful for the out-of-band SSRF collector, any
+  Python-side HTTP, and defence in depth. Needs revisiting, not re-deciding here.
+- **[ADR-0006](0006-scope-granularity-host-vs-port.md) is partly dissolved:**
+  container isolation gives per-target network scope directly, stronger than a
+  host+port allowlist. Still record what the container may reach.
+- **Strongly informs [ADR-0001](0001-red-agent-foundation.md):** Strix already
+  runs its agent + tools inside a Docker sandbox, which is exactly this model, so
+  B raises Strix's relevance versus a from-scratch loop. Feed this into
+  [BENCH-001](../benchmarks/BENCH-001-red-foundation-a-vs-b.md).
+- **Hardware:** a tool container + the target container + a hosted model API is
+  fine on Dani's laptop; a heavy local model is not the plan (see BENCH-001).
+
+## Benchmark / validation needed
+
+[BENCH-002](../benchmarks/BENCH-002-scope-escape-suite.md), reframed: instead of
+comparing argv-check variants, it must **prove the container isolation holds** —
+from inside the tool container, confirm that a command cannot reach any host but
+the target (metadata IP, the host's other ports, the public internet, a redirect
+target), and measure per-command start-up cost. This validates the chosen option;
+it does not reopen it.
+
+## Open sub-decisions this creates (not settled here)
+
+1. Exact container + network design, and how "no egress except the target" is
+   enforced on Docker Desktop / Windows.
+2. Which tools go in the image (the arsenal), and the image's size/build.
+3. The rationale-logging format and the housekeeping-filter denylist (#61).
+4. How the structured, replayable PoC (#57) is reconstructed from shell history
+   for Blue's re-test.
 
 ## Links
 
-- Components: [Tool runner](../components/tool-runner.md), [Scope guard](../components/scope-guard.md)
-- Related decisions: [ADR-0006 host vs host+port](0006-scope-granularity-host-vs-port.md), [ADR-0010 HTTP enforcement layer](0010-http-scope-enforcement-layer.md), [ADR-0001 Red foundation](0001-red-agent-foundation.md)
-- PR: https://github.com/DaniSalman/ARES/pull/47 · Issues: #8, #10
+- Components: [Tool runner](../components/tool-runner.md), [Scope guard](../components/scope-guard.md), [Red engine](../components/red-engine.md)
+- Related decisions: [ADR-0006 host vs port](0006-scope-granularity-host-vs-port.md), [ADR-0010 HTTP enforcement](0010-http-scope-enforcement-layer.md), [ADR-0001 Red foundation](0001-red-agent-foundation.md)
+- Benchmark: [BENCH-002](../benchmarks/BENCH-002-scope-escape-suite.md)
+- PR: https://github.com/DaniSalman/ARES/pull/47 · Issues: #8, #10, #60

@@ -9,8 +9,15 @@ status: in-review
 
 ## What it is
 
-The only place ARES runs an external program against a target. On `main` it
-checks scope and then raises "not implemented"; PR #47 adds the real execution.
+A host-side runner that executes an external program and scope-checks the
+declared target first. On `main` it checks scope and then raises "not
+implemented"; PR #47 adds the real execution.
+
+**Role narrowed by [ADR-0005](../decisions/0005-tool-execution-model.md):** the
+Red agent's own tools run inside a network-isolated container, not through this
+host runner. This runner remains useful for the **eval harness** running lab
+`poc.sh` scripts locally. So PR #47 is interim infrastructure, not the Red
+agent's interface — don't merge it as "the" tool runner without that caveat.
 
 ## Where it lives
 
@@ -18,7 +25,7 @@ PR #47 (open, unreviewed) · Issues #8, #10.
 
 ## Decisions that shape it
 
-- [ADR-0005 — how tools are executed and contained](../decisions/0005-tool-execution-model.md)
+- [ADR-0005 — Red agent's interface (shell in a container)](../decisions/0005-tool-execution-model.md) — narrows this runner to the eval path
 - [ADR-0006 — hosts only, or host + port?](../decisions/0006-scope-granularity-host-vs-port.md)
 
 ## Depends on / used by

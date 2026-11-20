@@ -19,8 +19,8 @@ Interface on `main`; implementation not started. Issues #11–#16, #57–#61.
 
 ## Decisions that shape it
 
-- [ADR-0001 — Red-agent foundation](../decisions/0001-red-agent-foundation.md) (PR #63 on hold; [BENCH-001](../benchmarks/BENCH-001-red-foundation-a-vs-b.md) planned)
-- [ADR-0005 — how tools are executed and contained](../decisions/0005-tool-execution-model.md)
+- [ADR-0001 — Red-agent foundation](../decisions/0001-red-agent-foundation.md) (PR #63 on hold; [BENCH-001](../benchmarks/BENCH-001-red-foundation-a-vs-b.md) planned; ADR-0005 raises Strix's relevance)
+- [ADR-0005 — interface: full shell in a network-isolated container](../decisions/0005-tool-execution-model.md) *(accepted)* — the agent drives one `run_command` inside a container that reaches only the target, with command+rationale logging and a filtered scored trajectory
 
 ## Depends on / used by
 
