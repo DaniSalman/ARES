@@ -63,4 +63,5 @@ finished A.
 ## Links
 
 - Decisions: [ADR-0001](../decisions/0001-red-agent-foundation.md)
+- Reference: [Strix](../reference/strix.md) (what "B" is), [CAI](../reference/cai.md) (why "C" is out)
 - Components: [Red engine](../components/red-engine.md), [OWASP labs](../components/owasp-labs.md), [Scope guard](../components/scope-guard.md)

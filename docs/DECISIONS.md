@@ -39,4 +39,5 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 
 - Components: [Scope guard](components/scope-guard.md) · [Tool runner](components/tool-runner.md) · [HTTP client](components/http-client.md) · [Juice Shop target](components/juice-shop-target.md) · [OWASP labs](components/owasp-labs.md) · [Red engine](components/red-engine.md) · [Findings schema](components/findings-schema.md) · [Blue agent](components/blue-agent.md) · [Eval harness](components/eval-harness.md)
 - Benchmarks: [index](benchmarks/README.md)
+- Reference / landscape: [Strix](reference/strix.md) · [CAI](reference/cai.md)
 - Background: [ARCHITECTURE.md](ARCHITECTURE.md) · [EVALUATION.md](EVALUATION.md) · [RULES_OF_ENGAGEMENT.md](RULES_OF_ENGAGEMENT.md) · [ITERATION_PLAN.md](ITERATION_PLAN.md)
