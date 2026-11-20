@@ -27,9 +27,12 @@ non-ssrf/idor manifest class to `VulnClass.OTHER` and record the real class in
 - Pro: no change to the shared schema; respects the v1 SSRF/IDOR scope line.
 - Con: findings are less structured; downstream filtering must parse text.
 
-This proposal does **not** pick one — it is a schema decision for the reviewer.
-Task 4.1 records the choice; `labs.py` implements it behind a single mapping
-function so the other option stays a one-line change.
+**Decision (task 4.1, 2026-11-20, Ibrahim Khaled): Option B.** `ssrf` and
+`idor` map to their `VulnClass` members; every other manifest class maps to
+`VulnClass.OTHER`, with the precise class kept in `Finding.title` and
+`Finding.component` (`vuln_class=<class>`). `src/ares/findings.py`, which is
+shared with Red, stays unchanged. `labs.py` implements this in one function,
+`to_vuln_class`, so Option A remains a one-line change.
 
 ## Oracle parsing
 
@@ -53,3 +56,19 @@ body is the minimal `subprocess.run(argv, shell=False, timeout=...)` →
 this method never skips the check. This is also backlog task
 "Wire the scope guard into the tool runner" (`area:scope`, `prio:P0`); this change
 fills the generic body, that task covers broader tool wiring.
+
+**Implementation note.** `origin/tooling/task/scope-guarded-runner` (commit
+f060e29) already implements this body. We did not re-implement it; we ported
+its design (scope check first with an audit log, `shell=False`, timeout returned
+as `ToolResult(timed_out=True)`, size-capped output) and added one thing: the
+child runs in its own process group, and a timeout kills the group, so a PoC's
+background servers cannot outlive it. `run` also accepts `cwd` and `env`.
+
+**Skip rule.** A lab with `needs_npm_install: true` whose `node_modules/` is
+absent is recorded `skipped` ("needs npm install (awaiting human OK)") instead
+of being run, because its `poc.sh` would fetch from the npm registry, a host
+outside the allowlist. A CLI-only lab (null host) is scope-checked as
+`localhost`.
+
+**Live result (2026-11-20):** found 12 / 12, fix verified 12 / 12; see
+`labs/owasp/LIVE_VERIFICATION.md`.
