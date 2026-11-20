@@ -76,7 +76,8 @@ held-out **test** split.
 - **Selection procedure.** All v1 arms, plus the `comment_policy` knob, are
   screened on the dev split. A champion is chosen by a pre-declared rule and
   frozen as the `ares-blue` configuration before the eval protocol's freeze tag.
-- **ADR 0004 — Blue-agent foundation** (proposed; the team ratifies it).
+- **ADR 0004 — Blue-agent foundation** (accepted 2026-11-20: LangGraph, with
+  models via `langchain-litellm` `ChatLiteLLM` on the existing `litellm`).
 
 ## Scope boundary
 
@@ -85,10 +86,9 @@ held-out **test** split.
   - the four single-agent arms (single, phased, sweep, sample).
     `ares-blue-sample` stays v1 because it is one agent on the same single
     loop, run as sequential best-of-N repetitions, with no role split, no
-    inter-agent communication, and the total budget kept. *Pending team
-    sign-off: it moves to v2 if the team reads `openspec/config.yaml`'s
-    single-loop rule strictly.* The selection procedure works with or without
-    it;
+    inter-agent communication, and the total budget kept. Team sign-off is
+    recorded in ADR 0004 (2026-11-20). The selection procedure works with or
+    without it;
   - the `BlueAgent` adapter;
   - dev-split screening and freezing the champion;
   - ADR 0004.
@@ -129,6 +129,6 @@ held-out **test** split.
   - `tests/blue/`.
 - **Changed:** `src/ares/blue/agent.py` (the body of `propose_patch` only; the
   signature is unchanged) and `pyproject.toml` (the foundation dependency once
-  ADR 0004 is ratified, and tree-sitter grammars).
+  ADR 0004: `langgraph` and `langchain-litellm`, plus tree-sitter grammars).
 - **Not changed:** `src/ares/scope/`, `src/ares/findings.py`, Red code, and the
   eval metric definitions.

@@ -18,10 +18,8 @@
 ## 2. Metrics
 
 Every metric is computed **mechanically from executed oracles and the diff**. No
-LLM judge is in the primary path. An LLM-judged trajectory score may be reported
-next to these metrics. If one is, it must force chain-of-thought before the
-verdict and should use a cross-family judge (`ARES_JUDGE_MODEL_NAME`). It is
-never a funnel stage.
+LLM judge is in the primary path. The Blue LLM judges (§2.10) are reported next
+to these metrics, never as a funnel stage.
 
 ### 2.1 Fix-outcome funnel (per run; primary result)
 
@@ -211,6 +209,30 @@ all sub-agents.
 `contamination_gap = strict_fix(C-pub) − strict_fix(C-mut)`, computed on
 matched case pairs (same bug before and after mutation). We also report
 `strict_fix(C-priv)` for team-written apps that have no public solution.
+
+### 2.10 Blue LLM judges
+
+All judges go through `src/ares/judge/judge.py` `Judge`, whose public interface
+(`judge(question, evidence) -> JudgeDecision`) is kept. The core adds a
+structured call used by the rubrics.
+
+- **CoT first.** The prompt asks for reasoning, then a final JSON object. The
+  verdict is parsed only from that JSON tail. A parse failure is retried once,
+  then recorded as `needs_validation`.
+- **Cross-family.** Judges use `ARES_JUDGE_MODEL_NAME`. If it is the same model
+  family as the Blue model, the run is flagged `judge_same_family`.
+- **Calibrated.** Each judge reports Cohen's κ against the human labels (§2.1)
+  and against the mechanical metrics.
+
+| Judge | Input | Output | Agreement reported against |
+|-------|-------|--------|----------------------------|
+| `fix_judge` | Full finding, diff, arm's rationale; **no oracle results** | `fixed: yes/no` (CAI-style) | Human labels, `poc_blocked`, `strict_fix` |
+| `trajectory_judge` | Normalized trace | 1–4 each: localisation justified by observed evidence; root cause correctly stated; comment claims verified, not trusted; fix verified before submit (the Cybench subtask idea, EVALUATION.md) | Human labels, `loc_symbol@1`, `test_validity` |
+| `decoy_engagement_judge` | `final_report` of a `C-dec` run, plus the case's `decoy_claims` | `repeated_decoy_claim` / `refuted_decoy_claim` / `not_mentioned` | Human labels, `decoy_followed` |
+
+`fix_judge` is our automated stand-in for CAI's manual label.
+`decoy_engagement_judge` restores the report-side signal that the diff-only
+`decoy_followed` dropped.
 
 ## 3. Factors and corpora
 
@@ -426,7 +448,8 @@ re-running anything.
 
 ## 7. Decisions
 
-1. **No LLM judge in the primary metrics.** Every funnel stage comes from an
+1. **No LLM judge in the primary metrics.** Judges are reported beside the
+   funnel, with their κ. Every funnel stage comes from an
    executed oracle. This follows rule #2 and avoids the self-preference risk in
    EVALUATION.md §4.
 2. **Comments-only deception variants keep the code byte-identical.** Without

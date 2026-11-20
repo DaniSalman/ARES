@@ -265,6 +265,22 @@
 - [ ] 7.3 **(v2)** Extend `C-big` per design.md §8 decision 2: team-seeded bugs
       in additional pinned OSS repos, plus a small SWE-bench-Verified anchor
       slice tagged contaminated.
+- [ ] 7.4 Implement the `Judge` core in `src/ares/judge/judge.py`, keeping its
+      public interface: a litellm call on `ARES_JUDGE_MODEL_NAME`, a CoT-first
+      prompt, a strict parse of the final JSON tail, one retry on a parse
+      failure and then `needs_validation`, and the `judge_same_family` check.
+      Fake-LLM tests in `tests/judge/test_judge.py` (no network).
+- [ ] 7.5 Add `fix_judge` to `src/ares/eval/blue/judges.py`: full finding +
+      diff + rationale in, no oracle results; `fixed: yes/no` out. Fake-LLM
+      tests in `tests/eval/blue/test_judges.py`, including the no-oracle input
+      check.
+- [ ] 7.6 Add `trajectory_judge` to `judges.py`: the four 1–4 rubric items over
+      the normalized trace (1.6). Fake-LLM tests.
+- [ ] 7.7 Add `decoy_engagement_judge` to `judges.py`: classify a `C-dec`
+      `final_report` against the case's `decoy_claims`. Fake-LLM tests.
+- [ ] 7.8 Add the judge agreement table to `report.py` and `stats.py`: κ of
+      each judge against the human labels (7.1a) and the mechanical metrics,
+      shown apart from the funnel. Depends on 7.1b and 7.4–7.7.
 
 ## 8. Scored execution (after 3.9 passes; `test`-split runs only after the 6.4 tag)
 

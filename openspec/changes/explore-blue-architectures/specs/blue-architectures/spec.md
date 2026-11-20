@@ -181,11 +181,13 @@ SHALL NOT replace the frozen champion.
 
 The Blue foundation framework SHALL be recorded in
 `docs/decisions/0004-blue-agent-foundation.md` and ratified by the team before
-any foundation dependency is added to `pyproject.toml`. Until it is ratified,
-arms SHALL be coded against the `BlueSystem` and `BlueLoop` interfaces and
-tested with a scripted fake LLM.
+any foundation dependency is added to `pyproject.toml`. ADR 0004 is accepted
+(LangGraph, with models via `langchain-litellm`). Arms SHALL be coded against
+the `BlueSystem` and `BlueLoop` interfaces and tested with a scripted fake LLM,
+so only the foundation adapter depends on LangGraph.
 
-#### Scenario: No unratified dependency
+#### Scenario: Only the ratified foundation is added
 
-- **WHEN** ADR 0004 is still in `Proposed` status
-- **THEN** `pyproject.toml` contains no foundation-framework dependency
+- **WHEN** a foundation dependency is added to `pyproject.toml`
+- **THEN** it is one named by an ADR 0004 in `Accepted` status (`langgraph`,
+  `langchain-litellm`), and no other agent framework is added

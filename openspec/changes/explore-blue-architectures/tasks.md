@@ -10,9 +10,8 @@
 
 ## 1. Foundation decision
 
-- [ ] 1.1 Write `docs/decisions/0004-blue-agent-foundation.md` (status:
-      Proposed) from design.md §7. The team ratifies it; no dependency is added
-      before then.
+- [x] 1.1 Write `docs/decisions/0004-blue-agent-foundation.md` from design.md
+      §7. Accepted 2026-11-20: LangGraph, with models via `langchain-litellm`.
 - [ ] 1.2 Define the `BlueLoop` interface in `src/ares/blue/loop.py`, plus a
       scripted fake-LLM backend for tests.
 
@@ -65,7 +64,7 @@
       then 1/N of the remainder each), and the deterministic ranker (§4.4 order),
       whose builds, suite runs and `retest` calls count toward the total. Add
       tests that the ranker uses no hidden oracle and that the total budget
-      holds. v1 pending team sign-off (design.md §4.4).
+      holds. Accepted as v1 in ADR 0004.
 
 ## 5. Integration
 
@@ -77,8 +76,8 @@
 
 ## 6. Selection (dev split only)
 
-- [ ] 6.0 Team sign-off on `ares-blue-sample` as v1 (record it in ADR 0004 or a
-      comment on the PR). Blocks 6.1.
+- [x] 6.0 Team sign-off on `ares-blue-sample` as v1 (recorded in ADR 0004).
+      Blocks 6.1.
 - [ ] 6.1 Run the dev screen: all v1 arms with `comment_policy: raw`, reference
       condition, ≥3 repetitions. Commit the run records.
 - [ ] 6.2 Run the comment-policy screen: the top 2 arms × 3 policies on dev

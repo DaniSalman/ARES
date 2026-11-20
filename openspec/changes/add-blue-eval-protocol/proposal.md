@@ -72,7 +72,11 @@ without regression". That is one boolean, and it hides every failure mode below:
   - **cost** (tokens, $, wall time, tool calls) under **budget parity**;
   - the **contamination gap** (public vs mutated vs team-written cases);
   - an **integrity / tamper guard**, so editing an oracle or a test voids the run;
-  - **statistical reporting** rules.
+  - **statistical reporting** rules;
+  - **Blue LLM judges** (`fix_judge`, `trajectory_judge`,
+    `decoy_engagement_judge`) on the shared CoT-first `Judge`, cross-family,
+    each reported with its κ against human labels and the mechanical metrics,
+    and never a funnel stage.
 - **Blue case manifest** (`labs/blue/manifest.yaml`, new). Each case wraps a base
   lab (or a pinned large repo) with:
   - a blind report and a full report;
@@ -131,9 +135,8 @@ without regression". That is one boolean, and it hides every failure mode below:
     `explore-blue-architectures`);
   - building the code-graph tool (this change only defines the on/off ablation
     and how to measure it);
-  - the CoT judge (already its own backlog task; this protocol needs no judge for
-    its primary metrics, and the spec only constrains how a judged score may be
-    reported);
+  - judges as funnel stages (the Blue LLM judges are in scope, but they are
+    reported beside the funnel, never inside it);
   - Red-side metrics;
   - any edit under `src/ares/scope/`.
 
@@ -172,7 +175,8 @@ without regression". That is one boolean, and it hides every failure mode below:
   - `src/ares/eval/blue/` (`cases.py`, `protocol.py`, `equivalence.py`,
     `lint.py`, `trace.py`, `oracles.py`, `selfcheck.py`, `retest.py`,
     `sandbox.py`,
-    `metrics.py`, `stats.py`, `render.py`, `report.py`, and `arms/` with
+    `metrics.py`, `stats.py`, `render.py`, `report.py`, `judges.py`, and
+    `arms/` with
     `baseline.py` and `ares_single.py`);
   - the sandbox image definition, with dependencies baked in, plus the lab-011
     offline package mirror;
@@ -181,7 +185,9 @@ without regression". That is one boolean, and it hides every failure mode below:
     (`C-big` lite);
   - `docs/eval/blue-human-labels.md`;
   - `tests/eval/blue/`.
-- **Changed:** `docs/EVALUATION.md` (Blue section, pre-registered hypotheses);
+- **Changed:** `src/ares/judge/judge.py` (the `Judge` core is implemented; its
+  public interface is unchanged);
+  `docs/EVALUATION.md` (Blue section, pre-registered hypotheses);
   `src/ares/cli.py` (the `ares eval blue` subcommand); `pyproject.toml` (the
   pinned baseline harness as an optional dependency).
 - **Not changed:** `src/ares/scope/` (the sandbox only reads the allowlist), `docs/RULES_OF_ENGAGEMENT.md`,

@@ -98,10 +98,8 @@ deterministic ranker picks one candidate. It uses **only signals Blue may see**:
 This is the Agentless-style "generate, then select by tests" bet.
 
 **Why v1.** It is one agent on the same single loop, run as sequential best-of-N
-repetitions within the kept total budget. *Pending team sign-off: it moves to v2
-if the team reads `openspec/config.yaml`'s single-loop rule strictly.* Task 6.0
-records that sign-off (in ADR 0004 or a PR comment) before the dev screen. The
-selection procedure (§5) works with or without it.
+repetitions within the kept total budget. Team sign-off is recorded in ADR 0004
+(2026-11-20; task 6.0). The selection procedure (§5) still works without it.
 
 ### 4.5 `ares-blue-fpq` (v2)
 
@@ -183,18 +181,22 @@ changes to the `dependencies`/`devDependencies` version strings in
 `package.json` (and the matching lockfile entries) and refuse every other part
 of the file.
 
-## 7. Foundation (ADR 0004, proposed)
+## 7. Foundation (ADR 0004, accepted 2026-11-20)
+
+**Decision:** LangGraph for `BlueLoop` and every arm. Models are reached through
+`langchain-litellm` (`ChatLiteLLM`) on the existing `litellm` dependency, so
+the Blue side stays provider-agnostic. The options considered:
 
 | Option | For | Against |
 |--------|-----|---------|
-| **LangGraph** (recommended) | Graph-native control flow fits phased, sweep, FPQ and breaker. Provider-agnostic, which helps with a cross-family judge. Has checkpointing and OpenTelemetry instrumentation. | Adds a dependency surface. |
+| **LangGraph** (chosen) | Graph-native control flow fits phased, sweep, FPQ and breaker. Provider-agnostic, which helps with a cross-family judge. Has checkpointing and OpenTelemetry instrumentation. | Adds a dependency surface. |
 | Claude Agent SDK | Strong tool loop; maintained. | Tied to one provider. Phase gating would have to be written by hand. |
 | OpenAI Agents SDK | Handoffs fit FPQ. | Tied to one provider in practice. |
 | Minimal in-house loop | Smallest surface. | `openspec/config.yaml` warns against re-implementing an agent loop. |
 
-Until the team ratifies a foundation, arms code against `BlueSystem` and a
-`BlueLoop` interface. A scripted fake LLM backs the unit tests. This mirrors how
-ADR 0001 handles the Red side.
+Arms still code against `BlueSystem` and a `BlueLoop` interface, so only the
+LangGraph adapter (task 3.2b) depends on the foundation. A scripted fake LLM
+backs the unit tests.
 
 ## 8. Testing strategy
 
