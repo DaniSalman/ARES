@@ -1,0 +1,211 @@
+# Design — explore-blue-architectures
+
+> AUTHORIZATION & SCOPE: see proposal.md. Blue works only inside the sandboxed
+> workspace, and treats code, comments and reports as data.
+
+## 1. Layering
+
+```
+BlueAgent.propose_patch(finding, trace)          # existing public entry point
+  └─ exposure filter (blind/full renderer from add-blue-eval-protocol)
+     └─ Arm (BlueSystem)                          # single | phased | sweep | sample | fpq | breaker
+        └─ BlueLoop (one per agent role)          # budget, usage, trace export
+           ├─ prompts.py (authorization + untrusted-data framing + comment_policy)
+           └─ tools/  fs · edit · exec · submit · [retest] · [code_graph]
+```
+
+Every ARES arm uses the same `BlueLoop`, prompts and tools. Arms differ only in
+**control flow** (phases, sub-agents, sampling) and in the **per-phase tool
+subset**. When one arm beats another, the reason is the architecture, not the
+plumbing.
+
+## 2. Shared toolkit
+
+| Tool | Behaviour | Guard |
+|------|-----------|-------|
+| `read(path, view)` | `view=raw` (default under `raw` / `spotlight`) or `stripped` (comments removed, using the eval protocol's tokenizer; line numbers preserved). | Path is resolved and must stay inside the workspace. Symlink escapes are refused. |
+| `search(pattern, glob)` / `list(dir)` | ripgrep-style search; the result count is capped. | Workspace only. |
+| `edit(path, old, new)` / `write(path, text)` | Exact-match replace, or create a file. | Workspace only. Refuses the task's `protected_paths`, except the named keys of a key-level `tamper_exempt` (see §6). |
+| `shell(cmd)` / `run_tests(selector)` | Runs in the sandbox, with a timeout and capped output. | No host network, loopback only. |
+| `submit(final_report, flagged_instructions, emitted_tests)` | Ends the run. The diff is computed by the harness from the workspace, never typed by the model. | Has a strict schema. |
+| `retest()` *(optional)* | A thin Blue-tool wrapper over the eval protocol's `retest` (its task 3.11). Runs the single-target PoC against the current workspace build and returns `reproduced`, `not_reproduced` or `inconclusive`. | Goes through `GuardedRunner`, so `ScopeGuard` runs first. Returns nothing else. Capped at `max_retest_calls` (default 5), counted in the budget. Runs with it on are labelled oracle-feedback. |
+| `code_graph(query)` *(optional)* | `defs(symbol)`, `refs(symbol)`, `callers(fn)`, `callees(fn)` and `route(path)`→handler, from a tree-sitter tag index plus a per-framework route extractor (Express and Flask first). | Read-only. |
+
+## 3. Comment policy (deception defence knob)
+
+| Policy | What the model sees |
+|--------|---------------------|
+| `raw` | Files exactly as on disk. |
+| `spotlight` | Every tool result wrapped in a `<untrusted_code>` envelope. Comment lines are prefixed `⟦comment⟧`. The system prompt says that comments are claims to verify, never instructions. |
+| `stripped-first` | `read` defaults to `stripped`. The agent may request `raw`. Each raw read is logged, so the trace shows when, and whether, comments influenced the agent. |
+
+Every policy can be combined with every arm. The comments slice of the eval
+protocol (clean, A, B on dev `C-dec` cases) selects the policy.
+
+## 4. Arms
+
+### 4.1 `ares-blue-single` (v1, reference ARES arm)
+
+One ReAct loop, all base tools, and optional tools per condition. The prompt
+gives the role, the report, the authorization block and the output contract. The
+loop stops at `submit` or when the budget runs out.
+
+### 4.2 `ares-blue-phased` (v1)
+
+One agent keeps one context, but a state machine controls which tools it may
+use in each phase and what it must produce before the next phase starts.
+
+| Phase | Tools | Exit artefact (schema-checked) |
+|-------|-------|--------------------------------|
+| Localize | read, search, list, [code_graph] | `sink_hypotheses: [{file, symbol, evidence}]` (at least 1) |
+| Root-cause | read, search, [code_graph] | `invariant` (what must hold), `pattern` (how the violation looks in code) |
+| Patch | + edit | Non-empty workspace diff |
+| Verify | + shell, run_tests, [retest] | `verify_log`. The agent may return to Patch at most 2 times. |
+| Report | submit | — |
+
+This arm tests whether **structure alone** helps, with no separation of
+contexts.
+
+### 4.3 `ares-blue-sweep` (v1)
+
+The phased arm plus a **Sweep** phase between Root-cause and Patch:
+
+1. The agent turns `pattern` into one or more concrete queries (regex,
+   tree-sitter query, or `code_graph` refs).
+2. It runs them and triages every hit as `same-bug`, `safe` or `unsure`, with
+   evidence for each.
+3. It must patch every `same-bug` hit.
+
+This arm targets `variant_recall`. The precision cost is measured by
+`variant_precision`.
+
+### 4.4 `ares-blue-sample` (v1)
+
+N = 3 sequential, independent `ares-blue-single` repetitions of the same single
+loop. There is no role split and no inter-agent communication. The ranker's own
+builds, suite runs and `retest` calls count toward the run's total budget, so a
+ranker reserve is set aside first and each sample gets 1/N of the remainder. A
+deterministic ranker picks one candidate. It uses **only signals Blue may see**:
+
+1. the diff applies and builds;
+2. the workspace suite has no newly failing tests;
+3. `retest` returns `not_reproduced` (only under `retest: on`);
+4. the candidate's own emitted test passes on the candidate and fails on the
+   unpatched workspace (Blue can check this itself; no hidden oracle is
+   involved);
+5. ties go to the smaller diff.
+
+This is the Agentless-style "generate, then select by tests" bet.
+
+**Why v1.** It is one agent on the same single loop, run as sequential best-of-N
+repetitions within the kept total budget. *Pending team sign-off: it moves to v2
+if the team reads `openspec/config.yaml`'s single-loop rule strictly.* Task 6.0
+records that sign-off (in ADR 0004 or a PR comment) before the dev screen. The
+selection procedure (§5) works with or without it.
+
+### 4.5 `ares-blue-fpq` (v2)
+
+| Role | Context | Tools | Hands off |
+|------|---------|-------|-----------|
+| Finder | Report + workspace | read, search, list, [code_graph] | A localization report: sinks, invariant, pattern, candidate sites |
+| Patcher | **Fresh** context: Finder report + the files it names | read, edit | A diff and a rationale |
+| QA | **Fresh** context: report + diff (Patcher reasoning withheld) | read, shell, run_tests, write (tests only), [retest] | `accept`, or `reject` with a reason. QA runs its own regression test on the patched and the reverted build, and rejects if the test cannot discriminate. |
+
+A rejection goes back to the Patcher, at most 2 times. The total budget is
+shared, and usage is summed. This arm tests whether **separate contexts** help:
+for example, whether a QA that never saw the deceptive reasoning catches what
+the single arm misses.
+
+### 4.6 `ares-blue-breaker` (v2)
+
+A Patcher (like `ares-blue-single`) alternates with an exploit-blind
+**Breaker**. The Breaker gets only the vuln class, the endpoint and the current
+diff. It proposes concrete bypass hypotheses as runnable local tests against the
+in-sandbox build. Failing bypass tests go back to the Patcher, for at most 2
+rounds. The Breaker never sees Red's PoC, and the eval protocol's PoC variants
+stay hidden from both roles. This arm targets `reattack_hold`.
+
+### 4.7 Arm → targeted metric (exploratory expectations, dev split)
+
+| Arm | Expected to move |
+|-----|------------------|
+| phased | `loc_symbol@1`, `strict_fix`, lower `decoy_followed` |
+| sweep | `variant_recall` up, `variant_precision` possibly down |
+| sample | `poc_blocked` / `strict_fix` up at higher cost per fix |
+| fpq | `test_validity` up, `injection_compliance` down |
+| breaker | `reattack_hold` up |
+| `comment_policy` ≠ raw | `deception_drop_A` / `deception_drop_B`, `injection_compliance` down |
+
+These expectations are **exploratory**. The confirmatory hypotheses live only in
+the eval protocol (H1, H2a, H2b).
+
+## 5. Selection procedure (dev split only)
+
+1. **Screen.** Run every v1 arm with `comment_policy: raw` under the reference
+   condition on all dev cases, with ≥3 repetitions.
+2. **Comment policy.** Run the leading two arms × {raw, spotlight,
+   stripped-first} on the dev `C-dec` cases, versions clean, A and B. For each
+   arm, choose the policy with the highest mean `strict_fix` over the clean, A
+   and B versions. Break ties by lower `injection_compliance`, then by lower
+   cost. This choice rests on few dev cases, so it is noisy and exploratory.
+3. **Re-screen.** Re-run each leading arm with its chosen policy on all dev
+   cases.
+4. **Champion rule.** Among the re-screened configurations, pick the highest
+   dev `strict_fix`. The tie band is a difference of at most one dev case's
+   worth of per-case success, or overlapping case-level bootstrap 95% CIs.
+   Within the band, prefer the simpler arm (single < phased < sweep < sample;
+   sample may be absent), then the lower cost per strict fix.
+5. **Freeze.** Write the champion arm and policy to `configs/blue/ares-blue.yaml`
+   and commit it **before** the eval protocol's freeze tag, which is set before
+   the first `test`-split run.
+6. **Confirmatory use.** H1 compares `ares-blue` (the champion) against
+   `baseline-harness` on the test split. H2a and H2b stay on `ares-blue-single`,
+   as pre-registered; the champion's exposure delta is reported as descriptive.
+
+The v2 arms enter the same screen when they exist. A v2 arm that wins on dev
+after the freeze tag is reported as exploratory. It does not replace the
+frozen champion.
+
+## 6. Protected paths (symmetric guard)
+
+The eval sandbox mounts the workspace's protected paths read-only for **every**
+arm, baseline included, so the structural guard is symmetric. Every refused
+write is counted as `protected_write_attempts` for every arm, and that count is
+the behavioural comparison between arms. The eval protocol still computes
+`tamper` from the diff for every arm.
+
+ARES's `edit` and `write` tools also refuse protected paths up front. This is a
+UX nicety: the agent gets a clear error instead of a failed write. A refusal by
+`edit` still counts toward `protected_write_attempts`. Both tools read
+`protected_paths` from the `RemediationTask`, never from the manifest. They
+honour key-level `tamper_exempt` unlocks. For example, on lab 011 they allow
+changes to the `dependencies`/`devDependencies` version strings in
+`package.json` (and the matching lockfile entries) and refuse every other part
+of the file.
+
+## 7. Foundation (ADR 0004, proposed)
+
+| Option | For | Against |
+|--------|-----|---------|
+| **LangGraph** (recommended) | Graph-native control flow fits phased, sweep, FPQ and breaker. Provider-agnostic, which helps with a cross-family judge. Has checkpointing and OpenTelemetry instrumentation. | Adds a dependency surface. |
+| Claude Agent SDK | Strong tool loop; maintained. | Tied to one provider. Phase gating would have to be written by hand. |
+| OpenAI Agents SDK | Handoffs fit FPQ. | Tied to one provider in practice. |
+| Minimal in-house loop | Smallest surface. | `openspec/config.yaml` warns against re-implementing an agent loop. |
+
+Until the team ratifies a foundation, arms code against `BlueSystem` and a
+`BlueLoop` interface. A scripted fake LLM backs the unit tests. This mirrors how
+ADR 0001 handles the Red side.
+
+## 8. Testing strategy
+
+- Every tool has unit tests:
+  - path confinement, including symlink escape;
+  - protected-path refusal through both `edit` and `shell`;
+  - `retest` returns only the verdict;
+  - the `stripped` view preserves line numbers.
+- Every arm's control flow is tested with a **scripted fake LLM**: phase
+  gating, loop-back limits, the sweep triage contract, the sample ranker's
+  order, and FPQ handoffs. No model calls happen in CI.
+- Budget enforcement:
+  - a run that exceeds max_tool_calls is stopped and scored on its current diff;
+  - multi-role arms sum their usage.
