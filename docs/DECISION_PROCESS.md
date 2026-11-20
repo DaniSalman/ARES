@@ -54,15 +54,27 @@ teammate's behalf.
 
 ## Using the vault in Obsidian
 
-1. In Obsidian: **Open folder as vault** → choose the repo's `docs/` folder.
-2. Settings → Core plugins → turn on **Templates** (the folder is already set to
-   `templates`). Graph view, Backlinks and Properties are on by default.
-3. New decision: create a note in `decisions/`, run *Templates: Insert template*
-   → `decision`, then add a row to [`DECISIONS.md`](DECISIONS.md).
-4. Open **Graph view**: decisions, benchmarks and components are colour-grouped.
-   A decision with no links to a component is a smell.
+The vault is the **repository root** (the same `ARES` folder you code in; see
+[ADR-0004](decisions/0004-decision-log-in-obsidian.md)). Its settings live in
+`.obsidian/` at the root and are committed, so every teammate gets the same setup.
 
-**Link format:** the vault uses ordinary relative Markdown links
-(`[text](../components/x.md)`), not `[[wikilinks]]`, so every note also renders
-and links correctly on GitHub. Code is referenced by repo path in the note's
-properties (`code:`), because `src/` is outside the vault.
+1. In Obsidian: **Open folder as vault** → choose the repo's root folder.
+   Obsidian skips dot-folders (`.git`, `.venv`, `.github`, `.claude`) by itself;
+   `exercises/`, `node_modules`, `__pycache__` and `*.egg-info` are excluded in
+   the vault settings.
+2. Settings → Core plugins → turn on **Templates** (the folder is already set to
+   `docs/templates`). Graph view, Backlinks and Properties are on by default.
+3. New decision: new notes are created in `docs/decisions/` by default. Run
+   *Templates: Insert template* → `decision`, then add a row to
+   [`DECISIONS.md`](DECISIONS.md).
+4. Open **Graph view**. Colour groups: decisions, benchmarks, components,
+   OpenSpec, code. Only notes with at least one link are shown, so a decision
+   that links to nothing won't appear (and shouldn't exist).
+5. You see the branch that is checked out. To see the merged decision log, have
+   `main` checked out.
+
+**Link format:** ordinary relative Markdown links, not `[[wikilinks]]`, so every
+note also renders and links correctly on GitHub. Because the vault is the whole
+repo, a decision record can link straight to its OpenSpec change
+(`../../openspec/changes/<change>/design.md`) and to code
+(`../../src/ares/<file>.py`), and those links work in both places.

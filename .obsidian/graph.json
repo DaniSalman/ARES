@@ -1,0 +1,12 @@
+{
+  "showTags": false,
+  "showAttachments": true,
+  "showOrphans": false,
+  "colorGroups": [
+    { "query": "path:docs/decisions", "color": { "a": 1, "rgb": 14701138 } },
+    { "query": "path:docs/benchmarks", "color": { "a": 1, "rgb": 5431378 } },
+    { "query": "path:docs/components", "color": { "a": 1, "rgb": 3381759 } },
+    { "query": "path:openspec", "color": { "a": 1, "rgb": 16750848 } },
+    { "query": "path:src", "color": { "a": 1, "rgb": 10066329 } }
+  ]
+}

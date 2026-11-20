@@ -1,9 +1,0 @@
-{
-  "useMarkdownLinks": true,
-  "newLinkFormat": "relative",
-  "alwaysUpdateLinks": true,
-  "newFileLocation": "folder",
-  "newFileFolderPath": "decisions",
-  "attachmentFolderPath": "benchmarks/assets",
-  "showUnsupportedFiles": false
-}

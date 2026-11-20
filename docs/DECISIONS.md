@@ -9,7 +9,6 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 | ID | Decision point | Status | Comes from | Benchmark |
 |---|---|---|---|---|
 | [ADR-0001](decisions/0001-red-agent-foundation.md) | What the Red agent is built on (custom ReAct / Strix / CAI) | evaluating — PR #63 on hold (draft) | #11–#13 | [BENCH-001](benchmarks/BENCH-001-red-foundation-a-vs-b.md) planned |
-| [ADR-0004](decisions/0004-decision-log-in-obsidian.md) | Where decisions are recorded (this vault) | proposed | 2026-11-20 request | — |
 | [ADR-0005](decisions/0005-tool-execution-model.md) | How external tools are executed and contained | proposed | PR #47 | [BENCH-002](benchmarks/BENCH-002-scope-escape-suite.md) planned |
 | [ADR-0006](decisions/0006-scope-granularity-host-vs-port.md) | Allow hosts, or host + port pairs | proposed | `main` + PRs #47, #49 | [BENCH-002](benchmarks/BENCH-002-scope-escape-suite.md) planned |
 | [ADR-0007](decisions/0007-v1-practice-target.md) | Which practice target(s) v1 runs against | proposed | PRs #48, #56 | small timing test (needs image pull) |
@@ -21,10 +20,13 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 
 | ID | Decision | Status |
 |---|---|---|
+| [ADR-0004](decisions/0004-decision-log-in-obsidian.md) | The decision vault lives in the ARES repo; the repo root is the Obsidian vault | accepted 2026-11-20 (Dani) |
 | [ADR-0002](decisions/0002-github-not-jira.md) | Project management on GitHub, not Jira | accepted (pre-dates this process) |
 | [ADR-0003](decisions/0003-one-time-github-setup.md) | One-time GitHub setup | accepted (pre-dates this process) |
 
 ## Decisions noticed but not yet written up
+
+- How a decision record is added on each PR (Dani's flow: it rides with the OpenSpec spec), and its four open refinements — see the end of [ADR-0004](decisions/0004-decision-log-in-obsidian.md).
 
 - Hostnames in the allowlist are matched exactly and never resolved through DNS ([Scope guard](components/scope-guard.md)).
 - The structured PoC format and `replay()` contract between Red and Blue (#57, #50).
