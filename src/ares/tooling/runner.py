@@ -7,21 +7,27 @@ out-of-scope target raises :class:`~ares.scope.ScopeError` and nothing runs.
 
 Tool output is captured and returned as data, never interpreted or executed.
 Execution is time-bounded and the captured output is size-bounded. Every scope
-decision (allow/deny) is recorded to an injectable audit sink.
+decision (allow/deny) is recorded to an injectable audit sink. Implements the
+`tool-execution` capability (openspec/specs/tool-execution).
 
 The body follows the design of ``origin/tooling/task/scope-guarded-runner``
-(commit f060e29), with one addition: the child runs in its own process group,
-and a timeout kills the whole group, so a PoC script's background servers can
-never outlive it.
+(commit f060e29), with these additions:
+
+- the child runs in its own process group, and the whole group is killed on
+  timeout and again after a normal exit, so a PoC's background servers never
+  outlive it;
+- the child gets a minimal, sanitised environment (see :func:`sanitized_env`):
+  no proxies, no secrets unless whitelisted, npm forced offline.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess  # noqa: S404 - this is the one audited place ARES executes tools
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +36,48 @@ from ares.scope import ScopeError, ScopeGuard
 # Default cap on captured stdout/stderr (characters), so a noisy tool cannot
 # exhaust memory. Overridable per runner.
 DEFAULT_MAX_OUTPUT = 4 * 1024 * 1024
+
+# Seconds to wait for pipes to drain after killing a timed-out process group.
+DRAIN_TIMEOUT_S = 5.0
+
+# Variables inherited from the parent environment by default.
+BASE_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR")
+LOCAL_NO_PROXY = "localhost,127.0.0.1,::1"
+_SECRET_RE = re.compile(r"KEY|TOKEN|SECRET", re.IGNORECASE)
+
+
+def _is_proxy_var(name: str) -> bool:
+    return name.lower().endswith("_proxy")
+
+
+def sanitized_env(
+    extra: Mapping[str, str] | None = None,
+    *,
+    allow_secrets: Iterable[str] = (),
+    source: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Build the minimal environment a guarded child process receives.
+
+    - Inherits only :data:`BASE_ENV_KEYS` from ``source`` (default ``os.environ``).
+    - Adds the caller's ``extra`` keys, except proxy variables (always dropped)
+      and secret-looking keys (``*KEY*``, ``*TOKEN*``, ``*SECRET*``) unless named
+      in ``allow_secrets``.
+    - Forces ``NO_PROXY``/``no_proxy`` to the loopback set and
+      ``npm_config_offline=true``, so any ``npm install`` fails closed.
+    """
+    src = os.environ if source is None else source
+    allowed = set(allow_secrets)
+    env = {k: src[k] for k in BASE_ENV_KEYS if k in src}
+    for key, value in (extra or {}).items():
+        if _is_proxy_var(key):
+            continue
+        if _SECRET_RE.search(key) and key not in allowed:
+            continue
+        env[key] = value
+    env["NO_PROXY"] = LOCAL_NO_PROXY
+    env["no_proxy"] = LOCAL_NO_PROXY
+    env["npm_config_offline"] = "true"
+    return env
 
 
 @dataclass
@@ -90,6 +138,16 @@ class GuardedRunner:
             return text
         return text[: self.max_output] + "\n...[truncated by ARES GuardedRunner]"
 
+    def check(self, target: str) -> str:
+        """Scope-check ``target`` and record the decision; raise ``ScopeError`` if denied."""
+        try:
+            host = self.guard.check(target)
+        except ScopeError as exc:
+            self._record(ScopeDecision(target=target, allowed=False, reason=str(exc)))
+            raise
+        self._record(ScopeDecision(target=target, allowed=True, reason=f"-> {host}"))
+        return host
+
     def run(
         self,
         argv: list[str],
@@ -97,24 +155,20 @@ class GuardedRunner:
         target: str,
         timeout: float = 120.0,
         cwd: str | Path | None = None,
-        env: dict[str, str] | None = None,
+        env: Mapping[str, str] | None = None,
+        allow_secrets: Iterable[str] = (),
     ) -> ToolResult:
         """Scope-check ``target``, then run ``argv``.
 
         Raises :class:`ScopeError` (before spawning anything) if ``target`` is not
-        on the allowlist. ``argv`` is executed with ``shell=False`` (no shell
-        interpolation); the caller builds the argument list explicitly. A timeout
-        is returned as a ``ToolResult`` with ``timed_out=True``, not raised.
+        on the allowlist. ``argv`` is executed with ``shell=False``. ``env`` holds
+        extra variables, merged into :func:`sanitized_env`. A timeout is returned
+        as a ``ToolResult`` with ``timed_out=True``, not raised.
         """
         # 1. Scope check FIRST: unconditional, before any process is created.
-        try:
-            host = self.guard.check(target)
-        except ScopeError as exc:
-            self._record(ScopeDecision(target=target, allowed=False, reason=str(exc)))
-            raise
-        self._record(ScopeDecision(target=target, allowed=True, reason=f"-> {host}"))
+        self.check(target)
 
-        # 2. Execute in a new process group. shell=False + argv list avoids injection.
+        # 2. Execute in a new process group with a sanitised environment.
         start = time.monotonic()
         proc = subprocess.Popen(  # noqa: S603 - argv list, shell=False, scope-checked above
             argv,
@@ -122,35 +176,44 @@ class GuardedRunner:
             stderr=subprocess.PIPE,
             text=True,
             cwd=cwd,
-            env=env,
+            env=sanitized_env(env, allow_secrets=allow_secrets),
             start_new_session=True,
         )
+        timed_out = False
         try:
-            stdout, stderr = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                self._kill_group(proc)
+                try:
+                    stdout, stderr = proc.communicate(timeout=DRAIN_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    stdout, stderr = "", ""
+                    for pipe in (proc.stdout, proc.stderr):
+                        if pipe is not None:
+                            pipe.close()
+        finally:
+            # Reap anything the child left behind in its group (e.g. a server
+            # started with `&`), whether it exited normally or timed out.
             self._kill_group(proc)
-            stdout, stderr = proc.communicate()
-            return ToolResult(
-                argv=argv,
-                returncode=-1,
-                stdout=self._truncate(_as_text(stdout)),
-                stderr=self._truncate(_as_text(stderr)),
-                duration_s=time.monotonic() - start,
-                timed_out=True,
-            )
 
         return ToolResult(
             argv=argv,
-            returncode=proc.returncode,
+            returncode=-1 if timed_out else proc.returncode,
             stdout=self._truncate(_as_text(stdout)),
             stderr=self._truncate(_as_text(stderr)),
             duration_s=time.monotonic() - start,
-            timed_out=False,
+            timed_out=timed_out,
         )
 
     @staticmethod
     def _kill_group(proc: subprocess.Popen[str]) -> None:
+        killpg = getattr(os, "killpg", None)
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+            if killpg is not None:
+                killpg(proc.pid, signal.SIGKILL)
+            else:  # Windows: no process groups via killpg
+                proc.kill()
+        except OSError:  # includes ProcessLookupError (group already gone)
             pass

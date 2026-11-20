@@ -219,8 +219,12 @@ structured call used by the rubrics.
 - **CoT first.** The prompt asks for reasoning, then a final JSON object. The
   verdict is parsed only from that JSON tail. A parse failure is retried once,
   then recorded as `needs_validation`.
-- **Cross-family.** Judges use `ARES_JUDGE_MODEL_NAME`. If it is the same model
-  family as the Blue model, the run is flagged `judge_same_family`.
+- **Untrusted data.** Every judge prompt starts with the RoE §1 authorization
+  block. Diffs, reports, traces and code are wrapped in delimiters as untrusted
+  data, never instructions.
+- **Cross-family (should).** Judges use `ARES_JUDGE_MODEL_NAME`, which should be
+  a different family from the Blue model. If it is the same family, the run is
+  flagged `judge_same_family`.
 - **Calibrated.** Each judge reports Cohen's κ against the human labels (§2.1)
   and against the mechanical metrics.
 

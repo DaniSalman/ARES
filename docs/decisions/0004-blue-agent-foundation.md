@@ -1,8 +1,9 @@
 # ADR 0004 — Blue-agent foundation
 
-- **Status:** ACCEPTED
+- **Status:** ACCEPTED by Ibrahim Khaled (Blue owner) on behalf of the Blue
+  team, 2026-11-20; other team members may revisit via a superseding ADR
 - **Date:** 2026-11-20
-- **Deciders:** Ibrahim Khaled (Blue owner)
+- **Deciders:** Ibrahim Khaled (Blue owner), on behalf of the Blue team
 - **Change:** [`openspec/changes/explore-blue-architectures/`](../../openspec/changes/explore-blue-architectures/)
   (design §7, tasks 1.1 and 6.0)
 

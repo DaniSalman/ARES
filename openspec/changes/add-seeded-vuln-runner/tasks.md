@@ -17,8 +17,9 @@
 
 ## 2. GuardedRunner subprocess body
 - [x] 2.1 Replace the `NotImplementedError` in `GuardedRunner.run` with a real
-      `subprocess.run` (argv list, `shell=False`, `capture_output=True`,
-      `text=True`, honoring `timeout`) returning a populated `ToolResult`.
+      `subprocess.Popen` (argv list, `shell=False`, captured stdout/stderr,
+      `text=True`, own process group, sanitised env, honoring `timeout`)
+      returning a populated `ToolResult`.
 - [x] 2.2 Keep `self.guard.check(target)` as the first statement; add a test that a
       target outside the allowlist raises `ScopeError` and spawns no process.
 - [x] 2.3 Map subprocess timeout to a `ToolResult` (or a typed timeout error), not
@@ -39,7 +40,7 @@
       from the marker line, `raw_evidence` = trimmed stdout). Only a reproduced
       lab gets `verdict=confirmed`.
 - [x] 3.6 Return a structured `LabRunResult` list (per-lab: id, verdict, finding,
-      raw oracle evidence) + an aggregate (`found X/Y`).
+      raw oracle evidence) + an aggregate (`reproduced X/Y, confirmed X/Y`).
 
 ## 4. VulnClass decision (reviewer)
 - [x] 4.1 Reviewer picks: extend `VulnClass` enum with the nine manifest classes,

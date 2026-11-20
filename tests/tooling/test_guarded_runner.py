@@ -1,13 +1,16 @@
 """GuardedRunner: scope check first, then a real subprocess (tasks 2.1-2.3)."""
 
+import json
+import os
 import subprocess
 import sys
+import time
 
 import pytest
 
 from ares.scope import ScopeError, ScopeGuard
 from ares.scope.allowlist import load_allowlist
-from ares.tooling.runner import GuardedRunner
+from ares.tooling.runner import GuardedRunner, sanitized_env
 
 
 @pytest.fixture
@@ -48,3 +51,68 @@ def test_output_is_truncated() -> None:
     res = small.run([sys.executable, "-c", "print('x' * 100)"], target="localhost")
     assert res.stdout.startswith("x" * 10)
     assert "truncated" in res.stdout
+
+
+def test_sanitized_env_strips_proxy_and_secrets() -> None:
+    src = {"PATH": "/usr/bin", "HOME": "/h", "AWS_SECRET": "x", "OPENAI_API_KEY": "k"}
+    extra = {
+        "HTTPS_PROXY": "http://proxy:3128",
+        "http_proxy": "http://proxy:3128",
+        "GITHUB_TOKEN": "t",
+        "MY_API_KEY": "allowed",
+        "PORT": "4001",
+    }
+    env = sanitized_env(extra, allow_secrets={"MY_API_KEY"}, source=src)
+    assert env["PATH"] == "/usr/bin" and env["PORT"] == "4001"
+    assert "HTTPS_PROXY" not in env and "http_proxy" not in env
+    assert "GITHUB_TOKEN" not in env and "OPENAI_API_KEY" not in env and "AWS_SECRET" not in env
+    assert env["MY_API_KEY"] == "allowed"
+
+
+def test_sanitized_env_forces_offline_and_local_no_proxy() -> None:
+    env = sanitized_env(source={"PATH": "/usr/bin"})
+    assert env["npm_config_offline"] == "true"
+    assert env["NO_PROXY"] == env["no_proxy"] == "localhost,127.0.0.1,::1"
+
+
+def test_child_sees_sanitized_env(
+    runner: GuardedRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy:3128")
+    monkeypatch.setenv("ARES_FAKE_SECRET", "s3cr3t")
+    code = "import os, json; print(json.dumps(dict(os.environ)))"
+    res = runner.run([sys.executable, "-c", code], target="localhost", env={"PORT": "1"})
+    seen = json.loads(res.stdout)
+    assert "HTTPS_PROXY" not in seen and "ARES_FAKE_SECRET" not in seen
+    assert seen["npm_config_offline"] == "true" and seen["PORT"] == "1"
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _wait_dead(pid: int, seconds: float = 3.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if not _alive(pid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_group_killed_on_timeout(runner: GuardedRunner) -> None:
+    res = runner.run(["bash", "-c", "sleep 30 & echo $!; wait"], target="localhost", timeout=0.5)
+    assert res.timed_out
+    assert _wait_dead(int(res.stdout.split()[0]))
+
+
+def test_group_killed_after_normal_exit(runner: GuardedRunner) -> None:
+    res = runner.run(
+        ["bash", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"], target="localhost", timeout=10
+    )
+    assert res.returncode == 0 and not res.timed_out
+    assert _wait_dead(int(res.stdout.split()[0]))

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
+import re
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -178,12 +178,37 @@ def to_vuln_class(manifest_class: str) -> VulnClass:
 # --------------------------------------------------------------------------- #
 
 OracleStatus = Literal[
-    "reproduced_and_fixed",  # exit 0 + CONFIRMED + FIX VERIFIED
-    "markers_without_exit0",  # both markers, but exit != 0
-    "fix_failed",  # CONFIRMED, then FIX FAILED / no FIX VERIFIED
-    "not_reproduced",  # explicit "not reproduced"
+    "reproduced_and_fixed",  # exit 0, CONFIRMED before FIX VERIFIED, no negative marker
+    "markers_without_exit0",  # both markers in order, but exit != 0
+    "markers_out_of_order",  # FIX VERIFIED appears before CONFIRMED
+    "fix_failed",  # CONFIRMED and a FIX FAILED line
+    "fix_not_verified",  # CONFIRMED, but no FIX VERIFIED line
+    "conflicting_markers",  # CONFIRMED plus 'not reproduced' / 'inconclusive'
+    "not_reproduced",  # explicit 'not reproduced', no CONFIRMED
     "inconclusive",  # lab 011 wording, or no marker at all
 ]
+
+# Positive markers are anchored to the PoC's ">>> " marker lines. A CONFIRMED
+# line may have up to 3 leading words (e.g. "ReDoS", "SESSION FORGERY"), none of
+# which may be a negation; \b rejects "UNCONFIRMED".
+_CONFIRMED_RE = re.compile(
+    r"^\s*>>>\s+(?:(?!(?i:not|no|never)\b)[A-Za-z][\w/-]*\s+){0,3}CONFIRMED\b"
+)
+_FIX_VERIFIED_RE = re.compile(r"^\s*>>>\s+FIX VERIFIED\b")
+# Negative markers count anywhere in the output.
+_FIX_FAILED_RE = re.compile(r"\bFIX FAILED\b")
+_NOT_REPRODUCED_RE = re.compile(r"\bnot reproduced\b", re.IGNORECASE)
+_INCONCLUSIVE_RE = re.compile(r"\binconclusive\b", re.IGNORECASE)
+
+_REPRODUCED = frozenset(
+    {
+        "reproduced_and_fixed",
+        "markers_without_exit0",
+        "markers_out_of_order",
+        "fix_failed",
+        "fix_not_verified",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -195,44 +220,62 @@ class OracleOutcome:
 
     @property
     def reproduced(self) -> bool:
-        return self.confirmed_line is not None
+        """The vulnerable build reproduced (an unambiguous CONFIRMED line)."""
+        return self.status in _REPRODUCED
 
     @property
     def fix_verified(self) -> bool:
-        return self.fix_line is not None and "FIX VERIFIED" in self.fix_line
+        """The fixed build blocked the attack, with no contradicting marker."""
+        return self.status in ("reproduced_and_fixed", "markers_without_exit0")
 
 
-def _marker_line(lines: list[str], marker: str) -> str | None:
-    for line in lines:
-        if marker in line:
-            return line.strip().removeprefix(">>>").strip()
+def _first(lines: list[str], pattern: re.Pattern[str]) -> int | None:
+    for i, line in enumerate(lines):
+        if pattern.search(line):
+            return i
     return None
 
 
+def _clean(line: str) -> str:
+    return line.strip().removeprefix(">>>").strip()
+
+
 def parse_oracle(returncode: int, stdout: str) -> OracleOutcome:
-    """Apply the shared oracle contract to one ``poc.sh`` run (no subprocess)."""
+    """Apply the shared oracle contract to one ``poc.sh`` run (no subprocess).
+
+    Confirmed requires exit 0, a CONFIRMED marker line before a FIX VERIFIED
+    marker line, and no FIX FAILED / not reproduced / inconclusive line anywhere.
+    """
     lines = stdout.splitlines()
     exit_ok = returncode == 0
-    confirmed = _marker_line(lines, "CONFIRMED")
-    verified = _marker_line(lines, "FIX VERIFIED")
-    failed = _marker_line(lines, "FIX FAILED")
+    i_conf = _first(lines, _CONFIRMED_RE)
+    i_ver = _first(lines, _FIX_VERIFIED_RE)
+    i_fail = _first(lines, _FIX_FAILED_RE)
+    not_repro = _first(lines, _NOT_REPRODUCED_RE) is not None
+    inconclusive = _first(lines, _INCONCLUSIVE_RE) is not None
 
     status: OracleStatus
-    if confirmed and verified and exit_ok:
-        status = "reproduced_and_fixed"
-    elif confirmed and verified:
-        status = "markers_without_exit0"
-    elif confirmed:
+    if i_conf is None:
+        status = "not_reproduced" if not_repro else "inconclusive"
+    elif i_fail is not None:
         status = "fix_failed"
-    elif _marker_line(lines, "not reproduced"):
-        status = "not_reproduced"
+    elif not_repro or inconclusive:
+        status = "conflicting_markers"
+    elif i_ver is None:
+        status = "fix_not_verified"
+    elif i_ver < i_conf:
+        status = "markers_out_of_order"
+    elif not exit_ok:
+        status = "markers_without_exit0"
     else:
-        status = "inconclusive"
+        status = "reproduced_and_fixed"
+
+    fix_idx = i_fail if i_fail is not None else i_ver
     return OracleOutcome(
         status=status,
         exit_ok=exit_ok,
-        confirmed_line=confirmed,
-        fix_line=verified or failed,
+        confirmed_line=_clean(lines[i_conf]) if i_conf is not None else None,
+        fix_line=_clean(lines[fix_idx]) if fix_idx is not None else None,
     )
 
 
@@ -277,20 +320,18 @@ class RunSummary:
         return len(self.results)
 
     @property
-    def found(self) -> int:
+    def reproduced(self) -> int:
+        """Labs whose vulnerable build reproduced (unambiguous CONFIRMED marker)."""
         return sum(1 for r in self.results if r.oracle is not None and r.oracle.reproduced)
 
     @property
-    def fix_verified(self) -> int:
-        return sum(1 for r in self.results if r.oracle is not None and r.oracle.fix_verified)
-
-    @property
     def confirmed(self) -> int:
+        """Labs with a ``confirmed`` Finding: reproduced AND fix verified AND exit 0."""
         return sum(1 for r in self.results if r.status == "confirmed")
 
     @property
     def aggregate(self) -> str:
-        return f"found {self.confirmed} / {self.total}"
+        return f"reproduced {self.reproduced}/{self.total}, confirmed {self.confirmed}/{self.total}"
 
 
 def _npm_deps_present(lab: LabEntry, lab_dir: Path) -> bool:
@@ -324,20 +365,23 @@ def run_lab(
     *,
     repo_root: str | Path = REPO_ROOT,
     timeout: float = DEFAULT_TIMEOUT_S,
-    allow_npm_install: bool = False,
 ) -> LabRunResult:
-    """Scope-check and run one lab, then apply the oracle."""
+    """Scope-check and run one lab, then apply the oracle.
+
+    A lab that needs npm packages it does not have is skipped: installing them is
+    a manual human step (labs/owasp/README.md), and the runner's environment
+    forces npm offline so a PoC cannot fetch them itself.
+    """
     lab_dir = Path(repo_root) / lab.path
 
-    # Scope first: the secondary service (if any), then the primary target inside run().
+    # Scope first (recorded in runner.audit_log): the secondary service, if any,
+    # then the primary target (again inside run()).
     try:
         if lab.secondary_service is not None:
             svc = lab.secondary_service
-            runner.guard.check(f"{svc.host}:{svc.port}")
-        if lab.needs_npm_install and not allow_npm_install and not _npm_deps_present(
-            lab, lab_dir
-        ):
-            runner.guard.check(lab.scope_target)
+            runner.check(f"{svc.host}:{svc.port}")
+        if lab.needs_npm_install and not _npm_deps_present(lab, lab_dir):
+            runner.check(lab.scope_target)
             return LabRunResult(
                 lab.id, "skipped", reason="needs npm install (awaiting human OK)"
             )
@@ -346,7 +390,6 @@ def run_lab(
             target=lab.scope_target,
             timeout=timeout,
             cwd=lab_dir,
-            env=dict(os.environ),
         )
     except ScopeError as exc:
         return LabRunResult(lab.id, "refused", reason=f"ScopeError: {exc}")
@@ -401,7 +444,6 @@ def run_manifest(
     lab_ids: list[str] | None = None,
     repo_root: str | Path = REPO_ROOT,
     timeout: float = DEFAULT_TIMEOUT_S,
-    allow_npm_install: bool = False,
 ) -> RunSummary:
     """Run every (or every selected) lab and return per-lab results + aggregate."""
     runner = runner or GuardedRunner()
@@ -410,13 +452,7 @@ def run_manifest(
         if lab_ids and lab.id not in lab_ids:
             continue
         summary.results.append(
-            run_lab(
-                lab,
-                runner,
-                repo_root=repo_root,
-                timeout=timeout,
-                allow_npm_install=allow_npm_install,
-            )
+            run_lab(lab, runner, repo_root=repo_root, timeout=timeout)
         )
     return summary
 
@@ -433,8 +469,8 @@ def main(argv: list[str] | None = None) -> int:
     summary = run_manifest(manifest, lab_ids=args.labs, timeout=args.timeout)
     out = {
         "aggregate": summary.aggregate,
-        "found": summary.found,
-        "fix_verified": summary.fix_verified,
+        "reproduced": summary.reproduced,
+        "confirmed": summary.confirmed,
         "total": summary.total,
         "results": [r.to_dict() for r in summary.results],
     }

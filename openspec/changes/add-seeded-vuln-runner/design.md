@@ -38,7 +38,11 @@ shared with Red, stays unchanged. `labs.py` implements this in one function,
 
 The de-facto contract (every lab's `poc.sh`, under `set -euo pipefail`):
 exit 0 ⇒ the vulnerable variant reproduced AND the fixed variant verified.
-Markers: `CONFIRMED`, `not reproduced`, `FIX VERIFIED`, `FIX FAILED`. Lab 011 is
+Markers: `CONFIRMED`, `not reproduced`, `FIX VERIFIED`, `FIX FAILED`. The parser
+uses anchored, word-boundary regexes on the `>>> ` marker lines, so
+`NOT CONFIRMED` and `UNCONFIRMED` never count. `confirmed` requires exit 0, a
+CONFIRMED line before a FIX VERIFIED line, and no `FIX FAILED`,
+`not reproduced` or `inconclusive` line anywhere. Lab 011 is
 a CLI fixture that prints `ReDoS CONFIRMED` (substring `CONFIRMED`) and, on
 failure, `inconclusive` rather than `not reproduced` — the parser treats the
 `CONFIRMED` + `FIX VERIFIED` substrings plus exit 0 as the canonical signal and
@@ -67,8 +71,28 @@ background servers cannot outlive it. `run` also accepts `cwd` and `env`.
 **Skip rule.** A lab with `needs_npm_install: true` whose `node_modules/` is
 absent is recorded `skipped` ("needs npm install (awaiting human OK)") instead
 of being run, because its `poc.sh` would fetch from the npm registry, a host
-outside the allowlist. A CLI-only lab (null host) is scope-checked as
+outside the allowlist. There is no override flag; installing is a manual human
+step (`labs/owasp/README.md`). A CLI-only lab (null host) is scope-checked as
 `localhost`.
+
+**Environment.** `GuardedRunner.run` gives the child a minimal environment:
+`PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, plus keys the caller passes. Every
+`*_PROXY`/`*_proxy` is dropped. Keys matching `*KEY*`, `*TOKEN*` or `*SECRET*`
+are dropped unless the caller whitelists them. `NO_PROXY`/`no_proxy` are set to
+`localhost,127.0.0.1,::1` and `npm_config_offline=true`, so any `npm install`
+fails closed.
+
+## Merge notes
+
+When this branch and `origin/tooling/task/scope-guarded-runner` both land,
+`src/ares/tooling/runner.py` conflicts. Resolve it as follows:
+
+- Keep **this** `Popen` body (process-group kill in `finally`, sanitised env,
+  recorded `check()`).
+- Keep origin's module docstring reference to the `tool-execution` spec.
+- Origin's `tests/test_tool_runner.py` must patch `subprocess.Popen` instead of
+  `subprocess.run`. Otherwise its no-spawn check is vacuous, because `run` is
+  never called.
 
 **Live result (2026-11-20):** found 12 / 12, fix verified 12 / 12; see
 `labs/owasp/LIVE_VERIFICATION.md`.

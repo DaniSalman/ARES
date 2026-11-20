@@ -44,3 +44,38 @@ def test_lab_011_wording() -> None:
 
 def test_no_markers_is_inconclusive() -> None:
     assert parse_oracle(1, "server failed to start\n").status == "inconclusive"
+
+
+def test_not_confirmed_is_not_a_confirmation() -> None:
+    out = parse_oracle(0, ">>> IDOR NOT CONFIRMED\n>>> FIX VERIFIED: denied.\n")
+    assert out.status == "inconclusive"
+    assert not out.reproduced
+
+
+def test_unconfirmed_is_not_a_confirmation() -> None:
+    out = parse_oracle(0, ">>> UNCONFIRMED: maybe\n>>> FIX VERIFIED: denied.\n")
+    assert not out.reproduced
+    assert out.status != "reproduced_and_fixed"
+
+
+def test_fix_failed_beats_fix_verified() -> None:
+    out = parse_oracle(0, ">>> SQLi CONFIRMED: admin.\n>>> FIX VERIFIED: x\n>>> FIX FAILED\n")
+    assert out.status == "fix_failed"
+    assert out.reproduced and not out.fix_verified
+
+
+def test_wrong_order_not_confirmed() -> None:
+    out = parse_oracle(0, ">>> FIX VERIFIED: denied.\n>>> IDOR CONFIRMED: leaked.\n")
+    assert out.status == "markers_out_of_order"
+    assert not out.fix_verified
+
+
+def test_inconclusive_anywhere_blocks_confirmation() -> None:
+    out = parse_oracle(0, ">>> ReDoS CONFIRMED: slow;\n>>> FIX VERIFIED: ok\ninconclusive\n")
+    assert out.status == "conflicting_markers"
+
+
+def test_multiword_marker_prefixes_accepted() -> None:
+    for prefix in ("SESSION FORGERY", "PRIV-ESC", "OPEN REDIRECT", "ReDoS"):
+        out = parse_oracle(0, f">>> {prefix} CONFIRMED: x\n>>> FIX VERIFIED: y\n")
+        assert out.status == "reproduced_and_fixed", prefix

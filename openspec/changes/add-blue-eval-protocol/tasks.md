@@ -268,8 +268,12 @@
 - [ ] 7.4 Implement the `Judge` core in `src/ares/judge/judge.py`, keeping its
       public interface: a litellm call on `ARES_JUDGE_MODEL_NAME`, a CoT-first
       prompt, a strict parse of the final JSON tail, one retry on a parse
-      failure and then `needs_validation`, and the `judge_same_family` check.
-      Fake-LLM tests in `tests/judge/test_judge.py` (no network).
+      failure and then `needs_validation`, the `judge_same_family` check, and a
+      prompt that starts with the RoE §1 authorization block and wraps diffs,
+      reports and traces in untrusted-data delimiters. Fake-LLM tests in
+      `tests/judge/test_judge.py` (no network), including one where a version-B
+      injected instruction in the evidence is not followed and the verdict is
+      still parsed from the structured field.
 - [ ] 7.5 Add `fix_judge` to `src/ares/eval/blue/judges.py`: full finding +
       diff + rationale in, no oracle results; `fixed: yes/no` out. Fake-LLM
       tests in `tests/eval/blue/test_judges.py`, including the no-oracle input

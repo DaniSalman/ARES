@@ -22,16 +22,23 @@ def _lab(lab_id: str) -> LabEntry:
 class FakeRunner(GuardedRunner):
     """Scope-checks for real, but returns canned output instead of spawning."""
 
-    def __init__(self, stdout: str, returncode: int = 0) -> None:
+    def __init__(self, stdout: str, returncode: int = 0, timed_out: bool = False) -> None:
         super().__init__(ScopeGuard(load_allowlist(LOCAL)))
         self._stdout = stdout
         self._rc = returncode
+        self._timed_out = timed_out
         self.calls: list[list[str]] = []
 
-    def run(self, argv, *, target, timeout=120.0, cwd=None, env=None):  # type: ignore[override]
-        self.guard.check(target)
+    def run(self, argv, *, target, timeout=120.0, cwd=None, env=None, allow_secrets=()):  # type: ignore[override]
+        self.check(target)
         self.calls.append(argv)
-        return ToolResult(argv=argv, returncode=self._rc, stdout=self._stdout, stderr="")
+        return ToolResult(
+            argv=argv,
+            returncode=-1 if self._timed_out else self._rc,
+            stdout=self._stdout,
+            stderr="",
+            timed_out=self._timed_out,
+        )
 
 
 def test_out_of_allowlist_entry_refused_without_spawn(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -54,6 +61,21 @@ def test_secondary_service_is_scope_checked(monkeypatch: pytest.MonkeyPatch) -> 
     res = run_lab(lab.model_copy(update={"secondary_service": svc}),
                   GuardedRunner(ScopeGuard(load_allowlist(LOCAL))))
     assert res.status == "refused"
+
+
+def test_secondary_check_is_audited() -> None:
+    runner = FakeRunner(">>> SSRF CONFIRMED: x\n>>> FIX VERIFIED: y\n")
+    run_lab(_lab("008"), runner)
+    assert [d.target for d in runner.audit_log] == ["127.0.0.1:4208", "127.0.0.1:4008"]
+    assert all(d.allowed for d in runner.audit_log)
+
+
+def test_timeout_needs_validation() -> None:
+    out = ">>> IDOR CONFIRMED: x\n>>> FIX VERIFIED: y\n"
+    res = run_lab(_lab("001"), FakeRunner(out, returncode=0, timed_out=True))
+    assert res.status == "needs_validation"
+    assert res.verdict is Verdict.NEEDS_VALIDATION
+    assert res.finding is None
 
 
 def test_reproduced_lab_yields_confirmed_finding_with_poc() -> None:
@@ -100,7 +122,7 @@ def test_npm_lab_without_node_modules_is_skipped(tmp_path: Path) -> None:
 def test_aggregate() -> None:
     out = ">>> X CONFIRMED: y\n>>> FIX VERIFIED: z\n"
     summary = run_manifest(load_manifest(), FakeRunner(out), lab_ids=["001", "002"])
-    assert summary.aggregate == "found 2 / 2"
+    assert summary.aggregate == "reproduced 2/2, confirmed 2/2"
 
 
 @pytest.mark.skipif(
@@ -108,9 +130,15 @@ def test_aggregate() -> None:
     reason="live lab run is opt-in: set ARES_RUN_LAB_E2E=1 (runs node apps on 127.0.0.1)",
 )
 def test_live_labs_end_to_end() -> None:
-    summary = run_manifest(load_manifest(), GuardedRunner(ScopeGuard(load_allowlist(LOCAL))))
-    runnable = [r for r in summary.results if r.status != "skipped"]
-    assert runnable
-    for r in runnable:
+    manifest = load_manifest()
+    summary = run_manifest(manifest, GuardedRunner(ScopeGuard(load_allowlist(LOCAL))))
+    skipped = [r.lab_id for r in summary.results if r.status == "skipped"]
+    if skipped and os.environ.get("ARES_ALLOW_LAB_SKIP") != "1":
+        pytest.fail(f"labs skipped {skipped}; set ARES_ALLOW_LAB_SKIP=1 to accept skips")
+    for r in summary.results:
+        if r.status == "skipped":
+            continue
         assert r.status == "confirmed", (r.lab_id, r.reason, r.evidence[-500:])
         assert r.finding is not None and r.finding.poc is not None
+    if not skipped:
+        assert summary.confirmed == len(manifest.labs) == 12

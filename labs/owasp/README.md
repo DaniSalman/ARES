@@ -28,8 +28,20 @@ bash poc.sh
 ```
 **Requirements:** Node.js ≥ 22 (built-in `node:sqlite`, global `fetch`), `curl`,
 and `sqlite3` (lab 007 only). Labs 009 and 011 are *component fixtures* around
-real npm libraries and install a pinned version on first run (the only steps
-that touch the network; `node_modules/` is gitignored).
+real npm libraries pinned in their `package.json` (`node_modules/` is
+gitignored).
+
+**npm install is a manual human step.** The npm registry is outside the ARES
+allowlist, so the eval runner (`src/ares/eval/labs.py`) never installs packages.
+It runs PoCs with `npm_config_offline=true` and no proxies, and it records a lab
+whose `node_modules/` is missing as `skipped: needs npm install (awaiting human
+OK)`. To enable labs 009 and 011, a human runs once, from a trusted shell:
+
+```bash
+(cd labs/owasp/tier-2-real-library-fixtures/009-express-open-redirect && npm ci)
+(cd labs/owasp/tier-2-real-library-fixtures/011-path-to-regexp-redos/src && npm ci)
+(cd labs/owasp/tier-2-real-library-fixtures/011-path-to-regexp-redos/fixed && npm ci)
+```
 
 ## Realism tiers
 

@@ -97,7 +97,7 @@ reproduce SHALL NOT be marked `confirmed`.
 ### Requirement: Aggregate seeded-set outcome
 
 The runner SHALL return a structured per-lab result list plus an aggregate
-outcome (`found X / Y`) over the manifest, so the eval harness can report the
+outcome (`reproduced X/Y, confirmed X/Y`) over the manifest, so the eval harness can report the
 seeded-set outcome score defined in `docs/EVALUATION.md`.
 
 #### Scenario: Full manifest run reports 12/12
@@ -105,4 +105,4 @@ seeded-set outcome score defined in `docs/EVALUATION.md`.
 - **WHEN** the runner is run over the 12-lab manifest in an environment where all
   labs reproduce
 - **THEN** it returns 12 confirmed `Finding`s, each with a `ProofOfConcept`
-- **AND** the aggregate reports `found 12 / 12`
+- **AND** the aggregate reports `reproduced 12/12, confirmed 12/12`
