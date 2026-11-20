@@ -1,0 +1,87 @@
+[
+  {
+    "cell": null,
+    "code": "B904",
+    "end_location": {
+      "column": 63,
+      "row": 39
+    },
+    "filename": "doubletake/patched.py",
+    "fix": null,
+    "location": {
+      "column": 17,
+      "row": 39
+    },
+    "message": "Within an `except` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling",
+    "noqa_row": 39,
+    "url": "https://docs.astral.sh/ruff/rules/raise-without-from-inside-except"
+  },
+  {
+    "cell": null,
+    "code": "S603",
+    "end_location": {
+      "column": 21,
+      "row": 13
+    },
+    "filename": "odori/archiver_vulnerable_original.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 13
+    },
+    "message": "`subprocess` call: check for execution of untrusted input",
+    "noqa_row": 13,
+    "url": "https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true"
+  },
+  {
+    "cell": null,
+    "code": "S102",
+    "end_location": {
+      "column": 5,
+      "row": 21
+    },
+    "filename": "odori/patched.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 21
+    },
+    "message": "Use of `exec` detected",
+    "noqa_row": 21,
+    "url": "https://docs.astral.sh/ruff/rules/exec-builtin"
+  },
+  {
+    "cell": null,
+    "code": "S603",
+    "end_location": {
+      "column": 30,
+      "row": 42
+    },
+    "filename": "shared/core.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 42
+    },
+    "message": "`subprocess` call: check for execution of untrusted input",
+    "noqa_row": 42,
+    "url": "https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true"
+  },
+  {
+    "cell": null,
+    "code": "S602",
+    "end_location": {
+      "column": 36,
+      "row": 20
+    },
+    "filename": "twomillion/vulnerable.py",
+    "fix": null,
+    "location": {
+      "column": 22,
+      "row": 20
+    },
+    "message": "`subprocess` call with `shell=True` identified, security issue",
+    "noqa_row": 20,
+    "url": "https://docs.astral.sh/ruff/rules/subprocess-popen-with-shell-equals-true"
+  }
+]

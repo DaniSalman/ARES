@@ -1,0 +1,10 @@
+{
+  "tool": "ShellCheck 0.11.0",
+  "flags": [
+    "-x",
+    "-P",
+    "SCRIPTDIR"
+  ],
+  "scripts": 9,
+  "findings": []
+}

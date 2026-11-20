@@ -1,0 +1,11 @@
+# Review against existing sshd_config and validate with sshd -t before deployment.
+# Not installed by any script in this bundle. Requires a provisioned chroot.
+Match Group svc_backup
+    ChrootDirectory /srv/sftp/%u
+    ForceCommand internal-sftp -d /incoming
+    DisableForwarding yes
+    PermitTTY no
+    X11Forwarding no
+# /srv, /srv/sftp and /srv/sftp/<user> must be root-owned and not group/world writable.
+# Only /incoming inside the chroot is writable by the backup account.
+# Keep password/key policy and account restrictions aligned with your environment.

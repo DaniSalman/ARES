@@ -43,9 +43,15 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# Ship the PEP 561 marker so downstream/mypy treats ares as typed.
+[tool.setuptools.package-data]
+ares = ["py.typed"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# Intentionally-vulnerable learning content, ingested byte-for-byte; not product code.
+extend-exclude = ["exercises", "labs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S"]  # S = bandit-style security checks

@@ -1,0 +1,27 @@
+--- cap/vulnerable.py
++++ cap/patched.py
+@@ -1,4 +1,4 @@
+-"""Reconstructed capture service with metadata and raw-download paths."""
++"""One object authorization rule protects metadata and downloads."""
+ from core import App, Rejected
+ 
+ class Lab(App):
+@@ -10,13 +10,15 @@
+             "2": {"owner": "reviewer", "tenant": "north", "payload": "PRIVATE_REVIEWER_CAPTURE\n"}}
+ 
+     def handle(self, method, path, actor, data):
+-        self.user(actor)
++        user = self.user(actor)
+         parts = path.strip("/").split("/")
+         if method == "GET" and len(parts) in (2, 3) and parts[0] == "captures":
+             capture = self.captures.get(parts[1])
+-            if capture is None or (len(parts) == 3 and parts[2] != "download"):
++            # Policy: same tenant AND owner, or a same-tenant admin.
++            if (capture is None or (len(parts) == 3 and parts[2] != "download")
++                or capture["tenant"] != user["tenant"]
++                or (capture["owner"] != actor and user["role"] != "admin")):
+                 raise Rejected(404, "not found")
+-            # BUG: authenticated does not mean authorized for this object.
+             if len(parts) == 3:
+                 return {"payload": capture["payload"]}
+             return {"owner": capture["owner"], "tenant": capture["tenant"]}

@@ -1,0 +1,21 @@
+# Example architecture; provision paths/accounts and your reviewed worker first.
+# Does not correspond to a runnable CLI in this bundle; adapt ExecStart explicitly.
+[Unit]
+Description=Unprivileged archive worker
+[Service]
+Type=oneshot
+User=archive-worker
+Group=archive-worker
+ExecStart=/opt/archiver/venv/bin/python3 -I /opt/archiver/worker.py
+WorkingDirectory=/opt/archiver
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths=/opt/archiver /srv/backup-incoming
+ReadWritePaths=/srv/archive
+UMask=0077
+# Code, venv, dependencies and existing __pycache__ must all be protected.
+# -I reduces environment/import-path exposure; it is not a writable-cache fix.
