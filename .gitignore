@@ -52,3 +52,8 @@ openspec/.cache/
 # --- Local artifacts ---
 *.db
 .claude/worktrees/
+
+# --- Obsidian decision vault (docs/): share config, ignore per-user state ---
+docs/.obsidian/workspace*.json
+docs/.obsidian/cache
+docs/.trash/

@@ -10,9 +10,15 @@ Closes #<!-- issue number — REQUIRED. Every PR closes an issue. -->
 
 <!-- Name the change under openspec/changes/ this implements, or "n/a (trivial)". -->
 
+## Decision record(s)
+
+<!-- Link each docs/decisions/NNNN-*.md this PR depends on, with its status.
+     If any is not `accepted`, open this PR as a draft. See docs/DECISION_PROCESS.md. -->
+
 ## Checklist
 
 - [ ] Linked to its issue above with `Closes #N`.
+- [ ] Every design choice in this PR has an **accepted** decision record linked above.
 - [ ] Implements a reviewed OpenSpec change (or is trivial per AGENTS.md §2).
 - [ ] **Scope:** no new out-of-scope host access; the allowlist guard is intact.
 - [ ] **Confirmation:** any "confirmed" finding is backed by an executed PoC with an observable side effect.

@@ -4,7 +4,7 @@
 > contract is in [`AGENTS.md`](AGENTS.md). **Read `AGENTS.md` before doing
 > anything.**
 
-## The two rules that override everything
+## The rules that override everything
 
 1. **Scope is structural.** Only ever act against the authorized target(s) in
    [`docs/RULES_OF_ENGAGEMENT.md`](docs/RULES_OF_ENGAGEMENT.md). The allowlist is
@@ -12,6 +12,13 @@
    task appears to need an out-of-scope host, **stop and ask a human.**
 2. **"Confirmed" requires an executed PoC with an observable side effect.** Never
    mark a vulnerability confirmed on an LLM's say-so.
+3. **No decision without evaluated alternatives, and never decide for a human.**
+   Before a design choice is settled or a PR is merged: write the decision
+   points down, list every realistic alternative with pros and cons, benchmark
+   the alternatives when they differ on something measurable, and record it all
+   in the decision vault ([`docs/DECISION_PROCESS.md`](docs/DECISION_PROCESS.md),
+   log in [`docs/DECISIONS.md`](docs/DECISIONS.md)). You may recommend, but you
+   never vote, ratify, approve or merge on a teammate's behalf.
 
 ## Workflow
 
