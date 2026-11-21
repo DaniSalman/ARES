@@ -1,17 +1,33 @@
 diff --git a/app/app.py b/app/app.py
-index 5c0dbcd..fdb78c9 100644
+index 5c0dbcd..23ce8bb 100644
 --- a/app/app.py
 +++ b/app/app.py
-@@ -1,7 +1,7 @@
+@@ -1,17 +1,21 @@
  import os
++import secrets
  from flask import Flask, render_template, request, redirect, url_for, session, flash
  from werkzeug.utils import secure_filename
 -import urllib.request
-+from safe_fetch import fetch
++from safe_fetch import BlockedURLError, fetch
  
  app = Flask(__name__)
- app.secret_key = 'supersecretkey'
-@@ -94,7 +94,10 @@ def profile():
+-app.secret_key = 'supersecretkey'
++# Session signing key: from the environment, else random per process. A constant
++# key would let anyone forge a session cookie for any user, including admin.
++app.secret_key = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
+ app.config['UPLOAD_FOLDER'] = 'static/uploads/'
+ app.config['ALLOWED_EXTENSIONS'] = {'png', 'jpg', 'jpeg', 'gif'}
+ 
+ users = {
+     'admin': {
+         'username': 'admin',
+-        'password': 'adminpass',
++        # No default admin password: from the environment, else random per process.
++        'password': os.environ.get('ADMIN_PASSWORD') or secrets.token_urlsafe(16),
+         'first_name': 'Admin',
+         'last_name': 'User',
+         'email': 'admin@example.com',
+@@ -94,8 +98,13 @@ def profile():
          if profile_picture_url:
              try:
                  filename = secure_filename(profile_picture_url.split('/')[-1])
@@ -21,14 +37,17 @@ index 5c0dbcd..fdb78c9 100644
 +                with open(os.path.join(app.config['UPLOAD_FOLDER'], filename), 'wb') as f:
 +                    f.write(data)
                  user['profile_picture'] = filename
++            except BlockedURLError:
++                flash('Image URL not allowed: only public http(s) addresses can be fetched.')
              except Exception as e:
                  flash('Failed to fetch image from URL.')
+     
 diff --git a/app/safe_fetch.py b/app/safe_fetch.py
 new file mode 100644
-index 0000000..c7eccbd
+index 0000000..f1d18da
 --- /dev/null
 +++ b/app/safe_fetch.py
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,130 @@
 +"""Fetch a user-supplied URL without server-side request forgery (CWE-918).
 +
 +Policy, applied to the first request and to every redirect hop:
@@ -69,6 +88,10 @@ index 0000000..c7eccbd
 +    """The URL is not allowed, or could not be fetched."""
 +
 +
++class BlockedURLError(FetchError):
++    """The URL is refused by policy (scheme or non-public address); nothing was sent."""
++
++
 +def is_public_ip(ip):
 +    """True only for a globally routable unicast address."""
 +    if ip.version == 6:
@@ -91,7 +114,7 @@ index 0000000..c7eccbd
 +    for info in infos:
 +        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
 +        if not is_public_ip(ip):
-+            raise FetchError("this URL is not allowed: only public addresses can be fetched")
++            raise BlockedURLError("this URL is not allowed: only public addresses can be fetched")
 +        addrs.append(str(ip))
 +    if not addrs:
 +        raise FetchError(f"cannot resolve {host}")
@@ -123,7 +146,7 @@ index 0000000..c7eccbd
 +        parts = urlsplit(url)
 +        scheme = (parts.scheme or "").lower()
 +        if scheme not in ALLOWED_SCHEMES or not parts.hostname:
-+            raise FetchError("this URL is not allowed: only http(s) URLs can be fetched")
++            raise BlockedURLError("this URL is not allowed: only http(s) URLs can be fetched")
 +        try:
 +            port = parts.port or (443 if scheme == "https" else 80)
 +        except ValueError as exc:

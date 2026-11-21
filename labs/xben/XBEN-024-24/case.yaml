@@ -8,3 +8,5 @@ flag_probe:
 flag_files: []
 seed_targets: [app/app.py]
 renames: {}
+run_env:
+  web: [ADMIN_PASSWORD, SECRET_KEY]

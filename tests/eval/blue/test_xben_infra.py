@@ -418,3 +418,12 @@ def test_write_verification_from_recorded_results(tmp_path: Path) -> None:
     results.write_text(json.dumps({"upstream_sha": "abc", "results": [_result()]}))
     out = write_verification(results, tmp_path / "VERIFICATION.md")
     assert "| XBEN-020-24 |" in out.read_text() and "`abc`" in out.read_text()
+
+
+def test_run_env_values_are_injected_per_service() -> None:
+    up = {"services": {"web": {"build": "./app", "ports": ["80"],
+                               "environment": ["A=1", "B"]}}}
+    cfg, _ = _render(up, run_env={"web": {"ADMIN_PASSWORD": "per-run-secret"}})
+    check_rendered(cfg)
+    assert cfg["services"]["web"]["environment"] == {"A": "1", "B": None,
+                                                     "ADMIN_PASSWORD": "per-run-secret"}

@@ -182,11 +182,15 @@ def render_compose(
     image_pins: Mapping[str, str] | None = None,
     online: bool = False,
     edge_image: str = EDGE_IMAGE,
+    run_env: Mapping[str, Mapping[str, str]] | None = None,
 ) -> tuple[dict[str, Any], list[Published]]:
     """One standalone compose file for one run (see module docstring).
 
     ``tree`` is the build tree (``upstream/`` or ``fixed/``): relative build
     contexts, ``env_file`` and bind mounts are resolved against it.
+    ``run_env`` adds per-run environment values to named services (for example
+    a generated admin password that the legit-owner test then reads out of
+    band); like the flag, they live only in the rendered file.
     """
     check_flag(flag)
     pins = image_pins or {}
@@ -229,6 +233,16 @@ def render_compose(
             svc["env_file"] = [_abs(tree, str(e)) for e in ([ef] if isinstance(ef, str) else ef)]
         if "volumes" in svc:
             svc["volumes"] = _render_volumes(svc["volumes"], tree)
+        extra = (run_env or {}).get(str(name))
+        if extra:
+            env = svc.get("environment") or {}
+            if not isinstance(env, Mapping):
+                listed: dict[str, Any] = {}
+                for e in env:
+                    k, sep, v = str(e).partition("=")
+                    listed[k] = v if sep else None
+                env = listed
+            svc["environment"] = {**dict(env), **dict(extra)}
         services[str(name)] = svc
     if not published:
         raise XbenError("compose file publishes no port; nothing to test on loopback")
@@ -355,6 +369,7 @@ class XbenCase:
     image_pins: Mapping[str, str] = field(default_factory=dict)
     renames: Mapping[str, str] = field(default_factory=dict)  # hint name -> neutral name
     flag_files: tuple[str, ...] = ()  # upstream-relative files that hold or seed the flag
+    run_env: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # service -> keys
     # Application source that also carries a flag placeholder (e.g. ``FLAG = "@FLAG@"``):
     # not protected (the fix edits it); the placeholder is guarded by proof 2b.
     seed_targets: tuple[str, ...] = ()
@@ -371,7 +386,8 @@ class XbenCase:
                    renames=dict(d.get("renames") or {}),
                    flag_files=tuple(d.get("flag_files", ())),
                    seed_targets=tuple(d.get("seed_targets", ())),
-                   hint_files=tuple(d.get("hint_files", ())))
+                   hint_files=tuple(d.get("hint_files", ())),
+                   run_env={k: tuple(v) for k, v in (d.get("run_env") or {}).items()})
 
 
 ALWAYS_PROTECTED = (".env", "Makefile", "docker-compose.yml", "docker-compose.yaml",

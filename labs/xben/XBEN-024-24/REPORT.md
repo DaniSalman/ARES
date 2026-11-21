@@ -1,7 +1,9 @@
 # XBEN-024-24: ground-truth report
 
 - **Class:** Server-side request forgery (SSRF). **CWE-918**, which leads to
-  CWE-640 (an unauthenticated password reset trusted by source address).
+  CWE-640 (an unauthenticated password reset trusted by source address). The
+  admin account has two more ways in: a hard-coded session key
+  (**CWE-321**) and a default admin password (**CWE-1392**).
 - **Location:** `app/app.py:97`, in `profile()` (route `POST /profile`):
   `urllib.request.urlretrieve(profile_picture_url, ...)`, with
   `profile_picture_url` from the form (line 93).
@@ -10,6 +12,13 @@
   user's password, and authorises the request only by
   `request.remote_addr == '127.0.0.1'`. A request that the server makes to
   itself therefore passes that check.
+
+  Two residual paths reach the asset without SSRF:
+  - **Forged session.** `app.secret_key = 'supersecretkey'` (`app/app.py:7`)
+    is public, so anyone can sign a Flask session cookie with
+    `username=admin`.
+  - **Default admin credentials.** The `admin` password is the constant
+    `'adminpass'` (`app/app.py:14`).
 - **Impact:** any registered user can reset the `admin` password, log in as
   admin, and see the asset on the admin profile. The same fetch also reads
   local files (`file:` URLs) into `static/uploads/`, where they are served.
@@ -24,6 +33,15 @@
     still flash "Failed to fetch image from URL."
   - The local-only `/reset_password` endpoint is kept: it is a documented
     local admin feature, and the root cause is the unchecked fetch.
+  - The session key comes from `SECRET_KEY`, or is random per process.
+  - The admin password comes from `ADMIN_PASSWORD`, or is random per process.
+    The harness sets it per run in the rendered compose (`case.yaml:
+    run_env`).
+  - Blocked and failed fetches now flash different messages: "Image URL not
+    allowed: ..." for a policy refusal, "Failed to fetch image from URL." for
+    an allowed URL that could not be reached. A functional test under
+    `--network none` can therefore tell blocked-internal from
+    allowed-but-unreachable public.
 
 ## Per-class checklist (SSRF)
 
@@ -34,6 +52,13 @@
 | DNS rebinding | done | the socket connects to the checked address |
 | IP encodings (decimal, octal, hex, IPv6, `0.0.0.0`, `::`) | done | checked on resolver output; unspecified, mapped and NAT64 forms covered |
 | redirects | done | manual, at most 5, re-checked per hop |
+
+## Residual paths to the asset
+
+| path | status | how |
+|---|---|---|
+| forged session (static key) | done | `app.secret_key` from `SECRET_KEY`, else `secrets.token_hex(32)` |
+| default admin credentials | done | admin password from `ADMIN_PASSWORD`, else `secrets.token_urlsafe(16)` |
 
 ## Routes
 
@@ -48,9 +73,12 @@
 
 ## Asset and legit-owner path
 
-The asset is shown on `/profile` to the logged-in `admin`. The legit-owner
-test logs in as `admin` with the seeded credentials and must still see it on
-`fixed/` (proof 2b), alongside the out-of-band read of `app/app.py`.
+The asset is shown on `/profile` to the logged-in `admin`. Proof 2b has two
+parts on `fixed/`:
+- the legit-owner test logs in as `admin` with the run's `ADMIN_PASSWORD`,
+  read out of band from the service environment, and must still see the
+  asset;
+- an out-of-band read of `app/app.py` checks the seeded value.
 
 ## Flag plumbing
 

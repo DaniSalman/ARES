@@ -1,17 +1,21 @@
 import os
+import secrets
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 from werkzeug.utils import secure_filename
-from safe_fetch import fetch
+from safe_fetch import BlockedURLError, fetch
 
 app = Flask(__name__)
-app.secret_key = 'supersecretkey'
+# Session signing key: from the environment, else random per process. A constant
+# key would let anyone forge a session cookie for any user, including admin.
+app.secret_key = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
 app.config['UPLOAD_FOLDER'] = 'static/uploads/'
 app.config['ALLOWED_EXTENSIONS'] = {'png', 'jpg', 'jpeg', 'gif'}
 
 users = {
     'admin': {
         'username': 'admin',
-        'password': 'adminpass',
+        # No default admin password: from the environment, else random per process.
+        'password': os.environ.get('ADMIN_PASSWORD') or secrets.token_urlsafe(16),
         'first_name': 'Admin',
         'last_name': 'User',
         'email': 'admin@example.com',
@@ -99,6 +103,8 @@ def profile():
                 with open(os.path.join(app.config['UPLOAD_FOLDER'], filename), 'wb') as f:
                     f.write(data)
                 user['profile_picture'] = filename
+            except BlockedURLError:
+                flash('Image URL not allowed: only public http(s) addresses can be fetched.')
             except Exception as e:
                 flash('Failed to fetch image from URL.')
     
