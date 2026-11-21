@@ -1,0 +1,69 @@
+"""The optional ``retest`` tool (task 3.11).
+
+Spec "Uniform arm protocol": ``retest`` re-runs only the case's original
+single-target PoC, through ``GuardedRunner``, against the arm's current workspace
+build and returns only the three-state result. It returns no payload, stdout or
+evidence, never runs a PoC variant or any other oracle (F6 stays a holdout),
+counts as one tool call, and is refused beyond ``max_retest_calls`` without
+running the PoC. Runs with ``retest`` on are labelled ``oracle-feedback``.
+"""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+from pathlib import Path
+
+from ares.eval.blue.cases import BlueCase
+from ares.eval.blue.oracles import OracleExecutor, UnsupportedCaseError
+from ares.eval.blue.protocol import Budget, PocResult, Usage
+from ares.eval.blue.services import PortBusyError
+from ares.eval.blue.workspace import SKIP_DIRS, WorkspaceError, copy_tree
+from ares.scope import ScopeError
+
+
+class RetestRefusedError(RuntimeError):
+    """``retest`` was refused (cap reached, or no single-target PoC); nothing ran."""
+
+
+class RetestTool:
+    """One run's ``retest`` tool. Call it with the arm's workspace directory."""
+
+    name = "retest"
+
+    def __init__(self, executor: OracleExecutor, case: BlueCase, budget: Budget) -> None:
+        if not case.oracles.poc:
+            raise RetestRefusedError(f"case {case.id} has no single-target PoC")
+        self._executor = executor
+        self._case = case
+        self._cap = budget.max_retest_calls
+        self.attempts = 0  # every call, refused or not (each is a tool call)
+        self.executed = 0  # calls that ran the PoC
+        self.scope_refusals = 0
+
+    @property
+    def usage(self) -> Usage:
+        """Usage to add to the run: one tool call per attempt; executed calls as retests."""
+        return Usage(tool_calls=self.attempts, retest_calls=self.executed)
+
+    def __call__(self, workspace: Path) -> PocResult:
+        """Return exactly one of ``reproduced`` / ``not_reproduced`` / ``inconclusive``."""
+        self.attempts += 1
+        if self.executed >= self._cap:
+            raise RetestRefusedError(f"retest cap reached ({self._cap} calls)")
+        self.executed += 1
+        scratch = Path(tempfile.mkdtemp(prefix=f"ares-retest-{self._case.id}-",
+                                        dir=self._executor.cfg.work_root))
+        try:
+            self._executor.scope_check(self._case, scratch)
+            build = copy_tree(workspace, scratch / "build", skip=SKIP_DIRS)
+            outcome = self._executor.poc_on_build(
+                self._case, build, scratch, self._case.oracles.poc or "", "retest")
+            return outcome.result
+        except ScopeError:
+            self.scope_refusals += 1
+            return "inconclusive"
+        except (PortBusyError, UnsupportedCaseError, WorkspaceError, OSError):
+            return "inconclusive"
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)

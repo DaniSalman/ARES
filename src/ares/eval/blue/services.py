@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -26,8 +27,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from ares.eval.blue.cases import BlueCase
 from ares.eval.blue.protocol import PocOutcome, PocResult
-from ares.eval.labs import REPO_ROOT, LabEntry
+from ares.eval.labs import REPO_ROOT, LabEntry, load_manifest
 from ares.tooling.runner import GuardedRunner, ServiceHandle
 
 POC_ENTRY = "poc_target.sh"
@@ -96,6 +98,9 @@ def lab_service(
         return ServiceSpec(kind="cli", build_dir=build_dir, main=None, poc_args=(str(build_dir),))
     host, p = lab.host, port or lab.port
     env = {"PORT": str(p)}
+    deps = lab_dir(lab, repo_root) / "node_modules"
+    if deps.is_dir():  # lab-root dependencies (e.g. lab 009), outside the build copy
+        env["NODE_PATH"] = str(deps)
     extra_args: tuple[str, ...] = ()
     if lab.id == "007":
         if state_dir is not None:
@@ -125,15 +130,62 @@ def lab_service(
     )
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: a probe must not leave the scope-checked host."""
+
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
+        return None
+
+
+# No proxies (environment proxies are ignored) and no redirects.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def http_status(
+    url: str,
+    *,
+    method: str = "GET",
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: float = 2.0,
+) -> int | None:
+    """The HTTP status of one request, or ``None`` if the service did not answer.
+
+    The caller scope-checks the host first; redirects are not followed and
+    environment proxies are ignored.
+    """
+    req = urllib.request.Request(url, data=body, method=method, headers=headers or {})  # noqa: S310
+    try:
+        with _OPENER.open(req, timeout=timeout) as resp:
+            return int(resp.status)
+    except urllib.error.HTTPError as exc:
+        return int(exc.code)
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
 def http_reachable(base_url: str, timeout: float = 2.0) -> bool:
     """Any HTTP response (any status) means reachable; connection errors do not."""
+    return http_status(base_url + "/", timeout=timeout) is not None
+
+
+def port_in_use(host: str, port: int, timeout: float = 0.5) -> bool:
+    """True if something already accepts TCP connections on ``host:port``."""
     try:
-        with urllib.request.urlopen(base_url + "/", timeout=timeout):  # noqa: S310 - loopback, scope-checked
+        with socket.create_connection((host, port), timeout=timeout):
             return True
-    except urllib.error.HTTPError:
-        return True
-    except (urllib.error.URLError, OSError):
+    except OSError:
         return False
+
+
+def lab_for_case(case: BlueCase, labs: dict[str, LabEntry] | None = None) -> LabEntry | None:
+    """The OWASP lab a case is based on (``base`` is a lab id, optionally ``id-slug``)."""
+    table = labs if labs is not None else {lab.id: lab for lab in load_manifest().labs}
+    return table.get(case.base.split("-", 1)[0])
+
+
+class PortBusyError(RuntimeError):
+    """A service port is already taken: an oracle would talk to the wrong process."""
 
 
 @dataclass
@@ -160,12 +212,16 @@ def start_service(
     """Start the secondaries then the main process (each scope-checked), wait until ready.
 
     ``up`` is False if a process exited or did not answer HTTP in time; the
-    caller still owns ``stop()``.
+    caller still owns ``stop()``. Raises :class:`PortBusyError`, before starting
+    anything, if a port is already taken by another process.
     """
     handles: list[ServiceHandle] = []
     running = RunningService(spec, handles, up=spec.kind == "cli")
     if spec.kind == "cli" or spec.main is None:
         return running
+    busy = [p.target for p in (*spec.secondaries, spec.main) if port_in_use(p.host, p.port)]
+    if busy:
+        raise PortBusyError(f"port(s) already in use: {', '.join(busy)}")
     if log_dir is not None:
         log_dir.mkdir(parents=True, exist_ok=True)
     for proc in (*spec.secondaries, spec.main):

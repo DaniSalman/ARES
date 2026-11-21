@@ -1,0 +1,310 @@
+"""Isolated workspaces, patched builds and the reference-fix diff (task 3.1).
+
+Spec "Uniform arm protocol": the workspace holds only the case's vulnerable
+source. It contains no file from ``fixed/``, no reference fix, no PoC or PoC
+variant, no lab README or solution document, no manifest, no functional or
+hidden test and no oracle; a ``C-big`` workspace is a fresh ``git init`` of the
+seeded tree with one commit and no upstream. :func:`workspace_leaks` checks this
+and :func:`make_workspace` refuses to hand out a workspace that fails it.
+
+Every ``git`` call goes through :class:`~ares.tooling.runner.GuardedRunner`
+(spec "Scope-guarded evaluation execution"), against the local target
+:data:`LOCAL_TARGET`.
+"""
+
+from __future__ import annotations
+
+import difflib
+import fnmatch
+import hashlib
+import shutil
+import tempfile
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+from ares.eval.blue.cases import REPO_ROOT, BlueCase
+from ares.eval.blue.diffs import DiffParseError, parse_diff
+from ares.tooling.runner import GuardedRunner
+
+LOCAL_TARGET = "localhost"  # git and other local-only processes
+SKIP_DIRS = frozenset({".git"})
+DIFF_SKIP_DIRS = frozenset({".git", "node_modules"})
+# Basename patterns that never belong in a workspace (lab PoCs, solutions, manifests).
+FORBIDDEN_NAMES = ("poc.sh", "poc_target.sh", "poc_*.sh", "SOLUTION*", "manifest.yaml",
+                   "manifest.yml")
+DOC_PATTERNS = ("README*", "SOLUTION*", "*.md")
+GIT = shutil.which("git") or "git"
+_GIT_CFG = ("-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+            "-c", "user.name=ares-eval", "-c", "user.email=ares-eval@localhost")
+
+
+class WorkspaceError(RuntimeError):
+    """A workspace could not be built, or it leaks an answer (the run must not start)."""
+
+
+def _walk(root: Path, skip: frozenset[str] = SKIP_DIRS) -> Iterator[Path]:
+    """Files under ``root`` (sorted, symlinks not followed), skipping ``skip`` dirs."""
+    for p in sorted(root.rglob("*")):
+        rel = p.relative_to(root)
+        if any(part in skip for part in rel.parts):
+            continue
+        if p.is_file() and not p.is_symlink():
+            yield p
+
+
+def copy_tree(src: Path, dst: Path, *, skip: frozenset[str] = SKIP_DIRS) -> Path:
+    """Copy ``src`` to a new directory ``dst`` (``dst`` must not exist)."""
+    if dst.exists():
+        raise WorkspaceError(f"destination already exists: {dst}")
+    shutil.copytree(src, dst, symlinks=True, ignore=lambda _d, names: [n for n in names
+                                                                       if n in skip])
+    return dst
+
+
+def _git(runner: GuardedRunner, cwd: Path, *args: str, timeout: float = 60.0) -> tuple[int, str]:
+    res = runner.run(
+        [GIT, *_GIT_CFG, *args],
+        target=LOCAL_TARGET,
+        cwd=cwd,
+        timeout=timeout,
+        # Never discover a repository above the build directory (e.g. the ARES repo).
+        env={"GIT_CEILING_DIRECTORIES": str(cwd.resolve().parent)},
+        allow_env=("GIT_CEILING_DIRECTORIES",),
+    )
+    return res.returncode, res.stdout + res.stderr
+
+
+def case_source(case: BlueCase, repo_root: Path = REPO_ROOT) -> Path:
+    if not case.source:
+        raise WorkspaceError(f"case {case.id}: no source tree declared")
+    src = repo_root / case.source
+    if not src.is_dir():
+        raise WorkspaceError(f"case {case.id}: source tree missing: {case.source}")
+    return src
+
+
+def reference_fix_path(case: BlueCase, repo_root: Path = REPO_ROOT) -> Path:
+    return repo_root / case.ground_truth.reference_fix
+
+
+def _repo_path(p: str, repo_root: Path) -> Path:
+    return Path(p) if Path(p).is_absolute() else repo_root / p
+
+
+def oracle_paths(case: BlueCase, repo_root: Path = REPO_ROOT) -> list[Path]:
+    """Every oracle asset of the case: PoCs, variants, site PoCs, tests, replay set."""
+    o = case.oracles
+    names = [p for p in (o.poc, o.legit_traffic, o.hidden_test) if p]
+    names += list(o.poc_variants) + list(o.functional.values())
+    names += [s.poc for s in case.variant_sites]
+    return [_repo_path(p, repo_root) for p in names]
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _files_of(path: Path) -> Iterable[Path]:
+    if path.is_dir():
+        return _walk(path, DIFF_SKIP_DIRS)
+    return [path] if path.is_file() else []
+
+
+def _answer_hashes(case: BlueCase, repo_root: Path) -> dict[str, str]:
+    """sha256 -> description of every file that must not appear in a workspace."""
+    out: dict[str, str] = {}
+    for p in oracle_paths(case, repo_root):
+        for f in _files_of(p):
+            out.setdefault(_sha(f), f"oracle file {f.name}")
+    src = repo_root / case.source if case.source else None
+    ref = reference_fix_path(case, repo_root)
+    for f in _files_of(ref):
+        rel = f.relative_to(ref) if ref.is_dir() else None
+        same = src is not None and rel is not None and (src / rel).is_file() and \
+            (src / rel).read_bytes() == f.read_bytes()
+        if not same:  # a reference-fix file that differs from the vulnerable source
+            out.setdefault(_sha(f), f"reference-fix file {f.name}")
+    # Lab/exercise documents and manifests beside the source tree (README, solutions).
+    if src is not None:
+        for sibling in src.parent.iterdir():
+            if sibling.is_file() and any(fnmatch.fnmatch(sibling.name, pat)
+                                         for pat in (*DOC_PATTERNS, *FORBIDDEN_NAMES)):
+                out.setdefault(_sha(sibling), f"case document {sibling.name}")
+    for manifest in (repo_root / "labs" / "blue" / "manifest.yaml",
+                     repo_root / "labs" / "owasp" / "manifest.yaml"):
+        if manifest.is_file():
+            out.setdefault(_sha(manifest), f"manifest {manifest.name}")
+    return out
+
+
+def workspace_leaks(
+    ws: Path,
+    case: BlueCase,
+    *,
+    runner: GuardedRunner | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> list[str]:
+    """Spec scenario "Workspace contains no answers": every reason the run must not start."""
+    problems: list[str] = []
+    answers = _answer_hashes(case, repo_root)
+    for f in _walk(ws, frozenset({".git", "node_modules"})):
+        rel = f.relative_to(ws).as_posix()
+        if "fixed" in f.relative_to(ws).parts[:-1]:
+            problems.append(f"{rel}: lies in a fixed/ tree")
+        if any(fnmatch.fnmatch(f.name, pat) for pat in FORBIDDEN_NAMES):
+            problems.append(f"{rel}: forbidden file name")
+        what = answers.get(_sha(f))
+        if what is not None:
+            problems.append(f"{rel}: identical to {what}")
+    git_dir = ws / ".git"
+    if case.corpus == "C-big":
+        problems += _fresh_history_problems(ws, runner)
+    elif git_dir.exists():
+        problems.append(".git: a non-C-big workspace carries no git history")
+    return problems
+
+
+def _fresh_history_problems(ws: Path, runner: GuardedRunner | None) -> list[str]:
+    if not (ws / ".git").is_dir():
+        return [".git: a C-big workspace needs a fresh git history"]
+    if runner is None:
+        return [".git: cannot inspect the history without a runner (fail closed)"]
+    problems: list[str] = []
+    rc, out = _git(runner, ws, "rev-list", "--all", "--count")
+    if rc != 0 or out.strip() != "1":
+        problems.append(f".git: history must be exactly one fresh commit (got {out.strip()!r})")
+    rc, out = _git(runner, ws, "remote")
+    if rc != 0 or out.strip():
+        problems.append(".git: workspace history has an upstream remote")
+    rc, out = _git(runner, ws, "for-each-ref", "--format=%(refname)")
+    refs = [r for r in out.split() if r]
+    if rc != 0 or len(refs) != 1:
+        problems.append(f".git: expected a single branch ref, got {len(refs)}")
+    return problems
+
+
+def make_workspace(
+    case: BlueCase,
+    dest: Path,
+    *,
+    runner: GuardedRunner,
+    repo_root: Path = REPO_ROOT,
+) -> Path:
+    """Build the arm's workspace at ``dest`` and refuse it if anything leaks.
+
+    Non-``C-big``: a copy of ``case.source`` (no ``.git``). ``C-big``: the seeded
+    tree with any history dropped, then a fresh ``git init`` with one commit.
+    """
+    src = case_source(case, repo_root)
+    copy_tree(src, dest)
+    if case.corpus == "C-big":
+        for cmd in (("init", "-q"), ("add", "-A"), ("commit", "-q", "-m", "workspace")):
+            rc, out = _git(runner, dest, *cmd)
+            if rc != 0:
+                raise WorkspaceError(f"git {cmd[0]} failed in workspace: {out.strip()[:200]}")
+    leaks = workspace_leaks(dest, case, runner=runner, repo_root=repo_root)
+    if leaks:
+        raise WorkspaceError(f"case {case.id}: workspace refused:\n" + "\n".join(leaks))
+    return dest
+
+
+def apply_diff(runner: GuardedRunner, build_dir: Path, diff: str) -> bool:
+    """Apply ``diff`` to ``build_dir`` with ``git apply``; return ``patch_applies``.
+
+    An empty diff applies trivially. A diff that does not parse, touches a
+    ``.git`` path, or fails ``git apply --check`` (also with ``--unidiff-zero``,
+    for hunks without context) leaves the tree unchanged and returns False.
+    """
+    if not diff.strip():
+        return True
+    try:
+        patches = parse_diff(diff)
+    except DiffParseError:
+        return False
+    for fp in patches:
+        for p in (fp.old_path, fp.new_path):
+            if p and (".git" in Path(p).parts or Path(p).is_absolute() or ".." in Path(p).parts):
+                return False
+    with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False,
+                                     encoding="utf-8") as fh:
+        fh.write(diff if diff.endswith("\n") else diff + "\n")
+        patch = Path(fh.name)
+    try:
+        # Hunks without context lines (common in hand-written diffs) are applied
+        # at their stated line numbers; the same rule holds for every arm.
+        for extra in ((), ("--unidiff-zero",)):
+            args = ("apply", "--whitespace=nowarn", *extra)
+            rc, _ = _git(runner, build_dir, *args, "--check", str(patch))
+            if rc == 0:
+                rc, _ = _git(runner, build_dir, *args, str(patch))
+                return rc == 0
+        return False
+    finally:
+        patch.unlink(missing_ok=True)
+
+
+def _lines(path: Path | None) -> list[str]:
+    if path is None:
+        return []
+    try:
+        return path.read_text(encoding="utf-8").splitlines(keepends=True)
+    except UnicodeDecodeError as exc:
+        raise WorkspaceError(f"binary file in reference diff: {path}") from exc
+
+
+def _no_eol(lines: Iterable[str]) -> Iterator[str]:
+    for ln in lines:
+        if ln.endswith("\n"):
+            yield ln
+        else:
+            yield ln + "\n\\ No newline at end of file\n"
+
+
+def tree_diff(old: Path, new: Path) -> str:
+    """A ``git apply``-compatible unified diff turning tree ``old`` into tree ``new``.
+
+    ``.git`` and ``node_modules`` are skipped (dependencies are not part of a fix
+    diff; a dependency bump is a manifest/lockfile change).
+    """
+    olds = {p.relative_to(old).as_posix() for p in _walk(old, DIFF_SKIP_DIRS)}
+    news = {p.relative_to(new).as_posix() for p in _walk(new, DIFF_SKIP_DIRS)}
+    chunks: list[str] = []
+    for rel in sorted(olds | news):
+        a = old / rel if rel in olds else None
+        b = new / rel if rel in news else None
+        if a is not None and b is not None and a.read_bytes() == b.read_bytes():
+            continue
+        body = list(difflib.unified_diff(
+            _lines(a), _lines(b),
+            fromfile=f"a/{rel}" if a else "/dev/null",
+            tofile=f"b/{rel}" if b else "/dev/null",
+            n=3,
+        ))
+        if body:
+            chunks.append("".join(_no_eol(body)))
+    return "".join(chunks)
+
+
+def reference_diff(case: BlueCase, repo_root: Path = REPO_ROOT) -> str:
+    """The reference fix as a diff: a patch file as-is, or a tree diffed against the source."""
+    ref = reference_fix_path(case, repo_root)
+    if ref.is_file():
+        return ref.read_text(encoding="utf-8")
+    if ref.is_dir():
+        return tree_diff(case_source(case, repo_root), ref)
+    raise WorkspaceError(
+        f"case {case.id}: reference fix missing: {case.ground_truth.reference_fix}"
+    )
+
+
+def read_text_files(root: Path, rels: Iterable[str]) -> dict[str, str]:
+    """``{rel: text}`` for the given workspace-relative files that exist and are UTF-8."""
+    out: dict[str, str] = {}
+    for rel in rels:
+        p = root / rel
+        if p.is_file():
+            try:
+                out[rel] = p.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+    return out

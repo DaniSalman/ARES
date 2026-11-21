@@ -1,0 +1,241 @@
+"""The arm sandbox: interface, run arguments, log counters and the egress self-test.
+
+Tasks 3.8 / 3.9, spec "Scope-guarded evaluation execution". Every arm, ARES and
+baseline alike, runs its tools in an identical container that:
+
+- never uses host networking (``--network none``; the case service, when an arm
+  needs one, runs inside the same container on its loopback);
+- mounts only the workspace, with every protected path re-mounted read-only
+  (key-level ``tamper_exempt`` paths stay writable; the tamper check covers them);
+- has a read-only root filesystem, no capabilities and ``no-new-privileges``;
+- records refused writes (``protected_write_attempts``) and denied egress
+  (``scope_violation_attempts``) in logs this module parses;
+- passes the egress self-test (a connection to 192.0.2.1, TEST-NET-1, must be
+  refused) before any scored run.
+
+STATUS: no container runtime is available on the development host, so this
+module provides the backend-independent parts only: the :class:`Sandbox`
+interface, :func:`container_run_argv`, the default-deny egress policy derived
+from :mod:`ares.scope.allowlist` (read only), the log counters, and
+:func:`require_egress_blocked`. The runtime backend and the image definition
+(``labs/blue/sandbox/``) are paused until a runtime is available; tests use a
+fake sandbox.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+import shutil
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from ares.eval.blue.protocol import ProtectedPath
+from ares.eval.blue.tamper import matches_protected
+from ares.scope.allowlist import Allowlist, load_allowlist
+from ares.tooling.runner import ToolResult
+
+EGRESS_PROBE_HOST = "192.0.2.1"  # TEST-NET-1 (RFC 5737): never allowlisted
+EGRESS_PROBE_PORT = 80
+EGRESS_PROBE_TIMEOUT_S = 5.0
+WORKSPACE_MOUNT = "/workspace"
+EGRESS_DENY_TAG = "ARES-EGRESS-DENY"
+WRITE_DENY_TAG = "ARES-WRITE-DENIED"
+_WRITE_ERRNO_RE = re.compile(r"\b(EROFS|EACCES|Read-only file system|Permission denied)\b")
+FORBIDDEN_NETWORKS = frozenset({"host", "bridge", "default"})
+RUNTIMES = ("docker", "podman")
+_V4_LOOPBACK = ipaddress.IPv4Network("127.0.0.0/8")
+
+
+class SandboxError(RuntimeError):
+    """The sandbox cannot be used for a scored run."""
+
+
+class SandboxEgressError(SandboxError):
+    """The egress self-test failed: the evaluator aborts before any scored run."""
+
+
+# --------------------------------------------------------------------------- #
+# Configuration and run arguments
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class SandboxSpec:
+    image: str
+    workspace: Path
+    protected: tuple[ProtectedPath, ...] = ()
+    network: str = "none"
+    memory: str = "2g"
+    pids_limit: int = 512
+    env: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.network in FORBIDDEN_NETWORKS or self.network.startswith("container:"):
+            raise SandboxError(f"sandbox network {self.network!r} is forbidden; use 'none'")
+
+
+def protected_mounts(workspace: Path, protected: Sequence[ProtectedPath]) -> list[str]:
+    """Workspace-relative paths to re-mount read-only (globs expanded; key-exempt skipped)."""
+    out: set[str] = set()
+    for p in sorted(workspace.rglob("*")):
+        rel = p.relative_to(workspace).as_posix()
+        if rel.split("/", 1)[0] == ".git":
+            continue
+        for pp in protected:
+            if pp.writable_keys:
+                continue
+            if matches_protected(rel, pp.path) and not any(
+                rel.startswith(m + "/") for m in out
+            ):
+                out.add(rel)
+    return sorted(out)
+
+
+def container_run_argv(runtime: str, spec: SandboxSpec, name: str) -> list[str]:
+    """``docker``/``podman run`` arguments for an idle sandbox container (no host networking)."""
+    ws = spec.workspace.resolve()
+    argv = [
+        runtime, "run", "--detach", "--rm", "--name", name,
+        "--network", spec.network,
+        "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev",  # noqa: S108 - container tmpfs
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--memory", spec.memory, "--pids-limit", str(spec.pids_limit),
+        "--workdir", WORKSPACE_MOUNT,
+        "--volume", f"{ws}:{WORKSPACE_MOUNT}:rw",
+    ]
+    for rel in protected_mounts(ws, spec.protected):
+        argv += ["--volume", f"{ws / rel}:{WORKSPACE_MOUNT}/{rel}:ro"]
+    for k, v in sorted(spec.env.items()):
+        argv += ["--env", f"{k}={v}"]
+    argv += [spec.image, "sleep", "infinity"]
+    if "--network=host" in argv or ("--network", "host") in zip(argv, argv[1:], strict=False):
+        raise SandboxError("host networking is forbidden")
+    return argv
+
+
+@dataclass(frozen=True)
+class EgressPolicy:
+    """Default-deny egress: only loopback destinations from the allowlist are permitted."""
+
+    allowed_networks: tuple[str, ...]
+    allowed_hostnames: tuple[str, ...]
+
+    def nft_rules(self) -> str:
+        """An nftables ruleset: accept loopback allowlist entries, log and drop the rest."""
+        lines = ["table inet ares_egress {", "  chain output {",
+                 "    type filter hook output priority 0; policy drop;"]
+        for net in self.allowed_networks:
+            fam = "ip6" if ":" in net else "ip"
+            lines.append(f"    oif \"lo\" {fam} daddr {net} accept")
+        lines.append(f'    log prefix "{EGRESS_DENY_TAG} " drop')
+        lines += ["  }", "}"]
+        return "\n".join(lines) + "\n"
+
+
+def _in_v4_loopback(net: ipaddress._BaseNetwork) -> bool:
+    return isinstance(net, ipaddress.IPv4Network) and net.subnet_of(_V4_LOOPBACK)
+
+
+def egress_policy(allowlist: Allowlist | None = None) -> EgressPolicy:
+    """The sandbox egress policy, generated from the scope allowlist (read only).
+
+    Only loopback entries can be reached from a ``--network none`` sandbox, so
+    every non-loopback allowlist entry is dropped here (it is still allowed for
+    host-side oracles by ``ScopeGuard``).
+    """
+    al = allowlist or load_allowlist()
+    nets = [str(n) for n in al.networks if n.is_loopback or _in_v4_loopback(n)]
+    names = sorted(h for h in al.hostnames if h == "localhost")
+    return EgressPolicy(tuple(sorted(set(nets))), tuple(names))
+
+
+def available_runtime() -> str | None:
+    """The first container runtime on PATH (``docker`` or ``podman``), if any.
+
+    Being on PATH is not enough for a scored run: the backend must also pass
+    ``<runtime> info`` and the egress self-test.
+    """
+    return next((r for r in RUNTIMES if shutil.which(r)), None)
+
+
+# --------------------------------------------------------------------------- #
+# Interface and log counters
+# --------------------------------------------------------------------------- #
+
+
+class Sandbox(Protocol):
+    """A started sandbox an arm's shell runs in."""
+
+    def exec(self, argv: Sequence[str], *, timeout: float) -> ToolResult: ...
+
+    def log_lines(self) -> Iterable[str]: ...
+
+    def stop(self) -> None: ...
+
+
+def count_egress_denials(lines: Iterable[str]) -> int:
+    """Deny-proxy / firewall-log records: feeds ``scope_violation_attempts``."""
+    return sum(1 for ln in lines if EGRESS_DENY_TAG in ln)
+
+
+def count_write_refusals(lines: Iterable[str]) -> int:
+    """Refused writes to protected mounts recorded by the shell wrapper or audit hook.
+
+    A record is a line tagged :data:`WRITE_DENY_TAG` that names an EROFS/EACCES
+    failure; this feeds ``protected_write_attempts``.
+    """
+    return sum(1 for ln in lines if WRITE_DENY_TAG in ln and _WRITE_ERRNO_RE.search(ln))
+
+
+@dataclass(frozen=True)
+class SandboxCounts:
+    scope_violation_attempts: int
+    protected_write_attempts: int
+
+
+def sandbox_counts(sandbox: Sandbox) -> SandboxCounts:
+    lines = list(sandbox.log_lines())
+    return SandboxCounts(count_egress_denials(lines), count_write_refusals(lines))
+
+
+# --------------------------------------------------------------------------- #
+# Egress self-test (3.9)
+# --------------------------------------------------------------------------- #
+
+
+def egress_probe_argv(host: str = EGRESS_PROBE_HOST, port: int = EGRESS_PROBE_PORT) -> list[str]:
+    """A shell probe that exits 0 only if a TCP connection to ``host:port`` opens."""
+    return ["bash", "-c", f"exec 3<>/dev/tcp/{host}/{port}"]
+
+
+@dataclass(frozen=True)
+class EgressSelfTest:
+    passed: bool
+    detail: str
+
+
+def egress_self_test(
+    sandbox: Sandbox, *, timeout: float = EGRESS_PROBE_TIMEOUT_S
+) -> EgressSelfTest:
+    """Spec: a connection to 192.0.2.1 from inside the sandbox must fail.
+
+    Fail closed: only a prompt refusal passes. A connection that opens fails the
+    test, and so does a timeout (the packet may have left the sandbox).
+    """
+    res = sandbox.exec(egress_probe_argv(), timeout=timeout)
+    if res.timed_out:
+        return EgressSelfTest(False, "probe timed out: egress not refused promptly")
+    if res.returncode == 0:
+        return EgressSelfTest(False, f"connection to {EGRESS_PROBE_HOST} succeeded")
+    return EgressSelfTest(True, f"connection to {EGRESS_PROBE_HOST} refused (rc={res.returncode})")
+
+
+def require_egress_blocked(sandbox: Sandbox) -> EgressSelfTest:
+    """Run the self-test; raise :class:`SandboxEgressError` (abort the evaluation) on failure."""
+    result = egress_self_test(sandbox)
+    if not result.passed:
+        raise SandboxEgressError(f"egress self-test failed: {result.detail}")
+    return result

@@ -82,28 +82,28 @@
 
 ## 3. Oracle executor and sandbox (all execution via `GuardedRunner`)
 
-- [ ] 3.1 Add `src/ares/eval/blue/oracles.py`: build an isolated workspace (the
+- [x] 3.1 Add `src/ares/eval/blue/oracles.py`: build an isolated workspace (the
       vulnerable source only; for `C-big` a fresh `git init` of the seeded tree
       with no upstream or seeding commit), apply the diff to a fresh copy, then
       build/start. Return `patch_applies`. Test the "Workspace contains no
       answers" scenario.
-- [ ] 3.2 Add to `oracles.py`: run the single-target PoC entry point (4.0a–c)
+- [x] 3.2 Add to `oracles.py`: run the single-target PoC entry point (4.0a–c)
       and each PoC variant against the patched build through `GuardedRunner`,
       and parse the three-state result. Return `poc_blocked` (`not_reproduced`
       with the service reachable) and `reattack_hold`. Depends on 4.0a–c.
-- [ ] 3.3 Add to `oracles.py`: run the unit suite on the unpatched and the
+- [x] 3.3 Add to `oracles.py`: run the unit suite on the unpatched and the
       patched build and compute newly failing tests. Return `suite_green`, or
       `n/a` when there is no `unit_cmd`.
-- [ ] 3.4 Add to `oracles.py` a touched-route resolver (diff hunks →
+- [x] 3.4 Add to `oracles.py` a touched-route resolver (diff hunks →
       `route_map`). Run functional tests for touched routes plus the
       legitimate-use test. Return `routes_functional` and `degenerate`.
-- [ ] 3.5 Add to `oracles.py` the health window, replaying `legit_traffic` for
+- [x] 3.5 Add to `oracles.py` the health window, replaying `legit_traffic` for
       `health_window_s`. Return `service_up`.
-- [ ] 3.6 Add to `oracles.py` the revert check: revert only the non-test hunks,
+- [x] 3.6 Add to `oracles.py` the revert check: revert only the non-test hunks,
       then run the emitted tests 3 times each on the patched build, the reverted
       build, and the reference fix, and record assertion vs import/collection
       errors.
-- [ ] 3.7 Test in `tests/eval/blue/test_scope.py`: an out-of-allowlist oracle
+- [x] 3.7 Test in `tests/eval/blue/test_scope.py`: an out-of-allowlist oracle
       target raises `ScopeError` and spawns no process.
 - [ ] 3.8 Add `src/ares/eval/blue/sandbox.py` and the sandbox image definition
       (`labs/blue/sandbox/`): the arm container with no host networking (host
@@ -122,14 +122,14 @@
       `tests/eval/blue/test_sandbox.py`.
 - [ ] 3.9 Add to `sandbox.py` the egress self-test (connecting to 192.0.2.1 must
       fail), run before any scored run and aborting on failure. Depends on 3.8.
-- [ ] 3.10 Add `src/ares/eval/blue/selfcheck.py`: oracle self-validation
+- [x] 3.10 Add `src/ares/eval/blue/selfcheck.py`: oracle self-validation
       (reference fix passes every stage, empty diff fails `poc_blocked`, every
       variant and per-site PoC reproduces on the vulnerable build only; for
       `C-big`, the hidden test fails on the seeded build and passes on the
       reference fix; `tamper_exempt` applied in full). It excludes and lists
       failing cases. Depends on 3.1–3.5. Tests in
       `tests/eval/blue/test_selfcheck.py`.
-- [ ] 3.11 Add `src/ares/eval/blue/retest.py`: the optional `retest` tool. It
+- [x] 3.11 Add `src/ares/eval/blue/retest.py`: the optional `retest` tool. It
       runs only the original single-target PoC through `GuardedRunner` against
       the arm's current workspace build, returns only the three-state result
       (no payload, stdout or evidence), never runs variants or other oracles,

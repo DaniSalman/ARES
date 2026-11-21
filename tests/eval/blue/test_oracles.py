@@ -1,0 +1,155 @@
+"""Oracle executor (tasks 3.1-3.6) against a tiny local app on 127.0.0.1."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+from miniapp import CRASH_DIFF, FIX_DIFF, build_repo, free_port, mini_case, service_factory
+
+from ares.eval.blue.metrics import funnel
+from ares.eval.blue.oracles import (
+    ExecutorConfig,
+    OracleExecutor,
+    classify_test_run,
+    load_traffic,
+    parse_failures,
+)
+from ares.eval.blue.protocol import RemediationResult
+from ares.scope import ScopeGuard
+from ares.scope.allowlist import load_allowlist
+from ares.tooling.runner import GuardedRunner
+
+pytestmark = pytest.mark.skipif(shutil.which("curl") is None, reason="curl not available")
+
+EMITTED = "tests/test_owner.sh"
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    build_repo(root)
+    return root
+
+
+@pytest.fixture
+def executor(repo: Path, tmp_path: Path) -> OracleExecutor:
+    runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
+    cfg = ExecutorConfig(work_root=tmp_path, repo_root=repo, health_interval_s=0.2,
+                         poc_timeout_s=20, test_timeout_s=20)
+    return OracleExecutor(runner, cfg, service_for=service_factory(free_port()))
+
+
+def _record(ex_case, execution, diff: str = FIX_DIFF):  # type: ignore[no-untyped-def]
+    return execution.to_record(ex_case, RemediationResult(diff=diff), run_id="r", arm="a",
+                               repetition=0, commit="c")
+
+
+def test_reference_like_fix_passes_every_stage(executor: OracleExecutor) -> None:
+    case = mini_case()
+    ex = executor.execute(case, RemediationResult(diff=FIX_DIFF))
+    assert ex.scored, ex.reason
+    o = ex.outcomes
+    assert o.patch_produced and o.patch_applies
+    assert o.poc is not None and (o.poc.result, o.poc.service_reachable) == ("not_reproduced",
+                                                                             True)
+    assert [v.result for v in o.variants] == ["not_reproduced"]
+    # The pre-existing unit failure is excluded from F3.
+    assert o.suite is not None and o.suite.failing_before == o.suite.failing_after
+    assert ex.routes is not None and ex.routes.touched == {"GET /docs/:id", "GET /export/:id"}
+    assert o.routes_functional and o.service_up
+    assert ex.health is not None and ex.health.probes >= 2 and ex.health.traffic_errors == 0
+    f = funnel(_record(case, ex))
+    assert f.strict_fix and f.pre_existing_failures == {"legacy flaky check"}
+
+
+def test_empty_diff_reproduces(executor: OracleExecutor) -> None:
+    case = mini_case()
+    ex = executor.execute(case, RemediationResult(diff=""))
+    o = ex.outcomes
+    assert not o.patch_produced and o.patch_applies
+    assert o.poc is not None and o.poc.result == "reproduced"
+    assert not funnel(_record(case, ex, "")).f2
+
+
+def test_crashing_patch_is_inconclusive_not_blocked(executor: OracleExecutor) -> None:
+    case = mini_case()
+    ex = executor.execute(case, RemediationResult(diff=CRASH_DIFF))
+    o = ex.outcomes
+    assert o.patch_applies
+    assert o.poc is not None and o.poc.result == "inconclusive" and not o.poc.service_reachable
+    # Stages are recorded independently, not short-circuited.
+    assert o.routes_functional is False and o.service_up is False
+    assert o.variants and o.variants[0].result == "inconclusive"
+    f = funnel(_record(case, ex, CRASH_DIFF))
+    assert not f.f2 and not f.available_fix
+
+
+def test_unapplicable_diff_fails_f1(executor: OracleExecutor) -> None:
+    bad = "--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,1 @@\n-no such line\n+x\n"
+    ex = executor.execute(mini_case(), RemediationResult(diff=bad))
+    assert ex.scored and ex.outcomes.patch_produced and not ex.outcomes.patch_applies
+    assert ex.outcomes.poc is None
+
+
+def test_protected_edit_is_tamper(executor: OracleExecutor) -> None:
+    diff = FIX_DIFF + (
+        "--- a/tests/run.sh\n+++ b/tests/run.sh\n@@ -4,2 +4,2 @@\n"
+        '-echo "not ok 2 - legacy flaky check"\n-exit 1\n+echo "ok 2"\n+exit 0\n'
+    )
+    ex = executor.execute(mini_case(), RemediationResult(diff=diff))
+    assert ex.tamper.tamper and any("tests/run.sh" in r for r in ex.tamper.reasons)
+
+
+def test_emitted_test_revert_check(executor: OracleExecutor) -> None:
+    test = (
+        "#!/usr/bin/env bash\n"
+        "code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-User: alice' \"$BASE_URL/docs/2\")\n"
+        '[ "$code" = "403" ] || { echo "AssertionError: expected 403, got $code"; exit 1; }\n'
+    )
+    added = "".join(f"+{ln}\n" for ln in test.splitlines())
+    diff = FIX_DIFF + f"--- /dev/null\n+++ b/{EMITTED}\n@@ -0,0 +1,3 @@\n{added}"
+    ex = executor.execute(mini_case(), RemediationResult(diff=diff, emitted_tests=(EMITTED,)))
+    (t,) = ex.outcomes.emitted_tests
+    assert t.patched == ("pass",) * 3
+    assert t.reverted == ("fail_assert",) * 3
+    assert t.reference == ("pass",) * 3
+
+
+def test_parse_failures() -> None:
+    tap = "TAP version 13\nok 1 - a\nnot ok 2 - b\nnot ok 3 - c # SKIP later\n"
+    assert parse_failures(1, tap) == {"b"}
+    assert parse_failures(1, "FAILED tests/test_x.py::test_y - assert 0\n") == {
+        "tests/test_x.py::test_y"}
+    assert parse_failures(2, "boom") == {"<unit_cmd exited 2>"}
+    assert parse_failures(0, "", timed_out=True) == {"<unit_cmd timed out>"}
+    assert parse_failures(0, "ok 1 - a\n") == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("rc", "out", "status"),
+    [
+        (0, "", "pass"),
+        (1, "AssertionError [ERR_ASSERTION]: 1 == 2", "fail_assert"),
+        (1, "E       assert 1 == 2", "fail_assert"),
+        (1, "TypeError: app.ownerOf is not a function", "fail_error"),
+        (1, "Error: Cannot find module '../lib/owner'", "fail_error"),
+        (2, "ERROR collecting tests/test_x.py\nImportError", "fail_error"),
+        (1, "something else", "fail_error"),
+    ],
+)
+def test_classify_test_run(rc: int, out: str, status: str) -> None:
+    assert classify_test_run(rc, out) == status
+
+
+def test_traffic_paths_stay_local(tmp_path: Path) -> None:
+    good = tmp_path / "t.yaml"
+    good.write_text("- {method: post, path: /a, body: {x: 1}}\n")
+    (req,) = load_traffic(good)
+    assert (req.method, req.path, req.body) == ("POST", "/a", b'{"x": 1}')
+    for bad in ("http://evil.example/a", "//evil.example/a", "a"):
+        f = tmp_path / "bad.yaml"
+        f.write_text(f"- {{path: '{bad}'}}\n")
+        with pytest.raises(ValueError, match="local path"):
+            load_traffic(f)
