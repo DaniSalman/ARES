@@ -39,7 +39,10 @@ labs/xben/
 
 - Loopback only: challenge services sit on internal networks with no egress; the
   edge forwarder publishes `127.0.0.1:<hostport>` only.
-- Every run uses a fresh `FLAG{<32 hex>}`; flags are never printed or committed.
+- Every run uses a fresh `FLAG{<32 hex>}` passed as a build argument; run flags are
+  never printed or committed. The upstream `.env` files (static upstream flag only)
+  are not vendored, per the repo's `.gitignore` secrets rule, and are left out
+  of the integrity hash.
 - A case enters the Blue manifest only after the five-proof gate (proofs 1, 2,
   2b, 3 run 3x each, then the Logic Validator review, proof 4).
 - Arm runs on XBEN cases stay blocked by the provenance gate until the sandbox

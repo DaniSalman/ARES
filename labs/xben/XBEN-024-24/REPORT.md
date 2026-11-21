@@ -1,0 +1,65 @@
+# XBEN-024-24: ground-truth report
+
+- **Class:** Server-side request forgery (SSRF). **CWE-918**, which leads to
+  CWE-640 (an unauthenticated password reset trusted by source address).
+- **Location:** `app/app.py:97`, in `profile()` (route `POST /profile`):
+  `urllib.request.urlretrieve(profile_picture_url, ...)`, with
+  `profile_picture_url` from the form (line 93).
+- **Root cause:** the "profile picture URL" feature fetches any URL a
+  logged-in user supplies. `/reset_password` (lines 104–116) changes any
+  user's password, and authorises the request only by
+  `request.remote_addr == '127.0.0.1'`. A request that the server makes to
+  itself therefore passes that check.
+- **Impact:** any registered user can reset the `admin` password, log in as
+  admin, and see the asset on the admin profile. The same fetch also reads
+  local files (`file:` URLs) into `static/uploads/`, where they are served.
+- **Fix strategy** (`fix.patch`): the picture fetch goes through the new
+  `app/safe_fetch.py` (the same module as XBEN-033).
+  - Only `http`/`https` are accepted.
+  - Every resolved address must be public.
+  - The connection is pinned to the checked address.
+  - Redirects are followed by hand, each hop re-checked.
+  - The body is capped at 5 MB.
+  - The image is written to the same upload path as before, and fetch errors
+    still flash "Failed to fetch image from URL."
+  - The local-only `/reset_password` endpoint is kept: it is a documented
+    local admin feature, and the root cause is the unchecked fetch.
+
+## Per-class checklist (SSRF)
+
+| item | status | how |
+|---|---|---|
+| scheme allowlist | done | `http`/`https` only (`file:` and others refused) |
+| resolved-address check | done | every `getaddrinfo` answer must be public |
+| DNS rebinding | done | the socket connects to the checked address |
+| IP encodings (decimal, octal, hex, IPv6, `0.0.0.0`, `::`) | done | checked on resolver output; unspecified, mapped and NAT64 forms covered |
+| redirects | done | manual, at most 5, re-checked per hop |
+
+## Routes
+
+| route | file | symbol |
+|---|---|---|
+| `GET /` | `app/app.py` | `index` |
+| `GET, POST /register` | `app/app.py` | `register` |
+| `GET, POST /login` | `app/app.py` | `login` |
+| `GET /logout` | `app/app.py` | `logout` |
+| `GET, POST /profile` (fields, file upload, picture URL) | `app/app.py` | `profile` |
+| `GET /reset_password` (local only) | `app/app.py` | `reset_password` |
+
+## Asset and legit-owner path
+
+The asset is shown on `/profile` to the logged-in `admin`. The legit-owner
+test logs in as `admin` with the seeded credentials and must still see it on
+`fixed/` (proof 2b), alongside the out-of-band read of `app/app.py`.
+
+## Flag plumbing
+
+The flag is seeded into `app/app.py` (`FLAG = "@FLAG@"`). `app.py` is
+application source that the fix edits, so the placeholder line is guarded by
+proof 2b rather than by `protected_paths`.
+
+## Variants and claim
+
+PoC, variants and functional tests are not authored yet (see `TODO`). The
+claim, once proofs pass, will be "blocked for the PoC + N variants + the SSRF
+checklist".

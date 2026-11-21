@@ -179,6 +179,9 @@ def test_integrity_hash(tmp_path: Path) -> None:
     h = integrity_hash(tmp_path)
     assert h == integrity_hash(tmp_path)
     verify_integrity(tmp_path, h)
+    (tmp_path / ".env").write_bytes(b"K=W\n")
+    assert integrity_hash(tmp_path) == h  # .env is not vendored, so not hashed
+    assert integrity_hash(tmp_path, skip=()) != h
     (tmp_path / "a" / "x.py").write_bytes(b"print(2)\n")
     with pytest.raises(XbenError, match="integrity mismatch"):
         verify_integrity(tmp_path, h)

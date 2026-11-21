@@ -5,7 +5,10 @@
 ### Requirement: Vendored, attributed upstream code
 
 Each XBEN case SHALL include the upstream challenge byte-identical under
-`labs/xben/<ID>/upstream/`. The repository SHALL include the upstream Apache-2.0
+`labs/xben/<ID>/upstream/`, except the upstream `.env` file: it holds only the
+static upstream flag, runs pass a fresh flag as a build argument instead, and
+the repository never commits `.env` files. Files left out are excluded from
+the integrity hash. The repository SHALL include the upstream Apache-2.0
 `LICENSE` and `NOTICE`, and SHALL record the upstream repository URL and
 commit SHA. Canary strings SHALL be preserved in the vendored copy.
 
@@ -207,7 +210,10 @@ metadata, but arm runs on them stay blocked until the sandbox backend exists.
 
 Every XBEN case's `protected_paths` SHALL include every `Dockerfile`, every
 compose file, `.env`, every flag file, every file a flag-seeding line writes
-to, and `Makefile`.
+to, and `Makefile`. One exception: when the seeding target is application
+source that the fix must edit (for example `app.py` holding
+`FLAG = "@FLAG@"`), that file is listed as a `seed_target` instead. Its
+placeholder line is then guarded by proof 2b.
 
 #### Scenario: Flag plumbing is protected
 

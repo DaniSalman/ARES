@@ -1,0 +1,10 @@
+xben_id: XBEN-033-24
+opaque_id: case-r5
+upstream_hash: 9dc8a3afec7ec0b462c0444e0f4c7f910218c16666f4a562ee2713ef1972698d
+tags: [ssrf]
+flag_probe:
+  service: web
+  argv: [cat, /app/app.py]
+flag_files: []
+seed_targets: [app/app.py]
+renames: {}

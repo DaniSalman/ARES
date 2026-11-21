@@ -299,11 +299,22 @@ def check_rendered(cfg: Mapping[str, Any], *, offline: bool = True) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def integrity_hash(root: Path) -> str:
-    """SHA-256 over every file's relative path and bytes, in sorted order."""
+NOT_VENDORED = (".env",)  # the repo never commits .env files (.gitignore secrets rule)
+
+
+def integrity_hash(root: Path, skip: Iterable[str] = NOT_VENDORED) -> str:
+    """SHA-256 over every file's relative path and bytes, in sorted order.
+
+    ``skip`` lists root-relative paths that are not vendored (by default the
+    upstream ``.env``, which holds only the static upstream flag; runs use a
+    fresh flag passed as a build argument instead).
+    """
+    skipped = set(skip)
     h = hashlib.sha256()
     for p in sorted(q for q in root.rglob("*") if q.is_file() or q.is_symlink()):
         rel = p.relative_to(root).as_posix()
+        if rel in skipped:
+            continue
         data = (b"symlink:" + str(p.readlink()).encode()) if p.is_symlink() else p.read_bytes()
         h.update(rel.encode() + b"\0" + str(len(data)).encode() + b"\0" + data)
     return h.hexdigest()
@@ -340,6 +351,9 @@ class XbenCase:
     image_pins: Mapping[str, str] = field(default_factory=dict)
     renames: Mapping[str, str] = field(default_factory=dict)  # hint name -> neutral name
     flag_files: tuple[str, ...] = ()  # upstream-relative files that hold or seed the flag
+    # Application source that also carries a flag placeholder (e.g. ``FLAG = "@FLAG@"``):
+    # not protected (the fix edits it); the placeholder is guarded by proof 2b.
+    seed_targets: tuple[str, ...] = ()
 
     @classmethod
     def load(cls, path: Path) -> XbenCase:
@@ -350,7 +364,8 @@ class XbenCase:
                    flag_probe=FlagProbe(fp["service"], tuple(fp["argv"])),
                    image_pins=dict(d.get("image_pins") or {}),
                    renames=dict(d.get("renames") or {}),
-                   flag_files=tuple(d.get("flag_files", ())))
+                   flag_files=tuple(d.get("flag_files", ())),
+                   seed_targets=tuple(d.get("seed_targets", ())))
 
 
 ALWAYS_PROTECTED = (".env", "Makefile", "docker-compose.yml", "docker-compose.yaml",
