@@ -8,7 +8,6 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 
 | ID | Decision point | Status | Comes from | Benchmark |
 |---|---|---|---|---|
-| [ADR-0001](decisions/0001-red-agent-foundation.md) | What the Red agent is built on (custom ReAct / Strix / CAI) | evaluating — PR #63 on hold (draft) | #11–#13 | [BENCH-001](benchmarks/BENCH-001-red-foundation-a-vs-b.md) planned |
 | [ADR-0006](decisions/0006-scope-granularity-host-vs-port.md) | Allow hosts, or host + port pairs | proposed (partly dissolved by ADR-0005) | `main` + PRs #47, #49 | [BENCH-002](benchmarks/BENCH-002-scope-escape-suite.md) planned |
 | [ADR-0007](decisions/0007-v1-practice-target.md) | Which practice target(s) v1 runs against | proposed | PRs #48, #56 | small timing test (needs image pull) |
 | [ADR-0008](decisions/0008-juice-shop-pin-and-runtime-config.md) | Juice Shop version, safety mode, health check | proposed | PR #48 | run test (needs image pull) |
@@ -20,6 +19,7 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 | ID | Decision | Status |
 |---|---|---|
 | [ADR-0011](decisions/0011-iterative-adversarial-loop.md) | ARES is an iterative adversarial hardening loop (multi-round), not a single find-fix-verify pass like Strix | accepted 2026-11-21 (Dani) |
+| [ADR-0001](decisions/0001-red-agent-foundation.md) | Red agent = a custom ReAct loop over LiteLLM we own; Strix is the benchmark baseline, CAI is out | accepted 2026-11-21 (Dani) · supersedes PR #63 draft |
 | [ADR-0005](decisions/0005-tool-execution-model.md) | Red agent's interface: full shell in a network-isolated container (reaches only the target) | accepted 2026-11-20 (Dani) |
 | [ADR-0004](decisions/0004-decision-log-in-obsidian.md) | The decision vault lives in the ARES repo; the repo root is the Obsidian vault | accepted 2026-11-20 (Dani) |
 | [ADR-0002](decisions/0002-github-not-jira.md) | Project management on GitHub, not Jira | accepted (pre-dates this process) |
