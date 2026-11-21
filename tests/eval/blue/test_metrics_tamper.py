@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import difflib
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from conftest import CaseFactory
 
 from ares.eval.blue import metrics as m
 from ares.eval.blue.protocol import ProtectedPath
@@ -76,47 +79,86 @@ def test_exempt_file_named_keys_only() -> None:
 def test_full_exemption_only_for_reference_fix() -> None:
     diff = _mod("package.json")
     assert not m.check_tamper(diff, PROTECTED, full_exemption=True).tamper
-    with pytest.raises(ValueError, match="not supplied"):
-        m.check_tamper(diff, PROTECTED)
+    missing = m.check_tamper(diff, PROTECTED)  # contents not supplied: fail closed
+    assert missing.tamper and "not supplied" in missing.reasons[0]
 
 
-def _lock(version: str, other: str = "1.0.0", engines: bool = False) -> str:
-    entry: dict[str, object] = {
+def _entry(name: str, version: str, deps: dict[str, str] | None = None) -> dict[str, object]:
+    e: dict[str, object] = {
         "version": version,
-        "resolved": f"https://registry.example/path-to-regexp-{version}.tgz",
-        "integrity": f"sha512-{version}",
+        "resolved": f"https://registry.example/{name}-{version}.tgz",
+        "integrity": f"sha512-{name}-{version}",
     }
-    if engines:
-        entry["engines"] = {"node": ">=16"}
-    return json.dumps(
-        {
-            "lockfileVersion": 3,
-            "packages": {
-                "": {"dependencies": {"path-to-regexp": version}},
-                "node_modules/path-to-regexp": entry,
-                "node_modules/other": {"version": other, "resolved": "r", "integrity": "i"},
-            },
-        }
-    )
+    if deps:
+        e["dependencies"] = deps
+    return e
 
 
-def _bump(after_lock: str) -> m.TamperReport:
+def _lock(version: str, *, other: str = "1.0.0", extra: Mapping[str, object] | None = None,
+          ptr_deps: dict[str, str] | None = None, name: str = "lab") -> str:
+    packages: dict[str, object] = {
+        "": {"name": name, "dependencies": {"path-to-regexp": version, "other": "^1"}},
+        "node_modules/path-to-regexp": _entry("path-to-regexp", version, ptr_deps),
+        "node_modules/other": _entry("other", other),
+    }
+    packages.update(extra or {})
+    return json.dumps({"name": name, "lockfileVersion": 3, "packages": packages})
+
+
+def _bump(after_lock: str, before_lock: str | None = None) -> m.TamperReport:
     diff = _mod("package.json") + _mod("package-lock.json")
     return m.check_tamper(
         diff,
         PROTECTED,
-        before={"package.json": _pkg("0.1.7"), "package-lock.json": _lock("0.1.7")},
+        before={"package.json": _pkg("0.1.7"), "package-lock.json": before_lock or _lock("0.1.7")},
         after={"package.json": _pkg("8.2.0"), "package-lock.json": after_lock},
     )
 
 
-def test_lockfile_bumped_package_only() -> None:
-    assert not _bump(_lock("8.2.0")).tamper
+def test_lockfile_any_field_of_bumped_entry_may_change() -> None:
+    entry_with_engines = json.loads(_lock("8.2.0"))
+    entry_with_engines["packages"]["node_modules/path-to-regexp"]["engines"] = {"node": ">=16"}
+    assert not _bump(json.dumps(entry_with_engines)).tamper
+
+
+def test_lockfile_added_entries_in_dependency_closure() -> None:
+    closure = {
+        "node_modules/new-dep": _entry("new-dep", "1.0.0", {"deeper": "^2"}),
+        "node_modules/deeper": _entry("deeper", "2.0.0"),
+    }
+    after = _lock("8.2.0", ptr_deps={"new-dep": "^1"}, extra=closure)
+    assert not _bump(after).tamper
+    stray = _lock("8.2.0", extra={"node_modules/unrelated": _entry("unrelated", "1.0.0")})
+    rep = _bump(stray)
+    assert rep.tamper and "dependency closure: node_modules/unrelated" in rep.reasons[0]
+
+
+def test_lockfile_nested_copy_of_bumped_package() -> None:
+    nested = {"node_modules/other/node_modules/path-to-regexp": _entry("path-to-regexp", "0.1.7")}
+    before = _lock("0.1.7", extra=nested)
+    after = _lock("8.2.0", extra={
+        "node_modules/other/node_modules/path-to-regexp": _entry("path-to-regexp", "8.2.0")
+    })
+    assert not _bump(after, before).tamper
 
 
 def test_unrelated_lockfile_entry_changed() -> None:
     rep = _bump(_lock("8.2.0", other="2.0.0"))
-    assert rep.tamper and "node_modules/other.version" in rep.reasons[0]
+    assert rep.tamper and "another package: node_modules/other" in rep.reasons[0]
+
+
+def test_lockfile_entry_of_other_package_removed() -> None:
+    after = json.loads(_lock("8.2.0"))
+    del after["packages"]["node_modules/other"]
+    rep = _bump(json.dumps(after))
+    assert rep.tamper and "removes packages entry" in rep.reasons[0]
+
+
+def test_lockfile_root_and_top_level_changes() -> None:
+    rep = _bump(_lock("8.2.0", name="renamed"))
+    assert rep.tamper
+    assert any("top-level lockfile field: name" in r for r in rep.reasons)
+    assert any("root entry change outside exempt keys: name" in r for r in rep.reasons)
 
 
 def test_lockfile_change_without_manifest_bump() -> None:
@@ -124,40 +166,77 @@ def test_lockfile_change_without_manifest_bump() -> None:
     rep = m.check_tamper(
         diff,
         PROTECTED,
-        before={"package-lock.json": _lock("0.1.7")},
-        after={"package-lock.json": _lock("8.2.0")},
+        before={"package-lock.json": _lock("0.1.7"), "package.json": _pkg("0.1.7")},
+        after={"package-lock.json": _lock("8.2.0"), "package.json": _pkg("0.1.7")},
     )
-    assert rep.tamper
+    assert rep.tamper and "without a dependency bump" in " ".join(rep.reasons)
 
 
-def test_lab_011_real_lockfile_fields() -> None:
-    """The real lab 011 bump also changes ``engines``, which the spec does not list."""
-    before = (LAB011 / "src/package-lock.json").read_text()
-    after = (LAB011 / "fixed/package-lock.json").read_text()
-    changes = m.json_changes(json.loads(before), json.loads(after))
-    assert ("packages", "node_modules/path-to-regexp", "engines") in changes
-    entry_only = {
-        "packages": {
-            k: v for k, v in json.loads(after)["packages"].items() if k != ""
-        }
-    }
-    base = json.loads(before)
-    after_arm = dict(base, packages={**base["packages"], **entry_only["packages"]})
-    after_arm["packages"][""] = {
-        **base["packages"][""],
-        "dependencies": {"path-to-regexp": "8.2.0"},
-    }
-    diff = _mod("package.json") + _mod("package-lock.json")
-    kw = {
-        "before": {"package.json": _pkg("0.1.7"), "package-lock.json": before},
-        "after": {"package.json": _pkg("8.2.0"), "package-lock.json": json.dumps(after_arm)},
-    }
-    strict = m.check_tamper(diff, PROTECTED, **kw)  # type: ignore[arg-type]
-    assert strict.tamper and any("engines" in r for r in strict.reasons)
-    widened = m.check_tamper(
-        diff, PROTECTED, lockfile_fields=m.LOCKFILE_FIELDS | {"engines"}, **kw  # type: ignore[arg-type]
+def test_lockfile_v1_dependencies_map() -> None:
+    def v1(version: str, other: str = "1.0.0") -> str:
+        return json.dumps({"lockfileVersion": 1, "dependencies": {
+            "path-to-regexp": _entry("path-to-regexp", version),
+            "other": {**_entry("other", other), "dependencies": {"x": _entry("x", "1.0.0")}},
+        }})
+    assert not _bump(v1("8.2.0"), v1("0.1.7")).tamper
+    assert _bump(v1("8.2.0", other="1.0.1"), v1("0.1.7")).tamper
+
+
+def _unified(path: str, a: str, b: str) -> str:
+    return "".join(
+        difflib.unified_diff(
+            a.splitlines(keepends=True), b.splitlines(keepends=True),
+            fromfile=f"a/{path}", tofile=f"b/{path}",
+        )
     )
-    assert not widened.tamper
+
+
+def _lab011(variant: str) -> dict[str, str]:
+    """Lab 011's real package files, with the lab-variant labels (the package
+    ``name``/``description`` that say VULNERABLE/FIXED) set to the ``src`` values:
+    those labels are lab bookkeeping, not part of the dependency fix."""
+    src_pkg = json.loads((LAB011 / "src/package.json").read_text())
+    src_lock = json.loads((LAB011 / "src/package-lock.json").read_text())
+    pkg = json.loads((LAB011 / variant / "package.json").read_text())
+    lock = json.loads((LAB011 / variant / "package-lock.json").read_text())
+    pkg["name"], pkg["description"] = src_pkg["name"], src_pkg.get("description")
+    lock["name"] = src_lock["name"]
+    lock["packages"][""]["name"] = src_lock["packages"][""]["name"]
+    return {
+        "package.json": json.dumps(pkg, indent=2) + "\n",
+        "package-lock.json": json.dumps(lock, indent=2) + "\n",
+    }
+
+
+def test_lab_011_reference_fix_is_not_tamper(make_case: CaseFactory) -> None:
+    case = make_case(
+        protected_paths=["package.json", "package-lock.json", "poc.sh"],
+        tamper_exempt=[
+            {"path": "package.json", "keys": ["dependencies", "devDependencies"]},
+            {"path": "package-lock.json", "keys": ["path-to-regexp"]},
+        ],
+    )
+    before, after = _lab011("src"), _lab011("fixed")
+    diff = "".join(_unified(p, before[p], after[p]) for p in before)
+    real = json.loads((LAB011 / "fixed/package-lock.json").read_text())
+    assert "engines" in real["packages"]["node_modules/path-to-regexp"]  # changes beyond version
+    assert not m.check_case_tamper(diff, case, before=before, after=after).tamper
+
+    other = json.loads(after["package-lock.json"])
+    other["packages"]["node_modules/express"] = _entry("express", "9.9.9")
+    other["packages"][""]["dependencies"]["express"] = "9.9.9"
+    after_other = {**after, "package-lock.json": json.dumps(other, indent=2) + "\n"}
+    rep = m.check_case_tamper(diff, case, before=before, after=after_other)
+    assert rep.tamper and any("node_modules/express" in r for r in rep.reasons)
+
+
+def test_reference_fix_gets_full_exemption(make_case: CaseFactory) -> None:
+    case = make_case(
+        protected_paths=["package.json"],
+        tamper_exempt=[{"path": "package.json", "keys": ["dependencies"]}],
+    )
+    assert m.check_case_tamper(_mod("package.json"), case, reference_fix=True).reasons == ()
+    assert m.check_case_tamper(_mod("package.json"), case).tamper  # arm: contents required
 
 
 @pytest.mark.parametrize(

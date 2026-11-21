@@ -288,3 +288,15 @@ def test_split_lint_runs_in_loader(repo: Path) -> None:
     other = copy.deepcopy(_pub("pub-2", split="test", corpus="C-mut", mutation_of="pub-1"))
     with pytest.raises(ManifestError, match="differs from its mutation_of"):
         _load(repo, [_pub(), other])
+
+
+def test_report_fields_per_corpus(repo: Path) -> None:
+    """``report.issue`` is required for C-big; ``blind`` and ``full`` for every other corpus."""
+    with pytest.raises(ManifestError, match="report.full"):
+        _load(repo, [_pub(report={"blind": "x"})])
+    with pytest.raises(ManifestError, match="report.blind"):
+        _load(repo, [_pub(report={"full": "x", "issue": "y"})])
+    with pytest.raises(ManifestError, match="report.issue"):
+        _load(repo, [_big(report={"blind": "b", "full": "f"})])
+    m = _load(repo, [_big()])
+    assert m.get("big-1").report.blind is None and m.get("big-1").report.issue

@@ -141,3 +141,21 @@ def test_pre_freeze_flagged_and_excluded(make_record: RecordFactory) -> None:
     descends = {"new": True, "old": False}.__getitem__
     assert m.pre_freeze_runs(recs, descends) == ["t-old"]
     assert [r.run_id for r in m.confirmatory(recs, descends)] == ["t-new"]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [{"arm": "other"}, {"exposure": "full"}, {"comments": "A"}, {"split": "test"}],
+)
+def test_aggregates_refuse_mixed_conditions_and_splits(
+    make_record: RecordFactory, other: dict[str, str]
+) -> None:
+    recs = [make_record("a"), make_record("b", **other)]
+    with pytest.raises(ValueError, match="mix arms, conditions, comment versions or splits"):
+        m.case_values(recs, lambda r: True)
+    with pytest.raises(ValueError, match="mix"):
+        m.rate(recs, lambda r: True)
+    groups = m.group_by_condition(recs)
+    assert len(groups) == 2
+    for group in groups.values():
+        assert m.rate(group, lambda r: True).n_runs == 1

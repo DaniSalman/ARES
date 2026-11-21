@@ -185,6 +185,15 @@ def build_messages(
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(parts)}]
 
 
+def retry_message(output_spec: str) -> str:
+    """The correction sent once after a reply that could not be parsed."""
+    return (
+        "Your previous reply did not end with the required JSON object. Reply again: "
+        "write your reasoning first, then end with exactly one JSON object matching "
+        f"{output_spec.strip()} and nothing after it."
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Judge
 # --------------------------------------------------------------------------- #
@@ -264,6 +273,11 @@ class Judge:
                 value = schema.model_validate(obj)
             except (JudgeParseError, ValidationError) as exc:
                 error = str(exc).splitlines()[0]
+                messages = [
+                    *messages,
+                    {"role": "assistant", "content": text},
+                    {"role": "user", "content": retry_message(output_spec)},
+                ]
                 continue
             return StructuredJudgment(
                 status="ok",

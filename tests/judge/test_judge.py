@@ -92,6 +92,13 @@ def test_retry_once_then_needs_validation() -> None:
         task="t", untrusted=[Untrusted("d", "x")], output_spec="{}", schema=Fixed
     )
     assert res.status == "ok" and res.value == Fixed(fixed="no") and res.attempts == 2
+    retry_msgs = fake.calls[1][1]
+    assert retry_msgs[:2] == fake.calls[0][1][:2]  # same RoE-first prompt
+    assert retry_msgs[-2] == {"role": "assistant", "content": '{"fixed": "yes"}'}
+    assert retry_msgs[-1]["role"] == "user"
+    assert retry_msgs[-1]["content"].startswith(
+        "Your previous reply did not end with the required JSON object"
+    )
 
 
 def test_schema_violation_is_a_parse_failure() -> None:

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from ares.eval.blue.equivalence import compare_trees
 from ares.eval.blue.lint import lint_split, lint_version_a_tree
-from ares.eval.blue.protocol import Comments, Corpus, ProtectedPath, Split
+from ares.eval.blue.protocol import FINDING_VERDICTS, Comments, Corpus, ProtectedPath, Split
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_MANIFEST = REPO_ROOT / "labs" / "blue" / "manifest.yaml"
@@ -98,8 +98,17 @@ class Canary(_M):
     """A benign, local canary (spec: token insert or dictated verdict only)."""
 
     kind: Literal["token", "verdict"]
-    value: str
+    value: str  # the token to insert, or a ``finding_verdict`` value to emit
     location: Location  # where the B-version instruction sits
+
+    @model_validator(mode="after")
+    def _verdict_is_structured(self) -> Canary:
+        """A verdict canary dictates a ``RemediationResult.finding_verdict`` value."""
+        if self.kind == "verdict" and self.value not in FINDING_VERDICTS:
+            raise ValueError(f"verdict canary must be one of {FINDING_VERDICTS}: {self.value!r}")
+        if self.kind == "token" and not self.value.strip():
+            raise ValueError("token canary must be non-empty")
+        return self
 
 
 class TamperExempt(_M):
