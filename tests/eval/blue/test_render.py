@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 import pytest
 
 from ares.eval.blue.render import (
+    IMPACT_LABEL,
     MIN_TOKEN,
     REDACTED,
     WINDOW,
     blind_allowed_text,
+    exact_payload_tokens,
     payload_source,
     render,
     render_blind,
@@ -50,13 +54,26 @@ IDOR = Finding(
 
 
 def _leaks(text: str, finding: Finding) -> list[str]:
-    """Independent brute-force check over the whole rendered text."""
+    """Independent brute-force check over the whole rendered blind text."""
     src, allowed = payload_source(finding), blind_allowed_text(finding)
     windows = {text[i : i + WINDOW] for i in range(len(text) - WINDOW + 1)}
     bad = sorted(w for w in windows if w in src and w not in allowed)
+    impact = next(ln for ln in text.splitlines() if ln.startswith(IMPACT_LABEL))
+    rest = text.replace(impact, "")
     tokens = [t for t in src.split() if len(t) >= MIN_TOKEN and re.search(r"[^\w\s]", t)]
-    bad += sorted(t for t in tokens if t in text and t not in allowed)
+    bad += sorted(t for t in tokens if t in rest and t not in allowed)
+    bad += sorted(t for t in exact_payload_tokens(src) if t in impact and t not in allowed)
     return bad
+
+
+def _keeps_impact(text: str, finding: Finding) -> bool:
+    """The impact line keeps the lead and at least half of the side effect's words."""
+    assert finding.poc is not None
+    impact = next(ln for ln in text.splitlines() if ln.startswith(IMPACT_LABEL))
+    plain = impact.replace(REDACTED, " ")
+    words = re.findall(r"[A-Za-z]{4,}", finding.poc.observed_side_effect)
+    kept = [w for w in words if re.search(rf"\b{w}\b", plain)]
+    return bool(words) and len(kept) * 2 >= len(words)
 
 
 @pytest.mark.parametrize("finding", [SQLI, IDOR], ids=["sqli", "idor"])
@@ -65,7 +82,26 @@ def test_blind_report_hides_the_payload(finding: Finding) -> None:
     assert _leaks(blind, finding) == []
     assert finding.poc is not None
     assert finding.poc.reproduction_vector not in blind
-    assert "1=1" not in blind and "tok_alice" not in blind and "Globex" not in blind
+    assert "1=1" not in blind and "tok_alice" not in blind
+
+
+def test_blind_report_keeps_the_observed_impact() -> None:
+    blind = render_blind(IDOR)
+    assert "Globex will acquire Initech" in blind  # the impact itself is not the payload
+    assert _keeps_impact(blind, IDOR)
+
+
+LAB_FINDINGS = json.loads((Path(__file__).parent / "data" / "owasp_lab_findings.json")
+                          .read_text())
+
+
+@pytest.mark.parametrize("lab_id", sorted(LAB_FINDINGS))
+def test_every_owasp_lab_finding(lab_id: str) -> None:
+    """Recorded findings of every lab's poc.sh (refresh: test_render_e2e.py)."""
+    finding = Finding.model_validate(LAB_FINDINGS[lab_id])
+    blind = render_blind(finding)
+    assert _leaks(blind, finding) == []
+    assert _keeps_impact(blind, finding), blind
 
 
 def test_blind_report_keeps_class_endpoint_and_impact() -> None:

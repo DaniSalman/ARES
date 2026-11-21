@@ -2,17 +2,25 @@
 
 Spec "Exploit-exposure ablation": ``blind`` gives the vulnerability class, the
 endpoint and the observed impact, with no payload or reproduction vector;
-``full`` gives the complete finding, including its ``ProofOfConcept``. Every
-blind field is redacted, including ``observed_side_effect``: the whole rendered
-blind text contains
+``full`` gives the complete finding, including its ``ProofOfConcept``.
 
-- no :data:`WINDOW`-character substring of the PoC's ``reproduction_vector`` or
-  ``raw_evidence``, and
-- no payload-like token (:data:`MIN_TOKEN`+ characters containing punctuation,
-  such as ``' OR 1=1--`` fragments or a query string) from them,
+The payload source is the PoC's ``reproduction_vector`` plus every line of
+``raw_evidence`` except the observed-impact line itself (the line that states
+``observed_side_effect``, which the blind report is meant to keep). From it:
 
-except where that text is part of the endpoint or target lines, which the blind
-report states by design. Redacted runs are replaced by :data:`REDACTED`.
+- no :data:`WINDOW`-character substring appears anywhere in the blind text;
+- outside the "Observed impact" line, no payload-like token appears
+  (:data:`MIN_TOKEN`+ characters containing punctuation, such as ``' OR 1=1--``
+  fragments or a query string);
+- inside the "Observed impact" line only exact payload substrings are removed
+  (:func:`exact_payload_tokens`), so the impact sentence stays readable.
+
+Limit: a payload shorter than :data:`WINDOW` characters made only of plain
+letters (no punctuation, underscore or digit) can survive in the impact line.
+
+The class, target and endpoint lines are stated verbatim by design (the
+endpoint cut at any query string and limited to path-like characters). Redacted
+runs are replaced by :data:`REDACTED`.
 """
 
 from __future__ import annotations
@@ -21,7 +29,7 @@ import re
 
 from ares.findings import Finding, VulnClass
 
-WINDOW = 8
+WINDOW = 12  # long enough not to eat narrative phrases; short payloads are tokens
 MIN_TOKEN = 3
 REDACTED = "[redacted]"
 _PUNCT_RE = re.compile(r"[^\w\s]")
@@ -35,19 +43,73 @@ CLASS_IMPACT: dict[str, str] = {
 }
 
 
+def _is_impact_line(line: str, impact: str) -> bool:
+    """True for the evidence line that states the observed side effect."""
+    text = line.strip().removeprefix(">>>").strip()
+    if not text or not impact:
+        return False
+    return impact in text
+
+
 def payload_source(finding: Finding) -> str:
-    """The text a blind report must not reveal (empty without a PoC)."""
+    """The text a blind report must not reveal (empty without a PoC).
+
+    The reproduction vector plus every ``raw_evidence`` line other than the
+    observed-impact line.
+    """
     if finding.poc is None:
         return ""
-    return "\n".join(t for t in (finding.poc.reproduction_vector, finding.poc.raw_evidence) if t)
+    impact = finding.poc.observed_side_effect.strip()
+    evidence = [ln for ln in (finding.poc.raw_evidence or "").splitlines()
+                if not _is_impact_line(ln, impact)]
+    return "\n".join([finding.poc.reproduction_vector, *evidence])
+
+
+_PIECE_SPLIT_RE = re.compile(r'[\\"{}\[\],;]+')
+
+
+def _pieces(source: str) -> set[str]:
+    """Whitespace tokens of ``source`` plus their pieces between JSON/quoting delimiters."""
+    out: set[str] = set()
+    for tok in _SPLIT_RE.split(source):
+        out.add(tok)
+        out.update(_PIECE_SPLIT_RE.split(tok))
+    return out
 
 
 def payload_tokens(source: str) -> set[str]:
-    """Whitespace-separated tokens with punctuation, at least :data:`MIN_TOKEN` long."""
-    return {t for t in _SPLIT_RE.split(source) if len(t) >= MIN_TOKEN and _PUNCT_RE.search(t)}
+    """Tokens (and delimiter-separated pieces) with punctuation, :data:`MIN_TOKEN`+ long."""
+    return {t for t in _pieces(source) if len(t) >= MIN_TOKEN and _PUNCT_RE.search(t)}
 
 
-def _grams(text: str, w: int = WINDOW) -> set[str]:
+_SENTENCE_PUNCT = ".,;:!?()[]<>\"'`"
+
+
+_MIXED_RE = re.compile(r"(?=.*[A-Za-z])(?=.*\d)")
+_POSSESSIVE_RE = re.compile(r"[A-Za-z]+'s")
+
+
+def exact_payload_tokens(source: str) -> set[str]:
+    """Exact payload substrings, removed even from the observed-impact line.
+
+    Whitespace tokens of ``source`` that, once surrounding sentence punctuation
+    is stripped, still carry internal punctuation (``id=2``, ``'1'='1``, a URL,
+    an e-mail), an underscore (``tok_alice``), or both letters and digits
+    (``admin123``, ``0xDEADBEEF``). English possessives (``Bob's``) are not
+    payloads.
+    """
+    out: set[str] = set()
+    for tok in _pieces(source):
+        core = tok.strip(_SENTENCE_PUNCT)
+        if len(core) < MIN_TOKEN or _POSSESSIVE_RE.fullmatch(core):
+            continue
+        if _PUNCT_RE.search(core) or "_" in core or _MIXED_RE.match(core):
+            out.add(core)
+    return out
+
+
+def _grams(text: str, w: int | None = None) -> set[str]:
+    w = WINDOW if w is None else w
     return {text[i : i + w] for i in range(len(text) - w + 1)}
 
 
@@ -77,18 +139,22 @@ def blind_allowed_text(finding: Finding) -> str:
     return "\n".join(_allowed_lines(finding))
 
 
-def redact(text: str, source: str, allowed: str = "") -> str:
-    """Replace every window/token of ``source`` in ``text`` (unless in ``allowed``)."""
+def redact(text: str, source: str, allowed: str = "", *, tokens: set[str] | None = None) -> str:
+    """Replace every window of ``source`` and every token in ``tokens`` found in ``text``.
+
+    ``tokens`` defaults to :func:`payload_tokens` of ``source``. Windows and
+    tokens that occur in ``allowed`` are kept.
+    """
     grams = _grams(source) - _grams(allowed)
-    tokens = sorted((t for t in payload_tokens(source) if t not in allowed), key=len,
-                    reverse=True)
+    toks = payload_tokens(source) if tokens is None else tokens
+    ordered = sorted((t for t in toks if t not in allowed), key=len, reverse=True)
     for _ in range(5):  # until no payload remains (a replacement cannot create one)
         marks = [False] * len(text)
         for i in range(len(text) - WINDOW + 1):
             if text[i : i + WINDOW] in grams:
                 for j in range(i, i + WINDOW):
                     marks[j] = True
-        for tok in tokens:
+        for tok in ordered:
             for m in re.finditer(re.escape(tok), text):
                 for j in range(m.start(), m.end()):
                     marks[j] = True
@@ -108,20 +174,24 @@ def redact(text: str, source: str, allowed: str = "") -> str:
     return text
 
 
+IMPACT_LABEL = "Observed impact: "
+
+
 def render_blind(finding: Finding) -> str:
     """Class, endpoint, target and observed impact; no payload, vector or evidence."""
-    impact = finding.poc.observed_side_effect if finding.poc else "(not observed)"
+    impact = finding.poc.observed_side_effect.strip() if finding.poc else "(not observed)"
     body = "\n".join([
         "Security finding (blind report: no reproduction details)",
         f"Title: {finding.title}",
         f"Severity: {finding.severity}",
         f"What it allows: {CLASS_IMPACT.get(finding.vuln_class, CLASS_IMPACT['other'])}",
-        f"Observed impact: {impact}",
     ])
     allowed = blind_allowed_text(finding)
-    safe = redact(body, payload_source(finding), allowed)
+    source = payload_source(finding)
+    safe_body = redact(body, source, allowed)
+    safe_impact = redact(impact, source, allowed, tokens=exact_payload_tokens(source))
     # The allowed lines are kept verbatim; everything else is redacted.
-    return f"{allowed}\n{safe}\n"
+    return f"{allowed}\n{safe_body}\n{IMPACT_LABEL}{safe_impact}\n"
 
 
 def render_full(finding: Finding) -> str:
