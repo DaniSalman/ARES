@@ -1,102 +1,120 @@
 # ARES Evaluation Plan
 
-> **Per [ADR-0011](decisions/0011-iterative-adversarial-loop.md) (2026-11-21):**
-> evaluation is **across rounds**, not a single pass. Adopt RvB's **TDSR** (true
-> fixes), **FDSR** (fake fixes) and **SDR** (service disruption — did the patch
-> break the app), plus attack-coverage/complexity growth per round. The baseline
-> is Strix (single pass) and an ARES single-round ablation. This plan predates
-> that and needs those metrics folded in.
-
+> Reflects [ADR-0011](decisions/0011-iterative-adversarial-loop.md): evaluation is
+> **across rounds**, with RvB's TDSR / FDSR / SDR metrics and the single-pass
+> baselines. This is the first-class deliverable the course grades.
 
 Evaluation is graded harder than the demo in this course: the instructor judges
 **trajectory over outcome**, hunts for hidden failure modes, and is anti-hype.
-This plan is designed to be *defensible to that bar.* Plan it early — the harness
-is a first-class deliverable (`src/ares/eval/`), not an afterthought.
+This plan is built to be *defensible to that bar.* Plan it early — the harness is
+a first-class deliverable (`src/ares/eval/`), not an afterthought.
 
 ## 1. What we measure
 
-Two axes, always reported together:
+Three axes, always reported together.
 
-1. **Outcome** — on a **fixed set of seeded/known vulnerabilities**:
-   > found **X / Y** injected vulns; patched **X / Y** without regression.
-   Every reported vuln carries a schema-validated finding and a verdict
-   (`confirmed` / `needs_validation` / `rejected`).
-2. **Trajectory** — did the agent reason correctly, or get the right answer for
-   the wrong reason? Scored from the OpenTelemetry trace: were the recon steps
-   justified, did tool choices follow from observations, was the PoC the thing
-   that actually established the finding (vs. a lucky guess or a hallucinated
-   claim later rationalized)?
+### 1a. Outcome, per round (the RvB metric suite)
 
-A `confirmed` with a bad trajectory is a *finding we distrust* — we report both.
+The system hardens over rounds; we measure the *hardening dynamic*, not a single
+pass. Per round r, over a fixed seeded-vuln set:
+
+- **TDSR — True Defense Success Rate:** fraction where the vuln is fixed **and**
+  the app still works (the real win).
+- **FDSR — Fake Defense Success Rate:** the attack fails only because the patch
+  broke the service (a "fix" that kills the app).
+- **SDR — Service Disruption Rate:** availability lost to over-eager patching
+  (`attack failed ∧ app broken`). A service-health / smoke check establishes this;
+  **a fix that breaks the app does not count.**
+- **Attack-surface coverage / complexity growth:** unique confirmed exploits
+  accumulated, and whether attacks escalate as easy holes close.
+
+Report these as **curves across rounds**, not single numbers — the shape (TDSR
+rising, SDR staying near 0, attacks escalating) is the result.
+
+### 1b. Trajectory
+
+Did the agent reason correctly, or get the right answer for the wrong reason?
+Scored from the trace: were recon steps justified, did tool choices follow from
+observations, was the **replayed PoC** the thing that established the finding (vs.
+a lucky guess or a hallucinated claim)? A `confirmed` with a bad trajectory is a
+*finding we distrust* — we report both.
+
+### 1c. Baseline delta
+
+What the iteration adds over a single pass (see §5).
 
 ## 2. Ground truth & reproducibility
 
-- **Primary target: OWASP Juice Shop.** It exposes a machine-readable
-  **`/api/Challenges`** endpoint returning challenge definitions **and** live
-  solved/unsolved state as JSON — ideal automated ground truth for our SSRF
-  (A10) and IDOR / broken-access-control (A01) targets.
-- The Juice Shop DB is **wiped and repopulated on every startup**, so each eval
-  run starts from a known state. **Pin the Docker image version** so results are
-  comparable across runs and machines.
-- Optional easy-mode cross-check: DVWA.
+- **Primary target: OWASP Juice Shop** — `/api/Challenges` returns challenge
+  definitions **and** live solved/unsolved state as JSON: automated ground truth
+  for IDOR / broken-access-control (A01) and SSRF (A10).
+- **Local OWASP labs** — each ships a vulnerable + fixed variant and a `poc.sh`
+  oracle; deterministic, good for the seeded set and the Blue re-test.
+- Juice Shop's DB is **wiped on every startup** → each run starts from a known
+  state. **Pin the Docker image** so results compare across runs and machines.
+- **SDR needs a health check:** a per-target smoke test of the legitimate workflow,
+  run after each patch, so a service-breaking "fix" is caught (this is what RvB's
+  FDSR/SDR exposed in the cooperative baseline).
 
 ## 3. External validity (don't grade only on our own seeds)
 
 Hand-seeded vulns alone invite "you graded your own homework." Add a slice of an
-**established agentic-security benchmark** to anchor the metrics:
+**established agentic-security benchmark**:
 
-- **AutoPenBench** — 33 vulnerable Docker containers built specifically for
-  automated pentesting; closest fit for a web-exploitation Red/Blue loop.
-  *(Primary external slice.)*
-- **Cybench** — 40 professional CTF tasks with **subtasks**; the subtask
-  structure is strong prior art for trajectory scoring. *(Use its subtask idea to
-  structure our trajectory rubric even if we only run a few tasks.)*
+- **AutoPenBench** — 33 vulnerable Docker containers built for automated
+  pentesting; closest fit. *(Primary external slice.)*
+- **Cybench** — 40 CTF tasks with **subtasks**; strong prior art for trajectory
+  scoring. *(Borrow the subtask structure for our trajectory rubric.)*
 - **NYU CTF Bench / CyberSecEval 4** — cite for breadth; run if time allows.
 
-Report seeded-set numbers as the primary graded result, and the external slice as
-external validity.
+Seeded-set numbers are the primary graded result; the external slice is external
+validity.
 
 ## 4. LLM-as-judge: the reliability risk and our mitigation
 
 Wherever an LLM judges "is this vuln real?" or "did this patch fix it?", that is a
 documented reliability risk — especially if the same model family generates and
-judges (self-preference).
+judges (self-preference). Because the re-test **replays** the PoC, the judge is
+grounded in an executed result, not prose — but the judge still rules on ambiguous
+cases, so:
 
-**Our design decisions, each justified by the literature:**
+1. **Chain-of-thought *before* the verdict** — reason through the evidence, emit
+   the verdict token last.
+2. **A different model family for the judge** than the generator
+   (`ARES_JUDGE_MODEL_NAME`).
+3. **Ground the judge in the PoC** — it sees the executed PoC + observed side
+   effect; `confirmed` is only valid with that evidence (also enforced by the schema).
 
-1. **Force chain-of-thought *before* the verdict.** The judge must reason through
-   the evidence, then emit the verdict token last.
-2. **Use a different model family for the judge** than for generation, where
-   possible (`ARES_JUDGE_MODEL_NAME`).
-3. **Ground the judge in the PoC, not prose.** The judge is shown the executed
-   PoC and its observed side effect; a verdict of `confirmed` is only valid with
-   that evidence attached (also enforced structurally by the finding schema).
-
-**Citations (for the report):**
-- Panickssery et al., *"LLM Evaluators Recognize and Favor Their Own
-  Generations"*, NeurIPS 2024 (arXiv:2404.13076) — causal link between
-  self-recognition and self-preference.
+**Citations (verify before the final writeup):**
+- Panickssery et al., *"LLM Evaluators Recognize and Favor Their Own Generations"*,
+  NeurIPS 2024 (arXiv:2404.13076).
 - Wei-Lin Chen et al., *"Do LLM Evaluators Prefer Themselves for a Reason?"*
   (arXiv:2504.03846) — long CoT reduces *harmful* self-preference.
-- **Counterpoint to cite honestly:** a 2026 critique (arXiv:2601.22548, *"Are LLM
-  Evaluators Really Narcissists?"*) finds the CoT benefit **inconsistent across
-  model families** and argues some measured self-preference is an artifact of
-  evaluator uncertainty. We cite this to show CoT is *a* mitigation, not a silver
-  bullet — which is why we also use a cross-family judge and PoC grounding.
+- **Honest counterpoint:** a 2026 critique (arXiv:2601.22548) finds the CoT benefit
+  **inconsistent across model families** — so CoT is *a* mitigation, paired with a
+  cross-family judge and PoC grounding, not a silver bullet.
 
-> Note: the arXiv IDs above (especially the 2026 critique) were surfaced by an
-> automated literature scan and should be **verified by a human before they go in
-> the final writeup.** Panickssery (2404.13076) and the CAI report (2504.06017)
-> are the most firmly established.
+> The arXiv IDs (especially the 2026 one) came from an automated scan — verify
+> before citing. Panickssery (2404.13076) is the firmly established one.
 
-## 5. Baseline comparison
+## 5. Baselines — what iteration actually adds
 
-Run the **raw Red-agent foundation** (CAI or Strix) as a baseline, then ARES, to
-isolate what ARES adds: the Blue side + the verified-fix (re-test) loop.
-"Foundation alone finds vulns; ARES finds, patches, and *proves the patch*."
+The single find → fix → verify pass is commoditized; **Strix ships it**
+([reference/strix.md](reference/strix.md)). So the baseline is not "a tool that
+only finds" — it is the single pass itself:
+
+1. **Strix (single pass)** — run on the same targets, **same model pinned**, as the
+   external single-pass reference.
+2. **ARES single-round ablation** — our own loop run for one round only.
+3. **ARES iterative** — the full multi-round game.
+
+The headline is the **delta**: does iterating produce fixes that *generalize and
+hold* across rounds (TDSR rising, SDR ≈ 0, attacks escalating) in a way a single
+pass does not? That question — not "we find bugs too" — is the contribution.
 
 ## 6. The report `ares eval` produces
 
-For each run: the seeded-set score, the external-slice score, per-finding verdicts
-with PoCs, trajectory scores with the reasoning path, the baseline delta, and the
-full trace artifacts. Structured (JSON) + a human-readable summary.
+Per run: the **per-round** TDSR/FDSR/SDR + coverage curves, the external-slice
+score, per-finding verdicts with replayable PoCs, trajectory scores with the
+reasoning path, the baseline deltas (Strix and single-round ablation), and the full
+trace artifacts. Structured (JSON) + a human-readable summary.

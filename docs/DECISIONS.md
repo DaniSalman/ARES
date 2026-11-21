@@ -34,8 +34,8 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 - Model choice for the Red agent and a judge from a different family (#59).
 - The Red tool set exposed to the model (#60) and the trace format (#61).
 - The tool container + no-egress network design, and reconstructing the replayable PoC from shell history — the sub-decisions ADR-0005 created.
-- The eval baseline (#43) and whether to use the RvB paper's TDSR/FDSR/SDR metrics. *(ADR-0011 commits to these across rounds; EVALUATION.md needs the fuller rewrite.)*
-- ARCHITECTURE.md §1, ITERATION_PLAN.md and EVALUATION.md still describe a single pass — [ADR-0011](decisions/0011-iterative-adversarial-loop.md) supersedes that; they're pointed at it and need a fuller revision.
+- The eval baseline (#43): ADR-0011 commits to per-round TDSR/FDSR/SDR with Strix + a single-round ablation as baselines (folded into EVALUATION.md 2026-11-21).
+- ARCHITECTURE.md, ITERATION_PLAN.md and EVALUATION.md were rewritten to the iterative loop (2026-11-21) per [ADR-0011](decisions/0011-iterative-adversarial-loop.md). The backlog/issues still describe the single pass — new work (round orchestrator, per-round metrics, escalation) is a consequence not yet filed.
 
 ## Map
 

@@ -92,9 +92,11 @@ verification step, built transparently with structural scope."
   first (the MVP stepping stone), but a single round alone is baseline-equivalent
   — the project's claim requires the multi-round layer on top. `ITERATION_PLAN.md`
   needs a milestone for the round orchestrator after the single-loop MVP.
-- **Docs to revise** (currently single-pass): `ARCHITECTURE.md §1`,
-  `ITERATION_PLAN.md`, `EVALUATION.md` — pointed at this ADR now; fuller rewrite
-  pending.
+- **Docs revised** (2026-11-21): [`ARCHITECTURE.md`](../ARCHITECTURE.md) (iterative
+  multi-round loop + orchestrator component), [`ITERATION_PLAN.md`](../ITERATION_PLAN.md)
+  (round-orchestrator iteration added; single round = MVP/baseline), and
+  [`EVALUATION.md`](../EVALUATION.md) (per-round TDSR/FDSR/SDR + coverage, Strix +
+  single-round ablation baselines).
 - **Backlog implication:** new work — the round orchestrator, per-round metrics,
   attacker escalation — beyond the current single `run-loop`.
 
