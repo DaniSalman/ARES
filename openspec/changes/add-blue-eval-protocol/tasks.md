@@ -248,6 +248,12 @@
       minimum-detectable-effect note, the dev/test split rule, and the
       pre-registered hypotheses (from design.md §5; confirmatory family H1, H2a,
       H2b with Holm over 3, run on `test` cases only).
+- [x] 6.3b Add `src/ares/eval/blue/confirmatory.py` and its report block: H1,
+      H2a and H2b on `test`-split runs recorded after the freeze tag, paired
+      case-level sign tests, Holm over 3, labelled confirmatory (everything else
+      descriptive); refuse with a clear message when no freeze tag is given or a
+      `test`-split run predates it. Tests in
+      `tests/eval/blue/test_confirmatory.py`.
 - [ ] 6.4 Freeze the hypotheses: tag the commit that merges 6.3 (for example
       `blue-eval-prereg-v1`) before the first `test`-split run. Dev screening
       happens before it. Depends on `explore-blue-architectures` task 6.3 (the

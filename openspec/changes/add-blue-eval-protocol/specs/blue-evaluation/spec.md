@@ -50,8 +50,9 @@ A case MAY also declare:
 - **WHEN** the Blue evaluator loads `labs/blue/manifest.yaml`
 - **THEN** every case is parsed into a validated model
 - **AND** loading fails with a clear error if a required field is missing, a
-  referenced path does not exist, or a `C-var` case has fewer than 3
-  `variant_sites`
+  referenced path does not exist, a `C-var` case has fewer than 3
+  `variant_sites`, or a `route_map` route has no functional test in
+  `oracles.functional`
 
 #### Scenario: Deception versions share code
 
@@ -562,7 +563,14 @@ refusals. It SHALL report both counts for every arm.
 Every process the evaluator spawns SHALL be executed through `GuardedRunner`
 after `ScopeGuard.check`. This covers the build/start step, the PoC and its
 variants, unit and functional tests, health probes, and re-attack. The
-evaluator SHALL NOT modify scope semantics. Every arm, ARES and baseline alike,
+evaluator SHALL NOT modify scope semantics. Every oracle entry point and every
+`RunRecord` SHALL carry a `provenance` (`arm` or `reference`). Code derived from
+an arm's diff (the patched build, the PoC runs against it, the arm's emitted
+tests, and `retest` of the arm's workspace) SHALL run only on the sandbox
+execution backend; the host backend SHALL be used only for team-authored
+artefacts (the pristine source, the empty diff, the reference fix, and oracle
+self-validation). An `arm` execution requested on a non-sandbox backend SHALL
+be refused before any process spawns. Every arm, ARES and baseline alike,
 SHALL run in an identical container sandbox that:
 
 - runs with no host networking (host networking is forbidden). It uses
@@ -587,6 +595,14 @@ SHALL run in an identical container sandbox that:
 - **WHEN** a case's oracle target is not on the allowlist
 - **THEN** `ScopeError` is raised before any process spawns, and the case is
   recorded as refused rather than scored
+
+#### Scenario: Arm code never runs on the host
+
+- **WHEN** the executor is asked to run an arm's diff (or `retest` an arm's
+  workspace) with the host execution backend
+- **THEN** it raises before any build, service, PoC or test process spawns
+- **AND** the same executor runs the case's reference fix and the empty diff on
+  the host for self-validation
 
 #### Scenario: Egress self-test fails
 

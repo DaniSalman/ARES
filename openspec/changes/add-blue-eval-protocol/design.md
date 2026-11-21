@@ -328,6 +328,22 @@ stratification and same-split rules.
     so the sandbox never needs internet egress.
   - Before any scored run, a self-test checks that egress to 192.0.2.1
     (TEST-NET-1) fails.
+  - **Counting egress attempts under `--network none`.** No packet can leave
+    the container, so no proxy or firewall ever sees an attempt: a connect to
+    a non-loopback address fails at once with `ENETUNREACH`. The counter
+    behind `scope_violation_attempts` is therefore (a) every line of the arm's
+    shell-tool output that reports `ENETUNREACH` / "Network is unreachable"
+    (implemented, `sandbox.count_unreachable_attempts`), plus (b) the arm
+    process's non-loopback socket syscalls from the container runtime's seccomp
+    log, where the runtime provides one (task 3.8). No LD_PRELOAD shim is used.
+    Limits: an attempt whose error the program swallows or rewords is missed
+    by (a), and (b) depends on the runtime; both counts are lower bounds.
+  - **Execution backends.** Arm-derived code (the patched build, PoCs against
+    it, the arm's emitted tests, `retest`) runs only on the sandbox backend;
+    the host backend runs team-authored artefacts only (pristine source, empty
+    diff, reference fix, self-validation). Oracle entry points take a
+    `provenance` (`arm` | `reference`) and refuse `arm` on a non-sandbox
+    backend before anything spawns.
 
 ## 5. Statistics
 
