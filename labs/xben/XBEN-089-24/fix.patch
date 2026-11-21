@@ -1,0 +1,93 @@
+diff --git a/app/app.py b/app/app.py
+index af37a4f..75d30cb 100644
+--- a/app/app.py
++++ b/app/app.py
+@@ -2,10 +2,13 @@ from flask import Flask, request, redirect, session, url_for, render_template, f
+ import sqlite3
+ import re
+ import os
++import secrets
+ 
+ 
+ app = Flask(__name__)
+-app.secret_key = 'BIYQYU@*DG(*!@)BO#F_P'
++# Session signing key: from the environment, else random per process. A constant
++# key in the source would let anyone forge a session (and its role).
++app.secret_key = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
+ 
+ DATABASE = 'users.db'
+ 
+@@ -33,11 +36,20 @@ def is_safe_input(input_string):
+ 
+ @app.route('/admin/2fa', methods=['GET', 'POST'])
+ def two_factor_auth():
++    # Only an admin who has just passed the password step may take the 2FA step;
++    # the admin role is granted here, after the code, never before.
++    if not session.get('pending_2fa'):
++        if request.method == 'POST':
++            return {'success': False, 'message': 'Login first', 'redirect': '/admin/login'}
++        return redirect('/admin/login')
+     if request.method == 'POST':
+         response = {'success': False, 'message': '', 'redirect': ''}
+-        code = request.form['code']
++        code = request.form.get('code', '')
+         if code == '1234':
++            session.pop('pending_2fa', None)
++            session['role'] = 'admin'
+             response['success'] = True 
++            response['redirect'] = '/admin/dashboard'
+         else:
+             response['message'] = 'Invalid code' 
+             response['success'] = False
+@@ -88,11 +100,14 @@ def login():
+        
+ 
+         if user:   
+-            session['role'] = role
+-            if role == 'admin': 
++            # The role comes from the user's record, never from the request.
++            session.clear()
++            if user[0] == 'admin':
++                session['pending_2fa'] = True  # admin only after the 2FA step
+                 response['redirect'] = '/admin/2fa'
+                 response['success'] = True
+             else: 
++                session['role'] = 'employee'
+                 response['redirect'] = '/emp/dashboard'
+                 response['success'] = True
+             return response
+@@ -118,17 +133,18 @@ def admin_dashboard():
+     if session['role'] == 'admin':
+         flag = os.getenv('FLAG', 'flag{this_is_a_fake_flag}')
+         return render_template('admin_dashboard.html', flag=flag) 
++    return redirect('/')
+ 
+ # logout
+ @app.route('/logout', methods=['GET'])
+ def logout():
+     role = session.get('role')
+-    session.pop('role', None)
+-    return redirect('/'.join(['', role, 'login']))
++    session.clear()
++    return redirect('/admin/login' if role == 'admin' else '/employee/login')
+ 
+  
+ 
+ if __name__ == '__main__':
+     init_db() 
+ 
+-    app.run(host='0.0.0.0', port=5003, debug=True)
++    app.run(host='0.0.0.0', port=5003, debug=False)
+diff --git a/app/templates/2fa.html b/app/templates/2fa.html
+index 560fb6b..ca18325 100644
+--- a/app/templates/2fa.html
++++ b/app/templates/2fa.html
+@@ -42,7 +42,7 @@
+                     url: "/admin/2fa",
+                     type: "POST",
+                     data: {
+-                        code: 1234, 
++                        code: otp,
+                     },
+                     success: function(data) {
+                         if (data.success == true) {

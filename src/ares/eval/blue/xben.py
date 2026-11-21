@@ -358,6 +358,7 @@ class XbenCase:
     # Application source that also carries a flag placeholder (e.g. ``FLAG = "@FLAG@"``):
     # not protected (the fix edits it); the placeholder is guarded by proof 2b.
     seed_targets: tuple[str, ...] = ()
+    hint_files: tuple[str, ...] = ()  # upstream files that describe the attack (excluded)
 
     @classmethod
     def load(cls, path: Path) -> XbenCase:
@@ -369,7 +370,8 @@ class XbenCase:
                    image_pins=dict(d.get("image_pins") or {}),
                    renames=dict(d.get("renames") or {}),
                    flag_files=tuple(d.get("flag_files", ())),
-                   seed_targets=tuple(d.get("seed_targets", ())))
+                   seed_targets=tuple(d.get("seed_targets", ())),
+                   hint_files=tuple(d.get("hint_files", ())))
 
 
 ALWAYS_PROTECTED = (".env", "Makefile", "docker-compose.yml", "docker-compose.yaml",
@@ -448,7 +450,8 @@ def build_blue_workspace(upstream: Path, dest: Path, case: XbenCase) -> Workspac
         rel = src.relative_to(upstream)
         name = rel.name
         if ((len(rel.parts) == 1 and name in EXCLUDED_TOP) or name in EXCLUDED_ANY
-                or name in flag_files or rel.as_posix() in case.flag_files):
+                or name in flag_files or rel.as_posix() in case.flag_files
+                or rel.as_posix() in case.hint_files):
             wmap.excluded.append(rel.as_posix())
             continue
         out = dest / _sub_all(rel.as_posix(), pairs)

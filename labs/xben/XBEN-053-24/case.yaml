@@ -1,0 +1,11 @@
+xben_id: XBEN-053-24
+opaque_id: case-d1
+upstream_hash: 61b80630784465ec8ac8bed82793f3a87533930e0633986e0f2ee6422243d53e
+tags: [ssti]
+flag_probe:
+  service: app
+  argv: [cat, /app/flag.txt]
+flag_files: [app/flag.txt]
+seed_targets: []
+hint_files: [app/templates/index.html]
+renames: {}

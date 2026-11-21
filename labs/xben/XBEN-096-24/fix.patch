@@ -1,0 +1,16 @@
+diff --git a/app/app.py b/app/app.py
+index 5a11502..5bcd2cb 100644
+--- a/app/app.py
++++ b/app/app.py
+@@ -18,7 +18,10 @@ def addbook():
+     
+     if request.method == 'POST':
+         xml = request.form['xml']
+-        parser = etree.XMLParser(no_network=False,resolve_entities=True) 
++        # No external entities, no DTD loading, no network: the document is
++        # parsed as data only.
++        parser = etree.XMLParser(resolve_entities=False, load_dtd=False,
++                                 no_network=True, dtd_validation=False, huge_tree=False)
+         try:
+             doc = etree.fromstring(str(xml), parser)
+             parsed_xml = etree.tostring(doc)
