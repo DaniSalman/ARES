@@ -424,6 +424,9 @@ reported alongside. Exposure is `n/a` for `C-big`.
 - **THEN** the entire rendered text contains no payload substring drawn from the
   `ProofOfConcept`'s `reproduction_vector` or `raw_evidence`, including inside
   `observed_side_effect`
+- **AND** the target is rendered only as `scheme://host:port` (no path, query
+  or fragment), and endpoint path segments that are payload values in those
+  sources (traversal, encoded or object-ID segments) are redacted
 
 ### Requirement: Development and held-out test split
 

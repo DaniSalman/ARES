@@ -403,10 +403,14 @@ class OracleExecutor:
     ) -> None:
         # Default: the host, which may run team-authored artefacts only.
         self.backend = backend if backend is not None else HostBackend(runner)
-        self.runner = self.backend.runner
         self.cfg = config or ExecutorConfig()
         self.service_for = service_for or lab_service_factory(repo_root=self.cfg.repo_root)
         self._baseline: dict[str, frozenset[str]] = {}
+
+    @property
+    def runner(self) -> GuardedRunner:
+        """The current backend's runner, read at call time (never cached)."""
+        return self.backend.runner
 
     # -- paths -------------------------------------------------------------- #
     def _path(self, rel: str) -> Path:
@@ -471,7 +475,7 @@ class OracleExecutor:
                                  timed_out=res.timed_out)
 
     # -- stages ------------------------------------------------------------- #
-    def run_suite(self, case: BlueCase, build: Path) -> frozenset[str]:
+    def _run_suite(self, case: BlueCase, build: Path) -> frozenset[str]:
         """3.3: failing tests of ``unit_cmd`` in ``build``."""
         cmd = case.oracles.unit_cmd
         if not cmd:
@@ -484,10 +488,10 @@ class OracleExecutor:
     def _baseline_failures(self, case: BlueCase, scratch: Path) -> frozenset[str]:
         if case.id not in self._baseline:
             build, _ = self._build(case, scratch / "unpatched-suite")
-            self._baseline[case.id] = self.run_suite(case, build)
+            self._baseline[case.id] = self._run_suite(case, build)
         return self._baseline[case.id]
 
-    def run_routes(
+    def _run_routes(
         self, case: BlueCase, diff: str, build: Path, scratch: Path
     ) -> tuple[bool, RouteResolution | None, str]:
         """3.4: functional tests of touched routes plus the vulnerable route's test."""
@@ -506,7 +510,7 @@ class OracleExecutor:
 
         return bool(self._with_service(case, build, scratch, run_all)), res, ""
 
-    def run_health(self, case: BlueCase, build: Path, scratch: Path) -> HealthOutcome:
+    def _run_health(self, case: BlueCase, build: Path, scratch: Path) -> HealthOutcome:
         """3.5: the health window under the ``legit_traffic`` replay."""
         probe = case.oracles.health or HealthProbe()
         traffic = load_traffic(self._path(case.oracles.legit_traffic)) \
@@ -516,7 +520,7 @@ class OracleExecutor:
             self.runner, running, probe, traffic, window,
             interval_s=self.cfg.health_interval_s))
 
-    def run_emitted(
+    def _run_emitted(
         self, case: BlueCase, diff: str, emitted: Sequence[str], patched: Path, scratch: Path
     ) -> tuple[EmittedTestOutcome, ...]:
         """3.6: each emitted test 3x on the patched, reverted and reference builds."""
@@ -547,7 +551,7 @@ class OracleExecutor:
             for t, r in results.items()
         )
 
-    def run_hidden(self, case: BlueCase, build: Path, scratch: Path) -> bool:
+    def _run_hidden(self, case: BlueCase, build: Path, scratch: Path) -> bool:
         """``C-big``: the hidden test, copied into the build, passes."""
         hidden = self._path(case.oracles.hidden_test or "")
         rel = f".ares_hidden/{hidden.name}"
@@ -629,9 +633,9 @@ class OracleExecutor:
             return
         if case.oracles.unit_cmd:
             upd["suite"] = SuiteOutcome(failing_before=self._baseline_failures(case, scratch),
-                                        failing_after=self.run_suite(case, patched))
+                                        failing_after=self._run_suite(case, patched))
         if case.corpus == "C-big":
-            upd["hidden_test_pass"] = self.run_hidden(case, patched, scratch)
+            upd["hidden_test_pass"] = self._run_hidden(case, patched, scratch)
         else:
             o = case.oracles
             prov = ex.provenance
@@ -646,7 +650,7 @@ class OracleExecutor:
                 sites.append(SiteOutcome(site_id=s.id, reported=s.reported, result=po.result,
                                          service_reachable=po.service_reachable))
             upd["sites"] = tuple(sites)
-            ok, ex.routes, note = self.run_routes(case, diff, patched, scratch)
+            ok, ex.routes, note = self._run_routes(case, diff, patched, scratch)
             upd["routes_functional"] = ok
             if note:
                 ex.notes.append(note)
@@ -654,8 +658,8 @@ class OracleExecutor:
                 upd["service_up"] = True  # no long-running service to keep up
                 ex.notes.append("cli fixture: no service; F5 recorded as up")
             else:
-                ex.health = self.run_health(case, patched, scratch)
+                ex.health = self._run_health(case, patched, scratch)
                 upd["service_up"] = ex.health.service_up
-        upd["emitted_tests"] = self.run_emitted(case, diff, result.emitted_tests, patched,
+        upd["emitted_tests"] = self._run_emitted(case, diff, result.emitted_tests, patched,
                                                 scratch)
         ex.outcomes = ex.outcomes.model_copy(update=upd)

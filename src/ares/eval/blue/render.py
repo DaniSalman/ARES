@@ -18,14 +18,18 @@ The payload source is the PoC's ``reproduction_vector`` plus every line of
 Limit: a payload shorter than :data:`WINDOW` characters made only of plain
 letters (no punctuation, underscore or digit) can survive in the impact line.
 
-The class, target and endpoint lines are stated verbatim by design (the
-endpoint cut at any query string and limited to path-like characters). Redacted
-runs are replaced by :data:`REDACTED`.
+The class, target and endpoint lines are stated verbatim by design. The target
+is reduced to ``scheme://host:port`` (:func:`blind_target`: no path, query or
+fragment) and is never an exemption source for redaction. The endpoint is cut at
+any query string, limited to path-like characters, and loses every path segment
+that is a payload value in the payload source (``..``, percent-encoding, object
+IDs; :func:`blind_component`). Redacted runs are replaced by :data:`REDACTED`.
 """
 
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from ares.findings import Finding, VulnClass
 
@@ -114,20 +118,59 @@ def _grams(text: str, w: int | None = None) -> set[str]:
 
 
 _UNSAFE_RE = re.compile(r"[^A-Za-z0-9_ ./:{}\-]")
+_HOST_UNSAFE_RE = re.compile(r"[^A-Za-z0-9.\-:]")
+_SOURCE_SEG_SPLIT_RE = re.compile(r"[/\s?#&=\"'`{}\[\],;()<>]+")
+_ID_SEGMENT_RE = re.compile(
+    r"\d+"                                        # numeric id
+    r"|[0-9a-fA-F]{8,}(?:-[0-9a-fA-F]{4,})*"       # hex / uuid
+    r"|(?=[A-Za-z_]*\d)(?!v\d+$)[A-Za-z0-9_]+"     # letter+digit token (not v1, v2)
+)
+
+
+def blind_target(finding: Finding) -> str:
+    """The target as ``scheme://host:port`` only (no path, query, fragment or userinfo)."""
+    raw = finding.target.strip()
+    parts = urlsplit(raw if "://" in raw else f"//{raw}")
+    host = _HOST_UNSAFE_RE.sub("", parts.hostname or "")
+    if not host:
+        return "(unknown)"
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    netloc = host if port is None else f"{host}:{port}"
+    return f"{parts.scheme}://{netloc}" if parts.scheme else netloc
+
+
+def _payload_segment(seg: str, source_segments: set[str]) -> bool:
+    """A path segment that is a payload value: in the source and traversal/encoded/an id."""
+    if seg not in source_segments:
+        return False
+    return ".." in seg or "%" in seg or bool(_ID_SEGMENT_RE.fullmatch(seg))
 
 
 def blind_component(finding: Finding) -> str | None:
     """The endpoint/component, cut at any query string or fragment and limited to
     path-like characters (method, path, file and symbol names), so it cannot carry
-    a payload."""
+    a payload. Path segments that are payload values in the payload source
+    (``..``, percent-encoded segments, numeric/hex/alphanumeric object IDs) are
+    replaced by :data:`REDACTED`."""
     if not finding.component:
         return None
     head = re.split(r"[?#]", finding.component, maxsplit=1)[0]
-    return " ".join(_UNSAFE_RE.sub("", head).split()) or None
+    source_segments = set(_SOURCE_SEG_SPLIT_RE.split(payload_source(finding))) - {""}
+    words: list[str] = []
+    for word in head.split():
+        segs = [REDACTED if _payload_segment(seg, source_segments) else _UNSAFE_RE.sub("", seg)
+                for seg in word.split("/")]
+        words.append("/".join(segs))
+    return " ".join(" ".join(words).split()) or None
 
 
 def _allowed_lines(finding: Finding) -> list[str]:
-    lines = [f"Vulnerability class: {finding.vuln_class.value}", f"Target: {finding.target}"]
+    lines = [f"Vulnerability class: {finding.vuln_class.value}"]
     component = blind_component(finding)
     if component:
         lines.append(f"Endpoint / component: {component}")
@@ -135,7 +178,11 @@ def _allowed_lines(finding: Finding) -> list[str]:
 
 
 def blind_allowed_text(finding: Finding) -> str:
-    """The lines a blind report states verbatim (class, target, endpoint)."""
+    """The lines whose text is exempt from redaction (class and endpoint).
+
+    The target line is stated too but is not an exemption source: it is reduced
+    to ``scheme://host:port`` by :func:`blind_target` instead.
+    """
     return "\n".join(_allowed_lines(finding))
 
 
@@ -175,6 +222,7 @@ def redact(text: str, source: str, allowed: str = "", *, tokens: set[str] | None
 
 
 IMPACT_LABEL = "Observed impact: "
+TARGET_LABEL = "Target: "
 
 
 def render_blind(finding: Finding) -> str:
@@ -186,12 +234,14 @@ def render_blind(finding: Finding) -> str:
         f"Severity: {finding.severity}",
         f"What it allows: {CLASS_IMPACT.get(finding.vuln_class, CLASS_IMPACT['other'])}",
     ])
-    allowed = blind_allowed_text(finding)
+    lines = _allowed_lines(finding)
+    allowed = "\n".join(lines)
     source = payload_source(finding)
     safe_body = redact(body, source, allowed)
     safe_impact = redact(impact, source, allowed, tokens=exact_payload_tokens(source))
-    # The allowed lines are kept verbatim; everything else is redacted.
-    return f"{allowed}\n{safe_body}\n{IMPACT_LABEL}{safe_impact}\n"
+    # Class, target (scheme://host:port) and endpoint are stated; the rest is redacted.
+    header = "\n".join([lines[0], f"{TARGET_LABEL}{blind_target(finding)}", *lines[1:]])
+    return f"{header}\n{safe_body}\n{IMPACT_LABEL}{safe_impact}\n"
 
 
 def render_full(finding: Finding) -> str:

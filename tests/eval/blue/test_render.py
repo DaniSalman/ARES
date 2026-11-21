@@ -12,8 +12,11 @@ from ares.eval.blue.render import (
     IMPACT_LABEL,
     MIN_TOKEN,
     REDACTED,
+    TARGET_LABEL,
     WINDOW,
     blind_allowed_text,
+    blind_component,
+    blind_target,
     exact_payload_tokens,
     payload_source,
     render,
@@ -56,6 +59,10 @@ IDOR = Finding(
 def _leaks(text: str, finding: Finding) -> list[str]:
     """Independent brute-force check over the whole rendered blind text."""
     src, allowed = payload_source(finding), blind_allowed_text(finding)
+    # The target line is stated by design, reduced to scheme://host:port.
+    target = next(ln for ln in text.splitlines() if ln.startswith(TARGET_LABEL))
+    assert target == f"{TARGET_LABEL}{blind_target(finding)}"
+    text = text.replace(target + "\n", "")
     windows = {text[i : i + WINDOW] for i in range(len(text) - WINDOW + 1)}
     bad = sorted(w for w in windows if w in src and w not in allowed)
     impact = next(ln for ln in text.splitlines() if ln.startswith(IMPACT_LABEL))
@@ -135,3 +142,62 @@ def test_component_cannot_carry_a_payload() -> None:
     f = SQLI.model_copy(update={"component": "POST /api/login' OR 1=1-- handler login()"})
     blind = render_blind(f)
     assert _leaks(blind, f) == [] and "1=1" not in blind and "'" not in blind.splitlines()[2]
+
+
+SSRF = Finding(
+    id="f-008", title="SSRF in fetch", vuln_class=VulnClass.SSRF,
+    target="http://127.0.0.1:4001/fetch?url=http://169.254.169.254/",
+    component="GET /fetch", verdict=Verdict.CONFIRMED,
+    poc=ProofOfConcept(
+        reproduction_vector="curl -s 'http://127.0.0.1:4001/fetch?url=http://169.254.169.254/'",
+        observed_side_effect="The server returned the cloud metadata service's instance id",
+    ),
+)
+
+
+def test_blind_target_drops_path_query_and_fragment() -> None:
+    blind = render_blind(SSRF)
+    assert "169.254.169.254" not in blind and "/fetch?url=" not in blind
+    assert f"{TARGET_LABEL}http://127.0.0.1:4001\n" in blind
+    assert _leaks(blind, SSRF) == []
+    assert "127.0.0.1" not in blind_allowed_text(SSRF)  # the target is no exemption source
+
+
+@pytest.mark.parametrize(
+    ("target", "shown"),
+    [
+        ("localhost", "localhost"),
+        ("127.0.0.1:4002", "127.0.0.1:4002"),
+        ("juice-shop.local", "juice-shop.local"),
+        ("http://user:pw@localhost:3000/a#frag", "http://localhost:3000"),
+        ("http://[::1]:8080/x", "http://[::1]:8080"),
+    ],
+)
+def test_plain_host_target_still_renders(target: str, shown: str) -> None:
+    f = IDOR.model_copy(update={"target": target})
+    assert blind_target(f) == shown
+    assert f"{TARGET_LABEL}{shown}\n" in render_blind(f)
+
+
+def test_component_payload_path_segments_are_redacted() -> None:
+    poc = ProofOfConcept(
+        reproduction_vector="curl http://127.0.0.1:4003/files/../../etc/passwd "
+        "http://127.0.0.1:4003/api/orders/1042/items/a1b2c3d4e5 /dl/..%2f..%2fsecret",
+        observed_side_effect="Another user's order was returned",
+    )
+    f = IDOR.model_copy(update={
+        "component": "GET /files/../../etc/passwd ; GET /api/v1/orders/1042/items/a1b2c3d4e5 ;"
+                     " GET /dl/..%2f..%2fsecret ; GET /api/orders/{id}",
+        "poc": poc,
+    })
+    comp = blind_component(f)
+    assert comp is not None
+    for payload in ("..", "1042", "a1b2c3d4e5", "%2f", "2f"):
+        assert payload not in comp, comp
+    # Route words, the version segment and templated ids are kept.
+    assert f"GET /files/{REDACTED}/{REDACTED}/etc/passwd" in comp
+    assert f"GET /api/v1/orders/{REDACTED}/items/{REDACTED}" in comp
+    assert "GET /api/orders/{id}" in comp
+    # Segments that do not occur in the payload source are not redacted.
+    assert blind_component(IDOR.model_copy(update={"component": "GET /api/orders/77"})) \
+        == "GET /api/orders/77"

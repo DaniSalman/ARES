@@ -191,6 +191,38 @@ def test_arm_diff_on_the_host_raises_before_spawning(
     assert spawned == [] and list(tmp_path.glob("ares-blue-*")) == []
 
 
+def test_reassigning_the_backend_still_enforces_the_gate(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate and the runner follow ``executor.backend`` at call time."""
+    from ares.eval.blue.backend import HostBackend
+    from ares.eval.blue.oracles import ProvenanceError
+    from ares.eval.blue.protocol import Budget
+    from ares.eval.blue.retest import RetestTool
+    from ares.tooling import runner as runner_mod
+
+    spawned: list[object] = []
+    monkeypatch.setattr(runner_mod.subprocess, "Popen",
+                        lambda *a, **k: spawned.append(a))  # type: ignore[func-returns-value]
+    runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
+    boxed = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=repo),
+                           service_for=service_factory(free_port()),
+                           backend=FakeSandboxBackend(runner))
+    retest = RetestTool(boxed, mini_case(),
+                        Budget(max_tokens=1, max_tool_calls=1, max_wall_s=1))
+    other = GuardedRunner(ScopeGuard(load_allowlist("localhost")))
+    boxed.backend = HostBackend(other)  # swapped after construction
+    assert boxed.runner is other
+    with pytest.raises(ProvenanceError, match="sandbox"):
+        boxed.execute(mini_case(), RemediationResult(diff=FIX_DIFF), provenance="arm")
+    with pytest.raises(ProvenanceError):
+        boxed.poc_on_build(mini_case(), repo / "case" / "src", tmp_path, "oracles/poc.sh",
+                           "p", provenance="arm")
+    with pytest.raises(ProvenanceError):
+        retest(tmp_path)
+    assert spawned == [] and list(tmp_path.glob("ares-blue-*")) == []
+
+
 def test_reference_fix_on_the_host_is_allowed(repo: Path, tmp_path: Path) -> None:
     runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
     host = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=repo,
