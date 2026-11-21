@@ -16,6 +16,9 @@
     `no_network=True`, `dtd_validation=False` and `huge_tree=False`.
   - External entities and DTDs are never loaded, and the network is never
     used.
+  - `lxml` is pinned in `app/requirements.txt` (`lxml==5.2.2`), so the
+    parser defaults the fix relies on cannot drift between builds. This
+    changes the pip layer, which the one-time prebuild of `fixed/` covers.
   - Legit use is kept: well-formed book XML (like the example on the home
     page) parses and is echoed back as before.
 
