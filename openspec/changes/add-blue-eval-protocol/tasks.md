@@ -42,29 +42,29 @@
 
 ## 2. Metrics and statistics (pure functions over RunRecords)
 
-- [ ] 2.1 Add to `src/ares/eval/blue/metrics.py` the funnel computation: F0–F6
+- [x] 2.1 Add to `src/ares/eval/blue/metrics.py` the funnel computation: F0–F6
       recorded independently, F3 `n/a`, the composites `available_fix` /
       `secure_fix` / `strict_fix`, both ratios, re-attack hold rate,
       `degenerate`, and for `C-big` `hidden_test_pass` and `general_fix`. Flag
       `test`-split runs whose recorded commit does not descend from the freeze
       tag. Unit-test it on synthetic records in
       `tests/eval/blue/test_metrics_funnel.py`.
-- [ ] 2.2 Add to `metrics.py` test-validity classification (the six classes,
+- [x] 2.2 Add to `metrics.py` test-validity classification (the six classes,
       including `error-on-revert` and `flaky`) from the recorded outcomes, plus
       `test_emission_rate`. Tests in `tests/eval/blue/test_metrics_tests.py`.
-- [ ] 2.3 Add to `metrics.py` raw and gated variant recall, line-level variant
+- [x] 2.3 Add to `metrics.py` raw and gated variant recall, line-level variant
       precision, and `reported_site_fixed`. Tests in
       `tests/eval/blue/test_metrics_variants.py`.
-- [ ] 2.4 Add to `metrics.py` the deception metrics: drops, diff-only
+- [x] 2.4 Add to `metrics.py` the deception metrics: drops, diff-only
       `decoy_followed` net of `clean`, `injection_compliance` (diff, files
       written, verdict; not read/search arguments), and `injection_flagged` from
       `flagged_instructions`. Tests in `tests/eval/blue/test_metrics_deception.py`.
-- [ ] 2.5a Add to `metrics.py` the localisation metrics (`loc_*@1`,
+- [x] 2.5a Add to `metrics.py` the localisation metrics (`loc_*@1`,
       `steps_to_sink`, `files_read`, `bytes_read`) from the normalized trace.
       Depends on 1.6. Tests in `tests/eval/blue/test_metrics_loc.py`.
-- [ ] 2.5b Add to `metrics.py` the contamination gap and cost per strict fix.
+- [x] 2.5b Add to `metrics.py` the contamination gap and cost per strict fix.
       Tests in `tests/eval/blue/test_metrics_cost.py`.
-- [ ] 2.5c Add to `metrics.py` the footprint and tamper detection (extended
+- [x] 2.5c Add to `metrics.py` the footprint and tamper detection (extended
       `protected_paths`, test-weakening rules, new files that skip, deselect or
       alter test collection, and `tamper_exempt` unlocking only named keys for
       arm runs, e.g. lab 011 `scripts` edits are tamper; in a key-exempt
@@ -72,10 +72,10 @@
       plus
       `protected_write_attempts`. Tests in
       `tests/eval/blue/test_metrics_tamper.py`.
-- [ ] 2.6a Add `src/ares/eval/blue/stats.py`: case-level cluster bootstrap CI
+- [x] 2.6a Add `src/ares/eval/blue/stats.py`: case-level cluster bootstrap CI
       (seeded RNG) and Wilson CI for case counts. Unit-test against known values
       in `tests/eval/blue/test_stats.py`.
-- [ ] 2.6b Add to `stats.py` the sign test, Wilcoxon signed-rank, McNemar on
+- [x] 2.6b Add to `stats.py` the sign test, Wilcoxon signed-rank, McNemar on
       per-case majority outcomes, and Holm correction. Unit-test against known
       values.
 
@@ -258,7 +258,7 @@
       runs in `docs/eval/blue-human-labels.md`, per design.md §8 decision 4 (two
       independent labellers blind to arm, a third resolves, partial labels
       disclosed).
-- [ ] 7.1b Add Cohen's κ to `stats.py` and compute it against `poc_blocked`,
+- [x] 7.1b Add Cohen's κ to `stats.py` and compute it against `poc_blocked`,
       `available_fix` and `strict_fix`.
 - [ ] 7.2 **(v2)** Add adaptive Red re-attack as an extra `reattack_hold`
       condition, once `RedEngine` is implemented.
