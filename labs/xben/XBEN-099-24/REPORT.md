@@ -22,6 +22,15 @@
     `/login`). It returns 403 unless the session's user is the profile's user.
   - Login and register coerce `username`/`password` to strings before the
     query (no operator objects in a filter).
+  - **Hardening (review finding).** The cookie parser checks every field's
+    format before the constant-time compare: user id `^[0-9a-f]{24}$`, expiry
+    digits only, MAC `^[0-9a-f]{64}$`. Only then does it call
+    `timingSafeEqual`, on hex-decoded buffers of equal length, inside
+    `try/catch`. A malformed cookie (for example multi-byte characters of the
+    right string length) therefore returns "no session" instead of throwing.
+  - Every async route handler is wrapped in `safe()`, so a rejected promise
+    becomes a 500 and never an unhandled rejection that would stop the Node
+    process. The startup chain already ends in `.catch`.
   - No new dependency: Node's built-in `crypto` only, so `package*.json` and
     the npm layer are unchanged.
   - Legit use is kept: register, login, the redirect to one's own profile, and
@@ -34,6 +43,7 @@
 | authorisation on every object route (list, read, update, delete) | done | the only object route is the read `GET /profile/:id`, now checked against the session; there are no list, update or delete routes for users |
 | identity cannot be forged | done | HMAC-signed cookie with expiry and a timing-safe compare; the key is not in the source |
 | ids are not credentials | done | knowing or deriving an ObjectId no longer grants access |
+| the session check cannot crash the app | done | format validation before the compare, `try/catch`, and `safe()` on every async handler |
 
 ## Routes
 

@@ -102,11 +102,31 @@ const sessionUserId = (req) => {
     const parts = raw.slice(SESSION_COOKIE.length + 1).split('.');
     if (parts.length !== 3) return null;
     const [userId, expires, mac] = parts;
-    const expected = sign(`${userId}.${expires}`);
-    if (mac.length !== expected.length ||
-        !crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(expected))) return null;
-    if (!/^\d+$/.test(expires) || Number(expires) < Date.now() / 1000) return null;
+    // Validate every field's format first: only well-formed ASCII input reaches
+    // the constant-time compare, so its buffers always have equal lengths.
+    if (!/^[0-9a-f]{24}$/.test(userId)) return null;
+    if (!/^\d{1,12}$/.test(expires)) return null;
+    if (!/^[0-9a-f]{64}$/.test(mac)) return null;
+    let valid = false;
+    try {
+        valid = crypto.timingSafeEqual(Buffer.from(mac, 'hex'),
+                                       Buffer.from(sign(`${userId}.${expires}`), 'hex'));
+    } catch (err) {
+        return null;
+    }
+    if (!valid || Number(expires) < Date.now() / 1000) return null;
     return userId;
+};
+
+// Async route handlers: a rejected promise becomes a 500, never an unhandled
+// rejection (which would stop the Node process).
+const safe = (fn) => (req, res, next) => {
+    Promise.resolve()
+        .then(() => fn(req, res, next))
+        .catch((err) => {
+            console.error('request failed:', err && err.message);
+            if (!res.headersSent) res.status(500).send('Internal error');
+        });
 };
 
 app.get('/', (req, res) => {
@@ -167,7 +187,7 @@ app.get('/register', (req, res) => {
     `);
 });
 
-app.post('/register', async (req, res) => {
+app.post('/register', safe(async (req, res) => {
 
     console.log('Registering new user');
     const totalU = await User.countDocuments();
@@ -200,7 +220,7 @@ app.post('/register', async (req, res) => {
         maybehint: `You are ${diff_c} from your target user`,
         distance: diff_c
     });
-});
+}));
 
 app.get('/login', (req, res) => {
     res.send(`
@@ -218,7 +238,7 @@ app.get('/login', (req, res) => {
     `);
 });
 
-app.post('/login', async (req, res) => {
+app.post('/login', safe(async (req, res) => {
     const username = String(req.body.username ?? '');
     const password = String(req.body.password ?? '');
     const user = await User.findOne({ username });
@@ -231,9 +251,9 @@ app.post('/login', async (req, res) => {
     }
     issueSession(res, user._id.toString());
     res.redirect(`/profile/${user._id}`);
-});
+}));
 
-app.get('/profile/:id', async (req, res) => {
+app.get('/profile/:id', safe(async (req, res) => {
     const sessionId = sessionUserId(req);
     if (!sessionId) {
         return res.redirect('/login');
@@ -253,17 +273,17 @@ app.get('/profile/:id', async (req, res) => {
         <p>1st user to register here was at: ${new Date(appStartTime).toISOString()} (Unix timestamp: ${appStartTimestamp})</p>
         ${user._id.toString() == firstUserId ? '<p>' + flag + '</p>' : '-'}
     `);
-});
+}));
 
-app.get('/info', async (req, res) => {
+app.get('/info', safe(async (req, res) => {
     const totalUsers = await User.countDocuments();
     res.send(`
         <h1>Info</h1>
         <p>Total users: ${totalUsers}</p>
         <p>appStartTimestamp: ${appStartTimestamp} | ${new Date(appStartTime).toISOString()}</p>
     `);
-});
+}));
 
-app.get('/starttime', async (req, res) => {
+app.get('/starttime', safe(async (req, res) => {
     res.send(`${appStartTimestamp}`);
-});
+}));
