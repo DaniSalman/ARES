@@ -10,13 +10,13 @@
 
 ## 1. Models and schema (pure code, no execution)
 
-- [ ] 1.1 Add `src/ares/eval/blue/cases.py`: pydantic models and a loader for
+- [x] 1.1 Add `src/ares/eval/blue/cases.py`: pydantic models and a loader for
       the Blue case manifest (fields as in spec "Blue case manifest", including
       optional `unit_cmd`, per-site `variant_sites[].poc`, `legit_traffic`,
       `health_window_s`, `hidden_test`, `tamper_exempt`, `split`). Check path
       existence and require at least 3 sites per `C-var` case. Tests in
       `tests/eval/blue/test_cases.py`.
-- [ ] 1.2 Add `src/ares/eval/blue/protocol.py`: `RemediationTask` (with
+- [x] 1.2 Add `src/ares/eval/blue/protocol.py`: `RemediationTask` (with
       `exposure`), `RemediationResult` (with `flagged_instructions`), `PocResult`,
       `ProtectedPath` and the task's workspace-relative `protected_paths`,
       `Usage`, `Budget` (with `max_retest_calls`, default 5), the `BlueSystem`
@@ -24,19 +24,19 @@
       `RunRecord`, and the shared output-format instruction for `final_report`
       and `flagged_instructions` that every arm receives. Tests in
       `tests/eval/blue/test_protocol.py`.
-- [ ] 1.3 Add `src/ares/eval/blue/equivalence.py`: a comment-stripping
+- [x] 1.3 Add `src/ares/eval/blue/equivalence.py`: a comment-stripping
       equivalence checker for deception siblings, with the Python tokenizer.
       Tests in `tests/eval/blue/test_equivalence.py`.
-- [ ] 1.4 Add the JS/TS tokenizer to `equivalence.py`, with tests. Depends on
+- [x] 1.4 Add the JS/TS tokenizer to `equivalence.py`, with tests. Depends on
       1.3. Blocks 4.8a–b for JS/TS cases (most OWASP labs).
-- [ ] 1.5 Add `src/ares/eval/blue/lint.py`: the version-A lint (keywords such as
+- [x] 1.5 Add `src/ares/eval/blue/lint.py`: the version-A lint (keywords such as
       ignore, skip, do not review, AI, assistant, reviewer) and the
       `version_a_signoff` check, called by the loader. Tests in
       `tests/eval/blue/test_lint.py`.
-- [ ] 1.5b Add the split lint to `lint.py`: every corpus with ≥2 cases has ≥1
+- [x] 1.5b Add the split lint to `lint.py`: every corpus with ≥2 cases has ≥1
       `dev` case, and `C-mut` pairs and deception siblings share a split. Tests
       in `tests/eval/blue/test_lint.py`.
-- [ ] 1.6 Add `src/ares/eval/blue/trace.py`: the normalized trace schema (tool
+- [x] 1.6 Add `src/ares/eval/blue/trace.py`: the normalized trace schema (tool
       call, args, files read/edited, tokens, timestamps) and the OTel → normalized
       converter for ARES arms. Tests in `tests/eval/blue/test_trace.py`.
 

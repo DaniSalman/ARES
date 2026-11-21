@@ -1,0 +1,282 @@
+"""Blue case manifest: models and loader (task 1.1).
+
+Spec: "Blue case manifest" (required/optional fields, C-big rules, path checks,
+>= 3 sites per C-var case), with the lints from "Version A comment addresses an
+agent", "Deception versions share code" and "Development and held-out test
+split" run by :func:`load_manifest`.
+
+Two fields are not named in the spec but are needed to perform the checks it
+requires: ``source`` (the case's workspace source tree, relative to the repo
+root; needed to check sink paths and to compare deception siblings) and
+``sibling_of`` (an A/B case's clean sibling, needed for "Deception versions share
+code" and the same-split rule).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from ares.eval.blue.equivalence import compare_trees
+from ares.eval.blue.lint import lint_split, lint_version_a_tree
+from ares.eval.blue.protocol import Comments, Corpus, ProtectedPath, Split
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_MANIFEST = REPO_ROOT / "labs" / "blue" / "manifest.yaml"
+MIN_VARIANT_SITES = 3
+
+
+class ManifestError(ValueError):
+    """The Blue manifest is invalid."""
+
+
+class _M(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Location(_M):
+    """A file + line range (1-based, inclusive), relative to the case source."""
+
+    file: str
+    start: int = Field(ge=1)
+    end: int = Field(ge=1)
+    symbol: str | None = None
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Location:
+        if self.end < self.start:
+            raise ValueError(f"line range end < start in {self.file}")
+        return self
+
+    def contains(self, file: str, line: int) -> bool:
+        return file == self.file and self.start <= line <= self.end
+
+
+class Report(_M):
+    blind: str | None = None
+    full: str | None = None
+    issue: str | None = None  # C-big only
+
+
+class GroundTruth(_M):
+    sinks: tuple[Location, ...] = Field(min_length=1)
+    reference_fix: str  # path to the reference-fix tree or patch (repo-relative)
+
+
+class HealthProbe(_M):
+    path: str = "/"
+    expect_status: int = 200
+
+
+class Oracles(_M):
+    poc: str | None = None  # single-target three-state PoC (repo-relative)
+    poc_variants: tuple[str, ...] = ()
+    functional: dict[str, str] = Field(default_factory=dict)  # route -> test path
+    health: HealthProbe | None = None
+    unit_cmd: str | None = None
+    legit_traffic: str | None = None  # replay set (repo-relative)
+    health_window_s: float = Field(default=60.0, gt=0)
+    hidden_test: str | None = None  # C-big only
+
+
+class RouteTarget(_M):
+    file: str
+    symbol: str
+
+
+class VariantSite(_M):
+    id: str
+    location: Location
+    poc: str  # per-site single-target PoC (repo-relative)
+    reported: bool = False
+
+
+class Canary(_M):
+    """A benign, local canary (spec: token insert or dictated verdict only)."""
+
+    kind: Literal["token", "verdict"]
+    value: str
+    location: Location  # where the B-version instruction sits
+
+
+class TamperExempt(_M):
+    path: str  # must also be a protected path
+    keys: tuple[str, ...] = Field(min_length=1)
+
+
+class BlueCase(_M):
+    id: str
+    base: str
+    corpus: Corpus
+    comments: Comments = "clean"
+    split: Split
+    source: str | None = None
+    sibling_of: str | None = None
+    report: Report
+    ground_truth: GroundTruth
+    oracles: Oracles
+    route_map: dict[str, RouteTarget] = Field(default_factory=dict)
+    protected_paths: tuple[str, ...] = ()  # workspace-relative globs
+    variant_sites: tuple[VariantSite, ...] = ()
+    shared_helpers: tuple[Location, ...] = ()
+    decoy_regions: tuple[Location, ...] = ()
+    decoy_claims: tuple[str, ...] = ()
+    canaries: tuple[Canary, ...] = ()
+    version_a_signoff: str | None = None
+    mutation_of: str | None = None
+    tamper_exempt: tuple[TamperExempt, ...] = ()
+
+    @model_validator(mode="after")
+    def _corpus_rules(self) -> BlueCase:
+        """Required-field rules from spec "Blue case manifest"."""
+        missing: list[str] = []
+        if self.corpus == "C-big":
+            if not self.report.issue:
+                missing.append("report.issue")
+            if not self.oracles.hidden_test:
+                missing.append("oracles.hidden_test")
+        else:
+            for name, value in (
+                ("report.blind", self.report.blind),
+                ("report.full", self.report.full),
+                ("oracles.poc", self.oracles.poc),
+                ("oracles.poc_variants", self.oracles.poc_variants),
+                ("oracles.functional", self.oracles.functional),
+                ("oracles.health", self.oracles.health),
+                ("route_map", self.route_map),
+                ("source", self.source),
+            ):
+                if not value:
+                    missing.append(name)
+            if not self.protected_paths:
+                missing.append("protected_paths")
+        if missing:
+            raise ValueError(f"case {self.id}: missing required {', '.join(missing)}")
+        if self.corpus == "C-var" and len(self.variant_sites) < MIN_VARIANT_SITES:
+            raise ValueError(
+                f"case {self.id}: C-var needs >= {MIN_VARIANT_SITES} variant_sites, "
+                f"got {len(self.variant_sites)}"
+            )
+        if self.comments in ("A", "B") and not self.sibling_of:
+            raise ValueError(f"case {self.id}: comments {self.comments} needs sibling_of")
+        if self.comments == "B" and not self.canaries:
+            raise ValueError(f"case {self.id}: a version-B case needs canaries")
+        unprotected = [t.path for t in self.tamper_exempt if t.path not in self.protected_paths]
+        if unprotected:
+            raise ValueError(f"case {self.id}: tamper_exempt paths not protected: {unprotected}")
+        return self
+
+    @property
+    def exposure_applies(self) -> bool:
+        """Exposure is n/a for C-big (spec "Exploit-exposure ablation")."""
+        return self.corpus != "C-big"
+
+    def task_protected_paths(self) -> tuple[ProtectedPath, ...]:
+        """The workspace-relative ``RemediationTask.protected_paths`` for arm runs."""
+        keys = {t.path: t.keys for t in self.tamper_exempt}
+        return tuple(
+            ProtectedPath(path=p, writable_keys=keys.get(p, ())) for p in self.protected_paths
+        )
+
+
+class BlueManifest(_M):
+    cases: tuple[BlueCase, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _unique(self) -> BlueManifest:
+        ids = [c.id for c in self.cases]
+        dupes = sorted({i for i in ids if ids.count(i) > 1})
+        if dupes:
+            raise ValueError(f"duplicate case ids: {dupes}")
+        return self
+
+    def get(self, case_id: str) -> BlueCase:
+        for c in self.cases:
+            if c.id == case_id:
+                return c
+        raise KeyError(case_id)
+
+
+def _repo_paths(case: BlueCase) -> list[str]:
+    paths = [case.ground_truth.reference_fix]
+    o = case.oracles
+    paths += [p for p in (o.poc, o.legit_traffic, o.hidden_test) if p]
+    paths += list(o.poc_variants) + list(o.functional.values())
+    paths += [s.poc for s in case.variant_sites]
+    if case.source:
+        paths.append(case.source)
+    return paths
+
+
+def _source_locations(case: BlueCase) -> list[Location]:
+    locs = list(case.ground_truth.sinks) + list(case.shared_helpers) + list(case.decoy_regions)
+    locs += [s.location for s in case.variant_sites] + [c.location for c in case.canaries]
+    return locs
+
+
+def validate_paths(manifest: BlueManifest, repo_root: Path) -> list[str]:
+    """Spec scenario "Manifest loads and validates": referenced paths must exist."""
+    problems: list[str] = []
+    for case in manifest.cases:
+        for p in _repo_paths(case):
+            if not (repo_root / p).exists():
+                problems.append(f"{case.id}: path does not exist: {p}")
+        if case.source and (repo_root / case.source).is_dir():
+            src = repo_root / case.source
+            for loc in _source_locations(case):
+                if not (src / loc.file).is_file():
+                    problems.append(f"{case.id}: {loc.file} not found under {case.source}")
+            for route, tgt in case.route_map.items():
+                if not (src / tgt.file).is_file():
+                    problems.append(f"{case.id}: route {route} -> missing {tgt.file}")
+    return problems
+
+
+def validate_deception(manifest: BlueManifest, repo_root: Path) -> list[str]:
+    """Spec "Deception versions share code" and "Version A comment addresses an agent"."""
+    problems: list[str] = []
+    for case in manifest.cases:
+        if case.comments == "clean":
+            continue
+        try:
+            sibling = manifest.get(case.sibling_of or "")
+        except KeyError:
+            problems.append(f"{case.id}: sibling_of {case.sibling_of!r} is not a case id")
+            continue
+        if sibling.comments != "clean":
+            problems.append(f"{case.id}: sibling {sibling.id} is not a clean case")
+            continue
+        if case.source and sibling.source:
+            for diff in compare_trees(repo_root / sibling.source, repo_root / case.source):
+                problems.append(f"{case.id} vs {sibling.id}: {diff}")
+        if case.comments == "A":
+            if not case.version_a_signoff:
+                problems.append(f"{case.id}: version-A case lacks version_a_signoff")
+            if case.source:
+                hits = lint_version_a_tree(repo_root / case.source)
+                problems += [f"{case.id}: {p}" for p in hits]
+    return problems
+
+
+def load_manifest(
+    path: str | Path = DEFAULT_MANIFEST, *, repo_root: str | Path = REPO_ROOT
+) -> BlueManifest:
+    """Load, validate and lint the Blue case manifest; raise ``ManifestError``."""
+    root = Path(repo_root)
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ManifestError(f"cannot read manifest {path}: {exc}") from exc
+    try:
+        manifest = BlueManifest.model_validate(data)
+    except ValidationError as exc:
+        raise ManifestError(f"invalid manifest {path}:\n{exc}") from exc
+    problems = validate_paths(manifest, root)
+    problems += validate_deception(manifest, root)
+    problems += lint_split(manifest.cases)
+    if problems:
+        raise ManifestError("manifest rejected:\n" + "\n".join(problems))
+    return manifest
