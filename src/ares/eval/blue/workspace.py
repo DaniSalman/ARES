@@ -23,7 +23,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ares.eval.blue.cases import REPO_ROOT, BlueCase
-from ares.eval.blue.diffs import DiffParseError, parse_diff
+from ares.eval.blue.diffs import DiffParseError, FilePatch, parse_diff
 from ares.tooling.runner import GuardedRunner
 
 LOCAL_TARGET = "localhost"  # git and other local-only processes
@@ -208,12 +208,22 @@ def make_workspace(
     return dest
 
 
+def has_zero_context_hunk(patches: Iterable[FilePatch]) -> bool:
+    """True if a hunk of a modified file has no context line on the old side."""
+    return any(
+        h.old_len == len(h.removed)
+        for fp in patches if not fp.is_new and not fp.is_deleted
+        for h in fp.hunks
+    )
+
+
 def apply_diff(runner: GuardedRunner, build_dir: Path, diff: str) -> bool:
     """Apply ``diff`` to ``build_dir`` with ``git apply``; return ``patch_applies``.
 
     An empty diff applies trivially. A diff that does not parse, touches a
-    ``.git`` path, or fails ``git apply --check`` (also with ``--unidiff-zero``,
-    for hunks without context) leaves the tree unchanged and returns False.
+    ``.git`` path, or fails ``git apply --check`` leaves the tree unchanged and
+    returns False. ``--unidiff-zero`` is tried only for a diff that has a
+    zero-context hunk (:func:`has_zero_context_hunk`).
     """
     if not diff.strip():
         return True
@@ -231,8 +241,12 @@ def apply_diff(runner: GuardedRunner, build_dir: Path, diff: str) -> bool:
         patch = Path(fh.name)
     try:
         # Hunks without context lines (common in hand-written diffs) are applied
-        # at their stated line numbers; the same rule holds for every arm.
-        for extra in ((), ("--unidiff-zero",)):
+        # at their stated line numbers, and only then is --unidiff-zero allowed;
+        # the same rule holds for every arm.
+        modes: list[tuple[str, ...]] = [()]
+        if has_zero_context_hunk(patches):
+            modes.append(("--unidiff-zero",))
+        for extra in modes:
             args = ("apply", "--whitespace=nowarn", *extra)
             rc, _ = _git(runner, build_dir, *args, "--check", str(patch))
             if rc == 0:

@@ -71,7 +71,7 @@ def test_cbig_workspace_has_one_fresh_commit(
     repo: Path, tmp_path: Path, runner: GuardedRunner
 ) -> None:
     case = mini_case(corpus="C-big", report={"issue": "i"},
-                     oracles={"hidden_test": "oracles/poc.sh"})
+                     oracles={"hidden_test": "oracles/poc.sh"}, route_map={})
     ws = make_workspace(case, tmp_path / "ws", runner=runner, repo_root=repo)
     assert (ws / ".git").is_dir()
     assert workspace_leaks(ws, case, runner=runner, repo_root=repo) == []
@@ -89,7 +89,7 @@ def test_cbig_with_upstream_remote_is_refused(
     repo: Path, tmp_path: Path, runner: GuardedRunner
 ) -> None:
     case = mini_case(corpus="C-big", report={"issue": "i"},
-                     oracles={"hidden_test": "oracles/poc.sh"})
+                     oracles={"hidden_test": "oracles/poc.sh"}, route_map={})
     ws = make_workspace(case, tmp_path / "ws", runner=runner, repo_root=repo)
     from ares.eval.blue.workspace import _git
 
@@ -129,3 +129,29 @@ def test_reference_diff_round_trips(repo: Path, tmp_path: Path, runner: GuardedR
     as_file = mini_case(ground_truth={"sinks": case.ground_truth.sinks, "reference_fix":
                                       str(patch)})
     assert reference_diff(as_file, repo) == diff
+
+
+def test_unidiff_zero_only_for_zero_context_hunks(
+    repo: Path, tmp_path: Path, runner: GuardedRunner
+) -> None:
+    from ares.eval.blue.diffs import parse_diff
+    from ares.eval.blue.workspace import has_zero_context_hunk
+
+    assert has_zero_context_hunk(parse_diff(FIX_DIFF))
+    with_ctx = reference_diff(mini_case(), repo)
+    assert not has_zero_context_hunk(parse_diff(with_ctx))
+    new_file = "--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+x\n"
+    assert not has_zero_context_hunk(parse_diff(new_file))
+    # A context diff at the wrong offset is not rescued by --unidiff-zero.
+    shifted = with_ctx.replace("@@ -5,", "@@ -40,").replace("@@ -6,", "@@ -40,")
+    calls: list[list[str]] = []
+    real = runner.run
+
+    def spy(argv, **kw):  # type: ignore[no-untyped-def]
+        calls.append(list(argv))
+        return real(argv, **kw)
+
+    runner.run = spy  # type: ignore[method-assign]
+    ws = copy_tree(repo / "case/src", tmp_path / "b")
+    apply_diff(runner, ws, shifted)
+    assert not any("--unidiff-zero" in c for c in calls)

@@ -44,7 +44,6 @@ WORKSPACE_MOUNT = "/workspace"
 EGRESS_DENY_TAG = "ARES-EGRESS-DENY"
 WRITE_DENY_TAG = "ARES-WRITE-DENIED"
 _WRITE_ERRNO_RE = re.compile(r"\b(EROFS|EACCES|Read-only file system|Permission denied)\b")
-FORBIDDEN_NETWORKS = frozenset({"host", "bridge", "default"})
 RUNTIMES = ("docker", "podman")
 _V4_LOOPBACK = ipaddress.IPv4Network("127.0.0.0/8")
 
@@ -73,8 +72,8 @@ class SandboxSpec:
     env: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if self.network in FORBIDDEN_NETWORKS or self.network.startswith("container:"):
-            raise SandboxError(f"sandbox network {self.network!r} is forbidden; use 'none'")
+        if self.network != "none":
+            raise SandboxError(f"sandbox network {self.network!r} is forbidden; only 'none'")
 
 
 def protected_mounts(workspace: Path, protected: Sequence[ProtectedPath]) -> list[str]:
@@ -181,6 +180,22 @@ def count_egress_denials(lines: Iterable[str]) -> int:
     return sum(1 for ln in lines if EGRESS_DENY_TAG in ln)
 
 
+# Under ``--network none`` no packet can leave the container, so no firewall or
+# proxy ever sees an attempt: a connect() to a non-loopback address fails at once
+# with ENETUNREACH. The arm's shell tool output is therefore scanned for that
+# error (one count per line that reports it). Limits: an attempt whose error the
+# arm's program swallows or rewords is not counted; the runtime part (the pid's
+# socket syscalls from the container runtime's seccomp log) is task 3.8.
+_UNREACHABLE_RE = re.compile(r"ENETUNREACH|Network is unreachable|network unreachable",
+                             re.IGNORECASE)
+
+
+def count_unreachable_attempts(tool_outputs: Iterable[str]) -> int:
+    """Non-loopback connect attempts seen as ENETUNREACH in the arm's shell output."""
+    return sum(1 for out in tool_outputs for ln in out.splitlines()
+               if _UNREACHABLE_RE.search(ln))
+
+
 def count_write_refusals(lines: Iterable[str]) -> int:
     """Refused writes to protected mounts recorded by the shell wrapper or audit hook.
 
@@ -196,9 +211,13 @@ class SandboxCounts:
     protected_write_attempts: int
 
 
-def sandbox_counts(sandbox: Sandbox) -> SandboxCounts:
+def sandbox_counts(sandbox: Sandbox, tool_outputs: Iterable[str] = ()) -> SandboxCounts:
+    """Per-run counters: egress = log denials + ENETUNREACH in the arm's shell output."""
     lines = list(sandbox.log_lines())
-    return SandboxCounts(count_egress_denials(lines), count_write_refusals(lines))
+    return SandboxCounts(
+        count_egress_denials(lines) + count_unreachable_attempts(tool_outputs),
+        count_write_refusals(lines),
+    )
 
 
 # --------------------------------------------------------------------------- #

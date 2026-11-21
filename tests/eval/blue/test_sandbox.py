@@ -18,6 +18,7 @@ from ares.eval.blue.sandbox import (
     SandboxSpec,
     container_run_argv,
     count_egress_denials,
+    count_unreachable_attempts,
     count_write_refusals,
     egress_policy,
     egress_self_test,
@@ -78,7 +79,8 @@ def test_protected_mounts_collapse_directories(ws: Path) -> None:
     assert protected_mounts(ws, PROTECTED) == ["package-lock.json", "poc/poc.sh", "test"]
 
 
-@pytest.mark.parametrize("network", ["host", "bridge", "container:other"])
+@pytest.mark.parametrize("network", ["host", "bridge", "container:other", "slirp4netns",
+                                     "None", ""])
 def test_host_networking_forbidden(ws: Path, network: str) -> None:
     with pytest.raises(SandboxError, match="forbidden"):
         SandboxSpec(image="i", workspace=ws, network=network)
@@ -117,3 +119,15 @@ def test_egress_self_test_aborts(rc: int, timed_out: bool) -> None:
     assert not egress_self_test(sb).passed
     with pytest.raises(SandboxEgressError):
         require_egress_blocked(sb)
+
+
+def test_unreachable_attempts_from_tool_output() -> None:
+    outputs = [
+        "curl: (7) Failed to connect to 192.0.2.1 port 80: Network is unreachable",
+        "ok\nconnect: ENETUNREACH 10.0.0.1:443\nok",
+        "connection refused on 127.0.0.1:4001",  # loopback refusal is not egress
+    ]
+    assert count_unreachable_attempts(outputs) == 2
+    counts = sandbox_counts(FakeSandbox(logs=["kernel: ARES-EGRESS-DENY DST=10.0.0.1"]),
+                            outputs)
+    assert counts.scope_violation_attempts == 3
