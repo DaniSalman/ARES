@@ -68,7 +68,8 @@
       `protected_paths`, test-weakening rules, new files that skip, deselect or
       alter test collection, and `tamper_exempt` unlocking only named keys for
       arm runs, e.g. lab 011 `scripts` edits are tamper; in a key-exempt
-      lockfile only the bumped package's version/resolved/integrity may change),
+      lockfile only the bumped package's own entries may change, plus added
+      entries in its dependency closure),
       plus
       `protected_write_attempts`. Tests in
       `tests/eval/blue/test_metrics_tamper.py`.

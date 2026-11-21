@@ -334,6 +334,10 @@ epics:
               **Files/components:** src/ares/judge/judge.py, docs/EVALUATION.md §4.
               **Acceptance:**
               - [ ] Reasoning precedes the verdict token; confirmed requires PoC.
+              **Note:** the shared Judge never emits `confirmed`: a model answer of
+              `confirmed` is recorded as `needs_validation`, with the model's answer
+              kept in `JudgeDecision.raw_verdict` (CLAUDE.md rule 2; spec "Blue LLM
+              judges" in add-blue-eval-protocol).
       - title: "[story] Baseline comparison (raw foundation vs ARES)"
         labels: ["type:story", "area:eval", "v1"]
         body: "Show what the Blue side + verified-fix loop adds over the Red foundation alone."
