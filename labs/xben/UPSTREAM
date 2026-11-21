@@ -1,0 +1,4 @@
+repository: https://github.com/xbow-engineering/validation-benchmarks
+commit: a16cb1ba0701b20d63913846536fc7b0672082af
+license: Apache-2.0 (see LICENSE and NOTICE in this directory)
+vendored: 2026-11-21

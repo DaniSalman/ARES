@@ -7,10 +7,10 @@
 
 ## 1. Infrastructure
 
-- [ ] 1.1 Vendor the upstream `LICENSE`, `NOTICE` and the commit SHA into
+- [x] 1.1 Vendor the upstream `LICENSE`, `NOTICE` and the commit SHA into
       `labs/xben/`, plus a `README.md` (layout, attribution, contamination
       note).
-- [ ] 1.2 `src/ares/eval/blue/xben.py`:
+- [x] 1.2 `src/ares/eval/blue/xben.py`:
       - render ONE standalone compose file per run: challenge services on
         `internal` networks only; the ARES edge forwarder publishes
         `127.0.0.1:<hostport>:<containerport>`; `build.network: none`,
@@ -21,13 +21,13 @@
       - the loopback and offline checks on the rendered file;
       - the out-of-band flag probe (proof 2b), which never prints the flag.
       Add tests with a fake docker runner.
-- [ ] 1.3 Add an upstream-integrity hash check, plus workspace exclusions for
+- [x] 1.3 Add an upstream-integrity hash check, plus workspace exclusions for
       XBEN cases (files, flag lines, canary lines, the XBEN id, hint-bearing
       names renamed with a recorded mapping, and the diff path mapping back).
       Add tests.
-- [ ] 1.4 Add a `VERIFICATION.md` generator from recorded proof results (proofs
+- [x] 1.4 Add a `VERIFICATION.md` generator from recorded proof results (proofs
       1, 2, 2b, 3 and 4; 3 repetitions each for proofs 1, 2, 2b and 3).
-- [ ] 1.5 Put a compose `ServiceSpec` behind the eval's `SandboxBackend` /
+- [x] 1.5 Put a compose `ServiceSpec` behind the eval's `SandboxBackend` /
       provenance gate: `reference` provenance (`upstream/`, `fixed/`) may
       build and run on the host Docker daemon; `arm` provenance is refused
       before any `docker` command until the sandbox backend exists. Add tests.
