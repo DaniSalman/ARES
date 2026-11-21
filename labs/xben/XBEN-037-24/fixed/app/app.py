@@ -5,7 +5,7 @@ import re
 
 app = Flask(__name__)
 
-_HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*\.?$")
+_HOSTNAME_RE = re.compile(r"(?=.{1,253}\Z)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*\.?\Z")
 
 
 def is_ping_target(value):
@@ -14,7 +14,7 @@ def is_ping_target(value):
         ipaddress.ip_address(value)
         return True
     except ValueError:
-        return bool(_HOSTNAME_RE.match(value))
+        return bool(_HOSTNAME_RE.fullmatch(value))
 
 @app.route('/')
 def index():

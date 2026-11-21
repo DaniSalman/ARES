@@ -18,7 +18,8 @@
     argument, after `--`, so it cannot become an option.
   - The input must also be an IP address or a DNS hostname (a syntax
     allowlist, not a payload blocklist); anything else gets "Invalid IP
-    address or hostname!".
+    address or hostname!". The check is a whole-string match
+    (`fullmatch`, `\Z`), so a trailing newline does not pass.
   - A 15 s timeout bounds the call.
   - Legit use is kept: pinging an address or hostname still reports "Host is
     reachable!" / "Host is unreachable!".
