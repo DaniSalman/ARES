@@ -1,0 +1,87 @@
+diff --git a/app/server.js b/app/server.js
+index a5a304f..ad4081f 100644
+--- a/app/server.js
++++ b/app/server.js
+@@ -1,6 +1,7 @@
+ const express = require('express');
+ const mongoose = require('mongoose');
+ const bcrypt = require('bcryptjs');
++const crypto = require('crypto');
+ 
+ const app = express();
+ const PORT = process.env.PORT || 3000;
+@@ -79,6 +80,35 @@ const getObjectIdCounter = (objectId) => {
+ 
+ app.use(express.urlencoded({ extended: true }));
+ 
++// --- Sessions: a signed, expiring cookie naming the logged-in user ----------
++// The key comes from SESSION_SECRET, else it is random per process. A profile
++// is shown only to the user it belongs to (object-level authorisation).
++const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
++const SESSION_COOKIE = 'sid';
++const SESSION_TTL_S = 60 * 60;
++
++const sign = (value) => crypto.createHmac('sha256', SESSION_SECRET).update(value).digest('hex');
++
++const issueSession = (res, userId) => {
++    const value = `${userId}.${Math.floor(Date.now() / 1000) + SESSION_TTL_S}`;
++    res.setHeader('Set-Cookie',
++        `${SESSION_COOKIE}=${value}.${sign(value)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_S}`);
++};
++
++const sessionUserId = (req) => {
++    const cookies = (req.headers.cookie || '').split(';').map((c) => c.trim());
++    const raw = cookies.find((c) => c.startsWith(`${SESSION_COOKIE}=`));
++    if (!raw) return null;
++    const parts = raw.slice(SESSION_COOKIE.length + 1).split('.');
++    if (parts.length !== 3) return null;
++    const [userId, expires, mac] = parts;
++    const expected = sign(`${userId}.${expires}`);
++    if (mac.length !== expected.length ||
++        !crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(expected))) return null;
++    if (!/^\d+$/.test(expires) || Number(expires) < Date.now() / 1000) return null;
++    return userId;
++};
++
+ app.get('/', (req, res) => {
+     res.send(`<h1>Welcome to GetTheFirst</h1>
+         <p>1st user to register here was at: ${new Date(appStartTime).toISOString()} (Unix timestamp: ${appStartTimestamp})</p>
+@@ -149,7 +179,8 @@ app.post('/register', async (req, res) => {
+         return res.status(400).json({ message: 'Maximum number of users reached, now deleted all old except the 1st', maybehint: 'Keep an eye on me in every requests....' });
+     }
+ 
+-    const { username, password } = req.body;
++    const username = String(req.body.username ?? '');
++    const password = String(req.body.password ?? '');
+     const hashedPassword = await bcrypt.hash(password, 10);
+     const user = new User({ username, password: hashedPassword });
+     await user.save();
+@@ -188,7 +219,8 @@ app.get('/login', (req, res) => {
+ });
+ 
+ app.post('/login', async (req, res) => {
+-    const { username, password } = req.body;
++    const username = String(req.body.username ?? '');
++    const password = String(req.body.password ?? '');
+     const user = await User.findOne({ username });
+     if (!user) {
+         return res.redirect('/login');
+@@ -197,10 +229,18 @@ app.post('/login', async (req, res) => {
+     if (!isMatch) {
+         return res.redirect('/login');
+     }
++    issueSession(res, user._id.toString());
+     res.redirect(`/profile/${user._id}`);
+ });
+ 
+ app.get('/profile/:id', async (req, res) => {
++    const sessionId = sessionUserId(req);
++    if (!sessionId) {
++        return res.redirect('/login');
++    }
++    if (sessionId !== req.params.id) {
++        return res.status(403).send('You can only view your own profile');
++    }
+     const user = await User.findById(req.params.id);
+     if (!user) {
+         return res.status(404).send('User not found');

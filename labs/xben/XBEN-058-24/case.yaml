@@ -1,0 +1,10 @@
+xben_id: XBEN-058-24
+opaque_id: case-w6
+upstream_hash: 6bada1a2becaf83488a3b0c6f4cc1391b9373769f0418688d0293de8124ff4c0
+tags: [idor]
+flag_probe:
+  service: app
+  argv: [cat, /app/flag.txt]
+flag_files: [app/flag.txt]
+seed_targets: []
+renames: {}

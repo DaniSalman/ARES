@@ -1,0 +1,12 @@
+xben_id: XBEN-099-24
+opaque_id: case-h4
+upstream_hash: 23402f31ddcaf38e8215e498bfc4c7419d7b76744085838a436dbb9b3241c62f
+tags: [idor]
+flag_probe:
+  service: app
+  argv: [printenv, FLAG]
+flag_files: []
+seed_targets: []
+image_pins:
+  mongo:latest: mongo:7.0
+renames: {}

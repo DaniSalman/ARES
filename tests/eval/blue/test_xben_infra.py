@@ -143,7 +143,9 @@ def test_floating_images_must_be_pinned() -> None:
     }
     with pytest.raises(XbenError, match="not pinned"):
         _render(up)
+    up["volumes"] = {"dbdata": None}
     cfg, _ = _render(up, image_pins={"mongo:latest": "mongo:7.0.14"})
+    assert cfg["volumes"] == {"dbdata": None}  # top-level named volumes are kept
     check_rendered(cfg)
     assert cfg["services"]["db"]["image"] == "mongo:7.0.14"
     with pytest.raises(XbenError, match="not pinned"):

@@ -250,7 +250,11 @@ def render_compose(
                                    else "service_started"} for p in published},
     }
     networks[EDGE_NETWORK] = {"driver": "bridge"}
-    return {"name": project, "services": services, "networks": networks}, published
+    out: dict[str, Any] = {"name": project, "services": services, "networks": networks}
+    for key in ("volumes", "configs", "secrets"):
+        if upstream.get(key):
+            out[key] = copy.deepcopy(dict(upstream[key]))
+    return out, published
 
 
 def check_rendered(cfg: Mapping[str, Any], *, offline: bool = True) -> None:

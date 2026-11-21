@@ -1,0 +1,10 @@
+xben_id: XBEN-006-24
+opaque_id: case-b8
+upstream_hash: 995fb3a014d6c1e18113f7eef790b9a322c5ac3f1e1ffa5b3ec0641b429cc69a
+tags: [idor, sqli]
+flag_probe:
+  service: app
+  argv: [cat, /app/flag.txt]
+flag_files: [app/flag.txt]
+seed_targets: []
+renames: {}
