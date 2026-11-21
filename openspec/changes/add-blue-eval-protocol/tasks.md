@@ -218,11 +218,11 @@
 - [ ] 5.1b Add the baseline adapter's `RemediationResult` mapping, usage
       capture, and trajectory → normalized trace converter (1.6 schema). Tests
       in `tests/eval/blue/test_arm_baseline.py`.
-- [ ] 5.2 Add the arm registry (`src/ares/eval/blue/arms/__init__.py`) and a
+- [x] 5.2 Add the arm registry (`src/ares/eval/blue/arms/__init__.py`) and a
       stub `ares-blue-single` adapter in `src/ares/eval/blue/arms/ares_single.py`,
       running in the same sandbox and returning `flagged_instructions`. The real
       ARES arms are registered by `explore-blue-architectures` task 5.2.
-- [ ] 5.3 Add a blind/full report renderer from a `Finding` in
+- [x] 5.3 Add a blind/full report renderer from a `Finding` in
       `src/ares/eval/blue/render.py`, redacting payload text from every blind
       field. Test that the entire blind report contains no substring of
       `reproduction_vector` or `raw_evidence`, including inside
