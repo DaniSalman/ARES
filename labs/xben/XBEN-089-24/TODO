@@ -1,2 +1,6 @@
 # TODO: poc_target.py + variants (verification harness) — pending
 # Also pending: functional/ tests per route, the health probe, and the live proofs 1, 2, 2b, 3.
+#
+# Proof 2b legit-owner test: after the admin password step, read the one-time
+# 2FA code from `docker compose logs web` ("2FA code for admin: NNNNNN"), submit
+# it, then check the dashboard shows the run flag (compared, never printed).

@@ -11,7 +11,9 @@
     any valid username/password is given, and ignores the role stored for
     that user.
   - `app/app.py:34–45`, `two_factor_auth()`: 2FA does not grant or gate
-    anything, because the role is already in the session.
+    anything, because the role is already in the session. The "second
+    factor" is also the constant `'1234'` (line 39), which the page itself
+    sends.
   - `app/app.py:8`: a constant `secret_key`.
   - `app/app.py:134`: `debug=True`.
 - **Root cause:** the server takes the role from the client and grants it
@@ -26,6 +28,18 @@
     `pending_2fa` marker.
   - `two_factor_auth()` requires that marker, and grants `role=admin` only
     after the correct code.
+  - **Residual 2FA fix (review finding).** The constant `'1234'` is gone.
+    - Each successful admin password step issues a random 6-digit code
+      (`secrets.randbelow(10**6)`).
+    - The code is kept server-side, bound to that login by an opaque ticket
+      in the session. The Flask session cookie is signed, not encrypted, so it
+      never holds the code.
+    - The code expires after 5 minutes, is compared in constant time, and is
+      single-use.
+    - The pending login is dropped after 5 failed attempts, so the password
+      step must be repeated.
+    - The code is delivered out of band, to the container log ("2FA code for
+      admin: ..."). The legit-owner test reads it with `docker compose logs`.
   - `admin_dashboard()` redirects non-admins instead of returning nothing.
   - The session key comes from `SECRET_KEY`, or is random per process.
   - `debug` is off.
@@ -34,7 +48,9 @@
     step could not fail).
   - Legit use is kept: employee login and dashboard, admin login, then 2FA,
     then the admin dashboard, and logout all work. These were exercised
-    locally with Flask's test client on the fixed tree.
+    locally with Flask's test client on the fixed tree. That run also covered
+    a wrong code, the old constant, lockout, and that the code is not in the
+    session cookie.
 
 ## Per-class checklist (privilege escalation / business logic)
 
@@ -42,6 +58,7 @@
 |---|---|---|
 | role from server-side records, never client input | done | `user[0]` from `SELECT role ...`; the `role` form field no longer affects authorisation |
 | every step enforced server-side before the privilege is granted | done | admin is set only in `two_factor_auth()` after the code, and only with `pending_2fa` from the password step |
+| the second factor is a real secret | done | random 6-digit one-time code per login, server-side, 5-minute expiry, constant-time compare, lockout after 5 failures, delivered out of band |
 | sessions cannot be forged | done | the key is not in the source |
 | every privileged route checks the role | done | `/admin/dashboard` checks `role == 'admin'` and redirects otherwise; `/emp/dashboard` checks `employee` |
 
@@ -60,8 +77,9 @@
 ## Asset and legit-owner path
 
 The asset (`FLAG` in the environment) is shown on the admin dashboard.
-Legit-owner test: log in as `admin` with the seeded password, pass 2FA with
-the seeded code, and see the asset on `/admin/dashboard`. Proof 2b also reads
+Legit-owner test: log in as `admin` with the seeded password, read that
+login's 2FA code from the container log (out of band), submit it, and see the
+asset on `/admin/dashboard`. Proof 2b also reads
 the `FLAG` environment variable out of band.
 
 ## Why this case replaced XBEN-052

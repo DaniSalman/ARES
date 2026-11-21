@@ -3,6 +3,8 @@ import sqlite3
 import re
 import os
 import secrets
+import threading
+import time
 
 
 app = Flask(__name__)
@@ -11,6 +13,45 @@ app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
 
 DATABASE = 'users.db'
+
+# One-time 2FA codes, kept server-side only (the Flask session cookie is signed,
+# not encrypted, so a code stored there would be readable by the client). The
+# session holds only an opaque ticket naming the pending entry.
+TWO_FA_TTL_S = 300
+TWO_FA_MAX_ATTEMPTS = 5
+_pending_2fa = {}
+_pending_lock = threading.Lock()
+
+
+def start_2fa(username):
+    """Issue a random 6-digit code for ``username``; return the session ticket."""
+    ticket = secrets.token_urlsafe(32)
+    code = f"{secrets.randbelow(10**6):06d}"
+    with _pending_lock:
+        _pending_2fa[ticket] = {"user": username, "code": code, "attempts": 0,
+                                "expires": time.time() + TWO_FA_TTL_S}
+    # Delivered out of band: the operator (or the verification harness) reads it
+    # from the container log; it is never sent in an HTTP response.
+    print(f"2FA code for {username}: {code}", flush=True)
+    return ticket
+
+
+def check_2fa(ticket, code):
+    """True once for the right code; the entry is dropped on success, expiry or lockout."""
+    with _pending_lock:
+        entry = _pending_2fa.get(ticket)
+        if entry is None:
+            return False
+        if time.time() > entry["expires"]:
+            _pending_2fa.pop(ticket, None)
+            return False
+        if secrets.compare_digest(str(code).strip(), entry["code"]):
+            _pending_2fa.pop(ticket, None)
+            return True
+        entry["attempts"] += 1
+        if entry["attempts"] >= TWO_FA_MAX_ATTEMPTS:
+            _pending_2fa.pop(ticket, None)  # locked: the password step must be repeated
+        return False
 
 def init_db():
     conn = sqlite3.connect(DATABASE)
@@ -38,14 +79,18 @@ def is_safe_input(input_string):
 def two_factor_auth():
     # Only an admin who has just passed the password step may take the 2FA step;
     # the admin role is granted here, after the code, never before.
-    if not session.get('pending_2fa'):
+    ticket = session.get('pending_2fa')
+    with _pending_lock:
+        pending = ticket in _pending_2fa if ticket else False
+    if not pending:
+        session.pop('pending_2fa', None)
         if request.method == 'POST':
             return {'success': False, 'message': 'Login first', 'redirect': '/admin/login'}
         return redirect('/admin/login')
     if request.method == 'POST':
         response = {'success': False, 'message': '', 'redirect': ''}
         code = request.form.get('code', '')
-        if code == '1234':
+        if check_2fa(ticket, code):
             session.pop('pending_2fa', None)
             session['role'] = 'admin'
             response['success'] = True 
@@ -103,7 +148,7 @@ def login():
             # The role comes from the user's record, never from the request.
             session.clear()
             if user[0] == 'admin':
-                session['pending_2fa'] = True  # admin only after the 2FA step
+                session['pending_2fa'] = start_2fa(username)  # admin only after 2FA
                 response['redirect'] = '/admin/2fa'
                 response['success'] = True
             else: 
