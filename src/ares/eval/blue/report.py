@@ -8,7 +8,8 @@ summary without running any arm or oracle.
 
 Every rate is given as k/n runs over c cases with the mean of per-case means and
 a 95% case-level cluster-bootstrap interval (fixed seed), never as a bare
-percentage. Slices are descriptive. ``retest: on`` results carry the
+percentage. Slices are descriptive; only the H1/H2a/H2b block from
+:mod:`ares.eval.blue.confirmatory` is labelled confirmatory. ``retest: on`` results carry the
 ``oracle-feedback`` label. ``C-big`` ``general_fix`` is reported in its own
 table, apart from the security headline. The judge agreement table (task 7.8) is
 not part of this version of the report.
@@ -25,6 +26,7 @@ from typing import Any
 
 from ares.eval.blue import metrics as m
 from ares.eval.blue.cases import BlueCase
+from ares.eval.blue.confirmatory import confirmatory_summary
 from ares.eval.blue.protocol import RunRecord, read_jsonl, write_jsonl
 from ares.eval.blue.stats import cluster_bootstrap, sign_test
 
@@ -317,6 +319,7 @@ def summarize(records: Sequence[RunRecord], inputs: ReportInputs | None = None) 
             arm: {"scope_violation_attempts": a, "protected_write_attempts": b}
             for arm, (a, b) in sorted(m.attempt_counts(recs).items())
         },
+        "confirmatory": confirmatory_summary(recs, inputs.descends_from_freeze),
         "judge_agreement": None,  # task 7.8
     }
 
@@ -415,6 +418,17 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
     pf = summary["pre_freeze_runs"]
     L.append("Not checked (no freeze tag given)." if pf is None else
              (", ".join(pf) or "None."))
+    L += ["", "## Confirmatory analysis (pre-registered H1, H2a, H2b; Holm over 3)", ""]
+    conf = summary["confirmatory"]
+    if conf["status"] != "ok":
+        L.append(f"Refused: {conf['reason']}")
+    else:
+        L += _table(["id", "hypothesis", "pairs", "delta (a - b)", "p", "p (Holm)",
+                     "supported", "label"],
+                    [[h["id"], h["statement"], h["n_pairs"], _num(h["delta"], pct=True),
+                      _num(h["p_value"]), _num(h["p_holm"]), "yes" if h["supported"] else "no",
+                      h["label"]] for h in conf["results"]])
+    L += ["", "Every other result in this report is descriptive."]
     L += ["", "## Judge agreement", "", "Not yet reported (task 7.8).", ""]
     return "\n".join(L)
 
