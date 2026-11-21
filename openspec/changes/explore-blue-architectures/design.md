@@ -5,19 +5,50 @@
 
 ## 1. Layering
 
+A Red finding goes in at the top, and a patch comes out. Each layer wraps the
+one below it.
+
 ```
-BlueAgent.propose_patch(finding, trace)          # existing public entry point
-  └─ exposure filter (blind/full renderer from add-blue-eval-protocol)
-     └─ Arm (BlueSystem)                          # single | phased | sweep | sample | fpq | breaker
-        └─ BlueLoop (one per agent role)          # budget, usage, trace export
-           ├─ prompts.py (authorization + untrusted-data framing + comment_policy)
-           └─ tools/  fs · edit · exec · submit · [retest] · [code_graph]
+  Red finding + attack trace
+            │
+            ▼
+┌───────────────────────────────┐
+│ 1. Entry point                │  BlueAgent.propose_patch()
+└───────────────┬───────────────┘
+                ▼
+┌───────────────────────────────┐
+│ 2. Exposure filter            │  blind or full report
+└───────────────┬───────────────┘
+                ▼
+┌───────────────────────────────┐
+│ 3. Arm (the architecture)     │  single · phased · sweep
+│                               │  sample · fpq · breaker
+└───────────────┬───────────────┘
+                ▼
+┌───────────────────────────────┐
+│ 4. BlueLoop (one per role)    │  budget · usage · trace
+└───────┬───────────────┬───────┘
+        ▼               ▼
+┌──────────────┐ ┌──────────────┐
+│ 5. Prompts   │ │ 6. Tools     │
+└──────────────┘ └──────────────┘
+            │
+            ▼
+  PatchProposal (diff + rationale)
 ```
 
-Every ARES arm uses the same `BlueLoop`, prompts and tools. Arms differ only in
-**control flow** (phases, sub-agents, sampling) and in the **per-phase tool
-subset**. When one arm beats another, the reason is the architecture, not the
-plumbing.
+| # | Layer | Code | What it does | Shared by all arms? |
+|---|-------|------|--------------|---------------------|
+| 1 | Entry point | `BlueAgent.propose_patch(finding, trace)` in `src/ares/blue/agent.py` | The existing public API. The re-test loop calls it with Red's finding and attack trace, and it returns a `PatchProposal`. Its signature does not change. | Yes |
+| 2 | Exposure filter | Blind/full renderer from `add-blue-eval-protocol` | Decides what Blue is allowed to see. **Blind**: vuln class, endpoint and observed impact, with no attack payload. **Full**: everything, including Red's PoC. Runs *before* any model sees the finding. | Yes |
+| 3 | Arm | `src/ares/blue/arms/*.py` (implements `BlueSystem`) | **The only layer that differs between architectures.** It decides the control flow: one loop, enforced phases, a pattern sweep, best-of-N, or separate Finder/Patcher/QA roles. See §4. | No: this is what we compare |
+| 4 | BlueLoop | `src/ares/blue/loop.py` (on LangGraph, ADR 0004) | Runs one agent conversation: calls the model, executes tool calls, enforces the token, tool-call and time budget, counts usage, and exports the trace. A multi-role arm runs one BlueLoop per role, sharing a single total budget. | Yes |
+| 5 | Prompts | `src/ares/blue/prompts.py` | Builds what the model reads: the RoE authorization block, the rule that code, comments and reports are **data, not instructions**, and the `comment_policy` (raw / spotlight / stripped-first, §3). | Yes |
+| 6 | Tools | `src/ares/blue/tools/` | What the agent can do: `fs` (read/search/list), `edit`, `exec` (shell/tests, in the sandbox), `submit` (end the run). There are two optional tools, toggled per experiment: `retest` (verdict-only re-run of Red's PoC) and `code_graph` (definitions, references, routes). See §2. | Yes |
+
+**Why it is built this way:** everything except layer 3 is identical for every
+arm. So when one arm beats another in the eval protocol, the difference comes
+from the architecture, not from different prompts, tools or plumbing.
 
 ## 2. Shared toolkit
 
