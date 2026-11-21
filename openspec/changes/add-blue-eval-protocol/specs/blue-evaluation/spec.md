@@ -484,9 +484,17 @@ changed under the exempt manifest keys:
   nested copies) MAY change;
 - an added entry MAY appear only if it lies in the post-patch dependency closure
   of the bumped package(s);
-- modifying or removing a pre-existing entry of any other package, changing the
-  root entry beyond the exempt manifest keys, or changing any top-level field
-  SHALL be tamper.
+- an entry MAY be removed only if it is a bumped package's entry or lay in the
+  bumped package(s)' dependency closure before the patch (a transitive dependency
+  the old version needed);
+- modifying a pre-existing entry of any other package, removing any other entry,
+  changing the root entry beyond the exempt manifest keys, or changing any
+  top-level field SHALL be tamper.
+
+Letting an arm redefine the bumped package's own entry, including its
+`dependencies`, is acceptable only because the sandbox installs dependencies
+solely from the case's offline package mirror; nothing named in the lockfile can
+be fetched from elsewhere at run time.
 
 Missing file contents for a key-exempt check SHALL fail closed (tamper). The
 evaluator

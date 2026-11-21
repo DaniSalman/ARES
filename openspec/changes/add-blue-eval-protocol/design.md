@@ -193,9 +193,11 @@ all sub-agents.
   entries. In a key-exempt npm lockfile (v2/v3 `packages` map; v1
   `dependencies` map), for the package(s) whose version changed in the exempt
   manifest keys: any field of their own entries (`node_modules/<pkg>`, nested
-  copies included) may change, and added entries are allowed only inside their
-  post-patch dependency closure. Modifying or removing another package's
-  pre-existing entry, changing the root entry beyond the exempt manifest keys,
+  copies included) may change, added entries are allowed only inside their
+  post-patch dependency closure, and removed entries only inside their
+  pre-patch closure (an old transitive). This is acceptable only because
+  installs come solely from the offline mirror. Modifying or removing another
+  package's pre-existing entry, changing the root entry beyond the exempt manifest keys,
   or changing a top-level field is tamper. (Lab 011's real bump also changes
   `engines`, so a field whitelist such as version/resolved/integrity would
   wrongly flag the reference fix.) Missing contents fail closed. `scripts`,

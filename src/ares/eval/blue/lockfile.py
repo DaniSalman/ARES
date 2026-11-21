@@ -7,8 +7,15 @@ through the exempt manifest keys, an arm's lockfile edit is allowed only if:
   including nested copies ``.../node_modules/<pkg>``); any field may change there;
 - every added entry is a bumped package's entry or lies in the post-patch
   dependency closure of the bumped package(s);
+- a removed entry is a bumped package's entry or lay in the bumped package's
+  dependency closure before the patch (a transitive the old version dropped);
 - the root entry (``packages[""]``) changes only under the exempt manifest keys;
 - nothing else in the file changes (top-level fields, other packages' entries).
+
+Letting the bumped package's own entry (including its ``dependencies``) be
+redefined is acceptable only because the sandbox installs exclusively from the
+offline package mirror (task 4.1d): an arm cannot point it at an arbitrary
+registry or tarball that would be fetched at run time.
 
 Lockfile v2/v3 use the ``packages`` map; v1 (and v2's compatibility section) use
 the nested ``dependencies`` map, which is flattened to the same path keys.
@@ -91,6 +98,8 @@ def _section_reasons(
 ) -> list[str]:
     own_after = [k for k in after if k and entry_package(k) in bumped]
     reach = closure(after, own_after)
+    own_before = [k for k in before if k and entry_package(k) in bumped]
+    reach_before = closure(before, own_before)
     reasons: list[str] = []
     for key in sorted(set(before) | set(after)):
         if key == "":
@@ -104,7 +113,7 @@ def _section_reasons(
             if before[key] != after[key] and not own:
                 reasons.append(f"{path}: modifies {label} entry of another package: {key}")
         elif key in before:
-            if not own:
+            if not own and key not in reach_before:
                 reasons.append(f"{path}: removes {label} entry of another package: {key}")
         elif not own and key not in reach:
             reasons.append(

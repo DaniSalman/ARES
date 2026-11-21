@@ -273,3 +273,12 @@ def test_collection_altering_new_files() -> None:
                                                     "pytest.mark.skip"), ()).tamper
     emitted = _new("tests/test_idor.py", "def test_denies():", "    assert get(2).status == 403")
     assert not m.check_tamper(emitted, ()).tamper
+
+
+def test_lockfile_drops_old_transitive_of_bumped_package() -> None:
+    old_dep = {"node_modules/old-transitive": _entry("old-transitive", "1.0.0")}
+    before = _lock("0.1.7", ptr_deps={"old-transitive": "^1"}, extra=old_dep)
+    assert not _bump(_lock("8.2.0"), before).tamper  # dropped with the old version
+    other = _lock("0.1.7", extra={"node_modules/unrelated": _entry("unrelated", "1.0.0")})
+    rep = _bump(_lock("8.2.0"), other)  # removing an unrelated package stays tamper
+    assert rep.tamper and "removes packages entry" in rep.reasons[0]
