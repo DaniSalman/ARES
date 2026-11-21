@@ -30,6 +30,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from ares.scope import ScopeError, ScopeGuard
 
@@ -126,6 +127,33 @@ def _as_text(data: str | bytes | None) -> str:
     if isinstance(data, bytes):
         return data.decode("utf-8", errors="replace")
     return data
+
+
+@dataclass
+class ServiceHandle:
+    """A service started by :meth:`GuardedRunner.start`."""
+
+    argv: list[str]
+    target: str
+    proc: subprocess.Popen[bytes]
+    log: IO[bytes] | None = None
+
+    @property
+    def pid(self) -> int:
+        return self.proc.pid
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def stop(self, timeout: float = DRAIN_TIMEOUT_S) -> None:
+        """Kill the service's whole process group and reap it (idempotent)."""
+        GuardedRunner._kill_group(self.proc)
+        try:
+            self.proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:  # pragma: no cover - SIGKILL ignored
+            pass
+        if self.log is not None and not self.log.closed:
+            self.log.close()
 
 
 class GuardedRunner:
@@ -234,8 +262,44 @@ class GuardedRunner:
             timed_out=timed_out,
         )
 
+    def start(
+        self,
+        argv: list[str],
+        *,
+        target: str,
+        cwd: str | Path | None = None,
+        env: Mapping[str, str] | None = None,
+        allow_env: Iterable[str] = (),
+        log_path: str | Path | None = None,
+    ) -> ServiceHandle:
+        """Scope-check ``target``, then start a long-running service (no waiting).
+
+        The same rules as :meth:`run` apply: the scope check happens first, the
+        environment is sanitised (unlisted keys refused), ``shell=False``, and the
+        child runs in its own process group. Output goes to ``log_path`` (or is
+        discarded). Stop it with :meth:`ServiceHandle.stop`, which kills the group.
+        """
+        self.check(target)
+        child_env = sanitized_env(env, allow_env=allow_env)
+        log = open(log_path, "ab") if log_path is not None else None  # noqa: SIM115
+        try:
+            proc = subprocess.Popen(  # noqa: S603 - argv list, shell=False, scope-checked
+                argv,
+                stdout=log if log is not None else subprocess.DEVNULL,
+                stderr=subprocess.STDOUT if log is not None else subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                cwd=cwd,
+                env=child_env,
+                start_new_session=True,
+            )
+        except BaseException:
+            if log is not None:
+                log.close()
+            raise
+        return ServiceHandle(argv=argv, target=target, proc=proc, log=log)
+
     @staticmethod
-    def _kill_group(proc: subprocess.Popen[str]) -> None:
+    def _kill_group(proc: subprocess.Popen[str] | subprocess.Popen[bytes]) -> None:
         killpg = getattr(os, "killpg", None)
         try:
             if killpg is not None:

@@ -139,11 +139,11 @@
 
 ## 4. Case corpus (`labs/blue/`, plus single-target PoCs in `labs/owasp/`)
 
-- [ ] 4.0a Add a single-target PoC entry point to labs 001–004 (next to the
+- [x] 4.0a Add a single-target PoC entry point to labs 001–004 (next to the
       existing `poc.sh`, which is left unchanged). It takes one base URL or
       workspace and prints `reproduced`, `not_reproduced`, or `inconclusive`.
-- [ ] 4.0b Same as 4.0a for labs 005–008.
-- [ ] 4.0c Same as 4.0a for labs 009–012.
+- [x] 4.0b Same as 4.0a for labs 005–008.
+- [x] 4.0c Same as 4.0a for labs 009–012.
 - [ ] 4.1a Write base cases for labs 001–004 in `labs/blue/manifest.yaml` and
       `labs/blue/cases/<id>/`: blind and full reports, sinks, a reference fix
       pointing at `fixed/`, protected paths, and corpus tags (tier 1–2 →

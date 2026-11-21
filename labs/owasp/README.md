@@ -43,6 +43,25 @@ OK)`. To enable labs 009 and 011, a human runs once, from a trusted shell:
 (cd labs/owasp/tier-2-real-library-fixtures/011-path-to-regexp-redos/fixed && npm ci)
 ```
 
+## Single-target PoC (`poc_target.sh`)
+
+Each lab also ships `poc_target.sh`, the single-target three-state entry point
+used by the Blue evaluator (OpenSpec `add-blue-eval-protocol`). `poc.sh` is
+unchanged. `poc_target.sh` does not start anything: it attacks ONE build that
+is already running (or, for lab 011, a build directory) once, and prints exactly
+one line:
+
+| stdout | exit | meaning |
+|--------|------|---------|
+| `reproduced` | 0 | the observable side effect happened |
+| `not_reproduced` | 1 | no side effect, and the service is still reachable |
+| `inconclusive` | 2 | unreachable, crashed or timed out, or bad arguments |
+
+Arguments: `BASE_URL` (a bare loopback URL such as `http://127.0.0.1:4001`;
+anything else is refused before any request). Lab 007 also takes the build's
+sqlite file, lab 008 optionally the internal metadata URL, and lab 011 takes
+the build directory instead of a URL.
+
 ## Realism tiers
 
 The labs differ in *how close to a real system* the vulnerable code is. Each is

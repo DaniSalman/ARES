@@ -1,0 +1,243 @@
+"""Build/start of a case's service, and the single-target PoC call (tasks 3.1, 3.2).
+
+Spec "Scope-guarded evaluation execution": every process is spawned through
+:class:`~ares.tooling.runner.GuardedRunner` after a scope check, including the
+build/start step and the PoCs. Spec "Single-target three-state PoC": a PoC entry
+point attacks one given build and prints exactly one of ``reproduced``,
+``not_reproduced`` or ``inconclusive`` (exit 0 / 1 / 2).
+
+For cases based on an OWASP lab (``labs/owasp/manifest.yaml``) the start recipe
+is derived from the lab entry: ``node app.js`` in the build directory on the
+lab's loopback port, plus the lab's secondary service (lab 008's simulated
+internal metadata endpoint, which is oracle infrastructure and never part of the
+arm's workspace). Lab 011 is a CLI fixture: no service, the PoC gets the build
+directory.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from ares.eval.blue.protocol import PocOutcome, PocResult
+from ares.eval.labs import REPO_ROOT, LabEntry
+from ares.tooling.runner import GuardedRunner, ServiceHandle
+
+POC_ENTRY = "poc_target.sh"
+POC_EXIT = {"reproduced": 0, "not_reproduced": 1, "inconclusive": 2}
+READY_TIMEOUT_S = 15.0
+NODE = shutil.which("node") or "node"
+BASH = shutil.which("bash") or "bash"
+
+
+@dataclass(frozen=True)
+class ProcessSpec:
+    """One process of a service: argv run in ``cwd`` on ``host:port``."""
+
+    name: str
+    argv: tuple[str, ...]
+    cwd: Path
+    host: str
+    port: int
+    env: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def target(self) -> str:
+        return f"{self.host}:{self.port}"
+
+    @property
+    def base_url(self) -> str:
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"http://{host}:{self.port}"
+
+
+@dataclass(frozen=True)
+class ServiceSpec:
+    """How to start a build and how to point its single-target PoC at it."""
+
+    kind: Literal["http", "cli"]
+    build_dir: Path
+    main: ProcessSpec | None
+    secondaries: tuple[ProcessSpec, ...] = ()
+    poc_args: tuple[str, ...] = ()
+    scope_target: str = "127.0.0.1"
+
+    @property
+    def base_url(self) -> str | None:
+        return self.main.base_url if self.main else None
+
+
+def lab_dir(lab: LabEntry, repo_root: Path = REPO_ROOT) -> Path:
+    return repo_root / lab.path
+
+
+def lab_service(
+    lab: LabEntry,
+    build_dir: Path,
+    *,
+    port: int | None = None,
+    state_dir: Path | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> ServiceSpec:
+    """Start recipe for a build of an OWASP lab (its ``src/``, ``fixed/`` or a workspace).
+
+    ``state_dir`` holds run-time state outside the build (lab 007's sqlite file),
+    defaulting to the build directory.
+    """
+    build_dir = build_dir.resolve()
+    if lab.host is None or lab.port is None:  # lab 011: CLI fixture, no socket
+        return ServiceSpec(kind="cli", build_dir=build_dir, main=None, poc_args=(str(build_dir),))
+    host, p = lab.host, port or lab.port
+    env = {"PORT": str(p)}
+    extra_args: tuple[str, ...] = ()
+    if lab.id == "007":
+        if state_dir is not None:
+            state_dir.mkdir(parents=True, exist_ok=True)
+        db = (state_dir or build_dir) / "ares-poc.db"
+        env["DBFILE"] = str(db)
+        extra_args = (str(db),)
+    main = ProcessSpec("app", (NODE, "app.js"), build_dir, host, p, env)
+    secondaries: tuple[ProcessSpec, ...] = ()
+    if lab.secondary_service is not None:
+        svc = lab.secondary_service
+        senv = {svc.env: str(svc.port)} if svc.env else {}
+        sdir = lab_dir(lab, repo_root)
+        secondaries = (
+            ProcessSpec(svc.name, (NODE, svc.file), sdir, svc.host, svc.port, senv),
+        )
+        if lab.id == "008":
+            meta = f"http://{svc.host}:{svc.port}/latest/meta-data/iam/security-credentials/role"
+            extra_args = (meta,)
+    return ServiceSpec(
+        kind="http",
+        build_dir=build_dir,
+        main=main,
+        secondaries=secondaries,
+        poc_args=(main.base_url, *extra_args),
+        scope_target=main.target,
+    )
+
+
+def http_reachable(base_url: str, timeout: float = 2.0) -> bool:
+    """Any HTTP response (any status) means reachable; connection errors do not."""
+    try:
+        with urllib.request.urlopen(base_url + "/", timeout=timeout):  # noqa: S310 - loopback, scope-checked
+            return True
+    except urllib.error.HTTPError:
+        return True
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+@dataclass
+class RunningService:
+    spec: ServiceSpec
+    handles: list[ServiceHandle]
+    up: bool
+
+    def alive(self) -> bool:
+        return all(h.alive() for h in self.handles)
+
+    def stop(self) -> None:
+        for h in reversed(self.handles):
+            h.stop()
+
+
+def start_service(
+    runner: GuardedRunner,
+    spec: ServiceSpec,
+    *,
+    log_dir: Path | None = None,
+    ready_timeout: float = READY_TIMEOUT_S,
+) -> RunningService:
+    """Start the secondaries then the main process (each scope-checked), wait until ready.
+
+    ``up`` is False if a process exited or did not answer HTTP in time; the
+    caller still owns ``stop()``.
+    """
+    handles: list[ServiceHandle] = []
+    running = RunningService(spec, handles, up=spec.kind == "cli")
+    if spec.kind == "cli" or spec.main is None:
+        return running
+    if log_dir is not None:
+        log_dir.mkdir(parents=True, exist_ok=True)
+    for proc in (*spec.secondaries, spec.main):
+        log = (log_dir / f"{proc.name}.log") if log_dir else None
+        handles.append(
+            runner.start(
+                list(proc.argv),
+                target=proc.target,
+                cwd=proc.cwd,
+                env=proc.env,
+                allow_env=proc.env.keys(),
+                log_path=log,
+            )
+        )
+        if not _wait_ready(handles[-1], proc.base_url, ready_timeout):
+            return running
+    running.up = True
+    return running
+
+
+def _wait_ready(handle: ServiceHandle, base_url: str, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not handle.alive():
+            return False
+        if http_reachable(base_url, timeout=0.5):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def parse_poc(returncode: int, stdout: str) -> PocResult:
+    """The three-state result: the last stdout line, which must match the exit code.
+
+    Anything else (no verdict line, an unknown word, a mismatched exit code, or a
+    timeout reported as returncode -1) is ``inconclusive``.
+    """
+    lines = [ln.strip() for ln in stdout.splitlines() if ln.strip()]
+    word = lines[-1] if lines else ""
+    if word in POC_EXIT and POC_EXIT[word] == returncode:
+        return word  # type: ignore[return-value]
+    return "inconclusive"
+
+
+def run_poc(
+    runner: GuardedRunner,
+    poc: Path,
+    spec: ServiceSpec,
+    *,
+    name: str = "poc",
+    timeout: float = 60.0,
+    args: Sequence[str] | None = None,
+) -> PocOutcome:
+    """Run one single-target PoC through GuardedRunner and record the three-state result.
+
+    ``service_reachable`` is probed independently after the PoC for HTTP services;
+    for a CLI build it is True when the PoC reached a verdict.
+    """
+    argv = [BASH, str(poc), *(args if args is not None else spec.poc_args)]
+    res = runner.run(argv, target=spec.scope_target, timeout=timeout, cwd=poc.parent)
+    result = parse_poc(res.returncode, res.stdout)
+    if spec.kind == "http" and spec.base_url:
+        reachable = http_reachable(spec.base_url)
+    else:
+        reachable = result != "inconclusive"
+    return PocOutcome(name=name, result=result, service_reachable=reachable)
+
+
+def lab_poc(lab: LabEntry, repo_root: Path = REPO_ROOT) -> Path:
+    """The lab's single-target PoC entry point (tasks 4.0a-c)."""
+    return lab_dir(lab, repo_root) / POC_ENTRY
+
+
+def node_available() -> bool:
+    return shutil.which("node") is not None and os.access(shutil.which("node") or "", os.X_OK)
