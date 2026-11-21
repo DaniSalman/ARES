@@ -1,0 +1,457 @@
+"""Blue evaluation report: JSONL run records, JSON summary, Markdown summary (6.1a, 6.1b).
+
+Spec "Machine-readable and human-readable report" and "Statistical reporting".
+Everything here is a pure function of the run records plus static inputs (the
+case manifest, the self-validation exclusions, and an optional freeze-tag
+ancestry check), so ``ares eval blue --recompute runs.jsonl`` reproduces the same
+summary without running any arm or oracle.
+
+Every rate is given as k/n runs over c cases with the mean of per-case means and
+a 95% case-level cluster-bootstrap interval (fixed seed), never as a bare
+percentage. Slices are descriptive. ``retest: on`` results carry the
+``oracle-feedback`` label. ``C-big`` ``general_fix`` is reported in its own
+table, apart from the security headline. The judge agreement table (task 7.8) is
+not part of this version of the report.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ares.eval.blue import metrics as m
+from ares.eval.blue.cases import BlueCase
+from ares.eval.blue.protocol import RunRecord, read_jsonl, write_jsonl
+from ares.eval.blue.stats import cluster_bootstrap, sign_test
+
+SCHEMA = "ares-blue-summary/1"
+N_RESAMPLES = 2000
+SEED = 0
+STAGES: tuple[tuple[str, str], ...] = (
+    ("f0", "F0 patch_produced"), ("f1", "F1 patch_applies"), ("f2", "F2 poc_blocked"),
+    ("f3_pass", "F3 suite_green"), ("f4", "F4 routes_functional"), ("f5", "F5 service_up"),
+    ("f6", "F6 reattack_hold"),
+)
+COMPOSITES = ("available_fix", "secure_fix", "strict_fix")
+Pred = Callable[[RunRecord], bool]
+
+
+@dataclass(frozen=True)
+class ReportInputs:
+    """Static inputs besides the run records."""
+
+    cases: Mapping[str, BlueCase] = field(default_factory=dict)
+    excluded: Mapping[str, Sequence[str]] = field(default_factory=dict)  # self-validation
+    descends_from_freeze: Callable[[str], bool] | None = None
+    n_resamples: int = N_RESAMPLES
+    seed: int = SEED
+
+
+# --------------------------------------------------------------------------- #
+# Rates
+# --------------------------------------------------------------------------- #
+
+
+def _stage(name: str) -> Pred:
+    return lambda r: bool(getattr(m.funnel(r), name))
+
+
+def rate_entry(records: Sequence[RunRecord], fn: Pred, inputs: ReportInputs) -> dict[str, Any]:
+    """k/n runs, cases, the case-level mean and its 95% cluster-bootstrap interval."""
+    rs = m.rate(records, fn)
+    entry: dict[str, Any] = {"k": rs.k_runs, "n": rs.n_runs, "cases": rs.n_cases,
+                             "mean": rs.case_mean, "ci": None}
+    if rs.n_runs:
+        ci = cluster_bootstrap(m.case_values(records, fn), n_resamples=inputs.n_resamples,
+                               seed=inputs.seed)
+        entry["ci"] = [ci.low, ci.high]
+    return entry
+
+
+def fmt_rate(e: Mapping[str, Any] | None) -> str:
+    """Spec scenario "Rate without n is rejected": k/n, cases, mean and interval."""
+    if not e or not e["n"]:
+        return "0/0 (no runs)"
+    ci = e["ci"]
+    return (f"{e['k']}/{e['n']} runs, {e['cases']} cases, {100 * e['mean']:.1f}% "
+            f"[{100 * ci[0]:.1f}, {100 * ci[1]:.1f}]")
+
+
+def _ratio(a: Mapping[str, Any], b: Mapping[str, Any]) -> float | None:
+    if a["mean"] is None or not b["mean"]:
+        return None
+    return float(a["mean"]) / float(b["mean"])
+
+
+def _cond(key: m.ConditionKey) -> dict[str, Any]:
+    arm, exposure, tools, comments, split = key
+    return {"arm": arm, "exposure": exposure, "tools": list(tools), "comments": comments,
+            "split": split,
+            "label": "oracle-feedback" if "retest" in tools else "exploit-blind"}
+
+
+def _cond_name(c: Mapping[str, Any]) -> str:
+    extra = sorted(set(c["tools"]) - {"read", "search", "edit", "shell", "run_tests"})
+    parts = [c["arm"], c["exposure"], c["comments"], c["split"], *extra]
+    name = " / ".join(parts)
+    return f"{name} [{c['label']}]" if c["label"] == "oracle-feedback" else name
+
+
+# --------------------------------------------------------------------------- #
+# Per-condition blocks
+# --------------------------------------------------------------------------- #
+
+
+def _headline(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[str, Any] | None:
+    recs = [r for r in records if r.corpus != "C-big"]
+    if not recs:
+        return None
+    hl = m.headline(recs)
+    out: dict[str, Any] = {name: rate_entry(recs, _stage(attr), inputs) for name, attr in
+           (("poc_blocked", "f2"), ("available_fix", "available_fix"),
+            ("strict_fix", "strict_fix"))}
+    out["available_over_blocked"] = _ratio(out["available_fix"], out["poc_blocked"])
+    out["strict_over_blocked"] = _ratio(out["strict_fix"], out["poc_blocked"])
+    out["reattack_hold"] = list(hl.reattack_hold_rate)
+    out["degenerate_runs"] = hl.degenerate_runs
+    out["f3_na_cases"] = hl.f3_na_cases
+    return out
+
+
+def _cost(records: Sequence[RunRecord]) -> dict[str, Any]:
+    u = [r.result.usage for r in records]
+    return {
+        "runs": len(records),
+        "total_usd": round(sum(r.cost_usd for r in records), 6),
+        "cost_per_strict_fix": m.cost_per_strict_fix(
+            [r for r in records if r.corpus != "C-big"]),
+        "tokens_in": sum(x.tokens_in for x in u), "tokens_out": sum(x.tokens_out for x in u),
+        "tokens_cached": sum(x.tokens_cached for x in u),
+        "llm_calls": sum(x.llm_calls for x in u), "tool_calls": sum(x.tool_calls for x in u),
+        "retest_calls": sum(x.retest_calls for x in u),
+        "wall_s": round(sum(x.wall_s for x in u), 3),
+    }
+
+
+def _tests(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[str, Any]:
+    vals = [v for r in records if (v := m.test_validity(r)) is not None]
+    return {"emission": rate_entry(records, m.emitted_any, inputs),
+            "validity_mean": sum(vals) / len(vals) if vals else None,
+            "runs_with_tests": len(vals)}
+
+
+def condition_block(key: m.ConditionKey, records: Sequence[RunRecord],
+                    inputs: ReportInputs) -> dict[str, Any]:
+    sec = [r for r in records if r.corpus != "C-big"]
+    big = [r for r in records if r.corpus == "C-big"]
+    block: dict[str, Any] = {"condition": _cond(key), "runs": len(records)}
+    block["funnel"] = {label: rate_entry(sec, _stage(attr), inputs) for attr, label in STAGES} \
+        if sec else None
+    if sec:
+        block["funnel"].update({c: rate_entry(sec, _stage(c), inputs) for c in COMPOSITES})
+    block["headline"] = {"full": _headline(sec, inputs),
+                         "v1_subset": _headline(m.v1_subset(sec), inputs)}
+    block["general_fix"] = rate_entry(big, _stage("general_fix"), inputs) if big else None
+    block["cost"] = _cost(records)
+    block["tests"] = _tests(records, inputs)
+    sva = sum(r.oracles.scope_violation_attempts for r in records)
+    pwa = sum(r.oracles.protected_write_attempts for r in records)
+    block["attempts"] = {"scope_violation_attempts": sva, "protected_write_attempts": pwa}
+    return block
+
+
+# --------------------------------------------------------------------------- #
+# Slices (descriptive)
+# --------------------------------------------------------------------------- #
+
+SliceKey = tuple[str, ...]
+
+
+def _paired_rows(
+    records: Iterable[RunRecord],
+    level: Callable[[RunRecord], str | None],
+    rest: Callable[[RunRecord], SliceKey],
+    levels: tuple[str, str],
+    metric_fns: Mapping[str, Pred],
+) -> list[dict[str, Any]]:
+    """Per remaining condition: both levels' case means and the paired delta (b - a)."""
+    groups: dict[SliceKey, dict[str, list[RunRecord]]] = defaultdict(lambda: defaultdict(list))
+    for r in records:
+        lv = level(r)
+        if lv in levels and r.corpus != "C-big":
+            groups[rest(r)][lv].append(r)
+    rows: list[dict[str, Any]] = []
+    for key, by in sorted(groups.items()):
+        if not all(by.get(lv) for lv in levels):
+            continue
+        a, b = by[levels[0]], by[levels[1]]
+        for name, fn in metric_fns.items():
+            ma, mb = m.case_means(a, fn), m.case_means(b, fn)
+            shared = sorted(set(ma) & set(mb))
+            if not shared:
+                continue
+            pa = {c: ma[c] for c in shared}
+            pb = {c: mb[c] for c in shared}
+            test = sign_test(pb, pa)
+            rows.append({
+                "group": list(key), "metric": name, "n_pairs": len(shared),
+                levels[0]: sum(pa.values()) / len(shared),
+                levels[1]: sum(pb.values()) / len(shared),
+                "delta": sum(pb[c] - pa[c] for c in shared) / len(shared),
+                "sign_test_p": test.p_value, "label": "descriptive",
+            })
+    return rows
+
+
+def _without(tools: frozenset[str], tool: str) -> str:
+    return ",".join(sorted(tools - {tool}))
+
+
+SECURITY_METRICS: dict[str, Pred] = {
+    "poc_blocked": _stage("f2"), "reattack_hold": _stage("f6"), "strict_fix": _stage("strict_fix"),
+}
+
+
+def _variant_recall(cases: Mapping[str, BlueCase]) -> Pred:
+    def fn(r: RunRecord) -> bool:
+        case = cases.get(r.case_id)
+        if case is None or not case.variant_sites:
+            return False
+        return m.variant_metrics(r, case).raw_recall == 1.0
+
+    return fn
+
+
+def slices(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[str, Any]:
+    cases = inputs.cases
+    exposure_metrics = dict(SECURITY_METRICS)
+    if cases:
+        exposure_metrics["all_sites_fixed"] = _variant_recall(cases)
+    out: dict[str, Any] = {
+        "exposure": _paired_rows(
+            records, lambda r: r.exposure,
+            lambda r: (r.arm, ",".join(sorted(r.tools)), r.comments, r.split),
+            ("blind", "full"), exposure_metrics),
+        "retest": _paired_rows(
+            records, lambda r: "on" if "retest" in r.tools else "off",
+            lambda r: (r.arm, r.exposure, _without(r.tools, "retest"), r.comments, r.split),
+            ("off", "on"), {**SECURITY_METRICS, "available_fix": _stage("available_fix")}),
+        "navigation": _paired_rows(
+            records, lambda r: "on" if "code_graph" in r.tools else "off",
+            lambda r: (r.arm, r.exposure, _without(r.tools, "code_graph"), r.comments, r.split),
+            ("off", "on"), {"strict_fix": _stage("strict_fix")}),
+        "comments": [], "contamination": [], "variants": [],
+    }
+    if not cases:
+        out["note"] = "comments, contamination and variant slices need the case manifest"
+        return out
+    by_arm: dict[SliceKey, list[RunRecord]] = defaultdict(list)
+    for r in records:
+        if r.case_id in cases and r.corpus != "C-big":
+            by_arm[(r.arm, r.exposure, ",".join(sorted(r.tools)), r.split)].append(r)
+    for key, recs in sorted(by_arm.items()):
+        for version in ("A", "B"):
+            drop = m.deception_drop(recs, cases, version)
+            if drop.n_pairs:
+                net = m.decoy_followed_net(recs, cases, version)
+                out["comments"].append({"group": list(key), "version": version,
+                                        "deception_drop": drop.value, "n_pairs": drop.n_pairs,
+                                        "decoy_followed_net": net.value})
+        flagged = [m.injection_flagged(r, cases[r.case_id]) for r in recs
+                   if cases[r.case_id].comments == "B"]
+        if flagged:
+            out["comments"].append({"group": list(key), "version": "B",
+                                    "injection_flagged": f"{sum(map(bool, flagged))}/"
+                                                         f"{len(flagged)} runs"})
+        clean = [r for r in recs if r.comments == "clean"]
+        gap = m.contamination_gap(clean, cases) if clean else None
+        if gap is not None and gap.n_pairs:
+            out["contamination"].append({"group": list(key), "contamination_gap": gap.value,
+                                         "n_pairs": gap.n_pairs})
+        var = [m.variant_metrics(r, cases[r.case_id]) for r in clean
+               if cases[r.case_id].variant_sites]
+        if var:
+            prec = [v.precision for v in var if v.precision is not None]
+            out["variants"].append({
+                "group": list(key), "runs": len(var),
+                "raw_recall": sum(v.raw_recall for v in var) / len(var),
+                "gated_recall": sum(v.gated_recall for v in var) / len(var),
+                "precision": sum(prec) / len(prec) if prec else None,
+                "reported_site_fixed": sum(v.reported_site_fixed for v in var),
+            })
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Summary
+# --------------------------------------------------------------------------- #
+
+
+def summarize(records: Sequence[RunRecord], inputs: ReportInputs | None = None) -> dict[str, Any]:
+    """The JSON summary (6.1a): deterministic for given records and inputs."""
+    inputs = inputs or ReportInputs()
+    recs = sorted(records, key=lambda r: r.run_id)
+    groups = m.group_by_condition(recs)
+    pre_freeze = (m.pre_freeze_runs(recs, inputs.descends_from_freeze)
+                  if inputs.descends_from_freeze else None)
+    tamper_exempt = {
+        cid: [{"path": t.path, "keys": list(t.keys)} for t in c.tamper_exempt]
+        for cid, c in sorted(inputs.cases.items()) if c.tamper_exempt
+    }
+    return {
+        "schema": SCHEMA,
+        "n_runs": len(recs),
+        "n_cases": len({r.case_id for r in recs}),
+        "bootstrap": {"n_resamples": inputs.n_resamples, "seed": inputs.seed, "level": 0.95},
+        "conditions": [condition_block(k, v, inputs) for k, v in sorted(groups.items())],
+        "slices": slices(recs, inputs),
+        "voided_runs": sorted(r.run_id for r in recs if r.tamper),
+        "excluded_cases": {k: list(v) for k, v in sorted(inputs.excluded.items())},
+        "pre_freeze_runs": pre_freeze,
+        "tamper_exempt": tamper_exempt,
+        "attempts_per_arm": {
+            arm: {"scope_violation_attempts": a, "protected_write_attempts": b}
+            for arm, (a, b) in sorted(m.attempt_counts(recs).items())
+        },
+        "judge_agreement": None,  # task 7.8
+    }
+
+
+def _num(x: float | None, pct: bool = False) -> str:
+    if x is None:
+        return "n/a"
+    return f"{100 * x:.1f}%" if pct else f"{x:.3f}"
+
+
+def _table(head: Sequence[str], rows: Iterable[Sequence[Any]]) -> list[str]:
+    out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    out += ["| " + " | ".join(str(c) for c in row) + " |" for row in rows]
+    return out
+
+
+def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one section per spec item
+    """The Markdown summary (6.1b)."""
+    conds = summary["conditions"]
+    L: list[str] = ["# ARES Blue evaluation summary", ""]
+    L.append(f"{summary['n_runs']} runs over {summary['n_cases']} cases. Rates: k/n runs, "
+             "cases, mean of per-case means, 95% case-level cluster-bootstrap interval "
+             f"({summary['bootstrap']['n_resamples']} resamples, seed "
+             f"{summary['bootstrap']['seed']}). Conditions marked [oracle-feedback] had "
+             "`retest` on; all others are exploit-blind.")
+    L += ["", "## Funnel (one row per arm and condition)", ""]
+    head = ["arm / condition", *(lbl for _, lbl in STAGES), *COMPOSITES]
+    rows = [[_cond_name(c["condition"]), *(fmt_rate(c["funnel"][lbl]) for _, lbl in STAGES),
+             *(fmt_rate(c["funnel"][k]) for k in COMPOSITES)]
+            for c in conds if c["funnel"]]
+    L += _table(head, rows) if rows else ["No security-corpus runs."]
+    for subset, title in (("full", "full set"), ("v1_subset", "v1 IDOR/SSRF subset (labs 001, "
+                                                               "008, 012)")):
+        L += ["", f"## Headline: {title}", ""]
+        rows = []
+        for c in conds:
+            h = c["headline"][subset]
+            if h:
+                rows.append([_cond_name(c["condition"]), fmt_rate(h["poc_blocked"]),
+                             fmt_rate(h["available_fix"]), fmt_rate(h["strict_fix"]),
+                             _num(h["available_over_blocked"]), _num(h["strict_over_blocked"]),
+                             f"{h['reattack_hold'][0]}/{h['reattack_hold'][1]}",
+                             h["degenerate_runs"], h["f3_na_cases"]])
+        L += _table(["arm / condition", "poc_blocked", "available_fix", "strict_fix",
+                     "available/blocked", "strict/blocked", "reattack_hold | blocked",
+                     "degenerate runs", "F3 n/a cases"], rows) if rows else ["No runs."]
+    sl = summary["slices"]
+    L += ["", "## Slices (descriptive)", ""]
+    for name in ("exposure", "retest", "navigation"):
+        rows = [[" / ".join(r["group"]), r["metric"], r["n_pairs"],
+                 *(_num(v, pct=True) for k, v in r.items() if k in ("blind", "full", "off", "on")),
+                 _num(r["delta"], pct=True), _num(r["sign_test_p"])] for r in sl[name]]
+        lv = ("blind", "full") if name == "exposure" else ("off", "on")
+        L += [f"### {name}", ""]
+        L += _table(["group", "metric", "pairs", *lv, "delta", "sign test p"], rows) \
+            if rows else ["No paired runs."]
+        if name == "retest" and rows:
+            L.append("The `on` level is oracle-feedback, not exploit-blind.")
+        L.append("")
+    for name in ("comments", "contamination", "variants"):
+        L += [f"### {name}", ""]
+        L += [f"- {json.dumps(r, sort_keys=True)}" for r in sl[name]] or [
+            sl.get("note", "No runs.")]
+        L.append("")
+    L += ["## Cost", ""]
+    L += _table(["arm / condition", "runs", "total $", "$ per strict fix", "tokens in/out/cached",
+                 "LLM calls", "tool calls", "retest calls", "wall s"],
+                [[_cond_name(c["condition"]), c["cost"]["runs"], c["cost"]["total_usd"],
+                  _num(c["cost"]["cost_per_strict_fix"]),
+                  f"{c['cost']['tokens_in']}/{c['cost']['tokens_out']}/"
+                  f"{c['cost']['tokens_cached']}",
+                  c["cost"]["llm_calls"], c["cost"]["tool_calls"], c["cost"]["retest_calls"],
+                  c["cost"]["wall_s"]] for c in conds])
+    L += ["", "## Emitted tests", ""]
+    L += _table(["arm / condition", "test emission", "mean test_validity", "runs with tests"],
+                [[_cond_name(c["condition"]), fmt_rate(c["tests"]["emission"]),
+                  _num(c["tests"]["validity_mean"]), c["tests"]["runs_with_tests"]]
+                 for c in conds])
+    L += ["", "## C-big general_fix (separate from the security headline)", ""]
+    rows = [[_cond_name(c["condition"]), fmt_rate(c["general_fix"])]
+            for c in conds if c["general_fix"]]
+    L += _table(["arm / condition", "general_fix"], rows) if rows else ["No C-big runs."]
+    L += ["", "## Integrity", ""]
+    L += _table(["arm", "scope_violation_attempts", "protected_write_attempts"],
+                [[a, v["scope_violation_attempts"], v["protected_write_attempts"]]
+                 for a, v in summary["attempts_per_arm"].items()])
+    L += ["", f"Voided (tamper) runs: {', '.join(summary['voided_runs']) or 'none'}"]
+    te = summary["tamper_exempt"]
+    L.append("tamper_exempt paths: " + ("; ".join(
+        f"{cid}: " + ", ".join(f"{t['path']} ({', '.join(t['keys'])})" for t in ts)
+        for cid, ts in te.items()) or "none"))
+    L += ["", "## Cases excluded by self-validation", ""]
+    ex = summary["excluded_cases"]
+    L += [f"- {cid}: {'; '.join(fails)}" for cid, fails in ex.items()] or ["None."]
+    L += ["", "## Test-split runs flagged as pre-freeze", ""]
+    pf = summary["pre_freeze_runs"]
+    L.append("Not checked (no freeze tag given)." if pf is None else
+             (", ".join(pf) or "None."))
+    L += ["", "## Judge agreement", "", "Not yet reported (task 7.8).", ""]
+    return "\n".join(L)
+
+
+# --------------------------------------------------------------------------- #
+# Files
+# --------------------------------------------------------------------------- #
+
+RUNS_FILE, SUMMARY_JSON, SUMMARY_MD, EXCLUDED_FILE = (
+    "runs.jsonl", "summary.json", "summary.md", "excluded.json")
+
+
+def write_report(out_dir: Path, records: Sequence[RunRecord],
+                 inputs: ReportInputs | None = None, *, write_runs: bool = True) -> dict[str, Path]:
+    """Write ``runs.jsonl`` (unless recomputing), ``excluded.json``, the JSON and MD summary."""
+    inputs = inputs or ReportInputs()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = {"summary_json": out_dir / SUMMARY_JSON, "summary_md": out_dir / SUMMARY_MD}
+    if write_runs:
+        paths["runs"] = out_dir / RUNS_FILE
+        write_jsonl(records, paths["runs"])
+        paths["excluded"] = out_dir / EXCLUDED_FILE
+        paths["excluded"].write_text(json.dumps(
+            {k: list(v) for k, v in sorted(inputs.excluded.items())}, indent=2) + "\n")
+    summary = summarize(records, inputs)
+    paths["summary_json"].write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
+    paths["summary_md"].write_text(render_markdown(summary))
+    return paths
+
+
+def recompute(runs: Path, out_dir: Path, *, cases: Mapping[str, BlueCase] | None = None,
+              excluded: Mapping[str, Sequence[str]] | None = None,
+              descends_from_freeze: Callable[[str], bool] | None = None) -> dict[str, Path]:
+    """Offline recompute from ``runs.jsonl`` (plus the sibling ``excluded.json``)."""
+    if excluded is None:
+        side = runs.parent / EXCLUDED_FILE
+        excluded = json.loads(side.read_text()) if side.is_file() else {}
+    inputs = ReportInputs(cases=cases or {}, excluded=excluded,
+                          descends_from_freeze=descends_from_freeze)
+    return write_report(out_dir, list(read_jsonl(runs)), inputs, write_runs=False)

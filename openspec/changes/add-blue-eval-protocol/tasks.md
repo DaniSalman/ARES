@@ -232,18 +232,18 @@
 
 ## 6. Report and CLI
 
-- [ ] 6.1a Add `src/ares/eval/blue/report.py`: JSONL run records and the JSON
+- [x] 6.1a Add `src/ares/eval/blue/report.py`: JSONL run records and the JSON
       summary.
-- [ ] 6.1b Add the Markdown summary to `report.py`: funnel, headline
+- [x] 6.1b Add the Markdown summary to `report.py`: funnel, headline
       (`poc_blocked`, `available_fix`, `strict_fix`, ratios) for the full set and
       the v1 IDOR/SSRF subset (001, 008, 012), slices, cost, voided runs,
       excluded cases, the F3 `n/a` count, `tamper_exempt` paths,
       `protected_write_attempts`, the `oracle-feedback` label on `retest: on`
       results, and the `C-big` `general_fix` table, kept apart from the
       security headline.
-- [ ] 6.2 Add `ares eval blue` (run) and `ares eval blue --recompute
+- [x] 6.2 Add `ares eval blue` (run) and `ares eval blue --recompute
       <runs.jsonl>` (offline) to `src/ares/cli.py`.
-- [ ] 6.3 Add a Blue section to `docs/EVALUATION.md`: a pointer to this spec,
+- [x] 6.3 Add a Blue section to `docs/EVALUATION.md`: a pointer to this spec,
       the headline, the CAI comparison note, the primary endpoint, Holm, the
       minimum-detectable-effect note, the dev/test split rule, and the
       pre-registered hypotheses (from design.md §5; confirmatory family H1, H2a,

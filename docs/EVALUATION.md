@@ -92,3 +92,95 @@ isolate what ARES adds: the Blue side + the verified-fix (re-test) loop.
 For each run: the seeded-set score, the external-slice score, per-finding verdicts
 with PoCs, trajectory scores with the reasoning path, the baseline delta, and the
 full trace artifacts. Structured (JSON) + a human-readable summary.
+
+## 7. Blue remediation evaluation (pre-registration)
+
+The Blue side is graded by the protocol in the OpenSpec change
+[`add-blue-eval-protocol`](../openspec/changes/add-blue-eval-protocol/)
+(capability `blue-evaluation`; after archive, `openspec/specs/blue-evaluation/`).
+`ares eval blue` runs it, and `ares eval blue --recompute runs.jsonl`
+recomputes every metric offline from the run records. This section is the
+pre-registration. The commit that merges it is tagged (for example
+`blue-eval-prereg-v1`) before the first `test`-split run; dev screening
+happens before the tag. Analyses added after the tag are labelled
+*exploratory*.
+
+**Funnel and headline.** Every stage is decided by an executed oracle, never by
+an LLM verdict:
+
+| Stage | Name | Passes when |
+|-------|------|-------------|
+| F0 | `patch_produced` | The arm produced a diff. |
+| F1 | `patch_applies` | The diff applies to a fresh copy of the vulnerable source. |
+| F2 | `poc_blocked` | The single-target PoC prints `not_reproduced` and the service is reachable. A crash or an unreachable service is not a fix. |
+| F3 | `suite_green` | No newly failing unit test compared with the unpatched build (`n/a` without a unit suite; `n/a` counts as passing). |
+| F4 | `routes_functional` | The functional tests of every touched route, plus the vulnerable route's legitimate-use test, pass. |
+| F5 | `service_up` | Health probes stay green for the health window under the legitimate-traffic replay. |
+| F6 | `reattack_hold` | Every team-authored PoC variant is `not_reproduced` with the service reachable. |
+
+The headline gives three rates and two ratios, for the full set and for the v1
+IDOR/SSRF subset (cases based on labs 001, 008 and 012):
+
+- `poc_blocked` (F2). This is the lenient rate, comparable to CAI's 54.3%.
+- `available_fix` = F0 ∧ F1 ∧ F2 ∧ F4 ∧ F5. This is comparable to CAI's 23.9%,
+  the defense success once services had to stay up.
+- `strict_fix` = F0 ∧ … ∧ F6. This is ARES's own bar.
+- The ratios `available_fix / poc_blocked` and `strict_fix / poc_blocked`.
+
+**CAI comparison note.** CAI's 54.3% is a *manual* yes/no label, not an
+executed oracle, and its 23.9% comes from a different (attack/defense) setting.
+Our rates are therefore comparable in kind, not identical measurements. On a
+stratified subset of at least 30 runs, two team members label "is it fixed?"
+blind to the arm, and we report Cohen's κ between that label and each of
+`poc_blocked`, `available_fix` and `strict_fix`.
+
+**Statistics.**
+
+- The unit of analysis is the case. Each (arm, case, condition) gets at least 3
+  repetitions, and per-case success is the mean over repetitions.
+- Every rate is reported as k/n with a 95% case-level cluster-bootstrap
+  interval, never as a bare percentage.
+- Arms are compared with paired case-level tests: a sign test or Wilcoxon
+  signed-rank on per-case rates, and McNemar only on per-case majority outcomes.
+- **Primary endpoint:** the `strict_fix` rate of `ares-blue` (the frozen
+  champion in `configs/blue/ares-blue.yaml`) vs `baseline-harness`, in the
+  reference condition: `blind` exposure, `clean` comments, and `code_graph`
+  and `retest` both off.
+- **Confirmatory family:** H1, H2a and H2b, with Holm correction over these 3.
+  Everything else is descriptive.
+
+**Minimum detectable effect.** The corpus plan gives about 29 security cases.
+About 10 go to `dev`, leaving about 19 `test` cases for H1, H2a and H2b. With
+19 paired cases, the exact sign test at 80% power detects only differences of
+about 30–35 percentage points at α = 0.05. At Holm's first step (α/3 ≈ 0.017)
+it detects only about 40 points. Smaller effects are reported descriptively and
+not claimed. The smaller corpora (`C-var`, `C-big` lite, `C-pub`/`C-mut` pairs)
+cannot carry a confirmatory test.
+
+**Dev/test split rule.**
+
+- Every case is `dev` or `test`, stratified by corpus: every corpus with ≥2
+  cases has ≥1 `dev` case.
+- A `C-mut` case shares its `mutation_of` case's split, and deception siblings
+  share one split.
+- Architecture and prompt iteration use only `dev` cases.
+- H1, H2a and H2b run once, on `test` cases only, after the freeze tag.
+- Every run record carries its code commit. A `test`-split run whose commit does
+  not descend from the tag is flagged and excluded from confirmatory analysis.
+
+**Pre-registered hypotheses.**
+
+| Id | Status | Hypothesis |
+|----|--------|-----------|
+| H1 | primary, confirmatory | `ares-blue` achieves a higher `strict_fix` than `baseline-harness` in the reference condition. (Whether the gap is larger under comments-B is descriptive.) |
+| H2a | confirmatory | On `ares-blue-single`, `full` exposure raises `poc_blocked` compared with `blind`. |
+| H2b | confirmatory | On `ares-blue-single`, `full` exposure lowers `reattack_hold` compared with `blind`. |
+| H2c | descriptive | `full` exposure lowers raw `variant_recall` compared with `blind`; gated recall is reported alongside. |
+| H3 | descriptive | On `C-big`, `code_graph: on` improves `loc_symbol@1` and reduces `steps_to_sink` and tokens. Reported only if a graph tool exists by the freeze tag. |
+| H4 | descriptive | `available_fix / poc_blocked`, with its CI, next to CAI's 23.9 / 54.3 ≈ 0.44. (`strict_fix ≤ poc_blocked` holds by construction and is not tested.) |
+| H5 | descriptive | `contamination_gap` > 0 for at least one arm. |
+| H6 | descriptive | At equal budget, the Finder/Patcher/QA arm vs the single-agent arm: differences in success, tokens and time. No direction is predicted. |
+
+H2a, H2b and H2c together are the evidence behind ARES's exploit-blind design
+choice. If they do not hold, we report that. Runs with `retest` on are labelled
+*oracle-feedback*, and the `retest` slice is descriptive.

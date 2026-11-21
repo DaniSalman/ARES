@@ -7,10 +7,18 @@ Subcommands are stubbed until their iterations land (see docs/ITERATION_PLAN.md)
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ares import __version__
 from ares.scope import ScopeError, ScopeGuard
+
+if TYPE_CHECKING:
+    from ares.eval.blue.sandbox import EgressSelfTest
+    from ares.tooling.runner import GuardedRunner
 
 
 def _cmd_scope_check(args: argparse.Namespace) -> int:
@@ -37,6 +45,78 @@ def _not_yet(name: str, iteration: str):
     return _run
 
 
+def _cmd_eval_blue(args: argparse.Namespace) -> int:
+    """``ares eval blue``: run the Blue evaluation, or ``--recompute`` a report offline."""
+    from ares.eval.blue import cases as blue_cases
+    from ares.eval.blue import report
+    from ares.tooling.runner import GuardedRunner
+
+    out = Path(args.out)
+    manifest = Path(args.manifest)
+    runner = GuardedRunner()
+    freeze: Callable[[str], bool] | None = None
+    if args.freeze_tag:
+        from ares.eval.blue.run import freeze_checker
+
+        freeze = freeze_checker(args.freeze_tag, runner)
+    if args.recompute:
+        case_map = {}
+        if manifest.is_file():
+            case_map = {c.id: c for c in blue_cases.load_manifest(manifest).cases}
+        paths = report.recompute(Path(args.recompute), out, cases=case_map,
+                                 descends_from_freeze=freeze)
+        print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
+        return 0
+    return _run_blue(args, manifest, out, runner, freeze)
+
+
+def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: GuardedRunner,
+              freeze: Callable[[str], bool] | None) -> int:
+    from ares.eval.blue import cases as blue_cases
+    from ares.eval.blue.oracles import ExecutorConfig, OracleExecutor
+    from ares.eval.blue.protocol import BASE_TOOLS, Budget
+    from ares.eval.blue.run import EvalAbortedError, RunConfig, run_eval
+    from ares.eval.blue.sandbox import SandboxError, available_runtime
+
+    if not manifest.is_file():
+        print(f"ABORTED: Blue manifest not found: {manifest} (corpus tasks 4.1+)",
+              file=sys.stderr)
+        return 2
+    cases = blue_cases.load_manifest(manifest).cases
+    if args.split:
+        cases = tuple(c for c in cases if c.split == args.split)
+
+    def egress_check() -> EgressSelfTest:
+        runtime = available_runtime()
+        raise SandboxError(
+            "no sandbox backend: " + (f"{runtime} found but the runtime backend is not "
+                                      "implemented yet (task 3.8)" if runtime else
+                                      "no container runtime (docker/podman) available")
+        )
+
+    tools = set(BASE_TOOLS) | ({"retest"} if args.retest else set()) | (
+        {"code_graph"} if args.code_graph else set())
+    cfg = RunConfig(
+        arms=tuple(a for a in args.arms.split(",") if a),
+        budget=Budget(max_tokens=args.max_tokens, max_tool_calls=args.max_tool_calls,
+                      max_wall_s=args.max_wall_s),
+        commit=args.commit,
+        exposures=tuple(e for e in args.exposure.split(",") if e),  # type: ignore[arg-type]
+        tools=frozenset(tools),
+        repetitions=args.repetitions,
+        model_name=args.model,
+    )
+    try:
+        paths = run_eval(cases, cfg, executor=OracleExecutor(runner, ExecutorConfig()),
+                         egress_check=egress_check, out_dir=out,
+                         descends_from_freeze=freeze)
+    except (SandboxError, EvalAbortedError) as exc:
+        print(f"ABORTED before or during scored runs: {exc}", file=sys.stderr)
+        return 3
+    print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ares", description="ARES dual-agent security loop.")
     p.add_argument("--version", action="version", version=f"ares {__version__}")
@@ -55,8 +135,27 @@ def build_parser() -> argparse.ArgumentParser:
     rl = sub.add_parser("run-loop", help="Run the full exploit->patch->re-test loop (Iteration 2).")
     rl.set_defaults(func=_not_yet("run-loop", "Iteration 2"))
 
-    ev = sub.add_parser("eval", help="Run the evaluation harness (Iteration 3).")
+    ev = sub.add_parser("eval", help="Run an evaluation harness.")
     ev.set_defaults(func=_not_yet("eval", "Iteration 3"))
+    ev_sub = ev.add_subparsers(dest="eval_command")
+    eb = ev_sub.add_parser("blue", help="Blue remediation evaluation (add-blue-eval-protocol).")
+    eb.add_argument("--recompute", metavar="RUNS_JSONL",
+                    help="Recompute the summary offline from run records; runs nothing.")
+    eb.add_argument("--manifest", default="labs/blue/manifest.yaml")
+    eb.add_argument("--out", default="eval-out/blue")
+    eb.add_argument("--arms", default="ares-blue-single")
+    eb.add_argument("--exposure", default="blind", help="blind, full, or blind,full")
+    eb.add_argument("--retest", action="store_true", help="Turn the retest tool on.")
+    eb.add_argument("--code-graph", action="store_true", help="Turn the code_graph tool on.")
+    eb.add_argument("--repetitions", type=int, default=3)
+    eb.add_argument("--split", choices=("dev", "test"))
+    eb.add_argument("--max-tokens", type=int, default=200_000)
+    eb.add_argument("--max-tool-calls", type=int, default=100)
+    eb.add_argument("--max-wall-s", type=float, default=1800.0)
+    eb.add_argument("--model", default="")
+    eb.add_argument("--commit", default="unknown", help="Code commit recorded on every run.")
+    eb.add_argument("--freeze-tag", help="Flag test-split runs not descending from this tag.")
+    eb.set_defaults(func=_cmd_eval_blue)
 
     return p
 

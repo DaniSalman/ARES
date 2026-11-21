@@ -9,6 +9,7 @@ secrets/
 # --- ARES run artifacts ---
 # Attack traces, tool output, and findings can contain target data — keep local.
 runs/
+eval-out/
 traces/
 findings/*.json
 !findings/.gitkeep
