@@ -300,3 +300,10 @@ def test_report_fields_per_corpus(repo: Path) -> None:
         _load(repo, [_big(report={"blind": "b", "full": "f"})])
     m = _load(repo, [_big()])
     assert m.get("big-1").report.blind is None and m.get("big-1").report.issue
+
+
+def test_every_route_needs_a_functional_test(repo: Path) -> None:
+    case = _pub(route_map={"GET /o": {"file": "app.js", "symbol": "h"},
+                           "POST /o": {"file": "app.js", "symbol": "h"}})
+    with pytest.raises(ManifestError, match=r"routes without a functional test: \['POST /o'\]"):
+        _load(repo, [case])

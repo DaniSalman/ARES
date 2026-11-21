@@ -164,6 +164,10 @@ class BlueCase(_M):
                 missing.append("protected_paths")
         if missing:
             raise ValueError(f"case {self.id}: missing required {', '.join(missing)}")
+        untested = sorted(set(self.route_map) - set(self.oracles.functional))
+        if untested:
+            raise ValueError(f"case {self.id}: route_map routes without a functional test: "
+                             f"{untested}")
         if self.corpus == "C-var" and len(self.variant_sites) < MIN_VARIANT_SITES:
             raise ValueError(
                 f"case {self.id}: C-var needs >= {MIN_VARIANT_SITES} variant_sites, "
