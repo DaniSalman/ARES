@@ -5,12 +5,13 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
 from ares.scope import ScopeError, ScopeGuard
 from ares.scope.allowlist import load_allowlist
-from ares.tooling.runner import GuardedRunner, sanitized_env
+from ares.tooling.runner import EnvRefusedError, GuardedRunner, base_env_keys, sanitized_env
 
 
 @pytest.fixture
@@ -53,20 +54,44 @@ def test_output_is_truncated() -> None:
     assert "truncated" in res.stdout
 
 
-def test_sanitized_env_strips_proxy_and_secrets() -> None:
-    src = {"PATH": "/usr/bin", "HOME": "/h", "AWS_SECRET": "x", "OPENAI_API_KEY": "k"}
-    extra = {
-        "HTTPS_PROXY": "http://proxy:3128",
-        "http_proxy": "http://proxy:3128",
-        "GITHUB_TOKEN": "t",
-        "MY_API_KEY": "allowed",
-        "PORT": "4001",
-    }
-    env = sanitized_env(extra, allow_secrets={"MY_API_KEY"}, source=src)
-    assert env["PATH"] == "/usr/bin" and env["PORT"] == "4001"
-    assert "HTTPS_PROXY" not in env and "http_proxy" not in env
-    assert "GITHUB_TOKEN" not in env and "OPENAI_API_KEY" not in env and "AWS_SECRET" not in env
-    assert env["MY_API_KEY"] == "allowed"
+def test_sanitized_env_inherits_only_base_keys() -> None:
+    src = {"PATH": "/usr/bin", "HOME": "/h", "AWS_SECRET": "x", "OPENAI_API_KEY": "k",
+           "HTTPS_PROXY": "http://proxy:3128", "SYSTEMROOT": "C:\\Windows"}
+    env = sanitized_env(source=src, os_name="posix")
+    assert env["PATH"] == "/usr/bin" and env["HOME"] == "/h"
+    assert not {"AWS_SECRET", "OPENAI_API_KEY", "HTTPS_PROXY", "SYSTEMROOT"} & set(env)
+
+
+def test_windows_base_keys_only_on_nt() -> None:
+    src = {"PATH": "p", "SYSTEMROOT": "C:\\Windows", "COMSPEC": "cmd.exe", "PATHEXT": ".EXE"}
+    assert {"SYSTEMROOT", "COMSPEC", "PATHEXT"} <= set(sanitized_env(source=src, os_name="nt"))
+    assert base_env_keys("nt")[-3:] == ("SYSTEMROOT", "COMSPEC", "PATHEXT")
+    assert "SYSTEMROOT" not in base_env_keys("posix")
+
+
+def test_sanitized_env_allows_only_listed_extra_keys() -> None:
+    extra = {"PORT": "4001", "MY_API_KEY": "allowed"}
+    env = sanitized_env(
+        extra, allow_env={"PORT"}, allow_secrets={"MY_API_KEY"}, source={"PATH": "/usr/bin"}
+    )
+    assert env["PORT"] == "4001" and env["MY_API_KEY"] == "allowed"
+
+
+@pytest.mark.parametrize(
+    ("extra", "allow_env", "allow_secrets", "why"),
+    [
+        ({"PORT": "1"}, (), (), "not in allow_env"),
+        ({"NODE_OPTIONS": "--require x"}, ("PORT",), (), "not in allow_env"),
+        ({"GITHUB_TOKEN": "t"}, ("GITHUB_TOKEN",), (), "secret-looking"),
+        ({"HTTPS_PROXY": "http://p:3128"}, ("HTTPS_PROXY",), (), "proxy variable"),
+        ({"http_proxy": "http://p:3128"}, (), ("http_proxy",), "proxy variable"),
+    ],
+)
+def test_sanitized_env_refuses_unlisted_keys(
+    extra: dict[str, str], allow_env: tuple[str, ...], allow_secrets: tuple[str, ...], why: str
+) -> None:
+    with pytest.raises(EnvRefusedError, match=why):
+        sanitized_env(extra, allow_env=allow_env, allow_secrets=allow_secrets, source={})
 
 
 def test_sanitized_env_forces_offline_and_local_no_proxy() -> None:
@@ -81,10 +106,20 @@ def test_child_sees_sanitized_env(
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy:3128")
     monkeypatch.setenv("ARES_FAKE_SECRET", "s3cr3t")
     code = "import os, json; print(json.dumps(dict(os.environ)))"
-    res = runner.run([sys.executable, "-c", code], target="localhost", env={"PORT": "1"})
+    res = runner.run(
+        [sys.executable, "-c", code], target="localhost", env={"PORT": "1"}, allow_env={"PORT"}
+    )
     seen = json.loads(res.stdout)
     assert "HTTPS_PROXY" not in seen and "ARES_FAKE_SECRET" not in seen
     assert seen["npm_config_offline"] == "true" and seen["PORT"] == "1"
+
+
+def test_refused_env_spawns_nothing(runner: GuardedRunner, tmp_path: Path) -> None:
+    marker = tmp_path / "ran"
+    code = f"open({str(marker)!r}, 'w').write('x')"
+    with pytest.raises(EnvRefusedError):
+        runner.run([sys.executable, "-c", code], target="localhost", env={"PORT": "1"})
+    assert not marker.exists()
 
 
 def _alive(pid: int) -> bool:

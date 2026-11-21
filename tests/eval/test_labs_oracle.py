@@ -1,5 +1,7 @@
 """Oracle parser (task 5.2): no subprocess involved."""
 
+import pytest
+
 from ares.eval.labs import parse_oracle
 
 OK = """== [VULNERABLE] src/app.js ==
@@ -50,6 +52,24 @@ def test_not_confirmed_is_not_a_confirmation() -> None:
     out = parse_oracle(0, ">>> IDOR NOT CONFIRMED\n>>> FIX VERIFIED: denied.\n")
     assert out.status == "inconclusive"
     assert not out.reproduced
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        ">>> CANNOT BE CONFIRMED",
+        ">>> CANNOT BE CONFIRMED: target timed out",
+        ">>> NOTHING CONFIRMED",
+        ">>> NOTHING CONFIRMED: no leak",
+        ">>> IDOR COULD NOT BE CONFIRMED: denied",
+        ">>> IDOR CONFIRMED",  # no colon: not the exact marker form
+        ">>> IDOR CONFIRMED.",
+    ],
+)
+def test_only_exact_confirmed_colon_form_counts(line: str) -> None:
+    out = parse_oracle(0, f"{line}\n>>> FIX VERIFIED: denied.\n")
+    assert not out.reproduced
+    assert out.status != "reproduced_and_fixed"
 
 
 def test_unconfirmed_is_not_a_confirmation() -> None:

@@ -17,7 +17,7 @@ The body follows the design of ``origin/tooling/task/scope-guarded-runner``
   timeout and again after a normal exit, so a PoC's background servers never
   outlive it;
 - the child gets a minimal, sanitised environment (see :func:`sanitized_env`):
-  no proxies, no secrets unless whitelisted, npm forced offline.
+  no proxies, no caller variable unless explicitly allowed, npm forced offline.
 """
 
 from __future__ import annotations
@@ -42,6 +42,8 @@ DRAIN_TIMEOUT_S = 5.0
 
 # Variables inherited from the parent environment by default.
 BASE_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR")
+# Added on Windows only: child processes (and Python itself) need them to start.
+WINDOWS_BASE_ENV_KEYS = ("SYSTEMROOT", "COMSPEC", "PATHEXT")
 LOCAL_NO_PROXY = "localhost,127.0.0.1,::1"
 _SECRET_RE = re.compile(r"KEY|TOKEN|SECRET", re.IGNORECASE)
 
@@ -50,30 +52,49 @@ def _is_proxy_var(name: str) -> bool:
     return name.lower().endswith("_proxy")
 
 
+class EnvRefusedError(ValueError):
+    """A caller passed an environment variable that is not explicitly allowed."""
+
+
+def base_env_keys(os_name: str | None = None) -> tuple[str, ...]:
+    """Keys inherited from the parent: :data:`BASE_ENV_KEYS`, plus the Windows set on nt."""
+    nt = (os_name or os.name) == "nt"
+    return BASE_ENV_KEYS + (WINDOWS_BASE_ENV_KEYS if nt else ())
+
+
 def sanitized_env(
     extra: Mapping[str, str] | None = None,
     *,
+    allow_env: Iterable[str] = (),
     allow_secrets: Iterable[str] = (),
     source: Mapping[str, str] | None = None,
+    os_name: str | None = None,
 ) -> dict[str, str]:
     """Build the minimal environment a guarded child process receives.
 
-    - Inherits only :data:`BASE_ENV_KEYS` from ``source`` (default ``os.environ``).
-    - Adds the caller's ``extra`` keys, except proxy variables (always dropped)
-      and secret-looking keys (``*KEY*``, ``*TOKEN*``, ``*SECRET*``) unless named
-      in ``allow_secrets``.
+    - Inherits only :func:`base_env_keys` from ``source`` (default ``os.environ``).
+    - Refuses (raises :class:`EnvRefusedError`) every ``extra`` key that the
+      caller has not explicitly allowed: a key must be named in ``allow_env``,
+      or in ``allow_secrets`` if it looks secret (``*KEY*``, ``*TOKEN*``,
+      ``*SECRET*``). Proxy variables are always refused.
     - Forces ``NO_PROXY``/``no_proxy`` to the loopback set and
       ``npm_config_offline=true``, so any ``npm install`` fails closed.
     """
     src = os.environ if source is None else source
-    allowed = set(allow_secrets)
-    env = {k: src[k] for k in BASE_ENV_KEYS if k in src}
-    for key, value in (extra or {}).items():
+    plain, secrets = set(allow_env), set(allow_secrets)
+    refused: list[str] = []
+    for key in extra or {}:
         if _is_proxy_var(key):
-            continue
-        if _SECRET_RE.search(key) and key not in allowed:
-            continue
-        env[key] = value
+            refused.append(f"{key} (proxy variable)")
+        elif _SECRET_RE.search(key):
+            if key not in secrets:
+                refused.append(f"{key} (secret-looking; not in allow_secrets)")
+        elif key not in plain and key not in secrets:
+            refused.append(f"{key} (not in allow_env)")
+    if refused:
+        raise EnvRefusedError("refused environment variables: " + ", ".join(refused))
+    env = {k: src[k] for k in base_env_keys(os_name) if k in src}
+    env.update(extra or {})
     env["NO_PROXY"] = LOCAL_NO_PROXY
     env["no_proxy"] = LOCAL_NO_PROXY
     env["npm_config_offline"] = "true"
@@ -156,19 +177,25 @@ class GuardedRunner:
         timeout: float = 120.0,
         cwd: str | Path | None = None,
         env: Mapping[str, str] | None = None,
+        allow_env: Iterable[str] = (),
         allow_secrets: Iterable[str] = (),
     ) -> ToolResult:
         """Scope-check ``target``, then run ``argv``.
 
         Raises :class:`ScopeError` (before spawning anything) if ``target`` is not
         on the allowlist. ``argv`` is executed with ``shell=False``. ``env`` holds
-        extra variables, merged into :func:`sanitized_env`. A timeout is returned
+        extra variables, merged into :func:`sanitized_env`; each must be named in
+        ``allow_env`` (or ``allow_secrets``), else :class:`EnvRefusedError` is
+        raised before anything is spawned. A timeout is returned
         as a ``ToolResult`` with ``timed_out=True``, not raised.
         """
         # 1. Scope check FIRST: unconditional, before any process is created.
         self.check(target)
 
-        # 2. Execute in a new process group with a sanitised environment.
+        # 2. Build the sanitised environment (refuses unlisted keys) before spawning.
+        child_env = sanitized_env(env, allow_env=allow_env, allow_secrets=allow_secrets)
+
+        # 3. Execute in a new process group.
         start = time.monotonic()
         proc = subprocess.Popen(  # noqa: S603 - argv list, shell=False, scope-checked above
             argv,
@@ -176,7 +203,7 @@ class GuardedRunner:
             stderr=subprocess.PIPE,
             text=True,
             cwd=cwd,
-            env=sanitized_env(env, allow_secrets=allow_secrets),
+            env=child_env,
             start_new_session=True,
         )
         timed_out = False

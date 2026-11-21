@@ -188,11 +188,16 @@ OracleStatus = Literal[
     "inconclusive",  # lab 011 wording, or no marker at all
 ]
 
-# Positive markers are anchored to the PoC's ">>> " marker lines. A CONFIRMED
-# line may have up to 3 leading words (e.g. "ReDoS", "SESSION FORGERY"), none of
-# which may be a negation; \b rejects "UNCONFIRMED".
+# Positive markers are anchored to the PoC's ">>> " marker lines and must use the
+# exact "CONFIRMED:" form every lab prints (e.g. ">>> ReDoS CONFIRMED: ..."). Up to
+# 3 leading words are allowed (e.g. "SESSION FORGERY"), none of which may be a
+# negation or modal ("CANNOT BE CONFIRMED", "NOTHING CONFIRMED"); the leading
+# whitespace requirement rejects "UNCONFIRMED".
+_NEGATION_WORDS = (
+    "not|no|never|nothing|none|nor|neither|cannot|could|would|unable|be|been|without"
+)
 _CONFIRMED_RE = re.compile(
-    r"^\s*>>>\s+(?:(?!(?i:not|no|never)\b)[A-Za-z][\w/-]*\s+){0,3}CONFIRMED\b"
+    rf"^\s*>>>\s+(?:(?!(?i:{_NEGATION_WORDS})\b)[A-Za-z][\w/-]*\s+){{0,3}}CONFIRMED:"
 )
 _FIX_VERIFIED_RE = re.compile(r"^\s*>>>\s+FIX VERIFIED\b")
 # Negative markers count anywhere in the output.

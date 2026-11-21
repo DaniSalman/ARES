@@ -57,6 +57,7 @@ def test_out_of_allowlist_entry_refused_without_spawn(monkeypatch: pytest.Monkey
 def test_secondary_service_is_scope_checked(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("spawned"))
     lab = _lab("008")
+    assert lab.secondary_service is not None
     svc = lab.secondary_service.model_copy(update={"host": "169.254.169.254"})
     res = run_lab(lab.model_copy(update={"secondary_service": svc}),
                   GuardedRunner(ScopeGuard(load_allowlist(LOCAL))))
