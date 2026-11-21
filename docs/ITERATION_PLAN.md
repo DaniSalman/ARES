@@ -1,5 +1,12 @@
 # ARES Iteration Plan
 
+> **Per [ADR-0011](decisions/0011-iterative-adversarial-loop.md) (2026-11-21):**
+> the single "exploit→patch→re-test" loop below is the **MVP stepping stone and
+> the baseline**, not the contribution. ARES's contribution is the **iterative
+> multi-round** adversarial hardening game (RvB); a round orchestrator belongs
+> after the single-loop MVP. This plan needs that milestone added.
+
+
 Goal: **a working, demoable one-Red/one-Blue exploit→patch→re-test loop early**,
 then harden and evaluate it. Ambition (multi-agent) is an explicit, labeled
 stretch — presented as a deliberate tradeoff, not a failure to finish.

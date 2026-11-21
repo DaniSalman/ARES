@@ -1,5 +1,13 @@
 # ARES Evaluation Plan
 
+> **Per [ADR-0011](decisions/0011-iterative-adversarial-loop.md) (2026-11-21):**
+> evaluation is **across rounds**, not a single pass. Adopt RvB's **TDSR** (true
+> fixes), **FDSR** (fake fixes) and **SDR** (service disruption — did the patch
+> break the app), plus attack-coverage/complexity growth per round. The baseline
+> is Strix (single pass) and an ARES single-round ablation. This plan predates
+> that and needs those metrics folded in.
+
+
 Evaluation is graded harder than the demo in this course: the instructor judges
 **trajectory over outcome**, hunts for hidden failure modes, and is anti-hype.
 This plan is designed to be *defensible to that bar.* Plan it early — the harness

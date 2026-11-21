@@ -19,6 +19,7 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 
 | ID | Decision | Status |
 |---|---|---|
+| [ADR-0011](decisions/0011-iterative-adversarial-loop.md) | ARES is an iterative adversarial hardening loop (multi-round), not a single find-fix-verify pass like Strix | accepted 2026-11-21 (Dani) |
 | [ADR-0005](decisions/0005-tool-execution-model.md) | Red agent's interface: full shell in a network-isolated container (reaches only the target) | accepted 2026-11-20 (Dani) |
 | [ADR-0004](decisions/0004-decision-log-in-obsidian.md) | The decision vault lives in the ARES repo; the repo root is the Obsidian vault | accepted 2026-11-20 (Dani) |
 | [ADR-0002](decisions/0002-github-not-jira.md) | Project management on GitHub, not Jira | accepted (pre-dates this process) |
@@ -33,7 +34,8 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 - Model choice for the Red agent and a judge from a different family (#59).
 - The Red tool set exposed to the model (#60) and the trace format (#61).
 - The tool container + no-egress network design, and reconstructing the replayable PoC from shell history — the sub-decisions ADR-0005 created.
-- The eval baseline (#43) and whether to use the RvB paper's TDSR/FDSR/SDR metrics.
+- The eval baseline (#43) and whether to use the RvB paper's TDSR/FDSR/SDR metrics. *(ADR-0011 commits to these across rounds; EVALUATION.md needs the fuller rewrite.)*
+- ARCHITECTURE.md §1, ITERATION_PLAN.md and EVALUATION.md still describe a single pass — [ADR-0011](decisions/0011-iterative-adversarial-loop.md) supersedes that; they're pointed at it and need a fuller revision.
 
 ## Map
 

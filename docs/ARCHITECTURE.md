@@ -1,5 +1,12 @@
 # ARES Architecture
 
+> **Per [ADR-0011](decisions/0011-iterative-adversarial-loop.md) (2026-11-21):**
+> the loop below is **iterative and multi-round** — Red re-attacks the hardened
+> system each round, defenses accumulate, attacks escalate (the RvB game). The
+> single pass drawn here is **one round**, which is also the baseline (what Strix
+> does). An orchestration layer runs the rounds. This section predates that
+> decision and needs a fuller rewrite.
+
 ## 1. The loop
 
 ```
