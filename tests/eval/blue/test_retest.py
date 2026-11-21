@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from miniapp import FIX_DIFF, build_repo, free_port, mini_case, service_factory
+from miniapp import FIX_DIFF, FakeSandboxBackend, build_repo, free_port, mini_case, service_factory
 
 from ares.eval.blue.oracles import ExecutorConfig, OracleExecutor
 from ares.eval.blue.protocol import Budget, PocOutcome, RemediationTask
@@ -28,7 +28,8 @@ def setup(tmp_path: Path) -> tuple[OracleExecutor, Path]:
     runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
     ex = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=repo,
                                                poc_timeout_s=20),
-                        service_for=service_factory(free_port()))
+                        service_for=service_factory(free_port()),
+                        backend=FakeSandboxBackend(runner))
     ws = ex.workspace(mini_case(), tmp_path / "ws")
     return ex, ws
 
@@ -53,9 +54,10 @@ def test_variants_never_run(setup: tuple[OracleExecutor, Path], monkeypatch:
     scripts: list[str] = []
     real = ex.poc_on_build
 
-    def spy(case, build, scratch, script, name):  # type: ignore[no-untyped-def]
+    def spy(case, build, scratch, script, name, *, provenance):  # type: ignore[no-untyped-def]
         scripts.append(script)
-        return real(case, build, scratch, script, name)
+        assert provenance == "arm"
+        return real(case, build, scratch, script, name, provenance=provenance)
 
     monkeypatch.setattr(ex, "poc_on_build", spy)
     RetestTool(ex, mini_case(), BUDGET)(ws)
@@ -67,7 +69,7 @@ def test_retest_cap(setup: tuple[OracleExecutor, Path], monkeypatch: pytest.Monk
     tool = RetestTool(ex, mini_case(), BUDGET)
     calls: list[str] = []
 
-    def fake(*_a: object) -> PocOutcome:
+    def fake(*_a: object, **_k: object) -> PocOutcome:
         calls.append("x")
         return PocOutcome(result="inconclusive", service_reachable=False)
 
@@ -83,3 +85,14 @@ def test_retest_cap(setup: tuple[OracleExecutor, Path], monkeypatch: pytest.Monk
                            tools=frozenset({"read", "search", "edit", "shell", "run_tests",
                                             "retest"}), budget=BUDGET)
     assert task.condition_label == "oracle-feedback"
+
+
+def test_retest_refuses_the_host_backend(tmp_path: Path) -> None:
+    from ares.eval.blue.backend import ProvenanceError
+
+    repo = tmp_path / "repo"
+    build_repo(repo)
+    runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
+    host = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=repo))
+    with pytest.raises(ProvenanceError):
+        RetestTool(host, mini_case(), BUDGET)

@@ -240,6 +240,9 @@ class RunRecord(_Model):
     oracles: OracleOutcomes
     tamper: bool = False
     cost_usd: float = 0.0
+    # Who authored the executed diff: an arm (sandbox only) or the team (reference
+    # fix / empty diff, host allowed). See ares.eval.blue.backend.
+    provenance: Literal["arm", "reference"] = "arm"
 
     @property
     def condition_label(self) -> str:

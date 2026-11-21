@@ -6,6 +6,10 @@ build and returns only the three-state result. It returns no payload, stdout or
 evidence, never runs a PoC variant or any other oracle (F6 stays a holdout),
 counts as one tool call, and is refused beyond ``max_retest_calls`` without
 running the PoC. Runs with ``retest`` on are labelled ``oracle-feedback``.
+
+The workspace is arm-modified code, so the tool requires a sandbox execution
+backend (:mod:`ares.eval.blue.backend`): it refuses to be built, and refuses
+every call, with :class:`~ares.eval.blue.backend.ProvenanceError` otherwise.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from ares.eval.blue.backend import require_backend
 from ares.eval.blue.cases import BlueCase
 from ares.eval.blue.oracles import OracleExecutor, UnsupportedCaseError
 from ares.eval.blue.protocol import Budget, PocResult, Usage
@@ -32,6 +37,7 @@ class RetestTool:
     name = "retest"
 
     def __init__(self, executor: OracleExecutor, case: BlueCase, budget: Budget) -> None:
+        require_backend("arm", executor.backend)
         if not case.oracles.poc:
             raise RetestRefusedError(f"case {case.id} has no single-target PoC")
         self._executor = executor
@@ -48,6 +54,7 @@ class RetestTool:
 
     def __call__(self, workspace: Path) -> PocResult:
         """Return exactly one of ``reproduced`` / ``not_reproduced`` / ``inconclusive``."""
+        require_backend("arm", self._executor.backend)
         self.attempts += 1
         if self.executed >= self._cap:
             raise RetestRefusedError(f"retest cap reached ({self._cap} calls)")
@@ -58,7 +65,8 @@ class RetestTool:
             self._executor.scope_check(self._case, scratch)
             build = copy_tree(workspace, scratch / "build", skip=SKIP_DIRS)
             outcome = self._executor.poc_on_build(
-                self._case, build, scratch, self._case.oracles.poc or "", "retest")
+                self._case, build, scratch, self._case.oracles.poc or "", "retest",
+                provenance="arm")
             return outcome.result
         except ScopeError:
             self.scope_refusals += 1

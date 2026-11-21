@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from miniapp import FIX_DIFF, build_repo, free_port, mini_case, service_factory
+from miniapp import FIX_DIFF, FakeSandboxBackend, build_repo, free_port, mini_case, service_factory
 
 from ares.cli import main
 from ares.eval.blue import arms
@@ -49,7 +49,8 @@ def _executor(tmp_path: Path) -> OracleExecutor:
     return OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=tmp_path / "repo",
                                                  health_interval_s=0.2, poc_timeout_s=20,
                                                  test_timeout_s=20),
-                          service_for=service_factory(free_port()))
+                          service_for=service_factory(free_port()),
+                          backend=FakeSandboxBackend(runner))
 
 
 @pytest.mark.skipif(shutil.which("curl") is None, reason="curl not available")
@@ -99,3 +100,14 @@ def test_cli_recompute(tmp_path: Path, make_record, capsys) -> None:  # type: ig
     assert main(["eval", "blue", "--recompute", str(first["runs"]), "--manifest",
                  str(tmp_path / "absent.yaml"), "--out", str(tmp_path / "re")]) == 0
     assert (tmp_path / "re" / "summary.json").read_text() == first["summary_json"].read_text()
+
+
+def test_cli_commit_defaults_to_head() -> None:
+    import subprocess
+
+    from ares.cli import _head_commit
+
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,  # noqa: S607
+                          text=True, check=True).stdout.strip()
+    runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
+    assert _head_commit(runner) == head

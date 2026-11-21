@@ -7,7 +7,8 @@ self-validation", "Uniform arm protocol"):
 2. oracle self-validation; failing cases are excluded and listed;
 3. for every arm, scorable case, exposure and repetition: a fresh workspace
    (refused if it leaks an answer), the identical ``RemediationTask``, the arm's
-   ``RemediationResult``, then every oracle through the executor;
+   ``RemediationResult``, then every oracle through the executor with
+   ``provenance="arm"`` (so the executor must have a sandbox backend);
 4. the JSONL run records and the JSON/Markdown summary (:mod:`report`).
 
 A run the executor does not score (scope refusal or an infrastructure error)
@@ -97,7 +98,7 @@ def run_eval(
                             tools=cfg.tools, budget=cfg.budget,
                         )
                         result = arm.remediate(task)
-                        ex = executor.execute(case, result)
+                        ex = executor.execute(case, result, provenance="arm")
                         if not ex.scored:
                             raise EvalAbortedError(f"{run_id}: {ex.status}: {ex.reason}")
                         cost = cost_of(result.usage, cfg.price) if cfg.price else 0.0

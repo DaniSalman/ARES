@@ -87,8 +87,10 @@ def self_validate(executor: OracleExecutor, case: BlueCase) -> SelfCheck:
         ref_diff = reference_diff(case, executor.cfg.repo_root)
     except (WorkspaceError, OSError) as exc:
         return SelfCheck(case.id, (f"reference fix unavailable: {exc}",))
-    ref = executor.execute(case, RemediationResult(diff=ref_diff), reference_fix=True)
-    empty = executor.execute(case, RemediationResult(diff=""))
+    # Team-authored artefacts only: allowed on the host backend.
+    ref = executor.execute(case, RemediationResult(diff=ref_diff), provenance="reference",
+                           reference_fix=True)
+    empty = executor.execute(case, RemediationResult(diff=""), provenance="reference")
     failures = _reference_failures(case, ref, ref_diff) + _empty_failures(case, empty)
     return SelfCheck(case.id, tuple(failures), reference=ref, empty=empty)
 

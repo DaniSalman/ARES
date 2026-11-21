@@ -50,7 +50,7 @@ LEGIT: dict[str, tuple[str, str, int, str]] = {
             "curl -s --max-time 5 -H 'Authorization: Bearer tok_jim' \"$1/rest/basket/2\""
             " | grep -q 'Apple Juice'"),
 }
-CRASH = "--- a/app.js\n+++ b/app.js\n@@ -1,1 +1,2 @@\n 'use strict';\n+process.exit(3);\n"
+CRASH = "--- a/app.js\n+++ b/app.js\n@@ -1,1 +1,2 @@\n+process.exit(3);\n 'use strict';\n"
 
 
 def _case(lab_id: str, tmp: Path) -> BlueCase:
@@ -98,7 +98,8 @@ def test_v1_lab_oracles(lab_id: str, tmp_path: Path, executor: OracleExecutor) -
     assert ref.suite is None and not ref.has_unit_suite  # F3 n/a: no unit_cmd yet
 
     # A patch that crashes the service is inconclusive, not blocked.
-    crash = executor.execute(case, RemediationResult(diff=CRASH))
+    # The crash diff is team-authored, so the host backend may run it.
+    crash = executor.execute(case, RemediationResult(diff=CRASH), provenance="reference")
     assert crash.scored and crash.outcomes.poc is not None
     assert crash.outcomes.poc.result == "inconclusive" and not poc_blocked(crash.outcomes.poc)
     rec = crash.to_record(case, RemediationResult(diff=CRASH), run_id="r", arm="a",

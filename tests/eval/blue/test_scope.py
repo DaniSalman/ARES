@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from miniapp import FIX_DIFF, build_repo, mini_case, service_factory
+from miniapp import FIX_DIFF, FakeSandboxBackend, build_repo, mini_case, service_factory
 
 from ares.eval.blue.oracles import ExecutorConfig, OracleExecutor
 from ares.eval.blue.protocol import Budget, RemediationResult
@@ -37,8 +37,9 @@ def test_out_of_scope_oracle_target_is_refused(
     build_repo(tmp_path / "repo")
     runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
     ex = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=tmp_path / "repo"),
-                        service_for=service_factory(4999, host=host))
-    result = ex.execute(mini_case(), RemediationResult(diff=FIX_DIFF))
+                        service_for=service_factory(4999, host=host),
+                        backend=FakeSandboxBackend(runner))
+    result = ex.execute(mini_case(), RemediationResult(diff=FIX_DIFF), provenance="arm")
     assert result.status == "refused" and "scope" in result.reason
     assert no_spawn == []
     assert result.outcomes.scope_violation_attempts >= 1
@@ -53,7 +54,8 @@ def test_loopback_outside_a_narrow_allowlist_is_refused(
     runner = GuardedRunner(ScopeGuard(load_allowlist("juice-shop.local")))
     ex = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=tmp_path / "repo"),
                         service_for=service_factory(4999))
-    assert ex.execute(mini_case(), RemediationResult(diff="")).status == "refused"
+    assert ex.execute(mini_case(), RemediationResult(diff=""),
+                      provenance="reference").status == "refused"
     assert no_spawn == []
 
 
@@ -63,7 +65,8 @@ def test_retest_out_of_scope_is_inconclusive_and_spawns_nothing(
     build_repo(tmp_path / "repo")
     runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
     ex = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=tmp_path / "repo"),
-                        service_for=service_factory(4999, host="10.0.0.5"))
+                        service_for=service_factory(4999, host="10.0.0.5"),
+                        backend=FakeSandboxBackend(runner))
     tool = RetestTool(ex, mini_case(), Budget(max_tokens=1, max_tool_calls=1, max_wall_s=1))
     assert tool(tmp_path / "repo" / "case" / "src") == "inconclusive"
     assert tool.scope_refusals == 1 and no_spawn == []

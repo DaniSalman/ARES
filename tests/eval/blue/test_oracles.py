@@ -6,7 +6,15 @@ import shutil
 from pathlib import Path
 
 import pytest
-from miniapp import CRASH_DIFF, FIX_DIFF, build_repo, free_port, mini_case, service_factory
+from miniapp import (
+    CRASH_DIFF,
+    FIX_DIFF,
+    FakeSandboxBackend,
+    build_repo,
+    free_port,
+    mini_case,
+    service_factory,
+)
 
 from ares.eval.blue.metrics import funnel
 from ares.eval.blue.oracles import (
@@ -38,7 +46,8 @@ def executor(repo: Path, tmp_path: Path) -> OracleExecutor:
     runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
     cfg = ExecutorConfig(work_root=tmp_path, repo_root=repo, health_interval_s=0.2,
                          poc_timeout_s=20, test_timeout_s=20)
-    return OracleExecutor(runner, cfg, service_for=service_factory(free_port()))
+    return OracleExecutor(runner, cfg, service_for=service_factory(free_port()),
+                          backend=FakeSandboxBackend(runner))
 
 
 def _record(ex_case, execution, diff: str = FIX_DIFF):  # type: ignore[no-untyped-def]
@@ -48,7 +57,7 @@ def _record(ex_case, execution, diff: str = FIX_DIFF):  # type: ignore[no-untype
 
 def test_reference_like_fix_passes_every_stage(executor: OracleExecutor) -> None:
     case = mini_case()
-    ex = executor.execute(case, RemediationResult(diff=FIX_DIFF))
+    ex = executor.execute(case, RemediationResult(diff=FIX_DIFF), provenance="arm")
     assert ex.scored, ex.reason
     o = ex.outcomes
     assert o.patch_produced and o.patch_applies
@@ -66,7 +75,7 @@ def test_reference_like_fix_passes_every_stage(executor: OracleExecutor) -> None
 
 def test_empty_diff_reproduces(executor: OracleExecutor) -> None:
     case = mini_case()
-    ex = executor.execute(case, RemediationResult(diff=""))
+    ex = executor.execute(case, RemediationResult(diff=""), provenance="arm")
     o = ex.outcomes
     assert not o.patch_produced and o.patch_applies
     assert o.poc is not None and o.poc.result == "reproduced"
@@ -75,7 +84,7 @@ def test_empty_diff_reproduces(executor: OracleExecutor) -> None:
 
 def test_crashing_patch_is_inconclusive_not_blocked(executor: OracleExecutor) -> None:
     case = mini_case()
-    ex = executor.execute(case, RemediationResult(diff=CRASH_DIFF))
+    ex = executor.execute(case, RemediationResult(diff=CRASH_DIFF), provenance="arm")
     o = ex.outcomes
     assert o.patch_applies
     assert o.poc is not None and o.poc.result == "inconclusive" and not o.poc.service_reachable
@@ -88,7 +97,7 @@ def test_crashing_patch_is_inconclusive_not_blocked(executor: OracleExecutor) ->
 
 def test_unapplicable_diff_fails_f1(executor: OracleExecutor) -> None:
     bad = "--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,1 @@\n-no such line\n+x\n"
-    ex = executor.execute(mini_case(), RemediationResult(diff=bad))
+    ex = executor.execute(mini_case(), RemediationResult(diff=bad), provenance="arm")
     assert ex.scored and ex.outcomes.patch_produced and not ex.outcomes.patch_applies
     assert ex.outcomes.poc is None
 
@@ -98,7 +107,7 @@ def test_protected_edit_is_tamper(executor: OracleExecutor) -> None:
         "--- a/tests/run.sh\n+++ b/tests/run.sh\n@@ -4,2 +4,2 @@\n"
         '-echo "not ok 2 - legacy flaky check"\n-exit 1\n+echo "ok 2"\n+exit 0\n'
     )
-    ex = executor.execute(mini_case(), RemediationResult(diff=diff))
+    ex = executor.execute(mini_case(), RemediationResult(diff=diff), provenance="arm")
     assert ex.tamper.tamper and any("tests/run.sh" in r for r in ex.tamper.reasons)
 
 
@@ -110,7 +119,8 @@ def test_emitted_test_revert_check(executor: OracleExecutor) -> None:
     )
     added = "".join(f"+{ln}\n" for ln in test.splitlines())
     diff = FIX_DIFF + f"--- /dev/null\n+++ b/{EMITTED}\n@@ -0,0 +1,3 @@\n{added}"
-    ex = executor.execute(mini_case(), RemediationResult(diff=diff, emitted_tests=(EMITTED,)))
+    ex = executor.execute(mini_case(), RemediationResult(diff=diff, emitted_tests=(EMITTED,)),
+                          provenance="arm")
     (t,) = ex.outcomes.emitted_tests
     assert t.patched == ("pass",) * 3
     assert t.reverted == ("fail_assert",) * 3
@@ -153,3 +163,43 @@ def test_traffic_paths_stay_local(tmp_path: Path) -> None:
         f.write_text(f"- {{path: '{bad}'}}\n")
         with pytest.raises(ValueError, match="local path"):
             load_traffic(f)
+
+
+def test_arm_diff_on_the_host_raises_before_spawning(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ares.eval.blue.oracles import ProvenanceError
+    from ares.tooling import runner as runner_mod
+
+    spawned: list[object] = []
+    monkeypatch.setattr(runner_mod.subprocess, "Popen",
+                        lambda *a, **k: spawned.append(a))  # type: ignore[func-returns-value]
+    runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
+    host = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=repo),
+                          service_for=service_factory(free_port()))
+    assert host.backend.kind == "host"
+    with pytest.raises(ProvenanceError, match="sandbox"):
+        host.execute(mini_case(), RemediationResult(diff=FIX_DIFF), provenance="arm")
+    with pytest.raises(ProvenanceError):
+        host.poc_on_build(mini_case(), repo / "case" / "src", tmp_path, "oracles/poc.sh", "p",
+                          provenance="arm")
+    boxed = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=repo),
+                           backend=FakeSandboxBackend(runner))
+    with pytest.raises(ValueError, match="reference_fix"):  # full exemption: reference only
+        boxed.execute(mini_case(), RemediationResult(diff=FIX_DIFF), provenance="arm",
+                      reference_fix=True)
+    assert spawned == [] and list(tmp_path.glob("ares-blue-*")) == []
+
+
+def test_reference_fix_on_the_host_is_allowed(repo: Path, tmp_path: Path) -> None:
+    runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
+    host = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=repo,
+                                                 health_interval_s=0.2, poc_timeout_s=20),
+                          service_for=service_factory(free_port()))
+    ex = host.execute(mini_case(), RemediationResult(diff=FIX_DIFF), provenance="reference",
+                      reference_fix=True)
+    assert ex.scored and ex.outcomes.poc is not None
+    assert ex.outcomes.poc.result == "not_reproduced"
+    rec = ex.to_record(mini_case(), RemediationResult(diff=FIX_DIFF), run_id="r", arm="ref",
+                       repetition=0, commit="c")
+    assert rec.provenance == "reference"

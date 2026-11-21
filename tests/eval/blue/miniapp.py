@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ares.eval.blue.backend import SandboxBackend
 from ares.eval.blue.cases import BlueCase
 from ares.eval.blue.services import ProcessSpec, ServiceSpec
 
@@ -174,5 +175,16 @@ FIX_DIFF = (
     f"@@ -{sink_line()},1 +{sink_line()},1 @@\n-    return True\n+{FIXED_LINE}"
 )
 CRASH_DIFF = (
-    "--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,2 @@\n import json, os\n+raise SystemExit(3)\n"
+    "--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,2 @@\n+raise SystemExit(3)\n import json, os\n"
 )
+
+
+class FakeSandboxBackend(SandboxBackend):
+    """TEST DOUBLE: declares itself a sandbox but runs on the host runner.
+
+    Used only so executor tests can exercise the ``provenance="arm"`` path on the
+    tiny local app; the real container backend is task 3.8.
+    """
+
+    def describe(self) -> str:
+        return "fake sandbox (tests only)"

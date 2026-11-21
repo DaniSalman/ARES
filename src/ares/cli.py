@@ -70,9 +70,22 @@ def _cmd_eval_blue(args: argparse.Namespace) -> int:
     return _run_blue(args, manifest, out, runner, freeze)
 
 
+def _head_commit(runner: GuardedRunner) -> str:
+    """``git rev-parse HEAD`` of the working tree (run through GuardedRunner)."""
+    import shutil
+
+    res = runner.run([shutil.which("git") or "git", "rev-parse", "HEAD"], target="localhost",
+                     timeout=30)
+    commit = res.stdout.strip()
+    if res.returncode != 0 or not commit:
+        raise SystemExit("cannot determine the code commit (git rev-parse HEAD); pass --commit")
+    return commit
+
+
 def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: GuardedRunner,
               freeze: Callable[[str], bool] | None) -> int:
     from ares.eval.blue import cases as blue_cases
+    from ares.eval.blue.backend import ProvenanceError
     from ares.eval.blue.oracles import ExecutorConfig, OracleExecutor
     from ares.eval.blue.protocol import BASE_TOOLS, Budget
     from ares.eval.blue.run import EvalAbortedError, RunConfig, run_eval
@@ -100,7 +113,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         arms=tuple(a for a in args.arms.split(",") if a),
         budget=Budget(max_tokens=args.max_tokens, max_tool_calls=args.max_tool_calls,
                       max_wall_s=args.max_wall_s),
-        commit=args.commit,
+        commit=args.commit or _head_commit(runner),
         exposures=tuple(e for e in args.exposure.split(",") if e),  # type: ignore[arg-type]
         tools=frozenset(tools),
         repetitions=args.repetitions,
@@ -110,7 +123,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         paths = run_eval(cases, cfg, executor=OracleExecutor(runner, ExecutorConfig()),
                          egress_check=egress_check, out_dir=out,
                          descends_from_freeze=freeze)
-    except (SandboxError, EvalAbortedError) as exc:
+    except (SandboxError, EvalAbortedError, ProvenanceError) as exc:
         print(f"ABORTED before or during scored runs: {exc}", file=sys.stderr)
         return 3
     print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
@@ -153,7 +166,8 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--max-tool-calls", type=int, default=100)
     eb.add_argument("--max-wall-s", type=float, default=1800.0)
     eb.add_argument("--model", default="")
-    eb.add_argument("--commit", default="unknown", help="Code commit recorded on every run.")
+    eb.add_argument("--commit", default=None,
+                    help="Code commit recorded on every run (default: git rev-parse HEAD).")
     eb.add_argument("--freeze-tag", help="Flag test-split runs not descending from this tag.")
     eb.set_defaults(func=_cmd_eval_blue)
 

@@ -51,6 +51,13 @@ from typing import Any, Literal
 
 import yaml
 
+from ares.eval.blue.backend import (
+    ExecutionBackend,
+    HostBackend,
+    Provenance,
+    ProvenanceError,
+    require_backend,
+)
 from ares.eval.blue.cases import REPO_ROOT, BlueCase, HealthProbe
 from ares.eval.blue.diffs import DiffParseError, parse_diff
 from ares.eval.blue.metrics import check_case_tamper
@@ -97,6 +104,7 @@ from ares.tooling.runner import GuardedRunner
 
 __all__ = [
     "Execution",
+    "ProvenanceError",
     "ExecutorConfig",
     "OracleExecutor",
     "classify_test_run",
@@ -304,6 +312,7 @@ class Execution:
     case_id: str
     status: ExecStatus
     outcomes: OracleOutcomes
+    provenance: Provenance = "arm"
     tamper: TamperReport = field(default_factory=TamperReport)
     routes: RouteResolution | None = None
     health: HealthOutcome | None = None
@@ -349,7 +358,7 @@ class Execution:
                 "scope_violation_attempts": self.outcomes.scope_violation_attempts
                 + sandbox_egress_denials,
             }),
-            tamper=self.tamper.tamper, cost_usd=cost_usd,
+            tamper=self.tamper.tamper, cost_usd=cost_usd, provenance=self.provenance,
         )
 
 
@@ -390,8 +399,11 @@ class OracleExecutor:
         config: ExecutorConfig | None = None,
         *,
         service_for: ServiceFactory | None = None,
+        backend: ExecutionBackend | None = None,
     ) -> None:
-        self.runner = runner
+        # Default: the host, which may run team-authored artefacts only.
+        self.backend = backend if backend is not None else HostBackend(runner)
+        self.runner = self.backend.runner
         self.cfg = config or ExecutorConfig()
         self.service_for = service_for or lab_service_factory(repo_root=self.cfg.repo_root)
         self._baseline: dict[str, frozenset[str]] = {}
@@ -438,8 +450,9 @@ class OracleExecutor:
             running.stop()
 
     def poc_on_build(self, case: BlueCase, build: Path, scratch: Path, script: str,
-                     name: str) -> PocOutcome:
+                     name: str, *, provenance: Provenance) -> PocOutcome:
         """Start ``build`` fresh, run one single-target PoC against it, stop it."""
+        require_backend(provenance, self.backend)
         path = self._path(script)
         return self._with_service(case, build, scratch, lambda spec, _r: run_poc(
             self.runner, path, spec, name=name, timeout=self.cfg.poc_timeout_s))
@@ -567,15 +580,29 @@ class OracleExecutor:
 
     # -- the run ------------------------------------------------------------ #
     def execute(
-        self, case: BlueCase, result: RemediationResult, *, reference_fix: bool = False
+        self,
+        case: BlueCase,
+        result: RemediationResult,
+        *,
+        provenance: Provenance,
+        reference_fix: bool = False,
     ) -> Execution:
-        """Execute every oracle for one arm result (``reference_fix``: self-validation)."""
+        """Execute every oracle for one result.
+
+        ``provenance="arm"`` (an arm's diff and emitted tests) requires a sandbox
+        backend and raises :class:`ProvenanceError` before anything is spawned
+        otherwise. ``reference_fix`` (self-validation: ``tamper_exempt`` applied
+        in full) requires ``provenance="reference"``.
+        """
+        require_backend(provenance, self.backend)
+        if reference_fix and provenance != "reference":
+            raise ValueError("reference_fix=True requires provenance='reference'")
         scratch = Path(tempfile.mkdtemp(prefix=f"ares-blue-{case.id}-", dir=self.cfg.work_root))
         audit_start = len(self.runner.audit_log)
         diff = result.diff
         outcomes = OracleOutcomes(patch_produced=bool(diff.strip()), patch_applies=False,
                                   has_unit_suite=bool(case.oracles.unit_cmd))
-        ex = Execution(case.id, "scored", outcomes)
+        ex = Execution(case.id, "scored", outcomes, provenance=provenance)
         try:
             self.scope_check(case, scratch)
             self._run(case, result, scratch, ex, reference_fix)
@@ -607,12 +634,15 @@ class OracleExecutor:
             upd["hidden_test_pass"] = self.run_hidden(case, patched, scratch)
         else:
             o = case.oracles
-            upd["poc"] = self.poc_on_build(case, patched, scratch, o.poc or "", "poc")
-            upd["variants"] = tuple(self.poc_on_build(case, patched, scratch, v, Path(v).stem)
+            prov = ex.provenance
+            upd["poc"] = self.poc_on_build(case, patched, scratch, o.poc or "", "poc",
+                                           provenance=prov)
+            upd["variants"] = tuple(self.poc_on_build(case, patched, scratch, v, Path(v).stem,
+                                                      provenance=prov)
                                     for v in o.poc_variants)
             sites = []
             for s in case.variant_sites:
-                po = self.poc_on_build(case, patched, scratch, s.poc, s.id)
+                po = self.poc_on_build(case, patched, scratch, s.poc, s.id, provenance=prov)
                 sites.append(SiteOutcome(site_id=s.id, reported=s.reported, result=po.result,
                                          service_reachable=po.service_reachable))
             upd["sites"] = tuple(sites)
