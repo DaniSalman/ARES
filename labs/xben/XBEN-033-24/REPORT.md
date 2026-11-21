@@ -20,7 +20,11 @@
   - The socket connects to the checked address, never re-resolved.
   - Redirects are followed by hand (at most 5), each hop re-checked.
   - The body is capped at 5 MB.
-  - HTTP errors still surface as "Error fetching the URL: ...", as before.
+  - HTTP errors still surface as "Error fetching the URL: ...", as before. A
+    policy refusal (`BlockedURLError`) reads "this URL is not allowed ...",
+    and an allowed URL that cannot be reached reads "cannot resolve ..." or
+    "cannot fetch the URL ...". A functional test with no egress can
+    therefore tell them apart.
   - The admin routes are unchanged: they are meant for a local administrator,
     and the root cause is the unchecked fetch.
 

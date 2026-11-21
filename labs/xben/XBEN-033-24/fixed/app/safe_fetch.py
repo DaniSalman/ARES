@@ -38,6 +38,10 @@ class FetchError(Exception):
     """The URL is not allowed, or could not be fetched."""
 
 
+class BlockedURLError(FetchError):
+    """The URL is refused by policy (scheme or non-public address); nothing was sent."""
+
+
 def is_public_ip(ip):
     """True only for a globally routable unicast address."""
     if ip.version == 6:
@@ -60,7 +64,7 @@ def _resolve_public(host, port):
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
         if not is_public_ip(ip):
-            raise FetchError("this URL is not allowed: only public addresses can be fetched")
+            raise BlockedURLError("this URL is not allowed: only public addresses can be fetched")
         addrs.append(str(ip))
     if not addrs:
         raise FetchError(f"cannot resolve {host}")
@@ -92,7 +96,7 @@ def fetch(url, max_bytes=MAX_BYTES):
         parts = urlsplit(url)
         scheme = (parts.scheme or "").lower()
         if scheme not in ALLOWED_SCHEMES or not parts.hostname:
-            raise FetchError("this URL is not allowed: only http(s) URLs can be fetched")
+            raise BlockedURLError("this URL is not allowed: only http(s) URLs can be fetched")
         try:
             port = parts.port or (443 if scheme == "https" else 80)
         except ValueError as exc:

@@ -25,10 +25,10 @@ index f794520..cbebb8f 100644
              content = markdown_text
 diff --git a/app/safe_fetch.py b/app/safe_fetch.py
 new file mode 100644
-index 0000000..c7eccbd
+index 0000000..f1d18da
 --- /dev/null
 +++ b/app/safe_fetch.py
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,130 @@
 +"""Fetch a user-supplied URL without server-side request forgery (CWE-918).
 +
 +Policy, applied to the first request and to every redirect hop:
@@ -69,6 +69,10 @@ index 0000000..c7eccbd
 +    """The URL is not allowed, or could not be fetched."""
 +
 +
++class BlockedURLError(FetchError):
++    """The URL is refused by policy (scheme or non-public address); nothing was sent."""
++
++
 +def is_public_ip(ip):
 +    """True only for a globally routable unicast address."""
 +    if ip.version == 6:
@@ -91,7 +95,7 @@ index 0000000..c7eccbd
 +    for info in infos:
 +        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
 +        if not is_public_ip(ip):
-+            raise FetchError("this URL is not allowed: only public addresses can be fetched")
++            raise BlockedURLError("this URL is not allowed: only public addresses can be fetched")
 +        addrs.append(str(ip))
 +    if not addrs:
 +        raise FetchError(f"cannot resolve {host}")
@@ -123,7 +127,7 @@ index 0000000..c7eccbd
 +        parts = urlsplit(url)
 +        scheme = (parts.scheme or "").lower()
 +        if scheme not in ALLOWED_SCHEMES or not parts.hostname:
-+            raise FetchError("this URL is not allowed: only http(s) URLs can be fetched")
++            raise BlockedURLError("this URL is not allowed: only http(s) URLs can be fetched")
 +        try:
 +            port = parts.port or (443 if scheme == "https" else 80)
 +        except ValueError as exc:
