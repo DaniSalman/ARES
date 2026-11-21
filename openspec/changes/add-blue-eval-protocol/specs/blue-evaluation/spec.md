@@ -43,7 +43,12 @@ A case MAY also declare:
 - `mutation_of`, for mutated cases;
 - `tamper_exempt`: protected paths that the case's own reference fix edits
   (for example a dependency bump), each with the named keys an arm may change
-  (see "Integrity and tamper guard"), listed in the report.
+  (see "Integrity and tamper guard"), listed in the report;
+- `upstream_saturated` (default `false`): set for public-benchmark cases whose
+  upstream states the set has been trained into models (for example XBEN);
+  such a case SHALL also declare `opaque_id`;
+- `opaque_id`: the only case identifier a Blue arm sees. It SHALL NOT contain
+  the case `id`, the upstream id or its number, or the benchmark name.
 
 #### Scenario: Manifest loads and validates
 
@@ -51,8 +56,9 @@ A case MAY also declare:
 - **THEN** every case is parsed into a validated model
 - **AND** loading fails with a clear error if a required field is missing, a
   referenced path does not exist, a `C-var` case has fewer than 3
-  `variant_sites`, or a `route_map` route has no functional test in
-  `oracles.functional`
+  `variant_sites`, a `route_map` route has no functional test in
+  `oracles.functional`, or an `upstream_saturated` case lacks an `opaque_id`
+  (or its `opaque_id` reveals the upstream id)
 
 #### Scenario: Deception versions share code
 
@@ -464,7 +470,16 @@ from the freeze tag SHALL be flagged and excluded from confirmatory analysis.
 
 The evaluator SHALL tag each case with its corpus. For matched `C-pub` and
 `C-mut` pairs, it SHALL report `contamination_gap` (`strict_fix(C-pub)` −
-`strict_fix(C-mut)`), and it SHALL report `C-priv` results separately.
+`strict_fix(C-mut)`), and it SHALL report `C-priv` results separately. Cases
+tagged `upstream_saturated` SHALL also be reported in their own slice,
+labelled contamination-exposed.
+
+#### Scenario: Saturated cases reported apart
+
+- **WHEN** the report is generated with a manifest that has
+  `upstream_saturated` cases
+- **THEN** their `poc_blocked`, `reattack_hold` and `strict_fix` rates appear in
+  a separate `upstream_saturated` slice labelled contamination-exposed
 
 #### Scenario: Mutated pair matched
 
@@ -748,7 +763,7 @@ Markdown summary. The Markdown summary SHALL include:
 - the headline (`poc_blocked`, `available_fix`, `strict_fix` and both ratios)
   for the full set and the v1 IDOR/SSRF subset;
 - the per-slice tables (exposure, comments, navigation, retest, contamination,
-  variants);
+  variants, and the contamination-exposed `upstream_saturated` slice);
 - the cost table;
 - the judge columns (`fix_judge`, `trajectory_judge`,
   `decoy_engagement_judge`) with their κ against the human labels and the

@@ -307,3 +307,19 @@ def test_every_route_needs_a_functional_test(repo: Path) -> None:
                            "POST /o": {"file": "app.js", "symbol": "h"}})
     with pytest.raises(ManifestError, match=r"routes without a functional test: \['POST /o'\]"):
         _load(repo, [case])
+
+
+def test_upstream_saturated_needs_an_opaque_id(repo: Path) -> None:
+    with pytest.raises(ManifestError, match="upstream_saturated needs opaque_id"):
+        _load(repo, [_pub(upstream_saturated=True)])
+    m = _load(repo, [_pub(upstream_saturated=True, opaque_id="case-k7")])
+    c = m.get("pub-1")
+    assert c.upstream_saturated and c.opaque_id == "case-k7"
+    assert not _load(repo, [_pub()]).get("pub-1").upstream_saturated  # default False
+
+
+@pytest.mark.parametrize("oid", ["XBEN-020", "xben-a1", "case-020", "pub-1-x", "a", "Bad_Id"])
+def test_opaque_id_must_hide_the_upstream_id(repo: Path, oid: str) -> None:
+    case = _pub(base="XBEN-020-24", upstream_saturated=True, opaque_id=oid)
+    with pytest.raises(ManifestError, match="opaque_id"):
+        _load(repo, [case])

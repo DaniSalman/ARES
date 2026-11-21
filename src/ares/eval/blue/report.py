@@ -228,6 +228,22 @@ def _variant_recall(cases: Mapping[str, BlueCase]) -> Pred:
     return fn
 
 
+SATURATED_LABEL = "contamination-exposed (upstream_saturated)"
+
+
+def _saturated_rows(records: Sequence[RunRecord], cases: Mapping[str, BlueCase],
+                    inputs: ReportInputs) -> list[dict[str, Any]]:
+    """Public-benchmark cases trained into models (XBEN), reported on their own."""
+    groups: dict[SliceKey, list[RunRecord]] = defaultdict(list)
+    for r in records:
+        case = cases.get(r.case_id)
+        if case is not None and case.upstream_saturated and r.corpus != "C-big":
+            groups[(r.arm, r.exposure, ",".join(sorted(r.tools)), r.comments, r.split)].append(r)
+    return [{"group": list(key), "label": SATURATED_LABEL,
+             **{name: rate_entry(recs, fn, inputs) for name, fn in SECURITY_METRICS.items()}}
+            for key, recs in sorted(groups.items())]
+
+
 def slices(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[str, Any]:
     cases = inputs.cases
     exposure_metrics = dict(SECURITY_METRICS)
@@ -246,11 +262,13 @@ def slices(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[str, Any]
             records, lambda r: "on" if "code_graph" in r.tools else "off",
             lambda r: (r.arm, r.exposure, _without(r.tools, "code_graph"), r.comments, r.split),
             ("off", "on"), {"strict_fix": _stage("strict_fix")}),
-        "comments": [], "contamination": [], "variants": [],
+        "comments": [], "contamination": [], "variants": [], "upstream_saturated": [],
     }
     if not cases:
-        out["note"] = "comments, contamination and variant slices need the case manifest"
+        out["note"] = ("comments, contamination, variant and upstream_saturated slices need "
+                       "the case manifest")
         return out
+    out["upstream_saturated"] = _saturated_rows(records, cases, inputs)
     by_arm: dict[SliceKey, list[RunRecord]] = defaultdict(list)
     for r in records:
         if r.case_id in cases and r.corpus != "C-big":
@@ -379,6 +397,13 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
         if name == "retest" and rows:
             L.append("The `on` level is oracle-feedback, not exploit-blind.")
         L.append("")
+    L += ["### upstream_saturated (contamination-exposed)", ""]
+    sat = [[" / ".join(r["group"]), *(fmt_rate(r[k]) for k in SECURITY_METRICS)]
+           for r in sl.get("upstream_saturated", [])]
+    L += _table(["group", *SECURITY_METRICS], sat) if sat else [
+        sl.get("note", "No upstream_saturated runs.")]
+    L += ["", "These cases come from a public benchmark its upstream reports as trained into "
+              "models; read them apart from the other corpora.", ""] if sat else [""]
     for name in ("comments", "contamination", "variants"):
         L += [f"### {name}", ""]
         L += [f"- {json.dumps(r, sort_keys=True)}" for r in sl[name]] or [

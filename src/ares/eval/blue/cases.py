@@ -14,6 +14,7 @@ code" and the same-split rule).
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -27,6 +28,8 @@ from ares.eval.blue.protocol import FINDING_VERDICTS, Comments, Corpus, Protecte
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_MANIFEST = REPO_ROOT / "labs" / "blue" / "manifest.yaml"
 MIN_VARIANT_SITES = 3
+# An opaque id is what a Blue arm sees instead of an upstream challenge id.
+OPAQUE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,39}$")
 
 
 class ManifestError(ValueError):
@@ -137,6 +140,26 @@ class BlueCase(_M):
     version_a_signoff: str | None = None
     mutation_of: str | None = None
     tamper_exempt: tuple[TamperExempt, ...] = ()
+    # Public-benchmark cases whose upstream says the set is trained into models
+    # (e.g. XBEN): reported in their own contamination-exposed slice.
+    upstream_saturated: bool = False
+    opaque_id: str | None = None  # the only id a Blue arm sees for the case
+
+    @model_validator(mode="after")
+    def _contamination_rules(self) -> BlueCase:
+        """``upstream_saturated`` cases need an ``opaque_id`` that hides the upstream id."""
+        if self.upstream_saturated and not self.opaque_id:
+            raise ValueError(f"case {self.id}: upstream_saturated needs opaque_id")
+        if self.opaque_id is not None:
+            oid = self.opaque_id
+            if not OPAQUE_ID_RE.fullmatch(oid):
+                raise ValueError(f"case {self.id}: opaque_id must match {OPAQUE_ID_RE.pattern}")
+            leaks = [t for t in (self.id, self.base, "xben", "xbow")
+                     if t and t.lower() in oid.lower()]
+            digits = re.findall(r"\d{3}", self.base)
+            if leaks or any(d in oid for d in digits):
+                raise ValueError(f"case {self.id}: opaque_id reveals the upstream id")
+        return self
 
     @model_validator(mode="after")
     def _corpus_rules(self) -> BlueCase:

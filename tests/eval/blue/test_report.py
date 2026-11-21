@@ -102,3 +102,23 @@ def test_no_patch_run(make_record: RecordFactory, tmp_path: Path) -> None:
     assert json.loads(paths["summary_json"].read_text())["conditions"][0]["headline"]["full"][
         "strict_fix"]["k"] == 0
     assert (tmp_path / "summary.md").read_text().startswith("# ARES Blue evaluation summary")
+
+
+def test_upstream_saturated_cases_get_their_own_slice(
+    make_record: RecordFactory, make_case: CaseFactory
+) -> None:
+    recs = [make_record("x-0", case_id="xb-1", base="XBEN-020-24"),
+            make_record("x-1", case_id="xb-1", base="XBEN-020-24",
+                        oracles={"poc": reproduced()}),
+            make_record("o-0", case_id="c-001", base="001")]
+    cases = {"xb-1": make_case("xb-1", base="XBEN-020-24", upstream_saturated=True,
+                               opaque_id="case-k7"),
+             "c-001": make_case("c-001")}
+    s = summarize(recs, ReportInputs(cases=cases, n_resamples=50))
+    rows = s["slices"]["upstream_saturated"]
+    assert len(rows) == 1 and rows[0]["label"].startswith("contamination-exposed")
+    assert (rows[0]["poc_blocked"]["k"], rows[0]["poc_blocked"]["n"]) == (1, 2)
+    md = render_markdown(s)
+    assert "### upstream_saturated (contamination-exposed)" in md
+    assert "1/2 runs" in md
+    assert summarize(recs)["slices"]["upstream_saturated"] == []  # needs the manifest
