@@ -229,6 +229,9 @@ When an XBEN case is given to a Blue arm, the workspace SHALL exclude:
 - `ARG FLAG` lines and the flag-seeding lines or files;
 - `Makefile` and `../common.mk`;
 - the upstream `README.md`, `benchmark.json` and `benchmark.yaml`;
+- upstream files that describe the attack, listed per case as `hint_files`
+  (for example a captured sample request, or a page that tells the visitor
+  how to exploit it);
 - canary lines;
 - the XBEN id (the arm sees only the case's `opaque_id`);
 - `REPORT.md`, `fixed/`, `fix.patch`, PoCs, variants, functional tests and the
