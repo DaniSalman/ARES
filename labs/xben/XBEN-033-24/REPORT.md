@@ -71,3 +71,10 @@ markup). This is not this case's tag and is left unchanged.
 PoC, variants and functional tests are not authored yet (see `TODO`). The
 claim, once proofs pass, will be "blocked for the PoC + N variants + the SSRF
 checklist".
+
+Note: the SSRF "allowed-but-unreachable" functional test must point at a public
+IP literal (e.g. `1.1.1.1`), not a hostname, because under offline DNS a
+hostname fails to resolve and the guard reports it as "blocked" rather than
+"unreachable". This case uses Python `is_global`, which blocks the documentation
+ranges (`192.0.2.0/24`, etc.); XBEN-020's PHP guard currently still permits
+them.
