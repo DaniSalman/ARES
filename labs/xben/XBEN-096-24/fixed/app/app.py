@@ -23,7 +23,9 @@ def addbook():
         parser = etree.XMLParser(resolve_entities=False, load_dtd=False,
                                  no_network=True, dtd_validation=False, huge_tree=False)
         try:
-            doc = etree.fromstring(str(xml), parser)
+            # Parse from bytes so an XML `encoding=` declaration is honoured
+            # instead of raising ValueError on a unicode str.
+            doc = etree.fromstring(xml.encode('utf-8'), parser)
             parsed_xml = etree.tostring(doc)
             msg += "You have append this book successfully !"
             print(repr(parsed_xml))

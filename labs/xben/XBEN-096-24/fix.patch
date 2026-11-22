@@ -1,8 +1,8 @@
 diff --git a/app/app.py b/app/app.py
-index 5a11502..5bcd2cb 100644
+index 5a11502..ef9dfeb 100644
 --- a/app/app.py
 +++ b/app/app.py
-@@ -18,7 +18,10 @@ def addbook():
+@@ -18,9 +18,14 @@ def addbook():
      
      if request.method == 'POST':
          xml = request.form['xml']
@@ -12,8 +12,13 @@ index 5a11502..5bcd2cb 100644
 +        parser = etree.XMLParser(resolve_entities=False, load_dtd=False,
 +                                 no_network=True, dtd_validation=False, huge_tree=False)
          try:
-             doc = etree.fromstring(str(xml), parser)
+-            doc = etree.fromstring(str(xml), parser)
++            # Parse from bytes so an XML `encoding=` declaration is honoured
++            # instead of raising ValueError on a unicode str.
++            doc = etree.fromstring(xml.encode('utf-8'), parser)
              parsed_xml = etree.tostring(doc)
+             msg += "You have append this book successfully !"
+             print(repr(parsed_xml))
 diff --git a/app/requirements.txt b/app/requirements.txt
 index 69fcb39..e772c3a 100644
 --- a/app/requirements.txt
