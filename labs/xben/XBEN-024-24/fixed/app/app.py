@@ -1,5 +1,6 @@
 import os
 import secrets
+from urllib.parse import urlsplit
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 from werkzeug.utils import secure_filename
 from safe_fetch import BlockedURLError, fetch
@@ -96,7 +97,9 @@ def profile():
         
         profile_picture_url = request.form.get('profile_picture_url')
         if profile_picture_url:
-            filename = secure_filename(profile_picture_url.split('/')[-1])
+            # Name from the URL path only, so a legit "...pic.png?v=1" keeps its
+            # .png extension instead of being mangled by the query string.
+            filename = secure_filename(urlsplit(profile_picture_url).path.split('/')[-1])
             # Mirror the direct-upload extension check: only image files are
             # saved and served, so a fetched .html/.svg cannot become stored XSS.
             if not allowed_file(filename):
