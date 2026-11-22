@@ -56,6 +56,11 @@ and unsafe to build on now."
 
 ## Where CAI still belongs
 
+- **Design reference (decided — [ADR-0013](../decisions/0013-inherit-cai-ideas.md)):**
+  we deliberately inherit CAI's *ideas* — its red-team/bug-bounty personas and its
+  ATT&CK-style tool roster and how the tools relate — as cited reference for ARES's
+  own prompts (#59) and tool set (#60). Ideas re-expressed in our own words/code; no
+  proprietary text or code copied.
 - **Cited prior art:** the CAI technical report (arXiv:2504.06017).
 - **RvB's basis:** what the anchor paper built its Red team on.
 - **The writeup narrative:** "what the field used, what RvB used, and what we
@@ -70,6 +75,6 @@ to install requirements.
 
 ## Links
 
-- Decisions: [ADR-0001 foundation](../decisions/0001-red-agent-foundation.md)
+- Decisions: [ADR-0001 foundation](../decisions/0001-red-agent-foundation.md) · [ADR-0013 inherit CAI ideas](../decisions/0013-inherit-cai-ideas.md)
 - Related reference: [Strix](strix.md)
 - In-repo: `docs/RESEARCH_FINDINGS.md`, `ARES-project-context.md` §4a, `openspec/config.yaml`

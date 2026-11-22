@@ -8,6 +8,15 @@
   `red/task/ratify-adr-0001` (PR #63); when the decision vault merges to `main`,
   this is the authoritative version and PR #63 can be closed.
 
+> **Amended 2026-11-22 by [ADR-0014](0014-red-loop-substrate-sdk.md):** the Red loop is
+> now built on the **OpenAI Agents SDK** (`openai-agents`) — the maintained MIT upstream
+> of CAI's own loop — with our own LiteLLM-backed `Model` injected (tracing disabled). We
+> keep ownership of the Agent config, the model seam, the tools, the scope guard and the
+> iterative orchestrator; we stop hand-writing the loop plumbing. The rest of this ADR
+> **still holds**: CAI is out as a dependency, and Strix is the benchmark baseline, not
+> the engine. Only "we write/maintain the loop ourselves + add no agent framework" is
+> amended. Evidence: [spikes/sdk-loop/](../../spikes/sdk-loop/).
+
 ## Context
 
 The project context ([`../../ARES-project-context.md`](../../ARES-project-context.md),

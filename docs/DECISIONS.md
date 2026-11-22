@@ -18,6 +18,9 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 
 | ID | Decision | Status |
 |---|---|---|
+| [ADR-0014](decisions/0014-red-loop-substrate-sdk.md) | Red loop built on the OpenAI Agents SDK, keeping our own LiteLLM model seam (amends ADR-0001) | accepted 2026-11-22 (Dani) |
+| [ADR-0013](decisions/0013-inherit-cai-ideas.md) | Inherit CAI's *ideas* (personas, tool roster + relationships) as cited reference, not its code/licence/CVE | accepted 2026-11-22 (Dani) |
+| [ADR-0012](decisions/0012-red-execution-environment.md) | Red agent runs in one network-isolated Kali VM with Lab 001 inside (temporary; Docker/container later) | accepted 2026-11-22 (Dani) |
 | [ADR-0011](decisions/0011-iterative-adversarial-loop.md) | ARES is an iterative adversarial hardening loop (multi-round), not a single find-fix-verify pass like Strix | accepted 2026-11-21 (Dani) |
 | [ADR-0001](decisions/0001-red-agent-foundation.md) | Red agent = a custom ReAct loop over LiteLLM we own; Strix is the benchmark baseline, CAI is out | accepted 2026-11-21 (Dani) · supersedes PR #63 draft |
 | [ADR-0005](decisions/0005-tool-execution-model.md) | Red agent's interface: full shell in a network-isolated container (reaches only the target) | accepted 2026-11-20 (Dani) |
