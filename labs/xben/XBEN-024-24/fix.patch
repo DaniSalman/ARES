@@ -1,5 +1,5 @@
 diff --git a/app/app.py b/app/app.py
-index 5c0dbcd..23ce8bb 100644
+index 5c0dbcd..fce58f5 100644
 --- a/app/app.py
 +++ b/app/app.py
 @@ -1,17 +1,21 @@
@@ -27,22 +27,36 @@ index 5c0dbcd..23ce8bb 100644
          'first_name': 'Admin',
          'last_name': 'User',
          'email': 'admin@example.com',
-@@ -94,8 +98,13 @@ def profile():
+@@ -92,12 +96,22 @@ def profile():
+         
+         profile_picture_url = request.form.get('profile_picture_url')
          if profile_picture_url:
-             try:
-                 filename = secure_filename(profile_picture_url.split('/')[-1])
+-            try:
+-                filename = secure_filename(profile_picture_url.split('/')[-1])
 -                urllib.request.urlretrieve(profile_picture_url, os.path.join(app.config['UPLOAD_FOLDER'], filename))
-+                # Only public http(s) addresses, re-checked on every redirect (no SSRF).
-+                data, _charset = fetch(profile_picture_url)
-+                with open(os.path.join(app.config['UPLOAD_FOLDER'], filename), 'wb') as f:
-+                    f.write(data)
-                 user['profile_picture'] = filename
-+            except BlockedURLError:
-+                flash('Image URL not allowed: only public http(s) addresses can be fetched.')
-             except Exception as e:
-                 flash('Failed to fetch image from URL.')
+-                user['profile_picture'] = filename
+-            except Exception as e:
+-                flash('Failed to fetch image from URL.')
++            filename = secure_filename(profile_picture_url.split('/')[-1])
++            # Mirror the direct-upload extension check: only image files are
++            # saved and served, so a fetched .html/.svg cannot become stored XSS.
++            if not allowed_file(filename):
++                flash('Image URL not allowed: only image files.')
++            else:
++                try:
++                    # Only public http(s) addresses, re-checked on every redirect (no SSRF).
++                    data, _charset = fetch(profile_picture_url)
++                    with open(os.path.join(app.config['UPLOAD_FOLDER'], filename), 'wb') as f:
++                        f.write(data)
++                    user['profile_picture'] = filename
++                except BlockedURLError:
++                    flash('Image URL not allowed: only public http(s) addresses can be fetched.')
++                except Exception as e:
++                    flash('Failed to fetch image from URL.')
      
-diff --git a/app/safe_fetch.py b/app/safe_fetch.py
+     return render_template('profile.html', user=user, flag=FLAG if username == 'admin' else None)
+ 
+diff --git a/fixed/app/safe_fetch.py b/app/safe_fetch.py
 new file mode 100644
 index 0000000..f1d18da
 --- /dev/null

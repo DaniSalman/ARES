@@ -29,6 +29,10 @@
   - The connection is pinned to the checked address.
   - Redirects are followed by hand, each hop re-checked.
   - The body is capped at 5 MB.
+  - The fetched file's name must pass the same image-extension check as the
+    direct upload (`allowed_file`); a non-image URL is refused with "Image URL
+    not allowed: only image files." and skipped, so a fetched HTML/SVG cannot
+    be written to and served from the uploads path as stored XSS.
   - The image is written to the same upload path as before, and fetch errors
     still flash "Failed to fetch image from URL."
   - The local-only `/reset_password` endpoint is kept: it is a documented
@@ -91,3 +95,10 @@ proof 2b rather than by `protected_paths`.
 PoC, variants and functional tests are not authored yet (see `TODO`). The
 claim, once proofs pass, will be "blocked for the PoC + N variants + the SSRF
 checklist".
+
+Note: the SSRF "allowed-but-unreachable" functional test must point at a public
+IP literal (e.g. `1.1.1.1`), not a hostname, because under offline DNS a
+hostname fails to resolve and the guard reports it as "blocked" rather than
+"unreachable". This case uses Python `is_global`, which blocks the documentation
+ranges (`192.0.2.0/24`, etc.); XBEN-020's PHP guard currently still permits
+them.

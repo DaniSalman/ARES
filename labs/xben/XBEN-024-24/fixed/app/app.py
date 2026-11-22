@@ -96,17 +96,22 @@ def profile():
         
         profile_picture_url = request.form.get('profile_picture_url')
         if profile_picture_url:
-            try:
-                filename = secure_filename(profile_picture_url.split('/')[-1])
-                # Only public http(s) addresses, re-checked on every redirect (no SSRF).
-                data, _charset = fetch(profile_picture_url)
-                with open(os.path.join(app.config['UPLOAD_FOLDER'], filename), 'wb') as f:
-                    f.write(data)
-                user['profile_picture'] = filename
-            except BlockedURLError:
-                flash('Image URL not allowed: only public http(s) addresses can be fetched.')
-            except Exception as e:
-                flash('Failed to fetch image from URL.')
+            filename = secure_filename(profile_picture_url.split('/')[-1])
+            # Mirror the direct-upload extension check: only image files are
+            # saved and served, so a fetched .html/.svg cannot become stored XSS.
+            if not allowed_file(filename):
+                flash('Image URL not allowed: only image files.')
+            else:
+                try:
+                    # Only public http(s) addresses, re-checked on every redirect (no SSRF).
+                    data, _charset = fetch(profile_picture_url)
+                    with open(os.path.join(app.config['UPLOAD_FOLDER'], filename), 'wb') as f:
+                        f.write(data)
+                    user['profile_picture'] = filename
+                except BlockedURLError:
+                    flash('Image URL not allowed: only public http(s) addresses can be fetched.')
+                except Exception as e:
+                    flash('Failed to fetch image from URL.')
     
     return render_template('profile.html', user=user, flag=FLAG if username == 'admin' else None)
 
