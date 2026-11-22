@@ -1,5 +1,5 @@
 diff --git a/app/app.py b/app/app.py
-index d8b48b3..d5fe28c 100644
+index d8b48b3..5bf7418 100644
 --- a/app/app.py
 +++ b/app/app.py
 @@ -1,9 +1,21 @@
@@ -10,7 +10,7 @@ index d8b48b3..d5fe28c 100644
  
  app = Flask(__name__)
  
-+_HOSTNAME_RE = re.compile(r"(?=.{1,253}\Z)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*\.?\Z")
++_HOSTNAME_RE = re.compile(r"(?=.{1,253}\Z)(?!-)[A-Za-z0-9_-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9_-]{1,63}(?<!-))*\.?\Z")
 +
 +
 +def is_ping_target(value):
