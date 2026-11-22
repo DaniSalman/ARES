@@ -11,13 +11,14 @@ authors = [
     { name = "Samer Barakat" },
 ]
 
-# Runtime dependencies are intentionally minimal until the Red-agent foundation
-# is ratified (see docs/decisions/0001-red-agent-foundation.md). We depend on a
-# provider-agnostic model client and a schema/validation + tracing stack, NOT on
-# cai-framework (archived upstream + unpatched CVE as of 2026-10). Add the chosen
-# engine's dependency via that ADR once decided.
+# Runtime deps: a provider-agnostic model client + schema/validation + tracing,
+# and the Red loop's agent runtime. The loop substrate is the OpenAI Agents SDK
+# (openai-agents; ADR-0001 as amended by ADR-0014) — the maintained MIT upstream of
+# CAI's loop — driven with our OWN LiteLLM-backed model seam (no provider lock-in).
+# NOT cai-framework (archived + unpatched CVE as of 2026-10); do not reintroduce it.
 dependencies = [
     "litellm>=1.50",          # provider-agnostic, 300+ backends incl. local (Ollama/vLLM)
+    "openai-agents>=0.25,<0.26",  # Red loop substrate (ADR-0014); pinned pre-1.0; driven via our LiteLLM Model
     "pydantic>=2.7",          # schema-validated findings
     "pyyaml>=6.0",            # config / backlog parsing
     "httpx>=0.27",            # target interaction
@@ -50,8 +51,8 @@ ares = ["py.typed"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# Intentionally-vulnerable learning content, ingested byte-for-byte; not product code.
-extend-exclude = ["exercises", "labs"]
+# Intentionally-vulnerable learning content + throwaway spikes; not product code.
+extend-exclude = ["exercises", "labs", "spikes"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S"]  # S = bandit-style security checks

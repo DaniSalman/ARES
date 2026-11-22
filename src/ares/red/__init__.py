@@ -7,6 +7,13 @@ team ratifies it (see docs/decisions/0001-red-agent-foundation.md). The engine
 always runs inside the scope guard.
 """
 
-from ares.red.engine import AttackTrace, Objective, RedEngine, Target
+from ares.red.engine import (
+    AttackTrace,
+    CustomReActEngine,
+    Objective,
+    RedEngine,
+    Step,
+    Target,
+)
 
-__all__ = ["AttackTrace", "Objective", "RedEngine", "Target"]
+__all__ = ["AttackTrace", "CustomReActEngine", "Objective", "RedEngine", "Step", "Target"]
