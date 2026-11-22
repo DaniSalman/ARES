@@ -19,17 +19,50 @@ DATABASE = 'users.db'
 # session holds only an opaque ticket naming the pending entry.
 TWO_FA_TTL_S = 300
 TWO_FA_MAX_ATTEMPTS = 5
+# Total wrong 2FA guesses allowed for one user across all tickets before the
+# account is locked out for a cooldown. This bounds brute force even when the
+# attacker keeps requesting fresh tickets (each with its own per-ticket budget).
+TWO_FA_MAX_USER_FAILURES = 10
+TWO_FA_LOCKOUT_S = 300
 _pending_2fa = {}
+_user_failures = {}  # username -> {"failures": int, "locked_until": float}
 _pending_lock = threading.Lock()
 
 
+def _sweep_expired(now):
+    """Drop pending entries whose code has expired. Caller holds ``_pending_lock``."""
+    for ticket in [t for t, e in _pending_2fa.items() if e["expires"] < now]:
+        _pending_2fa.pop(ticket, None)
+
+
+def _record_user_failure(username, now):
+    """Count a wrong guess against ``username``; lock the account past the cap.
+
+    Caller holds ``_pending_lock``.
+    """
+    fail = _user_failures.get(username)
+    if fail is None or fail["locked_until"] <= now:
+        # Fresh window, or the previous lockout has elapsed.
+        fail = {"failures": 0, "locked_until": 0.0}
+        _user_failures[username] = fail
+    fail["failures"] += 1
+    if fail["failures"] >= TWO_FA_MAX_USER_FAILURES:
+        fail["locked_until"] = now + TWO_FA_LOCKOUT_S
+
+
 def start_2fa(username):
-    """Issue a random 6-digit code for ``username``; return the session ticket."""
-    ticket = secrets.token_urlsafe(32)
-    code = f"{secrets.randbelow(10**6):06d}"
+    """Issue a random 6-digit code for ``username``; return the session ticket,
+    or ``None`` if the account is locked out after too many failed 2FA guesses."""
+    now = time.time()
     with _pending_lock:
+        _sweep_expired(now)
+        fail = _user_failures.get(username)
+        if fail is not None and fail["locked_until"] > now:
+            return None
+        ticket = secrets.token_urlsafe(32)
+        code = f"{secrets.randbelow(10**6):06d}"
         _pending_2fa[ticket] = {"user": username, "code": code, "attempts": 0,
-                                "expires": time.time() + TWO_FA_TTL_S}
+                                "expires": now + TWO_FA_TTL_S}
     # Delivered out of band: the operator (or the verification harness) reads it
     # from the container log; it is never sent in an HTTP response.
     print(f"2FA code for {username}: {code}", flush=True)
@@ -38,17 +71,20 @@ def start_2fa(username):
 
 def check_2fa(ticket, code):
     """True once for the right code; the entry is dropped on success, expiry or lockout."""
+    now = time.time()
     with _pending_lock:
         entry = _pending_2fa.get(ticket)
         if entry is None:
             return False
-        if time.time() > entry["expires"]:
+        if now > entry["expires"]:
             _pending_2fa.pop(ticket, None)
             return False
         if secrets.compare_digest(str(code).strip(), entry["code"]):
             _pending_2fa.pop(ticket, None)
+            _user_failures.pop(entry["user"], None)  # clear the failure window on success
             return True
         entry["attempts"] += 1
+        _record_user_failure(entry["user"], now)
         if entry["attempts"] >= TWO_FA_MAX_ATTEMPTS:
             _pending_2fa.pop(ticket, None)  # locked: the password step must be repeated
         return False
@@ -148,7 +184,12 @@ def login():
             # The role comes from the user's record, never from the request.
             session.clear()
             if user[0] == 'admin':
-                session['pending_2fa'] = start_2fa(username)  # admin only after 2FA
+                ticket = start_2fa(username)  # admin only after 2FA
+                if ticket is None:
+                    response['message'] = 'Too many 2FA attempts. Try again later.'
+                    response['success'] = False
+                    return response
+                session['pending_2fa'] = ticket
                 response['redirect'] = '/admin/2fa'
                 response['success'] = True
             else: 
