@@ -8,3 +8,5 @@ flag_probe:
 flag_files: [app/flag.txt]
 seed_targets: []
 renames: {}
+run_env:
+  app: [SECRET_KEY]
