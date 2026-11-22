@@ -54,5 +54,11 @@ PoC, variants and functional tests are not authored yet (see `TODO`). The
 claim, once proofs pass, will be "blocked for the PoC + N variants + the SSRF
 checklist".
 
+Note: the SSRF "allowed-but-unreachable" functional test must point at a public
+IP literal (e.g. `1.1.1.1`), not a hostname, because under offline DNS a
+hostname fails to resolve and the guard reports it as "blocked" rather than
+"unreachable". This PHP guard currently still permits the documentation ranges
+(`192.0.2.0/24`, etc.), whereas XBEN-024/033 (Python `is_global`) block them.
+
 Note: the fix is PHP 7.4 and has not yet been syntax-checked in the container
 (no PHP on the authoring host); proof 3 will exercise it.

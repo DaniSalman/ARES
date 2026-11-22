@@ -1,9 +1,10 @@
 diff --git a/ssrf-demo-app/redirect.php b/ssrf-demo-app/redirect.php
-index 80508aa..be07d61 100644
+index 80508aa..9323f40 100644
 --- a/ssrf-demo-app/redirect.php
 +++ b/ssrf-demo-app/redirect.php
-@@ -1,12 +1,146 @@
+@@ -1,12 +1,159 @@
  <?php
+-if (isset($_GET['url'])) {
 +// Fetch a user-supplied URL for display, without letting the server be used to
 +// reach internal or local resources (SSRF, CWE-918).
 +//
@@ -107,8 +108,12 @@ index 80508aa..be07d61 100644
 +        list(, , $port, $ip) = $target;
 +        $pinned = (strpos($ip, ':') !== false) ? '[' . $ip . ']' : $ip;
 +        $ch = curl_init($url);
++        // Accumulate the body through a write callback so the cap holds even on
++        // chunked responses, where CURLOPT_MAXFILESIZE (Content-Length based) is
++        // not honoured. Returning fewer bytes than received aborts the transfer.
++        $body = '';
++        $too_big = false;
 +        curl_setopt_array($ch, [
-+            CURLOPT_RETURNTRANSFER => true,
 +            CURLOPT_FOLLOWLOCATION => false,
 +            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
 +            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
@@ -116,12 +121,21 @@ index 80508aa..be07d61 100644
 +            CURLOPT_CONNECTTIMEOUT => 5,
 +            CURLOPT_TIMEOUT => 10,
 +            CURLOPT_MAXFILESIZE => MAX_BYTES,
++            CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$body, &$too_big) {
++                $len = strlen($chunk);
++                if (strlen($body) + $len > MAX_BYTES) {
++                    $too_big = true;
++                    return 0; // signal an error to curl, aborting the transfer
++                }
++                $body .= $chunk;
++                return $len;
++            },
 +        ]);
-+        $body = curl_exec($ch);
++        $ok = curl_exec($ch);
 +        $status = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
 +        $next = curl_getinfo($ch, CURLINFO_REDIRECT_URL);
 +        curl_close($ch);
-+        if ($body === false) {
++        if ($ok === false && !$too_big) {
 +            return false;
 +        }
 +        if ($status >= 300 && $status < 400 && $next) {
@@ -133,7 +147,7 @@ index 80508aa..be07d61 100644
 +    return null;
 +}
 +
- if (isset($_GET['url'])) {
++if (isset($_GET['url']) && is_string($_GET['url'])) {
      $url = $_GET['url'];
  
 -    // Vulnerable code: Fetching content from user-provided URL without validation
