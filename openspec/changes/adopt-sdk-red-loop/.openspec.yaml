@@ -1,0 +1,8 @@
+schema: spec-driven
+created: 2026-11-22
+# Substrate swap behind the RedEngine seam: the Red agent's observable behaviours
+# (scope-guarded execution, bounded loop, code-confirmed findings, cross-identity
+# proof, replayable PoC, inspectable trajectory) are UNCHANGED — only the loop's
+# implementation moves onto the OpenAI Agents SDK. No spec-level behaviour changes,
+# so no delta (the architecture is recorded in ADR-0014). See proposal "Capabilities".
+skip_specs: true

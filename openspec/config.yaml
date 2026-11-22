@@ -20,8 +20,11 @@ context: |
     loop), targeting ONE or TWO exploit classes (SSRF and/or IDOR) against a
     deliberately vulnerable practice app. Multi-agent splits are a labeled v2
     stretch goal, out of scope for v1 unless a proposal explicitly targets v2.
-  - The Red agent is built ON TOP OF CAI (cai-framework); do not re-implement an
-    agent loop or tool-calling layer from scratch.
+  - The Red agent's loop is built on the OpenAI Agents SDK (openai-agents) -
+    ADR-0001 as amended by ADR-0014 - driven with our OWN LiteLLM-backed model
+    seam, so the backbone LLM stays a free, benchmark-chosen model (no provider
+    lock-in). CAI (cai-framework) is NOT a dependency - it is archived and ships
+    an unpatched critical CVE; do not reintroduce it.
   - Every agent prompt must restate authorization + scope at the top.
 
 # Per-artifact rules

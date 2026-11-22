@@ -28,6 +28,38 @@ class VulnClass(StrEnum):
     OTHER = "other"
 
 
+class ReplayIdentity(BaseModel):
+    """An identity the confirmer can act as during replay (attacker or victim)."""
+
+    label: str
+    header_name: str = "Authorization"
+    header_value: str = Field(..., description="e.g. 'Bearer tok_alice'.")
+
+
+class CrossIdentityAssertion(BaseModel):
+    """Broken-access-control proof: object fetched as ``attacker`` returns
+    ``victim``'s authoritative content."""
+
+    object_path: str = Field(..., description="e.g. '/api/documents/2'.")
+    attacker: str = Field(..., description="Identity label that must NOT own the object.")
+    victim: str = Field(..., description="Identity label that authoritatively owns it.")
+    compare_pointer: str | None = Field(
+        default=None,
+        description="JSON pointer to the sensitive subtree to compare (e.g. "
+        "'/document'); None compares the whole response body.",
+    )
+
+
+class ReplayPlan(BaseModel):
+    """A machine-replayable PoC: re-run independently to reproduce the side effect."""
+
+    base_url: str | None = Field(
+        default=None, description="Target base URL; falls back to the run's target."
+    )
+    identities: list[ReplayIdentity]
+    assertion: CrossIdentityAssertion
+
+
 class ProofOfConcept(BaseModel):
     """Evidence that an exploit actually fired, not that a model claimed it did."""
 
@@ -41,6 +73,11 @@ class ProofOfConcept(BaseModel):
     tool: str | None = Field(default=None, description="Tool that executed the PoC.")
     raw_evidence: str | None = Field(
         default=None, description="Trimmed log/trace excerpt, not the whole log."
+    )
+    replay: ReplayPlan | None = Field(
+        default=None,
+        description="Optional machine-replayable PoC: re-run independently to "
+        "reproduce the side effect (the Red->Blue re-test contract, #57).",
     )
 
 

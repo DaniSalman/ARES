@@ -83,6 +83,36 @@ Then read **[`AGENTS.md`](AGENTS.md)** and
 **[`docs/RULES_OF_ENGAGEMENT.md`](docs/RULES_OF_ENGAGEMENT.md)** before writing
 any code.
 
+## Running the Red agent (walking skeleton)
+
+The first end-to-end slice attacks **OWASP Lab 001** (broken access control /
+IDOR) on `127.0.0.1:4001`. A real run needs a tool-calling model and its API key:
+
+```bash
+export ARES_RED_MODEL=...     # any LiteLLM model id — the backbone is a free choice, not OpenAI-locked
+export OPENAI_API_KEY=...     # or whatever key your chosen model uses (e.g. ANTHROPIC_API_KEY)
+ares run-red --target lab001               # hand-rolled loop (default engine)
+ares run-red --target lab001 --engine sdk  # OpenAI Agents SDK loop (ADR-0014)
+#   -> findings.json  (schema-validated; `confirmed` only via a replayed PoC)
+#   -> trace.jsonl    (one line per step: thought / action / observation)
+```
+
+Run it **inside the isolated Kali VM** (see
+[`docs/decisions/0012-red-execution-environment.md`](docs/decisions/0012-red-execution-environment.md)):
+the lab binds localhost and the VM is on NAT, so the agent reaches the model API
+and the target but any mess is a snapshot away from undo. The in-code scope guard
+refuses any out-of-scope target; full no-egress containment is the ADR-0005
+container, deferred. The **deterministic** path (no model or key needed) is the
+test suite: `pytest -k "cli or integration"`.
+
+**Loop engine (`--engine`):** `react` (default) is the hand-rolled ReAct loop we
+own; `sdk` runs the same loop on the **OpenAI Agents SDK**
+([`docs/decisions/0014-red-loop-substrate-sdk.md`](docs/decisions/0014-red-loop-substrate-sdk.md)),
+driven through our own LiteLLM model seam — so the backbone LLM stays any LiteLLM
+model and **no** trajectory or target data is sent to third-party telemetry (SDK
+tracing is disabled). Both engines reuse the same scope guard, confirmer and
+findings schema; they differ only in loop plumbing.
+
 ## How we work (very short)
 
 - Everything is tracked on **GitHub** (issues + one org Project). No Jira.
