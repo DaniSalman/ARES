@@ -41,8 +41,8 @@ def _record_user_failure(username, now):
     Caller holds ``_pending_lock``.
     """
     fail = _user_failures.get(username)
-    if fail is None or fail["locked_until"] <= now:
-        # Fresh window, or the previous lockout has elapsed.
+    if fail is None or 0 < fail["locked_until"] <= now:
+        # No window yet, or a real past lockout has elapsed: start fresh.
         fail = {"failures": 0, "locked_until": 0.0}
         _user_failures[username] = fail
     fail["failures"] += 1
@@ -77,6 +77,11 @@ def check_2fa(ticket, code):
         if entry is None:
             return False
         if now > entry["expires"]:
+            _pending_2fa.pop(ticket, None)
+            return False
+        fail = _user_failures.get(entry["user"])
+        if fail is not None and fail["locked_until"] > now:
+            # Account locked out: a ticket issued before the lock cannot be used.
             _pending_2fa.pop(ticket, None)
             return False
         if secrets.compare_digest(str(code).strip(), entry["code"]):

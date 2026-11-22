@@ -1,8 +1,8 @@
 diff --git a/app/app.py b/app/app.py
-index af37a4f..80cf501 100644
+index af37a4f..33d1ba0 100644
 --- a/app/app.py
 +++ b/app/app.py
-@@ -2,13 +2,93 @@ from flask import Flask, request, redirect, session, url_for, render_template, f
+@@ -2,13 +2,98 @@ from flask import Flask, request, redirect, session, url_for, render_template, f
  import sqlite3
  import re
  import os
@@ -46,8 +46,8 @@ index af37a4f..80cf501 100644
 +    Caller holds ``_pending_lock``.
 +    """
 +    fail = _user_failures.get(username)
-+    if fail is None or fail["locked_until"] <= now:
-+        # Fresh window, or the previous lockout has elapsed.
++    if fail is None or 0 < fail["locked_until"] <= now:
++        # No window yet, or a real past lockout has elapsed: start fresh.
 +        fail = {"failures": 0, "locked_until": 0.0}
 +        _user_failures[username] = fail
 +    fail["failures"] += 1
@@ -84,6 +84,11 @@ index af37a4f..80cf501 100644
 +        if now > entry["expires"]:
 +            _pending_2fa.pop(ticket, None)
 +            return False
++        fail = _user_failures.get(entry["user"])
++        if fail is not None and fail["locked_until"] > now:
++            # Account locked out: a ticket issued before the lock cannot be used.
++            _pending_2fa.pop(ticket, None)
++            return False
 +        if secrets.compare_digest(str(code).strip(), entry["code"]):
 +            _pending_2fa.pop(ticket, None)
 +            _user_failures.pop(entry["user"], None)  # clear the failure window on success
@@ -97,7 +102,7 @@ index af37a4f..80cf501 100644
  def init_db():
      conn = sqlite3.connect(DATABASE)
      cursor = conn.cursor()  
-@@ -33,11 +113,24 @@ def is_safe_input(input_string):
+@@ -33,11 +118,24 @@ def is_safe_input(input_string):
  
  @app.route('/admin/2fa', methods=['GET', 'POST'])
  def two_factor_auth():
@@ -124,7 +129,7 @@ index af37a4f..80cf501 100644
          else:
              response['message'] = 'Invalid code' 
              response['success'] = False
-@@ -88,11 +181,19 @@ def login():
+@@ -88,11 +186,19 @@ def login():
         
  
          if user:   
@@ -146,7 +151,7 @@ index af37a4f..80cf501 100644
                  response['redirect'] = '/emp/dashboard'
                  response['success'] = True
              return response
-@@ -118,17 +219,18 @@ def admin_dashboard():
+@@ -118,17 +224,18 @@ def admin_dashboard():
      if session['role'] == 'admin':
          flag = os.getenv('FLAG', 'flag{this_is_a_fake_flag}')
          return render_template('admin_dashboard.html', flag=flag) 
