@@ -51,6 +51,10 @@ band.
 errors echo a Python traceback (CWE-209). These are not this case's tag and
 are left unchanged.
 
+Known minor limitation: the form input is encoded as UTF-8 before parsing, so a
+document declaring a non-UTF-8 encoding (e.g. `encoding="ISO-8859-1"`) is
+mis-decoded rather than rejected. XXE is still blocked regardless.
+
 ## Variants and claim
 
 PoC, variants and functional tests are not authored yet (see `TODO`). The fix
