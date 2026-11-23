@@ -98,6 +98,8 @@ class ChatLiteLLMBackend:
     def complete(
         self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]]
     ) -> LLMReply:
-        model: Any = self._chat.bind_tools(list(tool_schemas)) if tool_schemas else self._chat
+        model: Any = self._chat
+        if tool_schemas:
+            model = self._chat.bind_tools([dict(t) for t in tool_schemas])
         ai = model.invoke(to_langchain(messages))
         return from_langchain(ai, self.model_name)

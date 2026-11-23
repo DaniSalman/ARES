@@ -492,8 +492,9 @@ class LoopCore:
             messages.append(_tool_message(call, text))
             if ok and call["name"] in self.exit_tools:
                 stopped = "submit" if call["name"] == SUBMIT else "phase_exit"
-                update.update(exit_tool=call["name"], exit_args=args,
-                              exit_data=out.data if out else None)
+                update["exit_tool"] = call["name"]
+                update["exit_args"] = args
+                update["exit_data"] = out.data if out else None
         update["messages"] = messages
         if stopped is not None:
             update["stopped_by"] = stopped

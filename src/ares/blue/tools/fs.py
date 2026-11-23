@@ -260,7 +260,7 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
                     break
                 if ctx.comment_policy == "spotlight" and marked is None:
                     marked = _comment_lines_or_none(rel, text)
-                hits.append((rel, i, line, bool(marked) and i in marked))
+                hits.append((rel, i, line, marked is not None and i in marked))
         if capped:
             break
     rows = [f"{p}:{i}: {COMMENT_MARK if c else ''}{t[:MAX_HIT_CHARS]}" for p, i, t, c in hits]
