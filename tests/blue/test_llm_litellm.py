@@ -153,11 +153,12 @@ def test_loop_over_the_real_backend_stops_before_any_connection(
 
 
 
-@pytest.mark.xfail(strict=True, reason="QA-n: invalid_tool_calls (unparseable JSON args) are "
-                   "dropped, so the model is nudged for 'calling no tool' and never told why")
 def test_malformed_tool_calls_are_not_silently_dropped() -> None:
     ai = AIMessage(content="", invalid_tool_calls=[{
         "id": "c1", "name": "edit", "args": '{"path": "app.py", "old": ', "error": "bad json",
         "type": "invalid_tool_call"}])
     reply = from_langchain(ai, "no-such/model")
     assert reply.tool_calls or "edit" in reply.text
+    (call,) = reply.tool_calls  # QA-n: kept, marked with the problem
+    assert call["name"] == "edit" and call["args"] == {} and "bad json" in call["error"]
+    assert '{"path": "app.py", "old": ' in call["error"]

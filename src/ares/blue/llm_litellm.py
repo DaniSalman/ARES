@@ -78,6 +78,11 @@ def from_langchain(ai: AIMessage, model: str) -> LLMReply:
     details: Mapping[str, Any] = usage.get("input_token_details") or {}
     calls = [ToolCall(id=tc.get("id") or "", name=tc["name"], args=dict(tc.get("args") or {}))
              for tc in ai.tool_calls]
+    for bad in ai.invalid_tool_calls:  # unparseable JSON arguments (QA-n): never dropped
+        raw = str(bad.get("args") or "")
+        problem = str(bad.get("error") or "invalid arguments")
+        calls.append(ToolCall(id=bad.get("id") or "", name=bad.get("name") or "", args={},
+                              error=f"{problem}; raw arguments: {raw[:200]!r}"))
     return LLMReply(text=_text(ai.content), tool_calls=calls, tokens_in=tokens_in,
                     tokens_out=tokens_out, tokens_cached=int(details.get("cache_read", 0) or 0),
                     cost_usd=cost_usd(model, tokens_in, tokens_out))

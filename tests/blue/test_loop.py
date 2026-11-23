@@ -581,3 +581,21 @@ def test_fake_llm_honours_max_tokens_like_a_provider() -> None:
     llm = FakeLLM([calls("echo", tokens=500), calls("echo", tokens=500)])
     assert llm.complete([], [], max_tokens=40).tokens_out == 40
     assert llm.complete([], []).tokens_out == 500  # no cap given: unchanged
+
+
+
+def test_a_malformed_tool_call_gets_an_error_not_a_nudge() -> None:
+    """QA-n: a call whose arguments the provider could not parse is answered with an
+    error naming the tool and the problem; it counts as a tool call and is no
+    'no tool' reply."""
+    bad = LLMReply(tool_calls=[{"id": "c1", "name": "echo", "args": {},
+                                "error": "Expecting value: line 1"}])
+    seen: list[str] = []
+    meter = BudgetMeter(_budget())
+    loop, llm = _loop([bad, calls("submit")], meter, seen=seen)
+    out = loop.run("sys", [], ["echo"])
+    assert out.stopped_by == "submit" and seen == []  # the tool never ran
+    first = _tool_texts(out.messages)[0]
+    assert "'echo' call could not be parsed (Expecting value: line 1)" in first
+    assert NUDGE not in [m.get("content") for m in out.messages]
+    assert meter.usage.tool_calls == 2

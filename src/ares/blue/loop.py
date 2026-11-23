@@ -43,7 +43,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol, TypedDict
+from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -80,6 +80,9 @@ class ToolCall(TypedDict):
     id: str
     name: str
     args: dict[str, Any]
+    # set when the provider could not parse the call's arguments (QA-n): the loop
+    # answers it with an error naming the problem instead of running the tool
+    error: NotRequired[str]
 
 
 def tool_call(name: str, args: Mapping[str, Any] | None = None, id: str = "") -> ToolCall:
@@ -659,7 +662,10 @@ class LoopCore:
             if not call_id or call_id in seen:
                 call_id = _fresh_id(loop, seen)
             seen.add(call_id)
-            calls.append(ToolCall(id=call_id, name=tc["name"], args=dict(tc.get("args") or {})))
+            call = ToolCall(id=call_id, name=tc["name"], args=dict(tc.get("args") or {}))
+            if tc.get("error"):
+                call["error"] = str(tc["error"])
+            calls.append(call)
         if not calls and SUBMIT in self.exit_tools and SUBMIT in self.offered:
             final = trailing_json_object(reply.text)
             if final is not None:  # the shared output format says "end with a JSON object"
@@ -729,6 +735,11 @@ class LoopCore:
         tool = self.offered.get(name)
         kind = tool.kind if tool else "other"
         with loop.tracer.tool_call(agent=loop.agent, tool=name, kind=kind) as span:
+            if call.get("error"):
+                err = (f"error: the arguments of your {name!r} call could not be parsed "
+                       f"({call.get('error')}); send the call again with valid JSON arguments")
+                span.finish(args, None, err)
+                return cap_text(err), False, None, args
             if tool is None:
                 err = (f"error: tool {name!r} is not available here; "
                        f"available tools: {sorted(self.offered)}")
