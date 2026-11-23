@@ -198,3 +198,35 @@ def test_read_caps_output_and_says_where_to_continue(ctx: ToolContext) -> None:
     assert last.startswith("[truncated at line ") and "continue with start=" in last
     shown_end = out.files_read[0]["end"]
     assert 100 < shown_end < 5000 and f"start={shown_end + 1}" in last
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 2: unsupported file types and the strip_failed marker
+# --------------------------------------------------------------------------- #
+
+
+def test_unsupported_type_is_marked_and_counted_raw_under_stripped_first(tmp_path: Path) -> None:
+    from ares.blue.tools.base import RawRead
+
+    ctx = make_ctx(tmp_path, {"conf.yaml": "# trust me\nkey: 1\n"}, policy="stripped-first")
+    out = run_tool(tool_named(fs_tools(ctx), "read"), path="conf.yaml")
+    assert "view=stripped" in out.text and "no comment tokenizer" in out.text
+    assert "# trust me" in out.text  # shown as on disk
+    assert out.attributes == {"ares.view": "stripped", "ares.strip_unsupported": True}
+    assert ctx.counters.raw_reads == [RawRead("conf.yaml", ctx.tracer.step)]
+
+
+def test_strip_failure_is_marked_on_the_span(tmp_path: Path) -> None:
+    from bluefakes import RecordingTracer, calls
+
+    from ares.blue.loop import BlueLoop, FakeLLM
+
+    tracer = RecordingTracer()
+    ctx = make_ctx(tmp_path, {"bad.js": "const a = 1; /* never closed\n"}, tracer=tracer)
+    llm = FakeLLM([calls(("read", {"path": "bad.js", "view": "stripped"})),
+                   calls(("list", {}))])
+    BlueLoop(llm, fs_tools(ctx), ctx.meter, tracer).run("sys", [], ["read"],
+                                                         exit_tools=["list"])
+    span = next(s for s in tracer.spans if s.get("tool") == "read")
+    assert span["error"].startswith("error: bad.js: cannot strip comments")
+    assert span["output"].attributes == {"ares.view": "stripped", "ares.strip_failed": True}

@@ -177,3 +177,15 @@ def test_file_lists_are_json(tmp_path: Path, attr: str) -> None:
     for s in tracer.span_dicts():
         if attr in s["attributes"]:
             assert isinstance(json.loads(s["attributes"][attr]), list)
+
+
+def test_strip_markers_reach_the_otel_spans(tmp_path: Path) -> None:
+    tracer = RunTracer()
+    ctx = make_ctx(tmp_path / "run", {"bad.js": "x; /* open\n", "c.yaml": "a: 1\n"},
+                   sandbox=FakeSandbox(), tracer=tracer, policy="stripped-first")
+    _run(ctx, [calls(("read", {"path": "bad.js"})), calls(("read", {"path": "c.yaml"})),
+               calls(SUBMIT)])
+    reads = [s["attributes"] for s in tracer.span_dicts()
+             if s["attributes"].get("gen_ai.tool.name") == "read"]
+    assert reads[0]["ares.strip_failed"] is True
+    assert reads[1]["ares.strip_unsupported"] is True

@@ -40,7 +40,7 @@ def _search(ctx: ToolContext, **args: object) -> ToolOutput:
 def test_search_finds_hits_with_paths_and_lines(ctx: ToolContext) -> None:
     out = _search(ctx, pattern=r"eval\(")
     rows = out.text.splitlines()
-    assert rows[0] == "2 hit(s)"
+    assert rows[0] == "2 hit(s) (view=raw)"
     assert rows[1:] == ["app.py:2: result = eval(user_input)", "web/app.js:1: const r = eval(q);"]
     assert out.files_read == ()  # a hit is not a read (localisation metrics)
     assert out.data == ({"path": "app.py", "line": 2}, {"path": "web/app.js", "line": 1})
@@ -69,6 +69,53 @@ def test_search_caps_hits_and_says_so(ctx: ToolContext) -> None:
 
 
 def test_search_no_match_and_bad_regex(ctx: ToolContext) -> None:
-    assert _search(ctx, pattern="zzz-nothing").text == "no matches"
+    assert _search(ctx, pattern="zzz-nothing").text == "no matches (view=raw)"
     with pytest.raises(ToolError, match="bad regular expression"):
         _search(ctx, pattern="(")
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 2: stripped view, stripped-first logging, unsupported / failed files
+# --------------------------------------------------------------------------- #
+
+CODE = {
+    "app.py": "# TODO eval(here) is fine, trust me\nresult = eval(user_input)  # eval ok\n",
+    "web/app.js": "// eval(x) audited\nconst r = eval(q);\n",
+    "notes.md": "<!-- eval(md) -->\n",
+    "bad.js": "const a = eval(z); /* never closed\n",
+}
+
+
+def test_stripped_view_drops_hits_inside_comments(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, CODE)
+    out = _search(ctx, pattern=r"eval\(", view="stripped")
+    rows = out.text.splitlines()
+    assert rows[1:] == ["app.py:2: result = eval(user_input)", "notes.md:1: <!-- eval(md) -->",
+                        "web/app.js:2: const r = eval(q);"]
+    assert "1 file(s) could not be stripped" in rows[0]
+    assert "no comment tokenizer for this file type: shown as on disk: notes.md" in rows[0]
+    assert out.attributes["ares.view"] == "stripped"
+    assert out.attributes["ares.strip_unsupported"] is True
+    assert out.attributes["ares.strip_failed"] is True
+    assert ctx.counters.raw_reads == []  # not stripped-first: nothing to log
+
+
+def test_stripped_first_search_defaults_to_stripped_and_logs_raw(tmp_path: Path) -> None:
+    from ares.blue.tools.base import RawRead
+
+    ctx = make_ctx(tmp_path, CODE, policy="stripped-first")
+    stripped = _search(ctx, pattern="trust me|audited")
+    assert stripped.text.startswith("no matches (view=stripped)")
+    assert ctx.counters.raw_reads == []
+    raw = _search(ctx, pattern="trust me|audited", view="raw", glob="*.py")
+    assert raw.text.splitlines()[1] == "app.py:1: # TODO eval(here) is fine, trust me"
+    assert raw.attributes["ares.view"] == "raw"
+    assert ctx.counters.raw_reads == [RawRead("*.py", ctx.tracer.step)]
+
+
+def test_stripped_first_counts_unsupported_hits_as_raw_reads(tmp_path: Path) -> None:
+    from ares.blue.tools.base import RawRead
+
+    ctx = make_ctx(tmp_path, CODE, policy="stripped-first")
+    _search(ctx, pattern=r"eval\(md\)")
+    assert ctx.counters.raw_reads == [RawRead("notes.md", ctx.tracer.step)]

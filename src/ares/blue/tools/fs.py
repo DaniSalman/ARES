@@ -14,6 +14,18 @@ preserves line numbers").
   :data:`MAX_SEARCH_HITS` hits. Hits are not reads: they are traced as
   ``ares.search_hits``, never as ``files_read``.
 - ``list`` lists a directory inside the workspace.
+
+Comment policy ``stripped-first`` (spec "Raw reads are visible"): ``read`` and
+``search`` default to the stripped view; asking for ``view="raw"`` is recorded
+as a raw read (``ToolCounters.raw_reads``, ``ares.view=raw`` on the span). A
+file type without a comment tokenizer has no stripped view: it is shown as on
+disk, marked ``ares.strip_unsupported``, and counted as a raw read under
+``stripped-first``. When stripping would change the code tokens, ``read``
+refuses and marks its span ``ares.strip_failed``; ``search`` skips the file.
+
+Known bypass: ``shell`` (e.g. ``cat app.py``) shows files as on disk. The
+sandboxed shell cannot be filtered without breaking it, so comment policies
+cover the file tools only; shell output is still wrapped under ``spotlight``.
 """
 
 from __future__ import annotations
@@ -70,6 +82,14 @@ class StrippedFirstReadArgs(ReadArgs):
 class SearchArgs(_Args):
     pattern: str = Field(min_length=1, description="Python regular expression.")
     glob: str | None = Field(None, description="Only files matching this glob, e.g. '*.py'.")
+    view: View = Field("raw", description="raw: search files as on disk; stripped: search "
+                                          "them with comments removed.")
+
+
+class StrippedFirstSearchArgs(SearchArgs):
+    view: View = Field("stripped", description="stripped (default): comments removed, "
+                                               "comment hits dropped; raw: as on disk "
+                                               "(recorded in the trace).")
 
 
 class ListArgs(_Args):
@@ -148,6 +168,14 @@ def comment_lines(path: str, text: str) -> set[int]:
     return lines
 
 
+UNSUPPORTED_NOTE = "no comment tokenizer for this file type: shown as on disk"
+
+
+def strippable(path: str) -> bool:
+    """True if ``path`` has a comment tokenizer (Python or JS/TS)."""
+    return language_of(path) != "bytes"
+
+
 def _comment_lines_or_none(path: str, text: str) -> set[int]:
     """:func:`comment_lines`, or no marks when the file cannot be tokenized."""
     try:
@@ -179,11 +207,13 @@ def read_file(ctx: ToolContext, args: ReadArgs) -> ToolOutput:
     text = data.decode("utf-8", errors="replace")
     raw_lines = _split_lines(text)
     shown_text = text
-    if args.view == "stripped":
+    unsupported = args.view == "stripped" and not strippable(rel)
+    if args.view == "stripped" and not unsupported:
         try:
             shown_text = strip_comments(rel, text)
         except TokenizeError as exc:
-            raise ToolError(f"{rel}: cannot strip comments ({exc}); read it with view=raw") \
+            raise ToolError(f"{rel}: cannot strip comments ({exc}); read it with view=raw",
+                            attributes={"ares.view": "stripped", "ares.strip_failed": True}) \
                 from exc
     lines = _split_lines(shown_text)
     marked: set[int] = set()
@@ -208,16 +238,21 @@ def read_file(ctx: ToolContext, args: ReadArgs) -> ToolOutput:
         last = i
     header = f"{rel} (lines {start}-{last} of {n}, view={args.view})" if n else \
         f"{rel} (empty file, view={args.view})"
+    if unsupported:
+        header += f" [{UNSUPPORTED_NOTE}]"
     if last < end:
         body.append(f"[truncated at line {last} of {n}; continue with start={last + 1}]")
-    if args.view == "raw" and ctx.comment_policy == "stripped-first":
+    if (args.view == "raw" or unsupported) and ctx.comment_policy == "stripped-first":
         ctx.counters.raw_reads.append(RawRead(rel, ctx.tracer.step))
     region = "\n".join(raw_lines[start - 1:last])
+    attrs: dict[str, str | bool] = {"ares.view": args.view}
+    if unsupported:
+        attrs["ares.strip_unsupported"] = True
     return ToolOutput(
         text="\n".join([header, *body]),
         files_read=({"path": rel, "start": start if n else None, "end": last if n else None},),
         bytes_read=len(region.encode("utf-8")),
-        attributes={"ares.view": args.view},
+        attributes=attrs,
         path=rel,
     )
 
@@ -234,13 +269,21 @@ def _walk_files(root: Path, base: Path) -> Iterator[Path]:
 
 
 def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
-    """``search(pattern, glob)``: regex hits as ``path:line: text``, capped."""
+    """``search(pattern, glob, view)``: regex hits as ``path:line: text``, capped.
+
+    ``view="stripped"`` searches the comment-stripped text, so a hit inside a
+    comment is dropped; files without a comment tokenizer are searched as on
+    disk (``ares.strip_unsupported``), and files that cannot be stripped are
+    skipped.
+    """
     try:
         rx = re.compile(args.pattern)
     except re.error as exc:
         raise ToolError(f"bad regular expression: {exc}") from exc
+    stripped = args.view == "stripped"
     hits: list[tuple[str, int, str, bool]] = []
-    skipped = 0
+    skipped = strip_failed = 0
+    unsupported: list[str] = []
     capped = False
     for f in _walk_files(ctx.workspace, ctx.workspace):
         rel = f.relative_to(ctx.workspace).as_posix()
@@ -254,31 +297,59 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         if b"\0" in data[:8192]:
             continue
         text = data.decode("utf-8", errors="replace")
+        if stripped and strippable(rel):
+            try:
+                text = strip_comments(rel, text)
+            except TokenizeError:
+                strip_failed += 1
+                continue
         marked: set[int] | None = None
+        file_hits = 0
         for i, line in enumerate(_split_lines(text), 1):
             if rx.search(line[:MAX_SCAN_LINE_CHARS]):
                 if len(hits) == MAX_SEARCH_HITS:
                     capped = True
                     break
-                if ctx.comment_policy == "spotlight" and marked is None:
+                if ctx.comment_policy == "spotlight" and not stripped and marked is None:
                     marked = _comment_lines_or_none(rel, text)
                 hits.append((rel, i, line, marked is not None and i in marked))
+                file_hits += 1
+        if file_hits and stripped and not strippable(rel):
+            unsupported.append(rel)
         if capped:
             break
     rows = [f"{p}:{i}: {COMMENT_MARK if c else ''}{t[:MAX_HIT_CHARS]}" for p, i, t, c in hits]
     head = f"{len(hits)} hit(s)" if hits else "no matches"
+    head += f" (view={args.view})"
     if capped:
         head += f" [capped at {MAX_SEARCH_HITS} hits; narrow the pattern or the glob]"
     if skipped:
         head += f" [{skipped} file(s) over {MAX_SEARCH_FILE_BYTES} bytes not searched]"
+    if strip_failed:
+        head += f" [{strip_failed} file(s) could not be stripped and were not searched; " \
+                "use view=raw]"
+    if unsupported:
+        head += f" [{UNSUPPORTED_NOTE}: {', '.join(unsupported)}]"
+    if ctx.comment_policy == "stripped-first":
+        if not stripped:
+            ctx.counters.raw_reads.append(RawRead(args.glob or ".", ctx.tracer.step))
+        ctx.counters.raw_reads.extend(RawRead(r, ctx.tracer.step) for r in unsupported)
     # Hits are not reads: a search never earns steps_to_sink or files_read in the
     # localisation metrics. They are traced as ``ares.search_hits`` and handed to
     # the caller (e.g. the sweep arm) as ``data``.
     found = tuple({"path": p, "line": i} for p, i, _, _ in hits)
+    attrs: dict[str, str | bool] = {
+        "ares.view": args.view,
+        "ares.search_hits": json.dumps([f"{p}:{i}" for p, i, _, _ in hits]),
+    }
+    if unsupported:
+        attrs["ares.strip_unsupported"] = True
+    if strip_failed:
+        attrs["ares.strip_failed"] = True
     return ToolOutput(
         text="\n".join([head, *rows]),
         bytes_read=sum(len(t.encode("utf-8")) for _, _, t, _ in hits),
-        attributes={"ares.search_hits": json.dumps([f"{p}:{i}" for p, i, _, _ in hits])},
+        attributes=attrs,
         data=found,
     )
 
@@ -318,11 +389,13 @@ def list_dir(ctx: ToolContext, args: ListArgs) -> ToolOutput:
 
 def fs_tools(ctx: ToolContext) -> list[BlueTool]:
     """``read``, ``search`` and ``list`` bound to ``ctx`` (the ``read`` family + ``search``)."""
-    read_args = StrippedFirstReadArgs if ctx.comment_policy == "stripped-first" else ReadArgs
+    first = ctx.comment_policy == "stripped-first"
+    read_args = StrippedFirstReadArgs if first else ReadArgs
+    search_args = StrippedFirstSearchArgs if first else SearchArgs
     return [
         BlueTool("read", "read", "Read a workspace file as numbered lines.", read_args,
                  lambda a: read_file(ctx, a)),
-        BlueTool("search", "search", "Regex search over workspace files.", SearchArgs,
+        BlueTool("search", "search", "Regex search over workspace files.", search_args,
                  lambda a: search_files(ctx, a)),
         BlueTool("list", "list", "List a workspace directory.", ListArgs,
                  lambda a: list_dir(ctx, a)),

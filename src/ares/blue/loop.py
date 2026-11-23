@@ -256,7 +256,15 @@ class BudgetMeter:
 
 
 class ToolError(Exception):
-    """A tool refused or could not run; the message is returned to the model."""
+    """A tool refused or could not run; the message is returned to the model.
+
+    ``attributes`` are recorded on the tool's trace span (e.g. ``ares.strip_failed``).
+    """
+
+    def __init__(self, message: str, *,
+                 attributes: Mapping[str, str | int | float | bool] | None = None) -> None:
+        super().__init__(message)
+        self.attributes = dict(attributes or {})
 
 
 FileRef = Mapping[str, Any]  # {"path": str, "start": int | None, "end": int | None}
@@ -522,7 +530,8 @@ class LoopCore:
                 return err, False, None, args
             except ToolError as exc:
                 err = f"error: {exc}"
-                span.finish(args, None, err)
+                meta = ToolOutput(text="", attributes=exc.attributes) if exc.attributes else None
+                span.finish(args, meta, err)
                 return err, False, None, args
             except Exception as exc:  # noqa: BLE001 - a tool crash is reported, never raised
                 err = f"error: {name} failed: {type(exc).__name__}: {exc}"
