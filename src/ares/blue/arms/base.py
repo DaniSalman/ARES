@@ -29,7 +29,15 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from ares.blue.loop import BlueLoop, BlueTool, BudgetMeter, LLMBackend, LoopOutcome, ToolOutput
+from ares.blue.loop import (
+    BlueLoop,
+    BlueTool,
+    BudgetMeter,
+    LLMBackend,
+    LoopOutcome,
+    ToolOutput,
+    ToolOutputHook,
+)
 from ares.blue.prompts import report_message, result_renderer
 from ares.blue.tools import RetestRunner, ToolContext, result_from_outcome, toolkit
 from ares.blue.tools.base import CommentPolicy, ToolCounters
@@ -106,6 +114,7 @@ def open_run(
     retest: RetestRunner | None = None,
     agent: str = "main",
     extra_tools: ExtraTools | None = None,
+    on_tool_output: ToolOutputHook | None = None,
 ) -> RunParts:
     """The context, toolkit and loop for one conversation on ``task.workspace``.
 
@@ -123,7 +132,8 @@ def open_run(
                 raise ValueError(f"extra tool {tool.name!r} shadows a toolkit tool")
             tools[tool.name] = replace(tool, context=ctx)
         loop = BlueLoop.for_context(llm, ctx, tools, agent,
-                                    render_result=result_renderer(deps.comment_policy))
+                                    render_result=result_renderer(deps.comment_policy),
+                                    on_tool_output=on_tool_output)
     except BaseException:
         if sandbox is not None:
             sandbox.stop()

@@ -56,7 +56,15 @@ from ares.blue.arms.base import (
     snapshot,
     trace_file,
 )
-from ares.blue.loop import SUBMIT, BlueTool, BudgetMeter, LoopOutcome, ToolError, ToolOutput
+from ares.blue.loop import (
+    SUBMIT,
+    BlueTool,
+    BudgetMeter,
+    LoopOutcome,
+    ToolError,
+    ToolOutput,
+    ToolOutputHook,
+)
 from ares.blue.prompts import PHASED_SUBMIT_INSTRUCTION, system_prompt
 from ares.blue.tools.base import ToolContext
 from ares.blue.tools.submit import workspace_diff
@@ -188,6 +196,10 @@ class PhasedArm:
             return [f"the workspace diff is empty{more}; change the code first"]
         return []
 
+    def on_tool_output(self, state: PhasedRun) -> ToolOutputHook | None:
+        """The loop's tool-output hook for this run (None: phased needs none)."""
+        return None
+
     def report_notes(self, state: PhasedRun) -> list[str]:
         return [artefact_note("phase artefacts", state.artefacts)] if state.artefacts else []
 
@@ -234,7 +246,8 @@ class PhasedArm:
             meter = BudgetMeter(task.budget, clock=deps.clock)
             run = open_run(task, deps, llm=deps.llm_factory(), meter=meter, pristine=pristine,
                            retest=retest_runner(task, deps),
-                           extra_tools=lambda ctx: self.phase_tools(ctx, state))
+                           extra_tools=lambda ctx: self.phase_tools(ctx, state),
+                           on_tool_output=self.on_tool_output(state))
             try:
                 titles = " -> ".join(phases[p].title for p in self.phase_order)
                 workflow = WORKFLOW.format(phases=titles, loopbacks=state.max_loopbacks)

@@ -634,3 +634,19 @@ def test_reply_room_below_the_floor_stops_with_budget() -> None:
     loop, llm = _loop([], meter)
     out = loop.run("sys", [], ["echo"])
     assert out.stopped_by == "budget" and "minimum 256" in out.reason and llm.calls == []
+
+
+def test_on_tool_output_sees_every_successful_output_with_its_data() -> None:
+    seen: list[tuple[str, Any]] = []
+
+    def data_tool() -> Any:
+        from ares.blue.loop import ToolOutput
+
+        return BlueTool("hits", "search", "returns data", NoArgs,
+                        lambda _a: ToolOutput(text="2 hits", data=({"path": "a", "line": 1},)))
+
+    loop = BlueLoop(FakeLLM([calls("hits", "boom"), calls("submit")]),
+                    [data_tool(), raising_tool(), exit_tool()], BudgetMeter(_budget()),
+                    on_tool_output=lambda name, out: seen.append((name, out.data)))
+    assert loop.run("sys", [], ["hits", "boom"]).stopped_by == "submit"
+    assert seen == [("hits", ({"path": "a", "line": 1},)), ("submit", {"text": ""})]

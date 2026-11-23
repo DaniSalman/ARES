@@ -619,6 +619,8 @@ class LoopState(TypedDict, total=False):
 
 # Renders every tool message the model sees: (tool or tool name, output) -> text.
 ResultRenderer = Callable[["BlueTool | str", ToolOutput], str]
+# Sees every successful tool output (tool name, output), e.g. the sweep arm's hits.
+ToolOutputHook = Callable[[str, ToolOutput], None]
 
 
 class LoopCore:
@@ -791,6 +793,8 @@ class LoopCore:
                 span.finish(args, None, err)
                 return cap_text(err), False, None, args
             span.finish(args, out, None)
+        if loop.on_tool_output is not None:
+            loop.on_tool_output(name, out)  # the harness sees the full output (e.g. data)
         return cap_text(out.text), True, out, args
 
 
@@ -857,7 +861,9 @@ class BlueLoop:
 
     ``render_result`` (optional) turns a successful tool output into the text the
     model sees; the ``spotlight`` comment policy uses it for its envelope
-    (:func:`ares.blue.prompts.result_renderer`).
+    (:func:`ares.blue.prompts.result_renderer`). ``on_tool_output`` (optional) is
+    called with every successful tool output, so an arm can read structured results
+    (e.g. the sweep arm records every ``sweep_query`` hit from ``ToolOutput.data``).
     """
 
     def __init__(
@@ -870,8 +876,10 @@ class BlueLoop:
         *,
         context: MeteredContext | None = None,
         render_result: ResultRenderer | None = None,
+        on_tool_output: ToolOutputHook | None = None,
     ) -> None:
         self.llm = llm
+        self.on_tool_output = on_tool_output
         self.tools = dict(tools) if isinstance(tools, Mapping) else {t.name: t for t in tools}
         if context is None:
             context = next((t.context for t in self.tools.values() if t.context), None)
@@ -906,10 +914,11 @@ class BlueLoop:
         agent: str = "main",
         *,
         render_result: ResultRenderer | None = None,
+        on_tool_output: ToolOutputHook | None = None,
     ) -> BlueLoop:
         """A loop on ``context``'s meter and tracer (the tools must be bound to it)."""
         return cls(llm, tools, context.meter, context.tracer, agent, context=context,
-                   render_result=render_result)
+                   render_result=render_result, on_tool_output=on_tool_output)
 
     def run(
         self,

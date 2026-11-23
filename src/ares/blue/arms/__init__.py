@@ -8,6 +8,8 @@ architectures; the loop, prompts and tools are shared (design §1).
 from __future__ import annotations
 
 from ares.blue.arms.base import ArmDeps
+from ares.blue.arms.phased import PhasedArm
 from ares.blue.arms.single import SingleArm
+from ares.blue.arms.sweep import SweepArm
 
-__all__ = ["ArmDeps", "SingleArm"]
+__all__ = ["ArmDeps", "PhasedArm", "SingleArm", "SweepArm"]

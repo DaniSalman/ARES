@@ -60,7 +60,7 @@
       fake-LLM tests.
 - [x] 4.2b `phased.py`: the exit-artefact schemas and the loop-back limit. Add
       fake-LLM tests.
-- [ ] 4.3 `sweep.py`: the Sweep phase (query execution, a triage schema, and a
+- [x] 4.3 `sweep.py`: the Sweep phase (query execution, a triage schema, and a
       rule that every `same-bug` hit must be patched). Add tests.
 - [ ] 4.4 `sample.py`: N sequential runs sharing one budget (ranker reserve,
       then 1/N of the remainder each), and the deterministic ranker (§4.4 order),
