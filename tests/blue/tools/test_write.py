@@ -54,9 +54,24 @@ def _text(ctx: ToolContext, rel: str) -> str:
 def test_write_creates_and_overwrites(ctx: ToolContext) -> None:
     out = _write(ctx, path="tests_new/test_fix.py", text="def test_x():\n    assert 1\n")
     assert out.text.startswith("created tests_new/test_fix.py (2 lines)")
-    assert out.files_edited == ({"path": "tests_new/test_fix.py", "start": 1, "end": 2},)
+    # A new file is a whole-file edit: it never localises a symbol.
+    assert out.files_edited == ({"path": "tests_new/test_fix.py", "start": None, "end": None},)
     out = _write(ctx, path="app.py", text="x = 2\n")
     assert out.text.startswith("overwrote app.py") and _text(ctx, "app.py") == "x = 2\n"
+    assert out.files_edited == ({"path": "app.py", "start": None, "end": None},)
+
+
+def test_overwrite_reports_the_changed_line_range(ctx: ToolContext) -> None:
+    old = "".join(f"line {i}\n" for i in range(1, 11))
+    _write(ctx, path="mod.py", text=old)
+    new = old.replace("line 4\n", "LINE 4\n").replace("line 6\n", "LINE 6\nextra\n")
+    out = _write(ctx, path="mod.py", text=new)
+    assert out.files_edited == ({"path": "mod.py", "start": 4, "end": 6},)
+    inserted = _write(ctx, path="mod.py", text=new + "tail\n")
+    assert inserted.files_edited == ({"path": "mod.py", "start": 11, "end": 11},)
+    assert _write(ctx, path="mod.py", text=new + "tail\n").files_edited == ()  # no change
+    rewrite = _write(ctx, path="mod.py", text="".join(f"new {i}\n" for i in range(12)))
+    assert rewrite.files_edited == ({"path": "mod.py", "start": None, "end": None},)
 
 
 def test_write_notes_paths_outside_the_diff(ctx: ToolContext) -> None:

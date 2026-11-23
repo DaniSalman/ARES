@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -41,8 +42,9 @@ def test_search_finds_hits_with_paths_and_lines(ctx: ToolContext) -> None:
     rows = out.text.splitlines()
     assert rows[0] == "2 hit(s)"
     assert rows[1:] == ["app.py:2: result = eval(user_input)", "web/app.js:1: const r = eval(q);"]
-    assert out.files_read == ({"path": "app.py", "start": 2, "end": 2},
-                              {"path": "web/app.js", "start": 1, "end": 1})
+    assert out.files_read == ()  # a hit is not a read (localisation metrics)
+    assert out.data == ({"path": "app.py", "line": 2}, {"path": "web/app.js", "line": 1})
+    assert json.loads(str(out.attributes["ares.search_hits"])) == ["app.py:2", "web/app.js:1"]
     assert out.bytes_read == len("result = eval(user_input)") + len("const r = eval(q);")
 
 

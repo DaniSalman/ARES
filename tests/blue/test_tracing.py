@@ -76,10 +76,9 @@ def test_fake_run_exports_a_normalized_trace_matching_the_script(tmp_path: Path)
                                                                      end=3),)
     assert read.args == {"path": "app.py", "view": "raw", "start": 2, "end": 3}
     assert read.bytes_read == len("def get(doc, user):\n    return doc")
-    assert search.tool_kind == "search" and search.files_read == (
-        FileSpan(path="app.py", start=3, end=3),)
+    assert search.tool_kind == "search" and search.files_read == ()  # hits are not reads
     assert edit.tool_kind == "edit" and edit.files_edited == (
-        FileSpan(path="app.py", start=3, end=4),)
+        FileSpan(path="app.py", start=3, end=3),)
     assert nope.tool_kind == "other"
     assert submit.tool_kind == "submit" and submit.args["finding_verdict"] == "fixed"
     files_read = {f.path for e in trace.tool_calls for f in e.files_read}

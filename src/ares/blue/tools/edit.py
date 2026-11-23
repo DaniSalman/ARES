@@ -15,6 +15,7 @@ edited by any route" and "Key-level exemption honoured"):
 
 from __future__ import annotations
 
+import difflib
 import posixpath
 from pathlib import Path
 
@@ -112,8 +113,8 @@ def edit_file(ctx: ToolContext, args: EditArgs) -> ToolOutput:
         raise _refuse(ctx, reason)
     _write(target, new_text)
     start = text.count("\n", 0, at) + 1
-    end = start + max(0, _lines_of(args.new) - 1)
-    return ToolOutput(text=f"edited {rel}: lines {start}-{end} now hold the new text{_note(rel)}",
+    end = start + max(0, _lines_of(args.old) - 1)
+    return ToolOutput(text=f"edited {rel}: replaced lines {start}-{end}{_note(rel)}",
                       files_edited=({"path": rel, "start": start, "end": end},), path=rel)
 
 
@@ -125,12 +126,45 @@ def write_file(ctx: ToolContext, args: WriteArgs) -> ToolOutput:
         raise _refuse(ctx, reason)
     if target.is_dir():
         raise ToolError(f"{rel}: is a directory")
-    existed = target.exists()
+    old_text = _old_text(target)
     _write(target, args.text)
     n = _lines_of(args.text)
+    edited = () if old_text == args.text else ({"path": rel, **changed_range(old_text,
+                                                                              args.text)},)
     return ToolOutput(
-        text=f"{'overwrote' if existed else 'created'} {rel} ({n} lines){_note(rel)}",
-        files_edited=({"path": rel, "start": 1 if n else None, "end": n or None},), path=rel)
+        text=f"{'created' if old_text is None else 'overwrote'} {rel} ({n} lines){_note(rel)}",
+        files_edited=edited, path=rel)
+
+
+def _old_text(target: Path) -> str | None:
+    if not target.exists():
+        return None
+    try:
+        return target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""  # unreadable or binary: treated as a whole-file replacement
+
+
+def changed_range(old: str | None, new: str) -> dict[str, int | None]:
+    """The changed lines of ``old`` (old-file numbering, as sinks are numbered).
+
+    A new file, or a rewrite whose changes span the whole old file, is reported
+    as a whole-file edit (``start``/``end`` None), which never localises a symbol.
+    """
+    whole: dict[str, int | None] = {"start": None, "end": None}
+    if not old:
+        return whole
+    a, b = old.splitlines(keepends=True), new.splitlines(keepends=True)
+    ops = [op for op in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
+           if op[0] != "equal"]
+    if not ops:
+        return whole
+    start = min(op[1] for op in ops) + 1
+    end = min(max(max(op[2] for op in ops), start), len(a))
+    start = min(start, len(a))
+    if start <= 1 and end >= len(a):
+        return whole
+    return {"start": start, "end": end}
 
 
 def _write(target: Path, text: str) -> None:

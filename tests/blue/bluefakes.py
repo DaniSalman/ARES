@@ -238,3 +238,18 @@ class _Finisher:
 
     def finish(self, *values: Any) -> None:
         self.rec.update(zip(self.names, values, strict=True))
+
+
+def blue_case(sinks: Sequence[dict[str, Any]], case_id: str = "c1") -> Any:
+    """A minimal valid BlueCase with the given ground-truth sinks (localisation tests)."""
+    from ares.eval.blue.cases import BlueCase
+
+    return BlueCase.model_validate({
+        "id": case_id, "base": "001", "corpus": "C-pub", "split": "dev",
+        "source": "cases/c1/src", "report": {"blind": "b", "full": "f"},
+        "ground_truth": {"sinks": list(sinks), "reference_fix": "cases/c1/fix.patch"},
+        "oracles": {"poc": "p.py", "poc_variants": ["v.py"], "functional": {"GET /o": "t.py"},
+                    "health": {}},
+        "route_map": {"GET /o": {"file": "app.py", "symbol": "get"}},
+        "protected_paths": ["package.json"],
+    })

@@ -11,13 +11,15 @@ preserves line numbers").
   tool refuses (fail closed) and the agent can ask for ``view="raw"``.
 - ``search`` is a regex search over workspace files (symlinks are not
   followed; ``.git`` and ``node_modules`` are skipped), capped at
-  :data:`MAX_SEARCH_HITS` hits.
+  :data:`MAX_SEARCH_HITS` hits. Hits are not reads: they are traced as
+  ``ares.search_hits``, never as ``files_read``.
 - ``list`` lists a directory inside the workspace.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import re
 from collections.abc import Iterator
@@ -269,10 +271,15 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         head += f" [capped at {MAX_SEARCH_HITS} hits; narrow the pattern or the glob]"
     if skipped:
         head += f" [{skipped} file(s) over {MAX_SEARCH_FILE_BYTES} bytes not searched]"
+    # Hits are not reads: a search never earns steps_to_sink or files_read in the
+    # localisation metrics. They are traced as ``ares.search_hits`` and handed to
+    # the caller (e.g. the sweep arm) as ``data``.
+    found = tuple({"path": p, "line": i} for p, i, _, _ in hits)
     return ToolOutput(
         text="\n".join([head, *rows]),
-        files_read=tuple({"path": p, "start": i, "end": i} for p, i, _, _ in hits),
         bytes_read=sum(len(t.encode("utf-8")) for _, _, t, _ in hits),
+        attributes={"ares.search_hits": json.dumps([f"{p}:{i}" for p, i, _, _ in hits])},
+        data=found,
     )
 
 

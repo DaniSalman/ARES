@@ -47,9 +47,10 @@ def _text(ctx: ToolContext, rel: str) -> str:
 def test_edit_replaces_the_single_occurrence(ctx: ToolContext) -> None:
     out = _edit(ctx, path="app.py", old="    return doc\n",
                 new="    if doc.owner != user:\n        raise PermissionError\n    return doc\n")
-    assert "edited app.py" in out.text
+    assert "edited app.py: replaced lines 2-2" in out.text
     assert _text(ctx, "app.py").startswith("def get(doc, user):\n    if doc.owner != user:")
-    assert out.files_edited == ({"path": "app.py", "start": 2, "end": 4},)
+    # Old-file numbering (the numbering sinks use): the replaced text was line 2.
+    assert out.files_edited == ({"path": "app.py", "start": 2, "end": 2},)
 
 
 @pytest.mark.parametrize(("old", "msg"), [("nope", "not found"), ("x = 1", "found 2 times")])
