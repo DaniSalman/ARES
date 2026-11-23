@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ares.blue.loop import BlueTool, BudgetMeter, LLMReply, ToolError, ToolOutput, tool_call
 from ares.blue.tools.base import ToolContext
-from ares.eval.blue.protocol import BASE_TOOLS, Budget, ProtectedPath, RemediationTask
+from ares.eval.blue.protocol import BASE_TOOLS, Budget, ProtectedPath, RemediationTask, Usage
 from ares.eval.blue.workspace import copy_tree
 from ares.tooling.runner import ToolResult
 
@@ -174,3 +175,66 @@ def tool_named(tools: Iterable[BlueTool], name: str) -> BlueTool:
 def run_tool(tool: BlueTool, **args: Any) -> ToolOutput:
     """Validate ``args`` and run the tool as the loop would (errors propagate)."""
     return tool.invoke(tool.parse(args))
+
+
+class FakeRetest:
+    """Stands in for :class:`ares.eval.blue.retest.RetestTool` (same cap and usage rules).
+
+    It "runs" :data:`PAYLOAD` internally and never returns it; ``outcome`` may
+    override what a call does (return a value or raise).
+    """
+
+    PAYLOAD = "GET /docs/2 X-User: alice ' OR 1=1 -- SECRET-bob"
+
+    def __init__(self, verdicts: Sequence[str] = ("not_reproduced",), cap: int = 5,
+                 outcome: Callable[[], Any] | None = None) -> None:
+        self.verdicts, self.cap, self.outcome = list(verdicts), cap, outcome
+        self.attempts = self.executed = 0
+        self.ran: list[str] = []
+
+    @property
+    def usage(self) -> Usage:
+        return Usage(tool_calls=self.attempts, retest_calls=self.executed)
+
+    def __call__(self, workspace: Path) -> Any:
+        from ares.eval.blue.retest import RetestRefusedError
+
+        self.attempts += 1
+        if self.executed >= self.cap:
+            raise RetestRefusedError(f"retest cap reached ({self.cap} calls)")
+        self.executed += 1
+        self.ran.append(f"curl -H '{self.PAYLOAD}' {workspace}")
+        if self.outcome is not None:
+            return self.outcome()
+        return self.verdicts[min(self.executed, len(self.verdicts)) - 1]
+
+
+class RecordingTracer:
+    """A :class:`~ares.blue.loop.LoopTracer` that keeps every span's inputs and results."""
+
+    def __init__(self) -> None:
+        self.step = -1
+        self.spans: list[dict[str, Any]] = []
+
+    @contextmanager
+    def llm_call(self, *, agent: str, model: str) -> Any:
+        self.step += 1
+        rec: dict[str, Any] = {"kind": "llm", "agent": agent, "model": model, "step": self.step}
+        self.spans.append(rec)
+        yield _Finisher(rec, ("reply",))
+
+    @contextmanager
+    def tool_call(self, *, agent: str, tool: str, kind: str) -> Any:
+        self.step += 1
+        rec: dict[str, Any] = {"kind": "tool", "agent": agent, "tool": tool, "tool_kind": kind,
+                               "step": self.step}
+        self.spans.append(rec)
+        yield _Finisher(rec, ("args", "output", "error"))
+
+
+class _Finisher:
+    def __init__(self, rec: dict[str, Any], names: tuple[str, ...]) -> None:
+        self.rec, self.names = rec, names
+
+    def finish(self, *values: Any) -> None:
+        self.rec.update(zip(self.names, values, strict=True))

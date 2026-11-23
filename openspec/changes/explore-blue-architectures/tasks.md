@@ -30,7 +30,7 @@
       using a fake sandbox.
 - [x] 2.4 `submit.py`: the schema, plus computing the diff from the workspace
       against the pristine copy. Add tests.
-- [ ] 2.5 `retest.py`: a thin Blue-tool wrapper over eval task 3.11, returning a
+- [x] 2.5 `retest.py`: a thin Blue-tool wrapper over eval task 3.11, returning a
       verdict token only and honouring `max_retest_calls`. Add a no-leak test.
 - [ ] 2.6 `code_graph.py`: a tree-sitter tag index for Python with `defs`,
       `refs`, `callers` and `callees`. Add tests on a fixture repo.

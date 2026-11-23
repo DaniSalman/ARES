@@ -1,0 +1,118 @@
+"""The optional ``retest`` Blue tool (task 2.5), with a fake RetestTool.
+
+Spec "Retest returns only a verdict", scenario "No payload in the tool result".
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from bluefakes import FakeRetest, RecordingTracer, calls, make_ctx, run_tool
+
+from ares.blue.loop import BlueLoop, FakeLLM
+from ares.blue.tools import toolkit
+from ares.blue.tools.base import ToolContext
+from ares.blue.tools.retest import REFUSED, retest_tool
+from ares.eval.blue.protocol import BASE_TOOLS, Budget
+
+WITH_RETEST = BASE_TOOLS | {"retest"}
+
+
+def _ctx(tmp_path: Path, **kw: Any) -> ToolContext:
+    kw.setdefault("tools", WITH_RETEST)
+    return make_ctx(tmp_path, {"app.py": "x = 1\n"}, **kw)
+
+
+def _run(ctx: ToolContext, runner: FakeRetest, n: int) -> list[str]:
+    """``n`` retest calls through the loop; returns the tool results."""
+    loop = BlueLoop(FakeLLM([calls("retest")] * n + [calls(("submit", {
+        "final_report": "r", "finding_verdict": "fixed"}))]),
+        toolkit(ctx, runner), ctx.meter, ctx.tracer)
+    out = loop.run("sys", [], ["retest"])
+    assert out.stopped_by == "submit"
+    return [m["content"] for m in out.messages if m["role"] == "tool"][:-1]
+
+
+# --------------------------------------------------------------------------- #
+# Offered only when enabled
+# --------------------------------------------------------------------------- #
+
+
+def test_retest_is_offered_only_when_the_task_enables_it(tmp_path: Path) -> None:
+    assert "retest" not in toolkit(_ctx(tmp_path / "a", tools=BASE_TOOLS), FakeRetest())
+    assert "retest" in toolkit(_ctx(tmp_path / "b"), FakeRetest())
+    with pytest.raises(ValueError, match="no RetestTool"):
+        toolkit(_ctx(tmp_path / "c"))
+
+
+# --------------------------------------------------------------------------- #
+# Spec scenario "No payload in the tool result"
+# --------------------------------------------------------------------------- #
+
+
+def _assert_no_payload(texts: list[str], tracer: RecordingTracer) -> None:
+    blob = json.dumps(texts) + repr(tracer.spans)
+    for size in (8, 12):  # no substring of the reproduction vector, at these window sizes
+        p = FakeRetest.PAYLOAD
+        for i in range(len(p) - size + 1):
+            assert p[i:i + size] not in blob, p[i:i + size]
+
+
+def test_retest_result_is_a_single_verdict_token(tmp_path: Path) -> None:
+    tracer = RecordingTracer()
+    ctx = _ctx(tmp_path, tracer=tracer)
+    runner = FakeRetest(["reproduced", "not_reproduced", "inconclusive"])
+    texts = _run(ctx, runner, 3)
+    assert texts == ["reproduced", "not_reproduced", "inconclusive"]
+    assert all(FakeRetest.PAYLOAD in r for r in runner.ran)  # the PoC really "ran"
+    _assert_no_payload(texts, tracer)
+    retest_spans = [s for s in tracer.spans if s.get("tool") == "retest"]
+    assert [s["args"] for s in retest_spans] == [{}, {}, {}]
+
+
+@pytest.mark.parametrize("outcome", [
+    lambda: (_ for _ in ()).throw(RuntimeError(f"poc failed: {FakeRetest.PAYLOAD}")),
+    lambda: f"reproduced: {FakeRetest.PAYLOAD}",
+])
+def test_errors_and_odd_results_never_leak_the_payload(tmp_path: Path, outcome: Any) -> None:
+    tracer = RecordingTracer()
+    ctx = _ctx(tmp_path, tracer=tracer)
+    texts = _run(ctx, FakeRetest(outcome=outcome), 1)
+    assert texts == ["inconclusive"]
+    _assert_no_payload(texts, tracer)
+
+
+# --------------------------------------------------------------------------- #
+# Cap and usage
+# --------------------------------------------------------------------------- #
+
+
+def test_cap_reached_is_refused_without_running(tmp_path: Path) -> None:
+    budget = Budget(max_tokens=10_000, max_tool_calls=50, max_wall_s=60, max_retest_calls=2)
+    ctx = _ctx(tmp_path, budget=budget)
+    runner = FakeRetest(cap=budget.max_retest_calls)
+    assert _run(ctx, runner, 3) == ["not_reproduced", "not_reproduced", REFUSED]
+    assert runner.executed == 2
+    assert ctx.meter.usage.retest_calls == 2
+    assert ctx.meter.usage.tool_calls == 4  # 3 retests + submit, charged once by the loop
+
+
+def test_eval_tool_refusal_maps_to_the_refused_token(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    runner = FakeRetest(cap=0)  # the eval RetestTool raises RetestRefusedError
+    assert run_tool(retest_tool(ctx, runner)).text == REFUSED
+    assert runner.attempts == 1 and ctx.meter.usage.retest_calls == 0
+
+
+def test_a_sub_meter_without_retests_left_refuses_before_running(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)  # max_retest_calls defaults to 5
+    ctx.meter = ctx.meter.carve(0.25)  # one sample's share: 1 retest
+    runner = FakeRetest()
+    tool = retest_tool(ctx, runner)
+    assert run_tool(tool).text == "not_reproduced"
+    assert run_tool(tool).text == REFUSED
+    assert runner.attempts == 1  # the second call never reached the eval tool
+    assert ctx.meter.parent is not None and ctx.meter.parent.usage.retest_calls == 1
