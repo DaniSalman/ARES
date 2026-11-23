@@ -45,7 +45,7 @@
       `stripped-first` raw reads). Add tests.
 - [x] 3.2a `loop.py`: the `BlueLoop` core, with budget totals and usage
       accounting. Tested with the fake LLM.
-- [ ] 3.2b `loop.py`: normalized trace export, plus the adapter for the ratified
+- [x] 3.2b `loop.py`: normalized trace export, plus the adapter for the ratified
       foundation (blocked by 1.1).
 - [ ] 3.3 `config.py`: the `BlueConfig` model (arm, comment_policy, optional
       tools, sample N), loaded from `configs/blue/*.yaml`.

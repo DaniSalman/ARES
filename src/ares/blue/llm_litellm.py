@@ -1,0 +1,103 @@
+"""The production :class:`~ares.blue.loop.LLMBackend`: ``langchain-litellm`` (ADR 0004).
+
+``ChatLiteLLMBackend`` reaches any provider through ``ChatLiteLLM`` on the
+existing ``litellm`` dependency. It is the only ARES module that imports
+langchain. Tests only construct it and exercise the pure message conversions;
+no model is ever called in CI.
+
+Importing ``litellm`` normally fetches a model price map from the internet. This
+module sets ``LITELLM_LOCAL_MODEL_COST_MAP=True`` (unless the caller set it) before
+the first import, so pricing uses the copy bundled with litellm and importing the
+backend opens no connection.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from ares.blue.loop import LLMReply, Message, ToolCall
+
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
+from langchain_core.messages import (  # noqa: E402 - after the cost-map switch
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+
+
+def to_langchain(messages: Sequence[Message]) -> list[BaseMessage]:
+    """Loop messages (system/user/assistant/tool dicts) as langchain messages."""
+    out: list[BaseMessage] = []
+    for m in messages:
+        role, content = m["role"], m.get("content") or ""
+        if role == "system":
+            out.append(SystemMessage(content=content))
+        elif role == "user":
+            out.append(HumanMessage(content=content))
+        elif role == "assistant":
+            calls = [{"id": c["id"], "name": c["name"], "args": c["args"], "type": "tool_call"}
+                     for c in m.get("tool_calls") or []]
+            out.append(AIMessage(content=content, tool_calls=calls))
+        elif role == "tool":
+            out.append(ToolMessage(content=content, tool_call_id=m["tool_call_id"],
+                                   name=m.get("name")))
+        else:
+            raise ValueError(f"unknown message role {role!r}")
+    return out
+
+
+def _text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    parts = [p.get("text", "") if isinstance(p, Mapping) else str(p) for p in content or []]
+    return "".join(parts)
+
+
+def cost_usd(model: str, tokens_in: int, tokens_out: int) -> float:
+    """litellm's price for the call, or 0.0 when the model is not priced."""
+    try:
+        import litellm
+
+        prompt, completion = litellm.cost_per_token(
+            model=model, prompt_tokens=tokens_in, completion_tokens=tokens_out)
+        return float(prompt) + float(completion)
+    except Exception:  # noqa: BLE001 - unknown models are simply unpriced
+        return 0.0
+
+
+def from_langchain(ai: AIMessage, model: str) -> LLMReply:
+    """A langchain ``AIMessage`` as an :class:`LLMReply` (usage and cost included)."""
+    usage: Mapping[str, Any] = ai.usage_metadata or {}
+    tokens_in = int(usage.get("input_tokens", 0) or 0)
+    tokens_out = int(usage.get("output_tokens", 0) or 0)
+    details: Mapping[str, Any] = usage.get("input_token_details") or {}
+    calls = [ToolCall(id=tc.get("id") or "", name=tc["name"], args=dict(tc.get("args") or {}))
+             for tc in ai.tool_calls]
+    return LLMReply(text=_text(ai.content), tool_calls=calls, tokens_in=tokens_in,
+                    tokens_out=tokens_out, tokens_cached=int(details.get("cache_read", 0) or 0),
+                    cost_usd=cost_usd(model, tokens_in, tokens_out))
+
+
+class ChatLiteLLMBackend:
+    """``LLMBackend`` over ``langchain_litellm.ChatLiteLLM``."""
+
+    def __init__(self, model_name: str, temperature: float = 0.0, **kwargs: Any) -> None:
+        from langchain_litellm import ChatLiteLLM
+
+        if not model_name:
+            raise ValueError("a model name is required (e.g. ARES_MODEL_NAME)")
+        self.model_name = model_name
+        self.temperature = temperature
+        self._chat = ChatLiteLLM(model=model_name, temperature=temperature, **kwargs)
+
+    def complete(
+        self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]]
+    ) -> LLMReply:
+        model: Any = self._chat.bind_tools(list(tool_schemas)) if tool_schemas else self._chat
+        ai = model.invoke(to_langchain(messages))
+        return from_langchain(ai, self.model_name)

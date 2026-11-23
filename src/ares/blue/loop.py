@@ -6,9 +6,11 @@ loop of the run (roles, phases, samples) charges it, so the case budget is a
 total. Sub-budgets (:meth:`BudgetMeter.carve`) enforce their own cap and charge
 their parent.
 
-The loop core is framework-agnostic: it talks to an :class:`LLMBackend` (a
-scripted :class:`FakeLLM` in tests) and to :class:`BlueTool` objects, and it
-reports every LLM call and tool call to a :class:`LoopTracer`.
+The loop core (:class:`LoopCore`) is framework-agnostic: it talks to an
+:class:`LLMBackend` (a scripted :class:`FakeLLM` in tests) and to
+:class:`BlueTool` objects, and it reports every LLM call and tool call to a
+:class:`LoopTracer`. :class:`BlueLoop` drives it as a LangGraph ``StateGraph``
+(:mod:`ares.blue.graph`, ADR 0004).
 
 Behaviour (each point is tested in ``tests/blue/test_loop.py``):
 
@@ -38,6 +40,7 @@ from typing import Any, Literal, Protocol, TypedDict
 
 from pydantic import BaseModel, ValidationError
 
+from ares.blue.graph import drive
 from ares.eval.blue.protocol import Budget, Usage
 from ares.eval.blue.trace import ToolKind
 
@@ -409,8 +412,8 @@ ResultRenderer = Callable[[BlueTool, ToolOutput], str]
 class LoopCore:
     """The model and tools steps of one :meth:`BlueLoop.run` (framework-agnostic).
 
-    Each step takes the state and returns a partial update; a driver (the
-    LangGraph adapter in :mod:`ares.blue.graph`) alternates them until
+    Each step takes the state and returns a partial update; the LangGraph
+    adapter (:func:`ares.blue.graph.drive`) runs them as graph nodes until
     ``stopped_by`` is set.
     """
 
@@ -530,18 +533,6 @@ class LoopCore:
         return text, True, out, args
 
 
-def _drive(core: LoopCore, state: LoopState) -> LoopState:
-    """Alternate the model and tools steps until one sets ``stopped_by``."""
-    state = dict(state)  # type: ignore[assignment]
-    while True:
-        state.update(core.model_step(state))
-        if state.get("stopped_by"):
-            return state
-        state.update(core.tools_step(state))
-        if state.get("stopped_by"):
-            return state
-
-
 def _tool_message(call: ToolCall, text: str) -> Message:
     return {"role": "tool", "tool_call_id": call["id"], "name": call["name"], "content": text}
 
@@ -594,7 +585,7 @@ class BlueLoop:
             raise ValueError("a loop needs at least one exit tool")
         offered = {n: self.tools[n] for n in sorted(names)}
         core = LoopCore(self, system, offered, exits)
-        state = _drive(core, {"messages": [dict(m) for m in messages], "pending": [],
+        state = drive(core, {"messages": [dict(m) for m in messages], "pending": [],
                              "no_tool_streak": 0, "stopped_by": None})
         return LoopOutcome(
             stopped_by=state["stopped_by"] or "budget",

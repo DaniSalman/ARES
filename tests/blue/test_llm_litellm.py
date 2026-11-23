@@ -1,0 +1,86 @@
+"""The langchain-litellm backend (task 3.2b, ADR 0004). No model is ever called.
+
+Only construction and the pure message conversions are exercised, plus checks
+that this is the only module importing langchain and that importing and
+constructing it opens no network connection.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+from ares.blue.llm_litellm import ChatLiteLLMBackend, from_langchain, to_langchain
+
+SRC = Path(__file__).resolve().parents[2] / "src" / "ares"
+
+
+def test_construction_only() -> None:
+    backend = ChatLiteLLMBackend("openai/gpt-4o-mini", temperature=0.0)
+    assert backend.model_name == "openai/gpt-4o-mini" and backend.temperature == 0.0
+
+
+def test_construction_needs_a_model_name() -> None:
+    with pytest.raises(ValueError, match="model name"):
+        ChatLiteLLMBackend("")
+
+
+def test_messages_round_trip_to_langchain() -> None:
+    msgs = to_langchain([
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "u"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "call_1", "name": "read", "args": {"path": "app.py"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "name": "read", "content": "1| x"},
+    ])
+    assert [type(m) for m in msgs] == [SystemMessage, HumanMessage, AIMessage, ToolMessage]
+    ai, tool = msgs[2], msgs[3]
+    assert isinstance(ai, AIMessage) and ai.tool_calls[0]["args"] == {"path": "app.py"}
+    assert isinstance(tool, ToolMessage) and tool.tool_call_id == "call_1"
+
+
+def test_ai_message_becomes_an_llm_reply() -> None:
+    ai = AIMessage(content=[{"type": "text", "text": "looking"}],
+                   tool_calls=[{"id": "c9", "name": "search", "args": {"pattern": "eval"}}],
+                   usage_metadata={"input_tokens": 1000, "output_tokens": 50, "total_tokens": 1050,
+                                   "input_token_details": {"cache_read": 400}})
+    reply = from_langchain(ai, "openai/gpt-4o-mini")
+    assert reply.text == "looking"
+    assert reply.tool_calls == [{"id": "c9", "name": "search", "args": {"pattern": "eval"}}]
+    assert (reply.tokens_in, reply.tokens_out, reply.tokens_cached) == (1000, 50, 400)
+    assert reply.cost_usd > 0  # priced from litellm's bundled map
+    assert from_langchain(AIMessage(content="x"), "no-such/model").cost_usd == 0.0
+
+
+def test_only_this_module_imports_langchain() -> None:
+    pattern = re.compile(r"^\s*(from|import)\s+langchain", re.M)
+    users = sorted(p.relative_to(SRC).as_posix() for p in SRC.rglob("*.py")
+                   if pattern.search(p.read_text(encoding="utf-8")))
+    assert users == ["blue/llm_litellm.py"]
+
+
+def test_import_and_construction_open_no_connection() -> None:
+    probe = (
+        "import socket, os\n"
+        "os.environ.pop('LITELLM_LOCAL_MODEL_COST_MAP', None)\n"
+        "attempts = []\n"
+        "def boom(*a, **k):\n"
+        "    attempts.append(a)\n"
+        "    raise OSError('network disabled in test')\n"
+        "socket.socket.connect = boom\n"
+        "socket.socket.connect_ex = boom\n"
+        "socket.create_connection = boom\n"
+        "socket.getaddrinfo = boom\n"
+        "from ares.blue.llm_litellm import ChatLiteLLMBackend\n"
+        "ChatLiteLLMBackend('openai/gpt-4o-mini')\n"
+        "print(len(attempts))\n"
+    )
+    res = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,  # noqa: S603
+                         timeout=120, check=False)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip().splitlines()[-1] == "0"
