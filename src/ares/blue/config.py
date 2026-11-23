@@ -5,16 +5,16 @@ Spec "Pre-declared champion selection": a configuration is an arm plus a
 ``configs/blue/dev-screen/*.yaml``; the frozen champion is written to
 ``configs/blue/ares-blue.yaml`` by task 6.3, before the eval freeze tag.
 
-``model_name`` may be left empty: the evaluator then supplies the same model to
-every arm (``ArmContext.model_name``, else ``ARES_MODEL_NAME``), as the uniform
-arm protocol requires. Optional tools (``retest``, ``code_graph``) are not part
-of this configuration: they are toggled per experimental condition through
+The model and the sampling temperature are NOT part of this configuration: the
+evaluator gives every arm in a comparison the same model and temperature through
+``ArmContext`` (spec "Uniform arm protocol"), so a config file that sets either
+is rejected. Optional tools (``retest``, ``code_graph``) are not part of it
+either: they are toggled per experimental condition through
 ``RemediationTask.tools``.
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Literal
 
@@ -34,19 +34,9 @@ class BlueConfig(BaseModel):
 
     arm: ArmName
     comment_policy: CommentPolicy = "raw"
-    model_name: str = ""  # empty: the evaluator's model (ArmContext / ARES_MODEL_NAME)
-    temperature: float = Field(0.0, ge=0.0, le=2.0)
     sample_n: int = Field(3, ge=1)  # ares-blue-sample: number of samples
     ranker_reserve: float = Field(0.10, ge=0.0, lt=1.0)  # ares-blue-sample: ranker's share
-    max_loopbacks: int = Field(2, ge=0)  # phased / sweep: Verify -> Patch loop-backs
-
-    def resolved_model(self, context_model: str = "") -> str:
-        """The model to run: this config's, else the evaluator's, else ``ARES_MODEL_NAME``."""
-        name = self.model_name or context_model or os.environ.get("ARES_MODEL_NAME", "")
-        if not name:
-            raise ValueError("no Blue model: set model_name, ArmContext.model_name or "
-                             "ARES_MODEL_NAME")
-        return name
+    max_loopbacks: int = Field(2, ge=0, le=2)  # phased / sweep: Verify -> Patch (spec: <= 2)
 
 
 class ConfigError(ValueError):

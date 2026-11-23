@@ -123,3 +123,46 @@ def test_no_sandbox_counts_only_the_tool_refusals(
     run_eval([make_case("c1")], cfg, executor=FakeExecutor(tmp_path),  # type: ignore[arg-type]
              egress_check=lambda: EgressSelfTest(True, "ok"), out_dir=tmp_path / "out")
     assert records[0].oracles.protected_write_attempts == 2
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 4: the evaluator's model and temperature are authoritative
+# --------------------------------------------------------------------------- #
+
+
+def test_arms_get_the_runs_model_and_temperature(
+    tmp_path: Path, make_case: Any, records: list[RunRecord]
+) -> None:
+    seen: list[ArmContext] = []
+
+    def factory(ctx: ArmContext) -> CountingArm:
+        seen.append(ctx)
+        return CountingArm(ctx)
+
+    arms.register(CountingArm.name, factory, replace=True)
+    cfg = RunConfig(arms=(CountingArm.name,), budget=BUDGET, commit="c0ffee", repetitions=1,
+                    model_name="m/one", temperature=0.4)
+    run_eval([make_case("c1")], cfg, executor=FakeExecutor(tmp_path),  # type: ignore[arg-type]
+             egress_check=lambda: EgressSelfTest(True, "ok"), out_dir=tmp_path / "out",
+             arm_context=ArmContext(temperature=1.5, sandbox_for=lambda _ws: LogSandbox()))
+    assert (seen[0].model_name, seen[0].temperature) == ("m/one", 0.4)
+    assert records[0].model_name == "m/one"
+
+
+def test_conflicting_context_model_aborts(tmp_path: Path, make_case: Any,
+                                          records: list[RunRecord]) -> None:
+    from ares.eval.blue.run import EvalAbortedError
+
+    cfg = RunConfig(arms=(CountingArm.name,), budget=BUDGET, commit="c0ffee", model_name="m/one")
+    with pytest.raises(EvalAbortedError, match="differs"):
+        run_eval([make_case("c1")], cfg, executor=FakeExecutor(tmp_path),  # type: ignore[arg-type]
+                 egress_check=lambda: EgressSelfTest(True, "ok"), out_dir=tmp_path / "out",
+                 arm_context=ArmContext(model_name="m/two"))
+
+
+def test_cli_temperature_flag_defaults_to_zero() -> None:
+    from ares.cli import build_parser
+
+    p = build_parser()
+    assert p.parse_args(["eval", "blue"]).temperature == 0.0
+    assert p.parse_args(["eval", "blue", "--temperature", "0.7"]).temperature == 0.7

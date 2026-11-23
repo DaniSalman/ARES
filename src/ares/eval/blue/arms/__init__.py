@@ -24,6 +24,9 @@ class ArmContext:
     """What every arm in one comparison is built from (identical across arms)."""
 
     model_name: str = ""
+    # Sampling temperature, identical for every arm (set from RunConfig.temperature).
+    # The default 0.0 is provisional: the final value is a pending team decision.
+    temperature: float = 0.0
     sandbox_for: Callable[[Path], Sandbox] | None = None  # workspace -> started sandbox
     settings: dict[str, Any] = field(default_factory=dict)
 

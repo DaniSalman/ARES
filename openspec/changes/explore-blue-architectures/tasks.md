@@ -47,8 +47,10 @@
       accounting. Tested with the fake LLM.
 - [x] 3.2b `loop.py`: normalized trace export, plus the adapter for the ratified
       foundation (blocked by 1.1).
-- [x] 3.3 `config.py`: the `BlueConfig` model (arm, comment_policy, optional
-      tools, sample N), loaded from `configs/blue/*.yaml`.
+- [x] 3.3 `config.py`: the `BlueConfig` model (arm, comment_policy, sample N,
+      ranker reserve, loop-back limit), loaded from `configs/blue/*.yaml`.
+      Optional tools come from `RemediationTask.tools`, and the model and
+      temperature from the evaluator's `ArmContext`, never from the config.
 
 ## 4. v1 arms (`src/ares/blue/arms/`)
 

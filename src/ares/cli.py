@@ -118,6 +118,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         tools=frozenset(tools),
         repetitions=args.repetitions,
         model_name=args.model,
+        temperature=args.temperature,
     )
     try:
         paths = run_eval(cases, cfg, executor=OracleExecutor(runner, ExecutorConfig()),
@@ -166,6 +167,8 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--max-tool-calls", type=int, default=100)
     eb.add_argument("--max-wall-s", type=float, default=1800.0)
     eb.add_argument("--model", default="")
+    eb.add_argument("--temperature", type=float, default=0.0,
+                    help="Sampling temperature for every arm (provisional default 0.0).")
     eb.add_argument("--commit", default=None,
                     help="Code commit recorded on every run (default: git rev-parse HEAD).")
     eb.add_argument("--freeze-tag", help="Flag test-split runs not descending from this tag.")

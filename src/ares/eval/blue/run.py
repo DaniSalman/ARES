@@ -48,7 +48,19 @@ class RunConfig:
     tools: frozenset[str] = BASE_TOOLS
     repetitions: int = 3
     model_name: str = ""
+    # Provisional default; the final temperature is a pending team decision.
+    temperature: float = 0.0
     price: PriceTable | None = None
+
+
+def _arm_context(cfg: RunConfig, context: ArmContext | None) -> ArmContext:
+    """The arm context, with the run's model and temperature (authoritative for every arm)."""
+    base = context or ArmContext()
+    if cfg.model_name and base.model_name and base.model_name != cfg.model_name:
+        raise EvalAbortedError(f"arm context model {base.model_name!r} differs from the "
+                               f"run's model {cfg.model_name!r}")
+    return replace(base, model_name=cfg.model_name or base.model_name,
+                   temperature=cfg.temperature)
 
 
 def _observed(context: ArmContext) -> tuple[ArmContext, list[Sandbox]]:
@@ -99,7 +111,7 @@ def run_eval(
     egress_check()  # raises SandboxEgressError: abort before any scored run
     case_list = list(cases)
     scorable, excluded = validate_cases(executor, case_list)
-    context, boxes = _observed(arm_context or ArmContext())
+    context, boxes = _observed(_arm_context(cfg, arm_context))
     arms = [get_arm(name, context) for name in cfg.arms]
     records: list[RunRecord] = []
     scratch = Path(tempfile.mkdtemp(prefix="ares-blue-eval-", dir=executor.cfg.work_root))

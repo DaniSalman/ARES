@@ -23,13 +23,12 @@ def _write(tmp_path: Path, data: Any) -> Path:
 def test_valid_config_loads_with_defaults(tmp_path: Path) -> None:
     cfg = load_config(_write(tmp_path, {"arm": "ares-blue-single"}))
     assert cfg == BlueConfig(arm="ares-blue-single")
-    assert (cfg.comment_policy, cfg.model_name, cfg.temperature) == ("raw", "", 0.0)
+    assert cfg.comment_policy == "raw"
     assert (cfg.sample_n, cfg.ranker_reserve, cfg.max_loopbacks) == (3, 0.10, 2)
 
 
 def test_full_config_loads(tmp_path: Path) -> None:
-    data = {"arm": "ares-blue-sample", "comment_policy": "stripped-first",
-            "model_name": "openai/gpt-4o", "temperature": 0.7, "sample_n": 5,
+    data = {"arm": "ares-blue-sample", "comment_policy": "stripped-first", "sample_n": 5,
             "ranker_reserve": 0.2, "max_loopbacks": 1}
     assert load_config(_write(tmp_path, data)).model_dump() == data
 
@@ -38,12 +37,13 @@ def test_full_config_loads(tmp_path: Path) -> None:
     {"arm": "ares-blue-fpq"},  # v2 arm: not a v1 dev-screen arm
     {"arm": "baseline-harness"},
     {"arm": "ares-blue-single", "comment_policy": "loose"},
-    {"arm": "ares-blue-single", "temperature": -0.1},
-    {"arm": "ares-blue-single", "temperature": 2.5},
+    {"arm": "ares-blue-single", "temperature": 0.0},  # the evaluator's, never the config's
+    {"arm": "ares-blue-single", "model_name": "openai/gpt-4o"},
     {"arm": "ares-blue-sample", "sample_n": 0},
     {"arm": "ares-blue-sample", "ranker_reserve": 1.0},
     {"arm": "ares-blue-sample", "ranker_reserve": -0.1},
     {"arm": "ares-blue-phased", "max_loopbacks": -1},
+    {"arm": "ares-blue-phased", "max_loopbacks": 3},  # spec: at most 2 loop-backs
     {"arm": "ares-blue-single", "sample_n": "3"},  # strict: no string coercion
     {"arm": "ares-blue-single", "tools": ["retest"]},  # extra=forbid
     {"comment_policy": "raw"},  # arm is required
@@ -72,18 +72,5 @@ def test_the_four_dev_screen_files_load() -> None:
     cfgs = {p.stem: load_config(p) for p in DEV_SCREEN.glob("*.yaml")}
     assert {c.arm for c in cfgs.values()} == set(ARM_NAMES)
     assert all(c.arm == f"ares-blue-{name}" for name, c in cfgs.items())
-    assert all(c.comment_policy == "raw" and c.temperature == 0.0 for c in cfgs.values())
-    assert all(c.model_name == "" for c in cfgs.values())  # one model for every arm
+    assert all(c.comment_policy == "raw" for c in cfgs.values())
     assert (cfgs["sample"].sample_n, cfgs["sample"].ranker_reserve) == (3, 0.10)
-
-
-def test_resolved_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ARES_MODEL_NAME", raising=False)
-    cfg = BlueConfig(arm="ares-blue-single")
-    with pytest.raises(ValueError, match="no Blue model"):
-        cfg.resolved_model()
-    monkeypatch.setenv("ARES_MODEL_NAME", "env/model")
-    assert cfg.resolved_model() == "env/model"
-    assert cfg.resolved_model("ctx/model") == "ctx/model"
-    assert BlueConfig(arm="ares-blue-single", model_name="cfg/model").resolved_model(
-        "ctx/model") == "cfg/model"

@@ -1,9 +1,8 @@
 # Dev-split screen, explore-blue-architectures design §5 step 1: every v1 arm with
 # comment_policy raw under the reference condition. Not the frozen champion
 # (configs/blue/ares-blue.yaml is written by task 6.3, before the eval freeze tag).
-# model_name is left unset so the evaluator gives every arm the same model.
+# Model and temperature come from the evaluator (ArmContext), the same for every arm.
 arm: ares-blue-sample
 comment_policy: raw
-temperature: 0.0
 sample_n: 3
 ranker_reserve: 0.10
