@@ -23,6 +23,10 @@ dependencies = [
     "httpx>=0.27",            # target interaction
     "rich>=13.7",             # readable CLI trace output
     "opentelemetry-sdk>=1.27",# trajectory tracing
+    # Blue-agent foundation, ratified in docs/decisions/0004-blue-agent-foundation.md
+    # (LangGraph for BlueLoop + arms; models via langchain-litellm on litellm above).
+    "langgraph~=1.2.24",
+    "langchain-litellm~=0.11.2",
 ]
 
 [project.optional-dependencies]

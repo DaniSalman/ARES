@@ -1,0 +1,112 @@
+"""Shared fakes for the Blue-agent tests: tiny tools, a scripted sandbox, a fake retest.
+
+Nothing here runs a model, opens a socket or executes a shell command on the host.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+from ares.blue.loop import BlueTool, LLMReply, ToolError, ToolOutput, tool_call
+from ares.tooling.runner import ToolResult
+
+
+class TextArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = ""
+
+
+class NoArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def echo_tool(name: str = "echo", kind: str = "other", calls: list[str] | None = None) -> BlueTool:
+    """A tool that returns its ``text`` argument and records the call."""
+    seen = calls if calls is not None else []
+
+    def fn(a: TextArgs) -> ToolOutput:
+        seen.append(a.text)
+        return ToolOutput(text=f"echo:{a.text}")
+
+    return BlueTool(name, kind, "echo the text", TextArgs, fn)  # type: ignore[arg-type]
+
+
+def exit_tool(name: str = "submit", fail_first: int = 0) -> BlueTool:
+    """An exit tool; it refuses the first ``fail_first`` calls with a ToolError."""
+    state = {"n": 0}
+
+    def fn(a: TextArgs) -> ToolOutput:
+        state["n"] += 1
+        if state["n"] <= fail_first:
+            raise ToolError("not yet")
+        return ToolOutput(text="done", data={"text": a.text})
+
+    return BlueTool(name, "submit", "end the run", TextArgs, fn)
+
+
+def raising_tool(name: str = "boom") -> BlueTool:
+    def fn(_a: NoArgs) -> ToolOutput:
+        raise ZeroDivisionError("kaboom")
+
+    return BlueTool(name, "other", "always crashes", NoArgs, fn)
+
+
+def big_tool(name: str = "big", size: int = 40_000) -> BlueTool:
+    return BlueTool(name, "other", "returns a big result", NoArgs,
+                    lambda _a: ToolOutput(text="x" * size))
+
+
+def calls(*names_args: tuple[str, dict[str, Any]] | str, tokens: int = 10) -> LLMReply:
+    """An LLM reply calling the given tools (``"name"`` or ``("name", args)``)."""
+    tcs = [tool_call(x) if isinstance(x, str) else tool_call(x[0], x[1]) for x in names_args]
+    return LLMReply(tool_calls=tcs, tokens_in=tokens, tokens_out=tokens)
+
+
+def say(text: str = "thinking", tokens: int = 10) -> LLMReply:
+    """An LLM reply with no tool call."""
+    return LLMReply(text=text, tokens_in=tokens, tokens_out=tokens)
+
+
+class FakeClock:
+    """A manual monotonic clock."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def __call__(self) -> float:
+        return self.t
+
+    def advance(self, s: float) -> None:
+        self.t += s
+
+
+Handler = Callable[[str], tuple[int, str, str]]
+
+
+@dataclass
+class FakeSandbox:
+    """A scripted :class:`~ares.eval.blue.sandbox.Sandbox`; never runs anything.
+
+    ``handler(cmd)`` returns ``(rc, stdout, stderr)`` for a ``bash -lc cmd`` call and
+    may append to ``logs`` (the sandbox's write-deny / egress log).
+    """
+
+    handler: Handler = lambda _cmd: (0, "", "")  # noqa: E731
+    logs: list[str] = field(default_factory=list)
+    calls: list[tuple[list[str], float]] = field(default_factory=list)
+    timed_out: bool = False
+
+    def exec(self, argv: Sequence[str], *, timeout: float) -> ToolResult:
+        self.calls.append((list(argv), timeout))
+        rc, out, err = self.handler(argv[-1])
+        return ToolResult(list(argv), rc, out, err, timed_out=self.timed_out)
+
+    def log_lines(self) -> Iterable[str]:
+        return list(self.logs)
+
+    def stop(self) -> None:
+        pass

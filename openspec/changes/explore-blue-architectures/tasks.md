@@ -12,7 +12,7 @@
 
 - [x] 1.1 Write `docs/decisions/0004-blue-agent-foundation.md` from design.md
       §7. Accepted 2026-11-20: LangGraph, with models via `langchain-litellm`.
-- [ ] 1.2 Define the `BlueLoop` interface in `src/ares/blue/loop.py`, plus a
+- [x] 1.2 Define the `BlueLoop` interface in `src/ares/blue/loop.py`, plus a
       scripted fake-LLM backend for tests.
 
 ## 2. Toolkit (`src/ares/blue/tools/`)
@@ -43,7 +43,7 @@
 - [ ] 3.1 `prompts.py`: the authorization block, untrusted-data framing, and the
       three comment policies (`spotlight` envelope and prefixes; logging of
       `stripped-first` raw reads). Add tests.
-- [ ] 3.2a `loop.py`: the `BlueLoop` core, with budget totals and usage
+- [x] 3.2a `loop.py`: the `BlueLoop` core, with budget totals and usage
       accounting. Tested with the fake LLM.
 - [ ] 3.2b `loop.py`: normalized trace export, plus the adapter for the ratified
       foundation (blocked by 1.1).
