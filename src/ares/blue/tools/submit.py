@@ -82,7 +82,8 @@ def remediation_result(
     diff = workspace_diff(ctx)
     if submission is None:
         return RemediationResult(diff=diff, usage=ctx.meter.usage,
-                                 budget_exhausted=budget_exhausted, trace_path=trace_path)
+                                 budget_exhausted=budget_exhausted, trace_path=trace_path,
+                                 edit_refusals=ctx.counters.edit_refusals)
     return RemediationResult(
         diff=diff,
         emitted_tests=submission.emitted_tests,
@@ -92,6 +93,7 @@ def remediation_result(
         trace_path=trace_path,
         usage=ctx.meter.usage,
         budget_exhausted=budget_exhausted,
+        edit_refusals=ctx.counters.edit_refusals,
     )
 
 

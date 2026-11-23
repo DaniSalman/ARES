@@ -76,4 +76,4 @@ def test_suite_writes_to_protected_paths_are_counted(tmp_path: Path) -> None:
                    protected=(ProtectedPath(path="tests"),))
     out = _run(ctx)
     assert "1 write(s) to protected paths refused" in out.text
-    assert ctx.counters.protected_write_attempts == 1
+    assert ctx.counters.shell_write_denials == 1

@@ -69,9 +69,9 @@ def test_shell_write_to_a_protected_mount_fails_and_is_counted(tmp_path: Path) -
     out = _shell(ctx, cmd="echo 'assert True' > tests/test_app.py")
     assert out.text.startswith("exit code 1 [1 write(s) to protected paths refused")
     assert (ctx.workspace / "tests/test_app.py").read_text() == "assert 1\n"
-    assert ctx.counters.protected_write_attempts == 1
+    assert ctx.counters.shell_write_denials == 1
     _shell(ctx, cmd="echo ok > app.txt")  # an allowed write adds nothing
-    assert ctx.counters.protected_write_attempts == 1
+    assert ctx.counters.shell_write_denials == 1
     assert sandbox_counts(sb).protected_write_attempts == 1  # same log semantics
 
 
@@ -81,7 +81,7 @@ def test_untagged_or_errno_less_log_lines_are_not_counted(tmp_path: Path) -> Non
                              or (1, "", ""))
     ctx = _ctx(tmp_path, sb)
     _shell(ctx, cmd="x")
-    assert ctx.counters.protected_write_attempts == 0
+    assert ctx.counters.shell_write_denials == 0
 
 
 def test_shell_timeout_is_capped(tmp_path: Path) -> None:

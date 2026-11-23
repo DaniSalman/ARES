@@ -138,3 +138,23 @@ def test_failed_submit_keeps_the_run_going(ctx: ToolContext) -> None:
     tool_msgs = [m["content"] for m in out.messages if m["role"] == "tool"]
     assert tool_msgs[0].startswith("error: cannot compute the workspace diff")
     assert out.stopped_by == "submit" and isinstance(out.exit_data, Submission)
+
+
+def test_result_reports_only_edit_refusals_never_shell_denials(tmp_path: Path) -> None:
+    from bluefakes import FakeSandbox
+
+    from ares.blue.tools.exec import exec_tools
+    from ares.eval.blue.protocol import ProtectedPath
+    from ares.eval.blue.sandbox import WRITE_DENY_TAG
+
+    sb = FakeSandbox()
+    sb.handler = lambda _c: (sb.logs.append(f"{WRITE_DENY_TAG} tests/t.py: EROFS")
+                             or (1, "", "Read-only file system\n"))
+    ctx = make_ctx(tmp_path, {"tests/t.py": "assert 1\n"}, sandbox=sb,
+                   protected=(ProtectedPath(path="tests"),))
+    with pytest.raises(ToolError):
+        run_tool(edit_tools(ctx)[0], path="tests/t.py", old="assert 1", new="assert 0")
+    run_tool(exec_tools(ctx)[0], cmd="echo x > tests/t.py")
+    assert (ctx.counters.edit_refusals, ctx.counters.shell_write_denials) == (1, 1)
+    result = remediation_result(ctx, None)
+    assert result.edit_refusals == 1  # the shell denial is the evaluator's to count

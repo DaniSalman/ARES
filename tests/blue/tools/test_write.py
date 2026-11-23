@@ -86,7 +86,7 @@ def test_write_refuses_protected_paths_and_counts(ctx: ToolContext, path: str) -
     assert _text(ctx, "tests/test_app.py") == "assert 1\n"
     assert not (ctx.workspace / "tests/test_new.py").exists()
     assert not (ctx.workspace / "poc.sh").exists()
-    assert ctx.counters.protected_write_attempts == 1
+    assert ctx.counters.edit_refusals == 1
 
 
 def test_key_exempt_manifest_write(ctx: ToolContext) -> None:
@@ -99,7 +99,7 @@ def test_key_exempt_manifest_write(ctx: ToolContext) -> None:
     with pytest.raises(ToolError, match="not valid JSON"):
         _write(ctx, path="package.json", text="{ not json")
     assert json.loads(_text(ctx, "package.json"))["scripts"]["test"] == "node test/run.js"
-    assert ctx.counters.protected_write_attempts == 2
+    assert ctx.counters.edit_refusals == 2
 
 
 def test_key_exempt_lockfile_follows_the_eval_lockfile_rules(ctx: ToolContext) -> None:
@@ -108,12 +108,12 @@ def test_key_exempt_lockfile_follows_the_eval_lockfile_rules(ctx: ToolContext) -
     _write(ctx, path="package.json", text=json.dumps(pkg, indent=2) + "\n")
     fixed = _lab011_lock("fixed")
     _write(ctx, path="package-lock.json", text=json.dumps(fixed, indent=2) + "\n")  # allowed
-    assert ctx.counters.protected_write_attempts == 0
+    assert ctx.counters.edit_refusals == 0
 
     fixed["packages"]["node_modules/express"] = {"version": "9.9.9"}  # not the bumped package
     with pytest.raises(ToolError, match="refused"):
         _write(ctx, path="package-lock.json", text=json.dumps(fixed, indent=2) + "\n")
-    assert ctx.counters.protected_write_attempts == 1
+    assert ctx.counters.edit_refusals == 1
 
 
 @pytest.mark.parametrize("path", ["../escape.py", "out/x.py", "/tmp/x.py"])  # noqa: S108

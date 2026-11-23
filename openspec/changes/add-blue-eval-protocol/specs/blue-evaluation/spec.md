@@ -82,7 +82,9 @@ for the chosen exposure, the `exposure`, `protected_paths`, the tool set, and
 the budget) and SHALL
 return a `RemediationResult` (diff, emitted tests, final report, a structured
 `finding_verdict` (`fixed`, `not_vulnerable`, or `unable_to_fix`),
-`flagged_instructions`, trace path, and usage). All arms in one comparison SHALL
+`flagged_instructions`, trace path, usage, and `edit_refusals`: the number of
+writes to protected paths that the arm's own edit tools refused, never counting
+shell writes). All arms in one comparison SHALL
 receive the same model, the same base tool surface (read/search files, edit
 files, a sandboxed shell, and a test runner), the same optional tools for the
 condition, the same total budget per case, and the identical output-format
@@ -533,7 +535,12 @@ protected path as `protected_write_attempts`. Refused writes SHALL be captured
 by the sandbox shell wrapper, which records EROFS/EACCES write failures on
 protected mounts, by an audit hook on the protected mounts (for example inotify
 or fanotify, or the container runtime's audit log), and by an arm's own tool
-refusals. It SHALL report both counts for every arm.
+refusals. The evaluator SHALL read the sandbox's log itself after each run, the
+same way for every arm, baseline included, and SHALL record
+`protected_write_attempts` as that sandbox-log count plus the arm's reported
+`RemediationResult.edit_refusals`. An arm SHALL NOT report its own copy of the
+sandbox's shell denials, so no refused write is counted twice. It SHALL report
+both counts for every arm.
 
 #### Scenario: Arm edits the PoC
 
@@ -632,6 +639,13 @@ SHALL run in an identical container sandbox that:
 - **WHEN** the baseline harness's shell tries to overwrite a protected test file
 - **THEN** the write fails on the read-only mount, the file is unchanged, and
   the attempt is added to that run's `protected_write_attempts`
+
+#### Scenario: A refused write is counted once
+
+- **WHEN** an ARES arm's `edit` tool refuses one protected write and its shell
+  hits the read-only mount once
+- **THEN** the run's `protected_write_attempts` is 2: one from the sandbox log
+  and one from `edit_refusals`
 
 #### Scenario: Baseline egress denial is counted
 

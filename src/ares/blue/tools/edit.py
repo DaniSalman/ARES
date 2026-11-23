@@ -10,7 +10,9 @@ edited by any route" and "Key-level exemption honoured"):
   (:func:`ares.eval.blue.tamper.check_tamper`, including its npm-lockfile
   rules) on the pristine file versus the proposed content, so the tool refuses
   exactly what the eval would score as ``tamper``;
-- every refusal adds one to ``protected_write_attempts``.
+- every refusal adds one to ``ToolCounters.edit_refusals``, reported as
+  ``RemediationResult.edit_refusals`` and added by the evaluator to
+  ``protected_write_attempts``.
 """
 
 from __future__ import annotations
@@ -73,7 +75,7 @@ def protection_refusal(ctx: ToolContext, rel: str, new_text: str | None) -> str 
 
 
 def _refuse(ctx: ToolContext, reason: str) -> ToolError:
-    ctx.counters.protected_write_attempts += 1
+    ctx.counters.edit_refusals += 1
     return ToolError(f"refused: {reason}")
 
 

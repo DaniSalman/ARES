@@ -149,6 +149,9 @@ class RemediationResult(_Model):
     trace_path: Path | None = None  # normalized trace JSONL
     usage: Usage = Usage()
     budget_exhausted: bool = False
+    # Protected-path writes the arm's own edit tools refused (never shell writes:
+    # the evaluator counts those from the sandbox log for every arm alike).
+    edit_refusals: int = Field(default=0, ge=0)
 
 
 @runtime_checkable

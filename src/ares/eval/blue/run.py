@@ -20,7 +20,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ares.eval.blue.arms import ArmContext, get_arm
@@ -29,7 +29,7 @@ from ares.eval.blue.metrics import PriceTable, cost_of
 from ares.eval.blue.oracles import OracleExecutor
 from ares.eval.blue.protocol import BASE_TOOLS, Budget, Exposure, RemediationTask, RunRecord
 from ares.eval.blue.report import ReportInputs, write_report
-from ares.eval.blue.sandbox import EgressSelfTest
+from ares.eval.blue.sandbox import EgressSelfTest, Sandbox, sandbox_counts
 from ares.eval.blue.selfcheck import validate_cases
 from ares.scope import ScopeError
 from ares.tooling.runner import GuardedRunner
@@ -49,6 +49,26 @@ class RunConfig:
     repetitions: int = 3
     model_name: str = ""
     price: PriceTable | None = None
+
+
+def _observed(context: ArmContext) -> tuple[ArmContext, list[Sandbox]]:
+    """``context`` with a ``sandbox_for`` that remembers every sandbox it starts.
+
+    The evaluator reads those sandboxes' logs itself after each run, so
+    ``protected_write_attempts`` and the egress denials come from the same
+    capture for every arm (a sandbox must keep its log readable after ``stop``).
+    """
+    boxes: list[Sandbox] = []
+    inner = context.sandbox_for
+    if inner is None:
+        return context, boxes
+
+    def sandbox_for(workspace: Path) -> Sandbox:
+        box = inner(workspace)
+        boxes.append(box)
+        return box
+
+    return replace(context, sandbox_for=sandbox_for), boxes
 
 
 def report_text(case: BlueCase, exposure: Exposure, repo_root: Path = REPO_ROOT) -> str:
@@ -79,7 +99,8 @@ def run_eval(
     egress_check()  # raises SandboxEgressError: abort before any scored run
     case_list = list(cases)
     scorable, excluded = validate_cases(executor, case_list)
-    arms = [get_arm(name, arm_context) for name in cfg.arms]
+    context, boxes = _observed(arm_context or ArmContext())
+    arms = [get_arm(name, context) for name in cfg.arms]
     records: list[RunRecord] = []
     scratch = Path(tempfile.mkdtemp(prefix="ares-blue-eval-", dir=executor.cfg.work_root))
     try:
@@ -97,7 +118,9 @@ def run_eval(
                             exposure=exposure, protected_paths=case.task_protected_paths(),
                             tools=cfg.tools, budget=cfg.budget,
                         )
+                        boxes.clear()
                         result = arm.remediate(task)
+                        counts = [sandbox_counts(box) for box in boxes]
                         ex = executor.execute(case, result, provenance="arm")
                         if not ex.scored:
                             raise EvalAbortedError(f"{run_id}: {ex.status}: {ex.reason}")
@@ -105,7 +128,11 @@ def run_eval(
                         records.append(ex.to_record(
                             case, result, run_id=run_id, arm=arm.name, repetition=rep,
                             commit=cfg.commit, exposure=exposure, tools=cfg.tools,
-                            model_name=cfg.model_name, cost_usd=cost))
+                            model_name=cfg.model_name, cost_usd=cost,
+                            sandbox_write_denials=sum(c.protected_write_attempts
+                                                      for c in counts),
+                            sandbox_egress_denials=sum(c.scope_violation_attempts
+                                                       for c in counts)))
                         shutil.rmtree(ws, ignore_errors=True)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

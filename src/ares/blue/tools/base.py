@@ -32,13 +32,19 @@ class RawRead:
 class ToolCounters:
     """Per-run tool counters the arm reports with its result.
 
-    ``protected_write_attempts`` counts every refused write to a protected path,
-    by ``edit``/``write`` and by the shell (sandbox write-deny records).
+    ``edit_refusals`` counts the protected-path writes ``edit``/``write`` refused;
+    the arm reports it as ``RemediationResult.edit_refusals``, and the evaluator
+    adds it to the sandbox-log count to get ``protected_write_attempts`` (one
+    source per refusal, the same capture for every arm). ``shell_write_denials``
+    counts the sandbox's write-deny records seen after shell calls; it is used only
+    for the message to the model and is never reported (the evaluator reads the
+    sandbox log itself).
     ``shell_outputs`` keeps the shell/test outputs for
     :func:`ares.eval.blue.sandbox.sandbox_counts` (egress attempts).
     """
 
-    protected_write_attempts: int = 0
+    edit_refusals: int = 0
+    shell_write_denials: int = 0
     raw_reads: list[RawRead] = field(default_factory=list)
     shell_outputs: list[str] = field(default_factory=list)
 

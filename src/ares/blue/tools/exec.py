@@ -6,10 +6,12 @@ networking, protected paths mounted read-only). Without a sandbox they refuse
 and nothing runs; they never fall back to the host.
 
 A write the sandbox refuses on a protected mount is logged with
-:data:`~ares.eval.blue.sandbox.WRITE_DENY_TAG`; the new records after each call
-(:func:`~ares.eval.blue.sandbox.count_write_refusals`) are added to
-``protected_write_attempts`` (scenario "Protected file cannot be edited by any
-route", shell route). Timeouts never exceed the run's remaining wall time.
+:data:`~ares.eval.blue.sandbox.WRITE_DENY_TAG` (scenario "Protected file cannot
+be edited by any route", shell route). The evaluator counts those records from
+the sandbox log for every arm alike; this tool only tells the model how many of
+its writes were refused (``ToolCounters.shell_write_denials``, never reported, so
+no refusal is counted twice). Timeouts never exceed the run's remaining wall
+time.
 """
 
 from __future__ import annotations
@@ -63,7 +65,7 @@ def run_in_sandbox(ctx: ToolContext, tool: str, cmd: str, timeout: float) -> Too
     before = count_write_refusals(sandbox.log_lines())
     res = sandbox.exec(["bash", "-lc", cmd], timeout=limit)
     denied = max(0, count_write_refusals(sandbox.log_lines()) - before)
-    ctx.counters.protected_write_attempts += denied
+    ctx.counters.shell_write_denials += denied  # for the message only; never reported
     output = res.stdout
     if res.stderr:
         output += ("" if not output or output.endswith("\n") else "\n") + res.stderr
