@@ -62,7 +62,7 @@
       fake-LLM tests.
 - [x] 4.3 `sweep.py`: the Sweep phase (query execution, a triage schema, and a
       rule that every `same-bug` hit must be patched). Add tests.
-- [ ] 4.4 `sample.py`: N sequential runs sharing one budget (ranker reserve,
+- [x] 4.4 `sample.py`: N sequential runs sharing one budget (ranker reserve,
       then 1/N of the remainder each), and the deterministic ranker (§4.4 order),
       whose builds, suite runs and `retest` calls count toward the total. Add
       tests that the ranker uses no hidden oracle and that the total budget

@@ -19,17 +19,16 @@ from __future__ import annotations
 
 from ares.blue.arms.base import (
     ArmDeps,
+    converse,
     export_trace,
     finish_result,
-    first_message,
     open_run,
     retest_runner,
     scratch_dir,
     snapshot,
     trace_file,
 )
-from ares.blue.loop import SUBMIT, BudgetMeter
-from ares.blue.prompts import system_prompt
+from ares.blue.loop import BudgetMeter
 from ares.eval.blue.protocol import RemediationResult, RemediationTask
 
 NAME = "ares-blue-single"
@@ -51,11 +50,7 @@ class SingleArm:
             run = open_run(task, deps, llm=deps.llm_factory(), meter=meter, pristine=pristine,
                            retest=retest_runner(task, deps))
             try:
-                names = [n for n in run.tools if n != SUBMIT]
-                outcome = run.loop.run(
-                    system_prompt(task, deps.comment_policy, run.tools),
-                    [{"role": "user", "content": first_message(run.ctx)}],
-                    allowed_tools=names, exit_tools=(SUBMIT,))
+                outcome = converse(run, deps)
                 path = trace_file(deps, task, NAME)
                 export_trace(path, [run.tracer], run_id=f"{task.case_id}:{NAME}", arm=NAME)
                 return finish_result(run.ctx, outcome, usage=meter.usage, trace_path=path)

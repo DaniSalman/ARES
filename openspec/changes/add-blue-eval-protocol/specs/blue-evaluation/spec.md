@@ -417,6 +417,11 @@ following from a normalized trace, converted per arm:
 - tokens;
 - wall time.
 
+For a best-of-N arm (`ares-blue-sample`), `loc_file@1`, `loc_symbol@1` and
+`steps_to_sink` SHALL be computed from the SELECTED candidate's trace (the arm's
+`trace_path`), while tokens, wall time, usage and cost SHALL sum every sample
+and the ranker; these localisation numbers are descriptive.
+
 `C-big` SHALL be the primary corpus for the navigation ablation, because the
 OWASP labs are single-file and `loc_file@1` is trivially 1 on them. The
 evaluator SHALL also report a `retest` off vs on slice (funnel, composites and

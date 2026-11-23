@@ -115,14 +115,19 @@ def open_run(
     agent: str = "main",
     extra_tools: ExtraTools | None = None,
     on_tool_output: ToolOutputHook | None = None,
+    tracer: RunTracer | None = None,
 ) -> RunParts:
     """The context, toolkit and loop for one conversation on ``task.workspace``.
 
     The toolkit and ``extra_tools`` (e.g. phase exits) are bound to the same
-    context, so the loop refuses any tool on another meter or tracer.
+    context, so the loop refuses any tool on another meter or tracer. ``tracer``
+    may be shared by several conversations (the sample arm's samples), each with
+    its own ``agent`` label. Starting the sandbox is charged to ``meter`` (wall).
     """
-    tracer = RunTracer()
+    tracer = tracer if tracer is not None else RunTracer()
+    start = meter.clock()
     sandbox = deps.sandbox_for(task.workspace) if deps.sandbox_for is not None else None
+    meter.charge(Usage(wall_s=max(0.0, meter.clock() - start)))
     try:
         ctx = ToolContext(workspace=task.workspace, pristine=pristine, task=task, meter=meter,
                           tracer=tracer, sandbox=sandbox, comment_policy=deps.comment_policy)
@@ -148,6 +153,17 @@ def retest_runner(task: RemediationTask, deps: ArmDeps) -> RetestRunner | None:
     if deps.retest_for is None:
         raise ValueError("retest is enabled for this task but the arm has no retest_for")
     return deps.retest_for(task)
+
+
+def converse(run: RunParts, deps: ArmDeps) -> LoopOutcome:
+    """One ``ares-blue-single`` conversation: the whole toolkit, exit = ``submit``."""
+    from ares.blue.loop import SUBMIT
+    from ares.blue.prompts import system_prompt
+
+    names = [n for n in run.tools if n != SUBMIT]
+    return run.loop.run(system_prompt(run.ctx.task, deps.comment_policy, run.tools),
+                        [{"role": "user", "content": first_message(run.ctx)}],
+                        allowed_tools=names, exit_tools=(SUBMIT,))
 
 
 def first_message(ctx: ToolContext) -> str:
@@ -176,9 +192,15 @@ def trace_file(deps: ArmDeps, task: RemediationTask, arm: str) -> Path:
 
 
 def export_trace(path: Path, tracers: Iterable[RunTracer], run_id: str,
-                 arm: str) -> NormalizedTrace:
-    """Merge the tracers' spans (agent labels kept) into one trace and write it."""
-    spans: list[dict[str, Any]] = [s for t in tracers for s in t.span_dicts()]
+                 arm: str, *, agents: Iterable[str] | None = None) -> NormalizedTrace:
+    """Merge the tracers' spans (agent labels kept) into one trace and write it.
+
+    ``agents`` keeps only the spans of those agent labels (e.g. the selected sample).
+    """
+    keep = set(agents) if agents is not None else None
+    spans: list[dict[str, Any]] = [
+        s for t in tracers for s in t.span_dicts()
+        if keep is None or str(s["attributes"].get("ares.agent", "main")) in keep]
     trace = from_otel(spans, run_id=run_id, arm=arm)
     trace.write(path)
     return trace

@@ -125,7 +125,8 @@ candidate and on the pristine build; no model tokens. No part ever silently
 gets zero retests: with any retests in the case budget, the ranker and every
 sample get at least one (the ranker at most `max_retest_calls - N`), or the
 split is refused; with the retest tool off the arm splits a meter with no
-retests. A deterministic ranker picks one candidate. It uses **only signals Blue may see**:
+retests. A deterministic ranker picks one candidate (candidates with an empty diff rank
+last: there is nothing to evaluate). It uses **only signals Blue may see**:
 
 1. the diff applies and builds;
 2. the workspace suite has no newly failing tests;
@@ -134,6 +135,21 @@ retests. A deterministic ranker picks one candidate. It uses **only signals Blue
    unpatched workspace (Blue can check this itself; no hidden oracle is
    involved);
 5. ties go to the smaller diff.
+
+The signals are gathered signal by signal for every candidate; each build,
+suite run, `retest` and test run is one tool call on the ranker's meter. The
+`retest` signal is used only if the ranker can retest **all** N candidates
+(enough retests and tool calls left in its share); otherwise it is skipped for
+every candidate, so no candidate is ranked on a signal the others never got.
+If the ranker's budget runs out during a signal, that signal is dropped for
+all candidates and the ranking falls back to the signals gathered so far, then
+diff size. When `retest` is not in `task.tools`, the evaluator gives the run a
+budget with no retests and the ranker never retests.
+
+Localisation (`loc_*@1`, `steps_to_sink`) is measured on the SELECTED
+candidate's trace (the arm's `trace_path`); the merged trace of all samples and
+the ranker is written next to it (`<trace>.all.jsonl`, agent labels
+`sample-<i>` and `ranker`). Usage and cost sum every sample plus the ranker.
 
 This is the Agentless-style "generate, then select by tests" bet.
 
