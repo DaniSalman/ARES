@@ -125,3 +125,36 @@ def test_shell_refuses_without_running_once_wall_time_is_spent(tmp_path: Path) -
     with pytest.raises(ToolError, match="wall-time budget exhausted"):
         _shell(ctx, cmd="true")
     assert sb.calls == []
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 11: the attached sandbox must protect what the task protects
+# --------------------------------------------------------------------------- #
+
+
+def _spec(ws: Path, protected: tuple[ProtectedPath, ...]) -> Any:
+    from ares.eval.blue.sandbox import SandboxSpec
+
+    return SandboxSpec(image="fake", workspace=ws, protected=protected)
+
+
+def test_a_matching_sandbox_spec_is_accepted(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, FakeSandbox())
+    assert ctx.sandbox is not None and ctx.sandbox.spec.protected == PROTECTED  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("bad", ["no_spec", "other_workspace", "unprotected", "key_exempt"])
+def test_a_sandbox_that_does_not_protect_the_task_is_refused(tmp_path: Path, bad: str) -> None:
+    from dataclasses import replace
+
+    ctx = _ctx(tmp_path, None)
+    box = FakeSandbox()
+    box.spec = {
+        "no_spec": None,
+        "other_workspace": _spec(tmp_path / "elsewhere", PROTECTED),
+        "unprotected": _spec(ctx.workspace, ()),
+        "key_exempt": _spec(ctx.workspace, (ProtectedPath(path="tests",
+                                                          writable_keys=("x",)),)),
+    }[bad]
+    with pytest.raises(ValueError, match="sandbox"):
+        replace(ctx, sandbox=box)

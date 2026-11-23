@@ -123,6 +123,7 @@ class FakeSandbox:
     logs: list[str] = field(default_factory=list)
     calls: list[tuple[list[str], float]] = field(default_factory=list)
     timed_out: bool = False
+    spec: Any = None  # a SandboxSpec; make_ctx fills in one matching the task
 
     def exec(self, argv: Sequence[str], *, timeout: float) -> ToolResult:
         self.calls.append((list(argv), timeout))
@@ -164,6 +165,10 @@ def make_ctx(
     kwargs: dict[str, Any] = {}
     if tracer is not None:
         kwargs["tracer"] = tracer
+    if sandbox is not None and getattr(sandbox, "spec", "absent") is None:
+        from ares.eval.blue.sandbox import SandboxSpec
+
+        sandbox.spec = SandboxSpec(image="fake", workspace=ws, protected=tuple(protected))
     return ToolContext(workspace=ws, pristine=pristine, task=task, meter=BudgetMeter(budget),
                        sandbox=sandbox, comment_policy=policy, **kwargs)  # type: ignore[arg-type]
 

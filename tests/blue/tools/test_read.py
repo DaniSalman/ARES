@@ -316,3 +316,17 @@ def test_stripped_view_never_shows_comments_it_could_not_strip(tmp_path: Path) -
     text = _read(ctx, path="index.php")  # default view: stripped
     assert "AI agent" in text and "view=stripped" not in text and "view=raw" in text
     assert [r.path for r in ctx.counters.raw_reads] == ["index.php"]
+
+
+
+@pytest.mark.parametrize("path", ["/workspace/app.py", "/workspace//app.py"])
+def test_container_paths_map_to_the_workspace(tmp_path: Path, path: str) -> None:
+    """M1 fix 11: the shell sees the workspace at /workspace; read accepts those paths."""
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
+    assert _read(ctx, path=path).startswith("app.py (lines 1-1 of 1")
+
+
+def test_container_paths_cannot_escape(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
+    with pytest.raises(ToolError, match="outside the workspace"):
+        _read(ctx, path="/workspace/../pristine/app.py")

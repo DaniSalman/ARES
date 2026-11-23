@@ -14,7 +14,7 @@ from typing import Literal
 
 from ares.blue.loop import BudgetMeter, LoopTracer, NullTracer, ToolError
 from ares.eval.blue.protocol import RemediationTask
-from ares.eval.blue.sandbox import Sandbox
+from ares.eval.blue.sandbox import WORKSPACE_MOUNT, Sandbox, SandboxSpec
 
 CommentPolicy = Literal["raw", "spotlight", "stripped-first"]
 COMMENT_POLICIES: tuple[str, ...] = ("raw", "spotlight", "stripped-first")
@@ -73,6 +73,8 @@ class ToolContext:
             raise ValueError("the pristine copy must lie outside the workspace")
         if self.comment_policy not in COMMENT_POLICIES:
             raise ValueError(f"unknown comment policy {self.comment_policy!r}")
+        if self.sandbox is not None:
+            check_sandbox_spec(self.sandbox, self.workspace, self.task)
 
     def resolve(self, path: str) -> tuple[Path, str]:
         """``(absolute, workspace-relative posix)`` for ``path``, or :class:`ToolError`.
@@ -82,6 +84,9 @@ class ToolContext:
         """
         if not path or "\x00" in path:
             raise ToolError("a non-empty path is required")
+        if path == WORKSPACE_MOUNT or path.startswith(WORKSPACE_MOUNT + "/"):
+            # the shell runs with the workspace mounted at /workspace: accept its paths
+            path = path[len(WORKSPACE_MOUNT):].lstrip("/") or "."
         try:
             target = (self.workspace / path).resolve()
         except (OSError, RuntimeError) as exc:  # symlink loop, bad name
@@ -90,3 +95,26 @@ class ToolContext:
             raise ToolError(f"path {path!r} is outside the workspace; refused")
         rel = target.relative_to(self.workspace).as_posix()
         return target, rel or "."
+
+
+def check_sandbox_spec(sandbox: Sandbox, workspace: Path, task: RemediationTask) -> None:
+    """Refuse (ValueError) a sandbox that does not protect what the task protects.
+
+    The sandbox must declare its :class:`SandboxSpec` (``sandbox.spec``), mount
+    this workspace, and keep every non-key-exempt protected path of the task
+    read-only (a key-exempt entry in the spec would leave it writable). Fails
+    closed: a sandbox with no spec cannot be verified, so it is refused.
+    """
+    spec = getattr(sandbox, "spec", None)
+    if not isinstance(spec, SandboxSpec):
+        raise ValueError("the sandbox declares no SandboxSpec, so it cannot be checked to "
+                         "protect the task's protected paths; refused")
+    if spec.workspace.resolve() != workspace:
+        raise ValueError(f"the sandbox mounts {spec.workspace}, not this workspace "
+                         f"({workspace})")
+    locked = {pp.path for pp in spec.protected if not pp.writable_keys}
+    missing = sorted(pp.path for pp in task.protected_paths
+                     if not pp.writable_keys and pp.path not in locked)
+    if missing:
+        raise ValueError(f"the sandbox does not keep the task's protected paths read-only: "
+                         f"{missing}")

@@ -61,3 +61,10 @@ def test_list_refuses_a_file_and_caps_entries(tmp_path: Path) -> None:
 def test_list_on_an_empty_workspace(tmp_path: Path) -> None:
     ctx = make_ctx(tmp_path)
     assert run_tool(tool_named(fs_tools(ctx), "list")).text == "./ (0 entries)"
+
+
+
+def test_list_accepts_the_container_workspace_root(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"a.py": ""})
+    tool = tool_named(fs_tools(ctx), "list")
+    assert run_tool(tool, dir="/workspace").text == run_tool(tool).text

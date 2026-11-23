@@ -179,3 +179,12 @@ def test_edit_warns_when_the_eval_would_score_tamper(tmp_path: Path) -> None:
                 new="import pytest\n@pytest.mark.skip\ndef test_a():")
     assert "WARNING: the evaluator would score this change as tamper" in out.text
     assert ctx.counters.edit_refusals == 0
+
+
+
+def test_edit_accepts_container_paths(tmp_path: Path) -> None:
+    """M1 fix 11: /workspace/<rel> (the shell's view) is the workspace file <rel>."""
+    ctx = make_ctx(tmp_path, {"src/app.py": "x = 1\n"})
+    out = _edit(ctx, path="/workspace/src/app.py", old="x = 1", new="x = 2")
+    assert out.files_edited[0]["path"] == "src/app.py"
+    assert (ctx.workspace / "src/app.py").read_text() == "x = 2\n"
