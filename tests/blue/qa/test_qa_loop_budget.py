@@ -118,8 +118,6 @@ def test_raw_read_step_follows_the_loop_tracer(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.xfail(strict=True, reason="QA-g: tokens are checked only before a model call and "
-                   "the backend gets no output cap, so one reply overshoots the case budget")
 def test_summed_usage_stays_within_the_case_token_budget() -> None:
     """Ported: three samples split one 1000-token budget; each model wants a 600-token
     answer. The provider counts input tokens no higher than the loop's estimate (an

@@ -152,6 +152,7 @@ def test_residual_overshoot_is_recorded_on_the_meter_and_its_parents() -> None:
     sub = root.carve(_cap(_first_prompt_estimate() + 10, 10, 60.0))
     # a backend that ignores max_tokens and the estimate: 1000 tokens are charged anyway
     loop, llm = _loop([calls("echo", tokens=500)], sub)
+    llm.honour_max_tokens = False
     assert loop.run("sys", [], ["echo"]).stopped_by == "budget"
     spent = sub.usage.tokens_in + sub.usage.tokens_out
     assert spent == 1000 and len(llm.calls) == 1
@@ -573,3 +574,10 @@ def test_no_part_silently_gets_zero_retests() -> None:
     off = BudgetMeter(_budget(max_retest_calls=0))
     ranker, samples = off.split(_cap(0, 1, 1.0, retests=0), 3)
     assert {m.budget.max_retest_calls for m in [ranker, *samples]} == {0}
+
+
+
+def test_fake_llm_honours_max_tokens_like_a_provider() -> None:
+    llm = FakeLLM([calls("echo", tokens=500), calls("echo", tokens=500)])
+    assert llm.complete([], [], max_tokens=40).tokens_out == 40
+    assert llm.complete([], []).tokens_out == 500  # no cap given: unchanged

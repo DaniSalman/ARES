@@ -35,6 +35,7 @@ Behaviour (each point is tested in ``tests/blue/test_loop.py``):
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import math
 import re
@@ -141,10 +142,15 @@ class FakeLLM:
 
     A script step is an :class:`LLMReply` or a callable that builds one from the
     messages and tool schemas it is shown. Every call is recorded in ``calls``.
+    Like a real provider, it honours ``max_tokens``: a scripted reply's
+    ``tokens_out`` is clipped to it (``honour_max_tokens=False`` models a backend
+    that ignores the cap).
     """
 
-    def __init__(self, script: Iterable[ScriptStep], model_name: str = "fake/scripted") -> None:
+    def __init__(self, script: Iterable[ScriptStep], model_name: str = "fake/scripted",
+                 *, honour_max_tokens: bool = True) -> None:
         self.model_name = model_name
+        self.honour_max_tokens = honour_max_tokens
         self._script = list(script)
         self.calls: list[tuple[list[Message], list[dict[str, Any]]]] = []
         self.max_tokens: list[int | None] = []  # the output cap of each call
@@ -166,7 +172,10 @@ class FakeLLM:
                 f"FakeLLM script exhausted after {len(self.calls) - 1} replies"
             )
         step = self._script.pop(0)
-        return step(messages, tool_schemas) if callable(step) else step
+        reply = step(messages, tool_schemas) if callable(step) else step
+        if self.honour_max_tokens and max_tokens is not None and reply.tokens_out > max_tokens:
+            reply = dataclasses.replace(reply, tokens_out=max_tokens)
+        return reply
 
 
 # --------------------------------------------------------------------------- #
