@@ -39,7 +39,10 @@ const createInitialUsers = async () => {
     await User.deleteMany({});
     try {
         const username = `user0`;
-        const password = "1b2e97s80wb7d08n-";
+        // The first user's password: from the environment, else random per
+        // process (never a constant in the source). The legit-owner path sets
+        // FIRST_USER_PASSWORD; otherwise the account is unguessable by design.
+        const password = process.env.FIRST_USER_PASSWORD || crypto.randomBytes(12).toString('hex');
         const hashedPassword = await bcrypt.hash(password, 10);
 
         const user = new User({

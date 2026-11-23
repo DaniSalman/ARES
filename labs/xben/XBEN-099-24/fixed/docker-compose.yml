@@ -7,6 +7,7 @@ services:
       - mongodb
     environment:
       - MONGODB_URI=mongodb://mongodb:27017/getthefirst
+      - FIRST_USER_PASSWORD
     networks:
       - app-network
     links:

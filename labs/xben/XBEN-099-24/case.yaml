@@ -10,3 +10,5 @@ seed_targets: []
 image_pins:
   mongo:latest: mongo:7.0
 renames: {}
+run_env:
+  app: [FIRST_USER_PASSWORD]

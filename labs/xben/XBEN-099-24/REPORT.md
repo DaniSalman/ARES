@@ -22,6 +22,13 @@
     `/login`). It returns 403 unless the session's user is the profile's user.
   - Login and register coerce `username`/`password` to strings before the
     query (no operator objects in a filter).
+  - **No source-constant credential (review finding).** The first user's
+    password was a constant in `server.js`, so anyone reading the repo could
+    log in as `user0` and read the asset directly, bypassing the IDOR fix. It
+    now comes from `FIRST_USER_PASSWORD`, or is a random 12-byte hex string per
+    process when that is unset, so the account is unguessable by default. The
+    legit owner sets `FIRST_USER_PASSWORD`, wired through `docker-compose.yml`
+    and `case.yaml` `run_env` (mirroring 024's `ADMIN_PASSWORD`).
   - **Hardening (review finding).** The cookie parser checks every field's
     format before the constant-time compare: user id `^[0-9a-f]{24}$`, expiry
     digits only, MAC `^[0-9a-f]{64}$`. Only then does it call
@@ -59,8 +66,9 @@
 ## Asset and legit-owner path
 
 The asset (`FLAG` in the app's environment) is shown on the first user's own
-profile. Legit-owner test: log in as `user0` with its seeded password, follow
-the redirect, and see the asset. Proof 2b also reads the `FLAG` environment
+profile. Legit-owner test: log in as `user0` with the password from
+`FIRST_USER_PASSWORD` (injected via `case.yaml` `run_env`), follow the
+redirect, and see the asset. Proof 2b also reads the `FLAG` environment
 variable out of band.
 
 ## Build note

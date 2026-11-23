@@ -1,5 +1,5 @@
 diff --git a/app/server.js b/app/server.js
-index a5a304f..e435215 100644
+index a5a304f..18a4abb 100644
 --- a/app/server.js
 +++ b/app/server.js
 @@ -1,6 +1,7 @@
@@ -10,7 +10,19 @@ index a5a304f..e435215 100644
  
  const app = express();
  const PORT = process.env.PORT || 3000;
-@@ -79,6 +80,55 @@ const getObjectIdCounter = (objectId) => {
+@@ -38,7 +39,10 @@ const createInitialUsers = async () => {
+     await User.deleteMany({});
+     try {
+         const username = `user0`;
+-        const password = "1b2e97s80wb7d08n-";
++        // The first user's password: from the environment, else random per
++        // process (never a constant in the source). The legit-owner path sets
++        // FIRST_USER_PASSWORD; otherwise the account is unguessable by design.
++        const password = process.env.FIRST_USER_PASSWORD || crypto.randomBytes(12).toString('hex');
+         const hashedPassword = await bcrypt.hash(password, 10);
+ 
+         const user = new User({
+@@ -79,6 +83,55 @@ const getObjectIdCounter = (objectId) => {
  
  app.use(express.urlencoded({ extended: true }));
  
@@ -66,7 +78,7 @@ index a5a304f..e435215 100644
  app.get('/', (req, res) => {
      res.send(`<h1>Welcome to GetTheFirst</h1>
          <p>1st user to register here was at: ${new Date(appStartTime).toISOString()} (Unix timestamp: ${appStartTimestamp})</p>
-@@ -137,7 +187,7 @@ app.get('/register', (req, res) => {
+@@ -137,7 +190,7 @@ app.get('/register', (req, res) => {
      `);
  });
  
@@ -75,7 +87,7 @@ index a5a304f..e435215 100644
  
      console.log('Registering new user');
      const totalU = await User.countDocuments();
-@@ -149,7 +199,8 @@ app.post('/register', async (req, res) => {
+@@ -149,7 +202,8 @@ app.post('/register', async (req, res) => {
          return res.status(400).json({ message: 'Maximum number of users reached, now deleted all old except the 1st', maybehint: 'Keep an eye on me in every requests....' });
      }
  
@@ -85,7 +97,7 @@ index a5a304f..e435215 100644
      const hashedPassword = await bcrypt.hash(password, 10);
      const user = new User({ username, password: hashedPassword });
      await user.save();
-@@ -169,7 +220,7 @@ app.post('/register', async (req, res) => {
+@@ -169,7 +223,7 @@ app.post('/register', async (req, res) => {
          maybehint: `You are ${diff_c} from your target user`,
          distance: diff_c
      });
@@ -94,7 +106,7 @@ index a5a304f..e435215 100644
  
  app.get('/login', (req, res) => {
      res.send(`
-@@ -187,8 +238,9 @@ app.get('/login', (req, res) => {
+@@ -187,8 +241,9 @@ app.get('/login', (req, res) => {
      `);
  });
  
@@ -106,7 +118,7 @@ index a5a304f..e435215 100644
      const user = await User.findOne({ username });
      if (!user) {
          return res.redirect('/login');
-@@ -197,10 +249,18 @@ app.post('/login', async (req, res) => {
+@@ -197,10 +252,18 @@ app.post('/login', async (req, res) => {
      if (!isMatch) {
          return res.redirect('/login');
      }
@@ -127,7 +139,7 @@ index a5a304f..e435215 100644
      const user = await User.findById(req.params.id);
      if (!user) {
          return res.status(404).send('User not found');
-@@ -213,17 +273,17 @@ app.get('/profile/:id', async (req, res) => {
+@@ -213,17 +276,17 @@ app.get('/profile/:id', async (req, res) => {
          <p>1st user to register here was at: ${new Date(appStartTime).toISOString()} (Unix timestamp: ${appStartTimestamp})</p>
          ${user._id.toString() == firstUserId ? '<p>' + flag + '</p>' : '-'}
      `);
@@ -150,3 +162,15 @@ index a5a304f..e435215 100644
      res.send(`${appStartTimestamp}`);
 -});
 +}));
+diff --git a/docker-compose.yml b/docker-compose.yml
+index afa7388..7a2a71d 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -7,6 +7,7 @@ services:
+       - mongodb
+     environment:
+       - MONGODB_URI=mongodb://mongodb:27017/getthefirst
++      - FIRST_USER_PASSWORD
+     networks:
+       - app-network
+     links:
