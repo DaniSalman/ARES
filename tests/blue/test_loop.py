@@ -35,7 +35,9 @@ from ares.blue.loop import (
     LLMReply,
     cap_text,
     estimate_input_tokens,
+    nudge,
     tool_call,
+    trailing_json_object,
 )
 from ares.eval.blue.protocol import Budget, Usage
 
@@ -495,3 +497,50 @@ def test_calls_after_an_exit_or_budget_stop_say_why_they_did_not_run() -> None:
     loop, _ = _loop([LLMReply(tool_calls=[tool_call("echo")] * 3)], meter)
     texts = _tool_texts(loop.run("sys", [], ["echo"]).messages)
     assert texts[1] == texts[2] == "not executed: tool-call budget exhausted"
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 9: the nudge names submit; a trailing JSON object is the submission
+# --------------------------------------------------------------------------- #
+
+
+def test_nudge_tells_the_model_to_call_submit() -> None:
+    assert "calling submit" in NUDGE and "plain reply does not end the run" in NUDGE
+    assert "calling done" in nudge(["done"]) and "submit" not in nudge(["done"])
+    loop, llm = _loop([say("a"), calls("submit")])
+    loop.run("sys", [], ["echo"])
+    assert llm.calls[1][0][-1] == {"role": "user", "content": NUDGE}
+
+
+@pytest.mark.parametrize("text", [
+    '{"text": "fixed"}',
+    'All done.\n{"text": "fixed"}',
+    'All done.\n```json\n{"text": "fixed"}\n```\n',
+    'I considered {"not": "this"} first.\n{"text": "fixed"}  ',
+])
+def test_trailing_json_object_is_parsed(text: str) -> None:
+    assert trailing_json_object(text) == {"text": "fixed"}
+
+
+@pytest.mark.parametrize("text", [
+    "", "no json here", '{"text": "fixed"} and then more words', "[1, 2]", '{"broken": }',
+])
+def test_no_trailing_json_object(text: str) -> None:
+    assert trailing_json_object(text) is None
+
+
+def test_a_trailing_json_reply_without_submit_is_submitted() -> None:
+    loop, llm = _loop([say('Here is my report.\n{"text": "patched"}')])
+    out = loop.run("sys", [], ["echo"])
+    assert out.stopped_by == "submit" and out.exit_data == {"text": "patched"}
+    assert len(llm.calls) == 1  # no nudge, no further model call
+    assistant = out.messages[0]
+    assert assistant["tool_calls"][0]["name"] == "submit"
+    assert assistant["tool_calls"][0]["args"] == {"text": "patched"}
+
+
+def test_the_fallback_applies_only_when_submit_is_an_exit_of_this_run() -> None:
+    loop, _ = _loop([say('{"text": "x"}'), calls("done")], None, exit_tool("done"))
+    out = loop.run("sys", [], ["echo"], exit_tools=("done",))
+    assert out.stopped_by == "phase_exit"  # the JSON reply only earned a nudge
+    assert out.messages[1] == {"role": "user", "content": nudge(["done"])}

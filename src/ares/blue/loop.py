@@ -37,6 +37,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -52,10 +53,18 @@ from ares.eval.blue.trace import ToolKind
 MAX_RESULT_BYTES = 16 * 1024
 MAX_NO_TOOL_REPLIES = 3
 SUBMIT = "submit"
-NUDGE = (
-    "Your last reply called no tool. Work only through the tools offered to you, "
-    "and end the run by calling the exit tool."
-)
+def nudge(exit_tools: Iterable[str]) -> str:
+    """The message after a reply without a tool call; it names the exit tool(s)."""
+    exits = sorted(exit_tools)
+    if exits == [SUBMIT]:
+        how = ("end the run by calling submit with your final JSON object as its "
+               "arguments; a JSON object written as a plain reply does not end the run")
+    else:
+        how = f"end this step by calling {' or '.join(exits)}"
+    return f"Your last reply called no tool. Work only through the tools offered to you, {how}."
+
+
+NUDGE = nudge([SUBMIT])
 
 Message = dict[str, Any]
 StopReason = Literal["submit", "phase_exit", "budget", "no_tool", "error"]
@@ -559,7 +568,8 @@ class LoopState(TypedDict, total=False):
     reason: str
 
 
-ResultRenderer = Callable[[BlueTool, ToolOutput], str]
+# Renders every tool message the model sees: (tool or tool name, output) -> text.
+ResultRenderer = Callable[["BlueTool | str", ToolOutput], str]
 
 
 class LoopCore:
@@ -617,10 +627,14 @@ class LoopCore:
         calls: list[ToolCall] = []
         for tc in reply.tool_calls:
             call_id = tc.get("id") or ""
-            while not call_id or call_id in seen:
-                call_id = loop.next_call_id()
+            if not call_id or call_id in seen:
+                call_id = _fresh_id(loop, seen)
             seen.add(call_id)
             calls.append(ToolCall(id=call_id, name=tc["name"], args=dict(tc.get("args") or {})))
+        if not calls and SUBMIT in self.exit_tools and SUBMIT in self.offered:
+            final = trailing_json_object(reply.text)
+            if final is not None:  # the shared output format says "end with a JSON object"
+                calls.append(ToolCall(id=_fresh_id(loop, seen), name=SUBMIT, args=final))
         messages.append({"role": "assistant", "content": reply.text,
                          "tool_calls": [dict(c) for c in calls]})
         if calls:
@@ -630,7 +644,7 @@ class LoopCore:
             return {"messages": messages, "pending": [], "no_tool_streak": streak,
                     "stopped_by": "no_tool",
                     "reason": f"{streak} consecutive replies without a tool call"}
-        messages.append({"role": "user", "content": NUDGE})
+        messages.append({"role": "user", "content": nudge(self.exit_tools)})
         return {"messages": messages, "pending": [], "no_tool_streak": streak}
 
     def tools_step(self, state: LoopState) -> LoopState:
@@ -641,7 +655,7 @@ class LoopCore:
         skipped = ""
         for call in state.get("pending", []):
             if stopped is not None:
-                messages.append(_tool_message(call, skipped))
+                messages.append(self._message(call, skipped))
                 continue
             try:
                 meter.require(tool_calls=1)
@@ -649,13 +663,13 @@ class LoopCore:
                 stopped = "budget"
                 update["reason"] = str(exc)
                 skipped = f"not executed: {exc}"
-                messages.append(_tool_message(call, skipped))
+                messages.append(self._message(call, skipped))
                 continue
             meter.charge(Usage(tool_calls=1))
             start = meter.clock()
             text, ok, out, args = self._execute(call)
             meter.charge(Usage(wall_s=meter.clock() - start))
-            messages.append(_tool_message(call, text))
+            messages.append(self._message(call, text, out))
             if ok and call["name"] in self.exit_tools:
                 stopped = "submit" if call["name"] == SUBMIT else "phase_exit"
                 skipped = ("not executed: the run ended when submit succeeded"
@@ -669,8 +683,18 @@ class LoopCore:
             update["stopped_by"] = stopped
         return update
 
+    def _message(self, call: ToolCall, text: str, out: ToolOutput | None = None) -> Message:
+        """The tool message the model sees; ``render_result`` applies to every one of
+        them (results, harness errors and refusals alike)."""
+        render = self.loop.render_result
+        if render is not None:
+            shown = ToolOutput(**{**out.__dict__, "text": text}) if out else ToolOutput(text=text)
+            tool = self.offered.get(call["name"])
+            text = render(tool if tool is not None else call["name"], shown)
+        return _tool_message(call, text)
+
     def _execute(self, call: ToolCall) -> tuple[str, bool, ToolOutput | None, dict[str, Any]]:
-        """Run one tool call; every failure becomes an error result."""
+        """Run one tool call; every failure becomes an error result (capped, unrendered)."""
         loop = self.loop
         name, args = call["name"], dict(call["args"])
         tool = self.offered.get(name)
@@ -680,7 +704,7 @@ class LoopCore:
                 err = (f"error: tool {name!r} is not available here; "
                        f"available tools: {sorted(self.offered)}")
                 span.finish(args, None, err)
-                return err, False, None, args
+                return cap_text(err), False, None, args
             try:
                 parsed = tool.parse(args)
                 args = parsed.model_dump(mode="json")
@@ -688,20 +712,55 @@ class LoopCore:
             except ValidationError as exc:
                 err = f"error: invalid arguments for {name}: {_validation_summary(exc)}"
                 span.finish(args, None, err)
-                return err, False, None, args
+                return cap_text(err), False, None, args
             except ToolError as exc:
                 err = f"error: {exc}"
                 meta = ToolOutput(text="", attributes=exc.attributes) if exc.attributes else None
                 span.finish(args, meta, err)
-                return err, False, None, args
+                return cap_text(err), False, None, args
             except Exception as exc:  # noqa: BLE001 - a tool crash is reported, never raised
                 err = f"error: {name} failed: {type(exc).__name__}: {exc}"
                 span.finish(args, None, err)
-                return err, False, None, args
+                return cap_text(err), False, None, args
             span.finish(args, out, None)
-        capped = ToolOutput(**{**out.__dict__, "text": cap_text(out.text)})
-        text = loop.render_result(tool, capped) if loop.render_result else capped.text
-        return text, True, out, args
+        return cap_text(out.text), True, out, args
+
+
+_FENCED = re.compile(r"```(?:json)?\s*(\{.*\})\s*```\s*$", re.DOTALL | re.IGNORECASE)
+_MAX_FALLBACK_CHARS = 64 * 1024
+
+
+def trailing_json_object(text: str) -> dict[str, Any] | None:
+    """The JSON object a reply ends with (optionally in a ```json fence), else None.
+
+    The submit fallback: a model that follows the shared output-format text
+    literally ends its reply with the JSON object instead of calling submit.
+    """
+    body = text.strip()
+    fenced = _FENCED.search(body)
+    if fenced:
+        body = fenced.group(1)
+    body = body[-_MAX_FALLBACK_CHARS:]
+    if not body.endswith("}"):
+        return None
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(body):
+        if ch != "{":
+            continue
+        try:
+            obj, end = decoder.raw_decode(body, i)
+        except ValueError:
+            continue
+        if end == len(body) and isinstance(obj, dict):
+            return obj
+    return None
+
+
+def _fresh_id(loop: BlueLoop, seen: set[str]) -> str:
+    call_id = loop.next_call_id()
+    while call_id in seen:
+        call_id = loop.next_call_id()
+    return call_id
 
 
 def _call_ids(messages: Iterable[Message]) -> set[str]:

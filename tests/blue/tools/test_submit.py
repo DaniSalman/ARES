@@ -182,3 +182,22 @@ def test_result_reports_the_usage_it_is_given_not_the_contexts_meter(ctx: ToolCo
     assert (result.usage.tool_calls, result.usage.tokens_in) == (9, 30)
     with pytest.raises(TypeError):
         remediation_result(sample_ctx, None)  # type: ignore[call-arg]  # usage is required
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 9: a reply that ends with the output-format JSON is the submission
+# --------------------------------------------------------------------------- #
+
+
+def test_trailing_json_reply_is_validated_by_the_real_submit_tool(ctx: ToolContext) -> None:
+    import json
+
+    from bluefakes import say
+
+    bad = say('Done.\n{"final_report": "r", "finding_verdict": "maybe"}')
+    good = say("Done.\n```json\n" + json.dumps(_submit_args()) + "\n```")
+    out = _loop(ctx, [bad, good]).run("sys", [], [])
+    assert out.stopped_by == "submit" and isinstance(out.exit_data, Submission)
+    tool_texts = [m["content"] for m in out.messages if m["role"] == "tool"]
+    assert tool_texts[0].startswith("error: invalid arguments for submit")
+    assert out.exit_data.finding_verdict == _submit_args()["finding_verdict"]

@@ -217,8 +217,8 @@ def read_file(ctx: ToolContext, args: ReadArgs) -> ToolOutput:
                 from exc
     lines = _split_lines(shown_text)
     marked: set[int] = set()
-    if ctx.comment_policy == "spotlight":
-        marked = _comment_lines_or_none(rel, text)
+    if ctx.comment_policy == "spotlight" and shown_text is text:  # a stripped view has no
+        marked = _comment_lines_or_none(rel, text)                # comments left to mark
     n = len(lines)
     start = args.start or 1
     end = min(args.end or n, n)
