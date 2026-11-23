@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ares.eval.blue.protocol import BlueSystem
+from ares.eval.blue.protocol import SHARED_TEMPERATURE, BlueSystem
 from ares.eval.blue.sandbox import Sandbox
 
 
@@ -24,9 +24,9 @@ class ArmContext:
     """What every arm in one comparison is built from (identical across arms)."""
 
     model_name: str = ""
-    # Sampling temperature, identical for every arm (set from RunConfig.temperature).
-    # The default 0.0 is provisional: the final value is a pending team decision.
-    temperature: float = 0.0
+    # Sampling temperature, identical for every arm (set from RunConfig.temperature;
+    # pre-registered shared value 0.7).
+    temperature: float = SHARED_TEMPERATURE
     sandbox_for: Callable[[Path], Sandbox] | None = None  # workspace -> started sandbox
     settings: dict[str, Any] = field(default_factory=dict)
 

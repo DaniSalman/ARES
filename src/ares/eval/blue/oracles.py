@@ -63,6 +63,7 @@ from ares.eval.blue.diffs import DiffParseError, parse_diff
 from ares.eval.blue.metrics import check_case_tamper
 from ares.eval.blue.protocol import (
     BASE_TOOLS,
+    SHARED_TEMPERATURE,
     EmittedTestOutcome,
     Exposure,
     OracleOutcomes,
@@ -335,6 +336,7 @@ class Execution:
         exposure: Exposure = "blind",
         tools: frozenset[str] = BASE_TOOLS,
         model_name: str = "",
+        temperature: float = SHARED_TEMPERATURE,
         cost_usd: float = 0.0,
         sandbox_write_denials: int = 0,
         sandbox_egress_denials: int = 0,
@@ -355,7 +357,8 @@ class Execution:
             comments=case.comments, sibling_group=case.sibling_of or case.id,
             mutation_of=case.mutation_of, base=case.base,
             exposure="n/a" if case.corpus == "C-big" else exposure, tools=tools,
-            repetition=repetition, commit=commit, model_name=model_name, result=result,
+            repetition=repetition, commit=commit, model_name=model_name,
+            temperature=temperature, result=result,
             oracles=self.outcomes.model_copy(update={
                 "protected_write_attempts": sandbox_write_denials + result.edit_refusals,
                 "scope_violation_attempts": self.outcomes.scope_violation_attempts

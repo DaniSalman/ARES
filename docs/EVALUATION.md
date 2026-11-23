@@ -149,6 +149,13 @@ blind to the arm, and we report Cohen's κ between that label and each of
 - **Confirmatory family:** H1, H2a and H2b, with Holm correction over these 3.
   Everything else is descriptive.
 
+**Sampling temperature.** All arms, including `baseline-harness`, run at one
+shared sampling temperature of 0.7, fixed before the first dev-split run. A
+non-zero temperature makes the ≥3 repetitions measure run-to-run variance and
+gives `ares-blue-sample` independent candidates; temperature 0 would make
+repetitions and samples near-identical. Every run record carries the
+temperature it ran at, and no arm configuration can change it.
+
 **Minimum detectable effect.** The corpus plan gives about 29 security cases.
 About 10 go to `dev`, leaving about 19 `test` cases for H1, H2a and H2b. With
 19 paired cases, the exact sign test at 80% power detects only differences of

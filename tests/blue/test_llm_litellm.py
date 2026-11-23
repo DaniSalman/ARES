@@ -23,6 +23,7 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "ares"
 def test_construction_only() -> None:
     backend = ChatLiteLLMBackend("openai/gpt-4o-mini", temperature=0.0)
     assert backend.model_name == "openai/gpt-4o-mini" and backend.temperature == 0.0
+    assert ChatLiteLLMBackend("openai/gpt-4o-mini").temperature == 0.7  # the shared default
 
 
 def test_construction_needs_a_model_name() -> None:

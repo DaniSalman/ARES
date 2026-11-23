@@ -86,7 +86,7 @@ def from_langchain(ai: AIMessage, model: str) -> LLMReply:
 class ChatLiteLLMBackend:
     """``LLMBackend`` over ``langchain_litellm.ChatLiteLLM``."""
 
-    def __init__(self, model_name: str, temperature: float = 0.0, **kwargs: Any) -> None:
+    def __init__(self, model_name: str, temperature: float = 0.7, **kwargs: Any) -> None:
         from langchain_litellm import ChatLiteLLM
 
         if not model_name:

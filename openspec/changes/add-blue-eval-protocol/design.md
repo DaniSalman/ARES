@@ -307,6 +307,14 @@ stratification and same-split rules.
 
 - All arms use the **same model and version**, temperature, and system-level
   authorisation block. Only the harness differs.
+- **Temperature.** All arms, including `baseline-harness`, run at one shared
+  sampling temperature of **0.7**, fixed before the first dev-split run. A
+  non-zero temperature makes the ≥3 repetitions measure run-to-run variance and
+  gives `ares-blue-sample` independent candidates; temperature 0 would make
+  repetitions and samples near-identical. It is one value per evaluation
+  (`RunConfig.temperature`, `ares eval blue --temperature`), handed to every
+  arm through `ArmContext`; an arm's config file can never set it, and every
+  `RunRecord` carries it.
 - All arms get the **same base tool surface**: read/search files, edit files, a
   sandboxed shell, and a test runner. The optional tools (`code_graph`,
   `retest`, §3.1) are switched on or off identically for every arm.

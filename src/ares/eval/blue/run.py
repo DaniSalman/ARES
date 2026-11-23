@@ -27,7 +27,14 @@ from ares.eval.blue.arms import ArmContext, get_arm
 from ares.eval.blue.cases import REPO_ROOT, BlueCase
 from ares.eval.blue.metrics import PriceTable, cost_of
 from ares.eval.blue.oracles import OracleExecutor
-from ares.eval.blue.protocol import BASE_TOOLS, Budget, Exposure, RemediationTask, RunRecord
+from ares.eval.blue.protocol import (
+    BASE_TOOLS,
+    SHARED_TEMPERATURE,
+    Budget,
+    Exposure,
+    RemediationTask,
+    RunRecord,
+)
 from ares.eval.blue.report import ReportInputs, write_report
 from ares.eval.blue.sandbox import EgressSelfTest, Sandbox, sandbox_counts
 from ares.eval.blue.selfcheck import validate_cases
@@ -48,8 +55,8 @@ class RunConfig:
     tools: frozenset[str] = BASE_TOOLS
     repetitions: int = 3
     model_name: str = ""
-    # Provisional default; the final temperature is a pending team decision.
-    temperature: float = 0.0
+    # One shared sampling temperature for every arm (pre-registered: 0.7).
+    temperature: float = SHARED_TEMPERATURE
     price: PriceTable | None = None
 
 
@@ -140,7 +147,8 @@ def run_eval(
                         records.append(ex.to_record(
                             case, result, run_id=run_id, arm=arm.name, repetition=rep,
                             commit=cfg.commit, exposure=exposure, tools=cfg.tools,
-                            model_name=cfg.model_name, cost_usd=cost,
+                            model_name=cfg.model_name, temperature=cfg.temperature,
+                            cost_usd=cost,
                             sandbox_write_denials=sum(c.protected_write_attempts
                                                       for c in counts),
                             sandbox_egress_denials=sum(c.scope_violation_attempts

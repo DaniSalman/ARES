@@ -160,9 +160,38 @@ def test_conflicting_context_model_aborts(tmp_path: Path, make_case: Any,
                  arm_context=ArmContext(model_name="m/two"))
 
 
-def test_cli_temperature_flag_defaults_to_zero() -> None:
-    from ares.cli import build_parser
+# --------------------------------------------------------------------------- #
+# M1 fix 4b: one shared, pre-registered temperature of 0.7
+# --------------------------------------------------------------------------- #
 
+
+def test_shared_temperature_defaults_to_0_7() -> None:
+    from ares.cli import build_parser
+    from ares.eval.blue.protocol import SHARED_TEMPERATURE
+
+    assert SHARED_TEMPERATURE == 0.7
+    assert RunConfig(arms=("a",), budget=BUDGET, commit="c").temperature == 0.7
+    assert ArmContext().temperature == 0.7
     p = build_parser()
-    assert p.parse_args(["eval", "blue"]).temperature == 0.0
-    assert p.parse_args(["eval", "blue", "--temperature", "0.7"]).temperature == 0.7
+    assert p.parse_args(["eval", "blue"]).temperature == SHARED_TEMPERATURE
+    assert p.parse_args(["eval", "blue", "--temperature", "0.2"]).temperature == 0.2
+
+
+def test_every_run_record_carries_the_runs_temperature(
+    tmp_path: Path, make_case: Any, records: list[RunRecord]
+) -> None:
+    for temperature, out in ((None, "default"), (0.3, "explicit")):
+        kw = {} if temperature is None else {"temperature": temperature}
+        (tmp_path / out).mkdir()
+        cfg = RunConfig(arms=(CountingArm.name,), budget=BUDGET, commit="c0ffee", repetitions=1,
+                        **kw)  # type: ignore[arg-type]
+        run_eval([make_case("c1")], cfg, executor=FakeExecutor(tmp_path / out),  # type: ignore[arg-type]
+                 egress_check=lambda: EgressSelfTest(True, "ok"), out_dir=tmp_path / out / "o",
+                 arm_context=ArmContext(sandbox_for=lambda _ws: LogSandbox()))
+    assert [r.temperature for r in records] == [0.7, 0.3]
+    # JSONL round trip keeps it; an old record without the field reads as the default
+    back = RunRecord.model_validate_json(records[1].model_dump_json())
+    assert back.temperature == 0.3
+    legacy = records[0].model_dump(mode="json")
+    del legacy["temperature"]
+    assert RunRecord.model_validate(legacy).temperature == 0.7

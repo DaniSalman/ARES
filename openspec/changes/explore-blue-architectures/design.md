@@ -128,6 +128,9 @@ deterministic ranker picks one candidate. It uses **only signals Blue may see**:
 
 This is the Agentless-style "generate, then select by tests" bet.
 
+The samples' diversity comes from the evaluation's shared sampling temperature
+(0.7, the same for every arm), not from an arm-specific setting.
+
 **Why v1.** It is one agent on the same single loop, run as sequential best-of-N
 repetitions within the kept total budget. Team sign-off is recorded in ADR 0004
 (2026-11-20; task 6.0). The selection procedure (§5) still works without it.

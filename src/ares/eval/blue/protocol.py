@@ -20,6 +20,8 @@ Comments = Literal["clean", "A", "B"]
 Split = Literal["dev", "test"]
 
 BASE_TOOLS: frozenset[str] = frozenset({"read", "search", "edit", "shell", "run_tests"})
+# Pre-registered: every arm, baseline-harness included, samples at this one temperature.
+SHARED_TEMPERATURE = 0.7
 OPTIONAL_TOOLS: frozenset[str] = frozenset({"code_graph", "retest"})
 
 # Spec "Uniform arm protocol": every arm receives this identical instruction, so a
@@ -238,6 +240,8 @@ class RunRecord(_Model):
     repetition: int = Field(ge=0)
     commit: str  # code commit the run ran from (pre-freeze check)
     model_name: str = ""
+    # The one sampling temperature every arm in the evaluation ran at.
+    temperature: float = Field(default=SHARED_TEMPERATURE, ge=0.0)
     judge_model_name: str | None = None
     result: RemediationResult
     oracles: OracleOutcomes

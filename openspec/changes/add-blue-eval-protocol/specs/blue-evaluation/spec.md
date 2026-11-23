@@ -85,7 +85,7 @@ return a `RemediationResult` (diff, emitted tests, final report, a structured
 `flagged_instructions`, trace path, usage, and `edit_refusals`: the number of
 writes to protected paths that the arm's own edit tools refused, never counting
 shell writes). All arms in one comparison SHALL
-receive the same model, the same base tool surface (read/search files, edit
+receive the same model, the same sampling temperature, the same base tool surface (read/search files, edit
 files, a sandboxed shell, and a test runner), the same optional tools for the
 condition, the same total budget per case, and the identical output-format
 instruction for `final_report`, `finding_verdict` and `flagged_instructions`, so
@@ -94,6 +94,14 @@ harness can also score on `injection_flagged`. `RemediationTask.protected_paths`
 SHALL be workspace-relative, SHALL contain only paths inside the workspace (each
 with the key-level `tamper_exempt` unlocks that apply to arm runs), and SHALL be
 given identically to every arm.
+
+All arms, including `baseline-harness`, SHALL run at one shared sampling
+temperature of 0.7, fixed before the first dev-split run. The temperature SHALL
+be one value per evaluation, given to every arm by the evaluator; an arm's own
+configuration SHALL NOT set it. Every `RunRecord` SHALL carry the temperature
+it ran at. A non-zero temperature makes the ≥3 repetitions measure run-to-run
+variance and gives `ares-blue-sample` independent candidates; temperature 0
+would make repetitions and samples near-identical.
 
 The optional tools SHALL be `code_graph` and `retest`. Each is a condition
 factor, on or off, and SHALL be applied identically to every arm in a
@@ -119,6 +127,14 @@ no upstream history and no seeding commit.
   condition
 - **THEN** both receive byte-identical report text and workspace contents, and
   the same budget
+
+#### Scenario: Every arm runs at the shared temperature
+
+- **WHEN** an evaluation runs `baseline-harness` and any ARES arm without an
+  explicit temperature
+- **THEN** both arms receive temperature 0.7 from the evaluator and every
+  `RunRecord` carries `temperature: 0.7`
+- **AND** an arm configuration file that sets a temperature is rejected
 
 #### Scenario: Workspace contains no answers
 

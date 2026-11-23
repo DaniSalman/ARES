@@ -167,8 +167,9 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--max-tool-calls", type=int, default=100)
     eb.add_argument("--max-wall-s", type=float, default=1800.0)
     eb.add_argument("--model", default="")
-    eb.add_argument("--temperature", type=float, default=0.0,
-                    help="Sampling temperature for every arm (provisional default 0.0).")
+    # default = protocol.SHARED_TEMPERATURE (kept literal so the parser stays import-light; tested)
+    eb.add_argument("--temperature", type=float, default=0.7,
+                    help="Sampling temperature shared by every arm (pre-registered 0.7).")
     eb.add_argument("--commit", default=None,
                     help="Code commit recorded on every run (default: git rev-parse HEAD).")
     eb.add_argument("--freeze-tag", help="Flag test-split runs not descending from this tag.")

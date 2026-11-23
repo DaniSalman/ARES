@@ -38,6 +38,7 @@ def test_full_config_loads(tmp_path: Path) -> None:
     {"arm": "baseline-harness"},
     {"arm": "ares-blue-single", "comment_policy": "loose"},
     {"arm": "ares-blue-single", "temperature": 0.0},  # the evaluator's, never the config's
+    {"arm": "ares-blue-sample", "temperature": 0.7},  # even the shared value is refused
     {"arm": "ares-blue-single", "model_name": "openai/gpt-4o"},
     {"arm": "ares-blue-sample", "sample_n": 0},
     {"arm": "ares-blue-sample", "ranker_reserve": 1.0},
