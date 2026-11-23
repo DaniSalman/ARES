@@ -5,6 +5,9 @@ Spec "Shared loop with budget and usage", scenario "Budget exhaustion".
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 import pytest
 from bluefakes import (
     FakeClock,
@@ -30,6 +33,8 @@ from ares.blue.loop import (
     FakeLLMExhausted,
     LLMReply,
     cap_text,
+    estimate_input_tokens,
+    tool_call,
 )
 from ares.eval.blue.protocol import Budget, Usage
 
@@ -87,13 +92,68 @@ def test_submit_counts_as_a_tool_call() -> None:
     assert loop.run("sys", [], ["echo"]).stopped_by == "budget"
 
 
+def _first_prompt_estimate() -> int:
+    loop, _ = _loop([])
+    schemas = [loop.tools[n].schema() for n in sorted(("echo", "submit"))]
+    return estimate_input_tokens([{"role": "system", "content": "sys"}], schemas)
+
+
 def test_token_budget_stops_before_the_next_model_call() -> None:
-    meter = BudgetMeter(_budget(max_tokens=30))
-    loop, llm = _loop([calls("echo", tokens=20), calls("echo")], meter)
+    est = _first_prompt_estimate()
+    meter = BudgetMeter(_budget(max_tokens=est + 50))
+    first = LLMReply(tool_calls=[tool_call("echo")], tokens_in=est, tokens_out=20)
+    loop, llm = _loop([first, calls("echo")], meter)
     out = loop.run("sys", [], ["echo"])
     assert out.stopped_by == "budget" and "token" in out.reason
-    assert len(llm.calls) == 1
-    assert meter.usage.tokens_in + meter.usage.tokens_out == 40  # overshoot is recorded
+    assert len(llm.calls) == 1  # 30 tokens left cannot hold the next prompt
+    assert llm.max_tokens == [50]  # remaining - estimate
+    assert meter.usage.tokens_in + meter.usage.tokens_out == est + 20
+    assert meter.token_overshoot == 0
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 6: the token cap is never exceeded by a call the loop could foresee
+# --------------------------------------------------------------------------- #
+
+
+def test_estimate_is_offline_and_char_based() -> None:
+    msgs = [{"role": "user", "content": "x" * 300}]
+    est = estimate_input_tokens(msgs, [])
+    assert est >= 100 and est == -(-len(json.dumps([msgs, []])) // 3)
+    assert estimate_input_tokens(msgs, [{"type": "function"}]) > est  # schemas count too
+
+
+def test_a_prompt_that_does_not_fit_never_reaches_the_backend() -> None:
+    meter = BudgetMeter(_budget(max_tokens=_first_prompt_estimate()))  # estimate == left
+    loop, llm = _loop([], meter)  # an empty script would raise if it were called
+    out = loop.run("sys", [], ["echo"])
+    assert out.stopped_by == "budget" and "next prompt" in out.reason
+    assert llm.calls == [] and meter.usage == Usage()
+
+
+def test_every_call_is_capped_at_remaining_minus_estimate() -> None:
+    meter = BudgetMeter(_budget(max_tokens=5_000))
+    expected: list[int] = []
+
+    def step(messages: Any, schemas: Any) -> LLMReply:
+        expected.append(meter.remaining().tokens - estimate_input_tokens(messages, schemas))
+        return calls("echo", tokens=100)
+
+    loop, llm = _loop([step, step, step, calls("submit")], meter)
+    assert loop.run("sys", [], ["echo"]).stopped_by == "submit"
+    assert llm.max_tokens[:3] == expected and all(m and m > 0 for m in llm.max_tokens)
+
+
+def test_residual_overshoot_is_recorded_on_the_meter_and_its_parents() -> None:
+    root = BudgetMeter(_budget(max_tokens=100_000))
+    sub = root.carve(_cap(_first_prompt_estimate() + 10, 10, 60.0))
+    # a backend that ignores max_tokens and the estimate: 1000 tokens are charged anyway
+    loop, llm = _loop([calls("echo", tokens=500)], sub)
+    assert loop.run("sys", [], ["echo"]).stopped_by == "budget"
+    spent = sub.usage.tokens_in + sub.usage.tokens_out
+    assert spent == 1000 and len(llm.calls) == 1
+    assert sub.token_overshoot == spent - sub.budget.max_tokens  # never hidden
+    assert root.token_overshoot == 0  # the root's own cap was not exceeded
 
 
 def test_wall_time_budget_counts_tool_time() -> None:
@@ -201,7 +261,8 @@ def test_split_gives_each_sample_exactly_one_nth_and_the_leftover_to_the_ranker(
 def test_samples_share_one_budget_end_to_end() -> None:
     """Scenario "Samples share one budget": split, run every sample loop to its cap,
     charge the ranker fully, and check the reported totals."""
-    budget = _budget(max_tokens=600, max_tool_calls=20, max_wall_s=600.0, max_retest_calls=4)
+    budget = _budget(max_tokens=30_000, max_tool_calls=20, max_wall_s=600.0,
+                     max_retest_calls=4)
     root = BudgetMeter(budget)
     ranker, samples = root.split(_cap(0, 8, 120.0, 1), 3)
     for i, sample in enumerate(samples):  # each sample loops until its own cap stops it

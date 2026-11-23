@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -85,3 +86,65 @@ def test_import_and_construction_open_no_connection() -> None:
                          timeout=120, check=False)
     assert res.returncode == 0, res.stderr
     assert res.stdout.strip().splitlines()[-1] == "0"
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 6: the output cap reaches the provider call; a prompt that cannot fit
+# never opens a connection
+# --------------------------------------------------------------------------- #
+
+
+class _RecordingChat:
+    """Stands in for ``ChatLiteLLM``: records bind kwargs, never calls a model."""
+
+    def __init__(self) -> None:
+        self.bound: list[dict[str, Any]] = []
+
+    def bind_tools(self, tools: list[dict[str, Any]], **kwargs: Any) -> _RecordingChat:
+        self.bound.append({"tools": len(tools), **kwargs})
+        return self
+
+    def bind(self, **kwargs: Any) -> _RecordingChat:
+        self.bound.append(kwargs)
+        return self
+
+    def invoke(self, _messages: Any) -> AIMessage:
+        return AIMessage(content="ok")
+
+
+def test_max_tokens_is_bound_on_the_provider_call() -> None:
+    backend = ChatLiteLLMBackend("openai/gpt-4o-mini")
+    chat = _RecordingChat()
+    backend._chat = chat  # type: ignore[assignment]
+    schema = {"type": "function", "function": {"name": "t", "parameters": {}}}
+    backend.complete([{"role": "user", "content": "hi"}], [schema], max_tokens=123)
+    backend.complete([{"role": "user", "content": "hi"}], [], max_tokens=7)
+    backend.complete([{"role": "user", "content": "hi"}], [])
+    assert chat.bound == [{"tools": 1, "max_tokens": 123}, {"max_tokens": 7}]
+
+
+def test_loop_over_the_real_backend_stops_before_any_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+
+    from bluefakes import echo_tool, exit_tool
+
+    from ares.blue.loop import BlueLoop, BudgetMeter
+    from ares.eval.blue.protocol import Budget
+
+    attempts: list[Any] = []
+
+    def boom(*a: Any, **_k: Any) -> Any:
+        attempts.append(a)
+        raise OSError("network disabled in test")
+
+    for name in ("connect", "connect_ex"):
+        monkeypatch.setattr(socket.socket, name, boom)
+    monkeypatch.setattr(socket, "create_connection", boom)
+    monkeypatch.setattr(socket, "getaddrinfo", boom)
+    meter = BudgetMeter(Budget(max_tokens=20, max_tool_calls=5, max_wall_s=60.0))
+    loop = BlueLoop(ChatLiteLLMBackend("openai/gpt-4o-mini"), [echo_tool(), exit_tool()], meter)
+    out = loop.run("a system prompt far longer than twenty tokens " * 3, [], ["echo"])
+    assert out.stopped_by == "budget" and "next prompt" in out.reason
+    assert attempts == [] and meter.usage.llm_calls == 0

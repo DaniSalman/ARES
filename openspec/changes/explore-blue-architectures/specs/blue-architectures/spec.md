@@ -98,6 +98,15 @@ suite runs and `retest` calls SHALL count toward that same total.
 - **THEN** the loop stops the run, and the result carries the current workspace
   diff with `budget_exhausted=true`
 
+#### Scenario: Token cap checked before every model call
+
+- **WHEN** the offline estimate of the next prompt's input tokens is at least
+  the tokens left in the budget
+- **THEN** the loop stops the run with `budget` without calling the model or
+  opening any connection
+- **AND** otherwise the model is asked for at most the tokens left minus that
+  estimate, and any residual overshoot is recorded, never hidden
+
 #### Scenario: Samples share one budget
 
 - **WHEN** `ares-blue-sample` runs N samples

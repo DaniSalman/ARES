@@ -96,10 +96,14 @@ class ChatLiteLLMBackend:
         self._chat = ChatLiteLLM(model=model_name, temperature=temperature, **kwargs)
 
     def complete(
-        self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]]
+        self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]],
+        *, max_tokens: int | None = None,
     ) -> LLMReply:
         model: Any = self._chat
+        extra: dict[str, Any] = {} if max_tokens is None else {"max_tokens": max_tokens}
         if tool_schemas:
-            model = self._chat.bind_tools([dict(t) for t in tool_schemas])
+            model = self._chat.bind_tools([dict(t) for t in tool_schemas], **extra)
+        elif extra:
+            model = self._chat.bind(**extra)
         ai = model.invoke(to_langchain(messages))
         return from_langchain(ai, self.model_name)

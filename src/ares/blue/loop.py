@@ -23,15 +23,19 @@ Behaviour (each point is tested in ``tests/blue/test_loop.py``):
 - a tool exception becomes an error tool result, never a crash;
 - a tool result is capped at :data:`MAX_RESULT_BYTES` with a truncation marker;
 - tool calls and retest calls are checked before they run (a call that would
-  exceed the cap is not executed); tokens and wall time are checked before every
-  model call, so the run stops once either is spent. Tokens are known only after
-  a reply, so the last reply can overshoot the token cap; the overshoot is
-  recorded, never hidden.
+  exceed the cap is not executed); wall time is checked before every model call;
+- before every model call the prompt's input tokens are estimated offline
+  (:func:`estimate_input_tokens`, no tokenizer download). If the estimate does
+  not fit the tokens left, the run stops (``budget``) without calling the model;
+  otherwise the backend is asked for at most ``remaining - estimate`` output
+  tokens. The estimate is conservative but not exact, so any residual overshoot
+  is recorded on the meter (:attr:`BudgetMeter.token_overshoot`), never hidden.
 """
 
 from __future__ import annotations
 
 import copy
+import json
 import math
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -86,13 +90,33 @@ class LLMReply:
 
 
 class LLMBackend(Protocol):
-    """A chat model with tool calling. ``tool_schemas`` are OpenAI function schemas."""
+    """A chat model with tool calling. ``tool_schemas`` are OpenAI function schemas.
+
+    ``max_tokens`` caps the reply's output tokens (the loop passes what the token
+    budget has left after the prompt).
+    """
 
     model_name: str
 
     def complete(
-        self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]]
+        self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]],
+        *, max_tokens: int | None = None,
     ) -> LLMReply: ...
+
+
+CHARS_PER_TOKEN = 3  # conservative: real tokenizers average ~4 characters per token
+
+
+def estimate_input_tokens(
+    messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]]
+) -> int:
+    """An offline, deliberately high estimate of a prompt's input tokens.
+
+    Character-based (``len / 3``) over the serialized messages and tool schemas,
+    so no tokenizer is downloaded and nothing is sent anywhere.
+    """
+    text = json.dumps([list(messages), list(tool_schemas)], ensure_ascii=False, default=str)
+    return math.ceil(len(text) / CHARS_PER_TOKEN)
 
 
 class FakeLLMExhausted(RuntimeError):
@@ -113,15 +137,18 @@ class FakeLLM:
         self.model_name = model_name
         self._script = list(script)
         self.calls: list[tuple[list[Message], list[dict[str, Any]]]] = []
+        self.max_tokens: list[int | None] = []  # the output cap of each call
 
     @property
     def remaining(self) -> int:
         return len(self._script)
 
     def complete(
-        self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]]
+        self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]],
+        *, max_tokens: int | None = None,
     ) -> LLMReply:
         self.calls.append((copy.deepcopy(list(messages)), [dict(s) for s in tool_schemas]))
+        self.max_tokens.append(max_tokens)
         if not self._script:
             raise FakeLLMExhausted(
                 f"FakeLLM script exhausted after {len(self.calls) - 1} replies"
@@ -550,10 +577,16 @@ class LoopCore:
         if reason:
             return {"stopped_by": "budget", "reason": reason}
         messages = list(state["messages"])
+        prompt = [{"role": "system", "content": self.system}, *messages]
+        estimate = estimate_input_tokens(prompt, self.schemas)
+        left = meter.remaining().tokens
+        if estimate >= left:  # stop before the call: the prompt alone would not fit
+            return {"stopped_by": "budget",
+                    "reason": f"token budget exhausted: the next prompt is ~{estimate} "
+                              f"tokens and {left} are left"}
         start = meter.clock()
         with loop.tracer.llm_call(agent=loop.agent, model=loop.llm.model_name) as span:
-            reply = loop.llm.complete(
-                [{"role": "system", "content": self.system}, *messages], self.schemas)
+            reply = loop.llm.complete(prompt, self.schemas, max_tokens=left - estimate)
             span.finish(reply)
         meter.charge(Usage(tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
                            tokens_cached=reply.tokens_cached, llm_calls=1,
