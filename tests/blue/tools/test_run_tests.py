@@ -77,3 +77,11 @@ def test_suite_writes_to_protected_paths_are_counted(tmp_path: Path) -> None:
     out = _run(ctx)
     assert "1 write(s) to protected paths refused" in out.text
     assert ctx.counters.shell_write_denials == 1
+
+
+@pytest.mark.xfail(strict=True, reason="QA-l: run_tests leaves the pytest cache and bytecode on")
+def test_suite_command_turns_the_pytest_cache_and_bytecode_off(tmp_path: Path) -> None:
+    from ares.blue.tools.exec import suite_command
+
+    ws = make_ctx(tmp_path, {"pytest.ini": ""}).workspace
+    assert "-p no:cacheprovider" in suite_command(ws, "")

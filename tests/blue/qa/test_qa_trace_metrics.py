@@ -15,7 +15,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pytest
 from bluefakes import FakeSandbox, make_ctx
 
 from ares.blue.loop import BlueLoop, FakeLLM, LLMReply, tool_call
@@ -86,13 +85,22 @@ def test_control_read_of_the_sink_sets_steps_to_sink(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.xfail(strict=True, reason="QA-a: write records files_edited as lines 1..n, so "
-                   "metrics.localisation credits a whole-file rewrite with loc_symbol@1")
 def test_whole_file_write_does_not_localise_the_symbol(tmp_path: Path) -> None:
-    loc = _localise(tmp_path, [("write", {"path": SINK_FILE,
-                                          "text": APP_JS.replace("= 12;", "= 0;")})])
+    """QA-a (fixed by M1-fix 1): a write that rewrites the whole file records no line
+    range, so it localises the file but no symbol."""
+    rewritten = "".join(f"const line{i} = {i * 10};\n" for i in range(1, 21))
+    loc = _localise(tmp_path, [("write", {"path": SINK_FILE, "text": rewritten})])
     assert loc.loc_file_at_1  # the file is right
     assert not loc.loc_symbol_at_1  # ... but a whole-file rewrite localises no symbol
+
+
+def test_control_a_one_line_write_localises_like_the_same_edit(tmp_path: Path) -> None:
+    """Pushback on QA-a's original example: a write that changes only line 12 (inside
+    the sink) records exactly that line, so it is credited as the identical `edit` is.
+    The tool used must not change the metric for the same change."""
+    loc = _localise(tmp_path, [("write", {"path": SINK_FILE,
+                                          "text": APP_JS.replace("= 12;", "= 0;")})])
+    assert loc.loc_file_at_1 and loc.loc_symbol_at_1
 
 
 # --------------------------------------------------------------------------- #
@@ -103,15 +111,11 @@ def test_whole_file_write_does_not_localise_the_symbol(tmp_path: Path) -> None:
 MANY = {SINK_FILE: APP_JS, **{f"lib/m{i}.js": "const line12 = 1;\n" for i in range(30)}}
 
 
-@pytest.mark.xfail(strict=True, reason="QA-b: one search counts every file with a hit as "
-                   "read (files_read/bytes_read inflated)")
 def test_one_search_does_not_count_as_reading_every_file_it_hits(tmp_path: Path) -> None:
     loc = _localise(tmp_path, [("search", {"pattern": r"line12 ="})], MANY)
     assert loc.files_read == 0  # no file was opened; today: 31
 
 
-@pytest.mark.xfail(strict=True, reason="QA-b: a one-line search hit on the sink counts as "
-                   "the first read of the sink symbol (steps_to_sink)")
 def test_a_search_hit_is_not_a_read_of_the_sink_symbol(tmp_path: Path) -> None:
     loc = _localise(tmp_path, [("search", {"pattern": r"line12 ="}),
                                ("read", {"path": SINK_FILE})], MANY)

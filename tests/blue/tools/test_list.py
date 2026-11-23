@@ -56,3 +56,8 @@ def test_list_refuses_a_file_and_caps_entries(tmp_path: Path) -> None:
         _list(ctx, dir="f0000.txt")
     rows = _list(ctx)
     assert "capped" in rows[0] and len(rows) == MAX_LIST_ENTRIES + 1
+
+
+def test_list_on_an_empty_workspace(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    assert run_tool(tool_named(fs_tools(ctx), "list")).text == "./ (0 entries)"

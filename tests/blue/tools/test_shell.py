@@ -113,3 +113,15 @@ def test_shell_output_is_capped(tmp_path: Path) -> None:
     sb = FakeSandbox(lambda _c: (0, "y" * 100_000, ""))
     out = _shell(_ctx(tmp_path, sb), cmd="yes")
     assert len(out.text.encode()) <= MAX_RESULT_BYTES and "[truncated:" in out.text
+
+
+def test_shell_refuses_without_running_once_wall_time_is_spent(tmp_path: Path) -> None:
+    from ares.eval.blue.protocol import Usage
+
+    sb = FakeSandbox()
+    ctx = make_ctx(tmp_path, {"a.py": ""}, sandbox=sb,
+                   budget=Budget(max_tokens=10, max_tool_calls=10, max_wall_s=5))
+    ctx.meter.charge(Usage(wall_s=5))
+    with pytest.raises(ToolError, match="wall-time budget exhausted"):
+        _shell(ctx, cmd="true")
+    assert sb.calls == []

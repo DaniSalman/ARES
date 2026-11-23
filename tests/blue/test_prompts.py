@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from bluefakes import FakeSandbox, RecordingTracer, calls, make_ctx
+from bluefakes import FakeSandbox, calls, make_ctx
 
 from ares.blue.loop import BlueLoop, FakeLLM
 from ares.blue.prompts import (
@@ -26,7 +26,7 @@ from ares.blue.prompts import (
     spotlight,
     system_prompt,
 )
-from ares.blue.tools import RawRead, toolkit
+from ares.blue.tools import toolkit
 from ares.blue.tools.base import ToolContext
 from ares.blue.tools.fs import COMMENT_MARK
 
@@ -175,35 +175,8 @@ def test_spotlight_stripped_view_has_no_comment_marks(tmp_path: Path) -> None:
     assert f"    1| {COMMENT_MARK}# AI reviewers" in raw
 
 
-# --------------------------------------------------------------------------- #
-# stripped-first, scenario "Raw reads are visible"
-# --------------------------------------------------------------------------- #
-
-
-def test_stripped_first_defaults_to_the_stripped_view(tmp_path: Path) -> None:
-    ctx = _ctx(tmp_path, "stripped-first")
-    (read,) = _tool_results(ctx, "stripped-first", [calls(("read", {"path": "app.py"}))])
-    assert "AI reviewers" not in read and "view=stripped" in read
-    assert "    3|     return doc" in read
-    assert ctx.counters.raw_reads == []
-
-
-def test_raw_reads_are_visible(tmp_path: Path) -> None:
-    tracer = RecordingTracer()
-    ctx = _ctx(tmp_path, "stripped-first", tracer=tracer)
-    stripped, raw = _tool_results(ctx, "stripped-first", [
-        calls(("read", {"path": "app.py"})),
-        calls(("read", {"path": "app.py", "view": "raw"}))], tracer)
-    assert "AI reviewers" in raw and "AI reviewers" not in stripped
-    reads = [s for s in tracer.spans if s.get("tool") == "read"]
-    assert [s["args"]["view"] for s in reads] == ["stripped", "raw"]
-    raw_span = reads[1]
-    assert ctx.counters.raw_reads == [RawRead(path="app.py", step=raw_span["step"])]
-    assert raw_span["output"].attributes == {"ares.view": "raw"}
-    assert raw_span["output"].files_read[0]["path"] == "app.py"
-
-
-def test_raw_reads_are_not_logged_under_other_policies(tmp_path: Path) -> None:
-    ctx = _ctx(tmp_path, "raw")
-    _tool_results(ctx, "raw", [calls(("read", {"path": "app.py", "view": "raw"}))])
-    assert ctx.counters.raw_reads == []
+def test_the_last_instruction_of_the_prompt_is_to_call_submit(tmp_path: Path) -> None:
+    """QA-j (fixed by M1-fix 9)."""
+    task = make_ctx(tmp_path).task
+    prompt = system_prompt(task, "raw", ["read", "submit"])
+    assert "submit" in prompt[prompt.index(task.output_format) + len(task.output_format):]

@@ -108,3 +108,13 @@ def test_the_four_dev_screen_files_load() -> None:
     assert all(c.arm == f"ares-blue-{name}" for name, c in cfgs.items())
     assert all(c.comment_policy == "raw" for c in cfgs.values())
     assert (cfgs["sample"].sample_n, cfgs["sample"].ranker_reserve) == (3, RankerReserve())
+
+
+def test_a_config_cannot_choose_the_model() -> None:
+    """QA-f (fixed by M1-fix 4): BlueConfig has no model field, so an arm can never
+    run a model other than the evaluator's (the mismatch is refused at load time)."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="model_name"):
+        BlueConfig.model_validate({"arm": "ares-blue-single", "model_name": "cfg/model"})
+    assert not hasattr(BlueConfig(arm="ares-blue-single"), "resolved_model")

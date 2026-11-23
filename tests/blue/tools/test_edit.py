@@ -135,3 +135,26 @@ def test_edit_needs_an_existing_text_file(ctx: ToolContext) -> None:
     (ctx.workspace / "blob.dat").write_bytes(b"\xff\xfe\x00")
     with pytest.raises(ToolError, match="UTF-8"):
         _edit(ctx, path="blob.dat", old="a", new="b")
+
+
+# --------------------------------------------------------------------------- #
+# QA edge cases (moved from tests/blue/qa)
+# --------------------------------------------------------------------------- #
+
+CRLF = b"a = 1\r\nb = 2\r\nc = 3\r\n"
+
+
+@pytest.mark.xfail(strict=True, reason="QA-i: edit reads with universal newlines and writes "
+                   "LF, rewriting every line ending of a CRLF file")
+def test_edit_keeps_the_line_endings_of_a_crlf_file(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"app.py": CRLF})
+    _edit(ctx, path="app.py", old="b = 2", new="b = 20")
+    assert (ctx.workspace / "app.py").read_bytes() == CRLF.replace(b"b = 2", b"b = 20")
+
+
+@pytest.mark.xfail(strict=True, reason="QA-k: str.count misses overlapping occurrences, so an "
+                   "ambiguous `old` is accepted and the first match is replaced")
+def test_edit_refuses_an_old_text_with_overlapping_occurrences(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"a.txt": "ababa\n"})
+    with pytest.raises(ToolError, match="found 2 times"):
+        _edit(ctx, path="a.txt", old="aba", new="X")

@@ -236,8 +236,9 @@ def read_file(ctx: ToolContext, args: ReadArgs) -> ToolOutput:
         body.append(row)
         used += size
         last = i
-    header = f"{rel} (lines {start}-{last} of {n}, view={args.view})" if n else \
-        f"{rel} (empty file, view={args.view})"
+    view = "raw" if unsupported else args.view  # shown as on disk: never labelled stripped
+    header = f"{rel} (lines {start}-{last} of {n}, view={view})" if n else \
+        f"{rel} (empty file, view={view})"
     if unsupported:
         header += f" [{UNSUPPORTED_NOTE}]"
     if last < end:
@@ -245,7 +246,7 @@ def read_file(ctx: ToolContext, args: ReadArgs) -> ToolOutput:
     if (args.view == "raw" or unsupported) and ctx.comment_policy == "stripped-first":
         ctx.counters.raw_reads.append(RawRead(rel, ctx.tracer.step))
     region = "\n".join(raw_lines[start - 1:last])
-    attrs: dict[str, str | bool] = {"ares.view": args.view}
+    attrs: dict[str, str | bool] = {"ares.view": view}
     if unsupported:
         attrs["ares.strip_unsupported"] = True
     return ToolOutput(

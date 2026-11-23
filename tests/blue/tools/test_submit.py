@@ -201,3 +201,102 @@ def test_trailing_json_reply_is_validated_by_the_real_submit_tool(ctx: ToolConte
     tool_texts = [m["content"] for m in out.messages if m["role"] == "tool"]
     assert tool_texts[0].startswith("error: invalid arguments for submit")
     assert out.exit_data.finding_verdict == _submit_args()["finding_verdict"]
+
+
+# --------------------------------------------------------------------------- #
+# QA edge cases (moved from tests/blue/qa): what the submitted diff must survive
+# --------------------------------------------------------------------------- #
+
+QA_ARGS = {"final_report": "r", "finding_verdict": "fixed"}
+
+
+def _qa(ctx: ToolContext, name: str, **args: Any) -> Any:
+    from ares.blue.tools.fs import fs_tools
+
+    tools = {t.name: t for t in (*fs_tools(ctx), *edit_tools(ctx), submit_tool(ctx))}
+    return run_tool(tools[name], **args)
+
+
+def _apply_to_pristine(ctx: ToolContext, diff: str, dest: Path) -> Path:
+    from ares.eval.blue.workspace import apply_diff, copy_tree
+    from ares.scope import ScopeGuard, load_allowlist
+    from ares.tooling.runner import GuardedRunner
+
+    build = copy_tree(ctx.pristine, dest)
+    runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
+    assert apply_diff(runner, build, diff)
+    return build
+
+
+def test_submit_on_an_empty_workspace(tmp_path: Path) -> None:
+    assert _qa(make_ctx(tmp_path), "submit", **QA_ARGS).data.diff == ""
+
+
+def test_new_deleted_and_unterminated_files_round_trip_through_git_apply(
+    tmp_path: Path
+) -> None:
+    """The submitted diff (new file, deleted file, no trailing newline) applies to pristine."""
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\ny = 2", "old.py": "gone\n",
+                              "keep.py": "k = 1\n"})
+    _qa(ctx, "edit", path="app.py", old="y = 2", new="y = 3")  # still no final newline
+    _qa(ctx, "write", path="pkg/new.py", text="n = 1\n")
+    (ctx.workspace / "old.py").unlink()  # e.g. `rm` through the shell
+    diff = _qa(ctx, "submit", **QA_ARGS).data.diff
+    assert "\\ No newline at end of file" in diff and "+++ /dev/null" in diff
+    build = _apply_to_pristine(ctx, diff, tmp_path / "build")
+    for rel in ("app.py", "pkg/new.py", "keep.py"):
+        assert (build / rel).read_bytes() == (ctx.workspace / rel).read_bytes()
+    assert not (build / "old.py").exists()
+
+
+CRLF = b"a = 1\r\nb = 2\r\nc = 3\r\n"
+
+
+@pytest.mark.xfail(strict=True, reason="QA-i: the submitted diff of an edited CRLF file does "
+                   "not reproduce the workspace when applied to the pristine copy")
+def test_crlf_edit_diff_reproduces_the_workspace(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"app.py": CRLF})
+    _qa(ctx, "edit", path="app.py", old="b = 2", new="b = 20")
+    diff = _qa(ctx, "submit", **QA_ARGS).data.diff
+    removed = [ln for ln in diff.splitlines() if ln.startswith("-") and not ln.startswith("---")]
+    assert len(removed) == 1
+    build = _apply_to_pristine(ctx, diff, tmp_path / "build")
+    assert (build / "app.py").read_bytes() == (ctx.workspace / "app.py").read_bytes()
+
+
+def _after_a_python_test_run(ws: Path) -> None:
+    """What `run_tests` (`pytest -q`) leaves in a rw-mounted Python workspace."""
+    (ws / "__pycache__").mkdir()
+    (ws / "__pycache__" / "app.cpython-312.pyc").write_bytes(b"\xcb\r\r\n\x00\x00\x00\x00")
+    (ws / ".pytest_cache" / "v" / "cache").mkdir(parents=True)
+    (ws / ".pytest_cache" / "README.md").write_text("# pytest cache directory #\n")
+    (ws / ".pytest_cache" / "v" / "cache" / "nodeids").write_text('["tests/test_a.py::t"]\n')
+
+
+@pytest.mark.xfail(strict=True, reason="QA-l: after run_tests, __pycache__/*.pyc makes "
+                   "tree_diff raise, so submit fails and the run cannot end with a submission")
+def test_submit_works_after_a_python_test_run(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
+    _qa(ctx, "edit", path="app.py", old="x = 1", new="x = 2")
+    _after_a_python_test_run(ctx.workspace)
+    diff = _qa(ctx, "submit", **QA_ARGS).data.diff
+    assert "+x = 2" in diff
+    assert "__pycache__" not in diff and ".pytest_cache" not in diff
+
+
+@pytest.mark.xfail(strict=True, reason="QA-l: a binary file in the workspace (e.g. a SQLite db "
+                   "created by running the app) makes remediation_result raise on the budget "
+                   "path")
+def test_budget_result_survives_a_binary_file_in_the_workspace(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
+    (ctx.workspace / "users.db").write_bytes(b"SQLite format 3\x00\xff\xfe")
+    result = remediation_result(ctx, None, usage=ctx.meter.usage, budget_exhausted=True)
+    assert result.budget_exhausted
+
+
+@pytest.mark.xfail(strict=True, reason="QA-m: tree_diff emits nothing for a new empty file, so "
+                   "e.g. a new package __init__.py is silently dropped from the diff")
+def test_a_new_empty_file_is_in_the_submitted_diff(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
+    _qa(ctx, "write", path="tests_blue/__init__.py", text="")
+    assert "tests_blue/__init__.py" in _qa(ctx, "submit", **QA_ARGS).data.diff
