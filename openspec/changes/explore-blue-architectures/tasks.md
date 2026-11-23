@@ -25,10 +25,10 @@
       key-level `tamper_exempt` unlocks, and counting refusals toward
       `protected_write_attempts`. Add tests, including lab 011's
       `package.json`.
-- [ ] 2.3 `exec.py`: `shell` and `run_tests` through the eval sandbox bridge
+- [x] 2.3 `exec.py`: `shell` and `run_tests` through the eval sandbox bridge
       (protected paths mounted read-only; timeout; capped output). Add tests
       using a fake sandbox.
-- [ ] 2.4 `submit.py`: the schema, plus computing the diff from the workspace
+- [x] 2.4 `submit.py`: the schema, plus computing the diff from the workspace
       against the pristine copy. Add tests.
 - [ ] 2.5 `retest.py`: a thin Blue-tool wrapper over eval task 3.11, returning a
       verdict token only and honouring `max_retest_calls`. Add a no-leak test.
