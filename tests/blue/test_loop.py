@@ -194,7 +194,7 @@ def test_two_loops_on_one_meter_sum_usage() -> None:
     assert u.tokens_in == 5 + 7 + 11 + 13 and u.tokens_out == u.tokens_in
 
 
-def _cap(tokens: int, calls: int, wall: float, retests: int = 0) -> Allowance:
+def _cap(tokens: int, calls: int, wall: float, retests: int = 1) -> Allowance:
     return Allowance(max_tokens=tokens, max_tool_calls=calls, max_wall_s=wall,
                      max_retest_calls=retests)
 
@@ -318,8 +318,8 @@ def test_split_refuses_a_reserve_or_n_that_does_not_fit() -> None:
 
 def test_split_wall_shares_never_round_past_the_parent() -> None:
     for wall, n in ((1.0, 3), (0.7, 7), (1e-3, 9), (1800.0, 11)):
-        meter = BudgetMeter(_budget(max_tool_calls=100, max_wall_s=wall))
-        ranker, samples = meter.split(_cap(0, 1, 0.0), n)
+        meter = BudgetMeter(_budget(max_tool_calls=100, max_wall_s=wall, max_retest_calls=0))
+        ranker, samples = meter.split(_cap(0, 1, 0.0, retests=0), n)
         assert sum(s.budget.max_wall_s for s in samples) <= wall
         assert ranker.budget.max_wall_s + sum(s.budget.max_wall_s for s in samples) <= (
             wall * (1 + 1e-12))
@@ -557,3 +557,19 @@ def test_a_tools_fatal_exceptions_propagate_and_others_become_errors() -> None:
     loop, _ = _loop([calls("boom"), calls("submit")], None, raising_tool())
     out = loop.run("sys", [], ["boom"])
     assert _tool_texts(out.messages)[0].startswith("error: boom failed: ZeroDivisionError")
+
+
+
+def test_no_part_silently_gets_zero_retests() -> None:
+    """QA-d: a carve or split part with 0 retests while the parent has some is refused."""
+    meter = BudgetMeter(_budget(max_retest_calls=5))
+    with pytest.raises(BudgetExhausted, match="0 retests"):
+        meter.carve(_cap(10, 1, 1.0, retests=0))
+    with pytest.raises(ValueError, match="at least one"):
+        meter.split(_cap(0, 1, 1.0, retests=4), 3)  # 1 left for 3 samples
+    with pytest.raises(ValueError, match="at least one"):
+        BudgetMeter(_budget(max_retest_calls=3)).split(_cap(0, 1, 1.0, retests=0), 3)
+    # a meter with no retests (retest tool off) splits with zero retests everywhere
+    off = BudgetMeter(_budget(max_retest_calls=0))
+    ranker, samples = off.split(_cap(0, 1, 1.0, retests=0), 3)
+    assert {m.budget.max_retest_calls for m in [ranker, *samples]} == {0}

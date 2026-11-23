@@ -121,8 +121,11 @@ down with the leftover going to the ranker, so the parts sum exactly to the case
 budget). The reserve is Budget-shaped (`RankerReserve` in the arm config), sized
 for the ranker's own work: a pristine build and suite run once, then per
 candidate a build, a suite run, one `retest` and the candidate's own test on the
-candidate and on the pristine build; no model tokens. A
-deterministic ranker picks one candidate. It uses **only signals Blue may see**:
+candidate and on the pristine build; no model tokens. No part ever silently
+gets zero retests: with any retests in the case budget, the ranker and every
+sample get at least one (the ranker at most `max_retest_calls - N`), or the
+split is refused; with the retest tool off the arm splits a meter with no
+retests. A deterministic ranker picks one candidate. It uses **only signals Blue may see**:
 
 1. the diff applies and builds;
 2. the workspace suite has no newly failing tests;

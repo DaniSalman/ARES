@@ -52,16 +52,20 @@ class RankerReserve(BaseModel):
     def allowance(self, budget: Budget, n: int) -> Allowance:
         """The reserve for ``n`` candidates, clamped to ``budget``.
 
-        Retests are clamped to ``budget.max_retest_calls``, so the ranker always
-        gets at least one when the case allows any.
+        Retests: with ``R = budget.max_retest_calls`` >= 1 the ranker gets at least
+        one, and at most ``R - n`` so each sample can still get one; if ``R < n + 1``
+        that is impossible and :meth:`BudgetMeter.split` refuses it. With the
+        retest tool off, split a meter built with no retests.
         """
+        r = budget.max_retest_calls
+        retests = 0 if r == 0 else max(1, min(n * self.retest_calls_per_candidate, r - n))
         return Allowance(
             max_tokens=min(self.max_tokens, budget.max_tokens),
             max_tool_calls=min(self.fixed_tool_calls + n * self.tool_calls_per_candidate,
                                budget.max_tool_calls),
             max_wall_s=min(self.fixed_wall_s + n * self.wall_s_per_candidate,
                            budget.max_wall_s),
-            max_retest_calls=min(n * self.retest_calls_per_candidate, budget.max_retest_calls))
+            max_retest_calls=retests)
 
 
 class BlueConfig(BaseModel):

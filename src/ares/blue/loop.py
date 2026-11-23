@@ -178,6 +178,11 @@ class BudgetExhausted(RuntimeError):
     """A budget dimension is spent; the action was not run."""
 
 
+_NO_ZERO_RETESTS = ("a sub-meter with 0 retests while the parent has {} would silently "
+                    "lose retest; give it at least 1 (or use a parent with no retests when "
+                    "the retest tool is off)")
+
+
 class Allowance(BaseModel):
     """A Budget-shaped cap whose dimensions may be zero (e.g. a ranker with no model calls)."""
 
@@ -335,12 +340,15 @@ class BudgetMeter:
         """A sub-meter capped at ``budget``; it charges this meter.
 
         Refused unless ``budget`` fits in what this meter has not yet spent or
-        handed out, so carved caps never sum to more than this meter's cap.
+        handed out, so carved caps never sum to more than this meter's cap, and
+        refused if it would get 0 retests while this meter still has some (QA-d).
         """
         cap = Allowance.of(budget)
         free = self._unallocated()
         if not cap.fits(free):
             raise BudgetExhausted(f"cannot carve {cap}: only {free} is unallocated")
+        if cap.max_retest_calls == 0 and free.max_retest_calls >= 1:
+            raise BudgetExhausted(_NO_ZERO_RETESTS.format(free.max_retest_calls))
         self._allocated = self._allocated + cap
         return BudgetMeter(cap, parent=self)
 
@@ -353,7 +361,10 @@ class BudgetMeter:
         Refused if anything was charged or carved already. ``reserve`` is set aside
         for the ranker; each sample gets exactly ``1/n`` of the remainder in every
         dimension (integers rounded down), and the rounding leftovers go to the
-        ranker, so ranker + samples equal this meter's cap exactly.
+        ranker, so ranker + samples equal this meter's cap exactly. Retests are never
+        silently zero (QA-d): if this meter has any, the ranker and every sample
+        must get at least one, or the split is refused. (Tokens may be 0 for the
+        ranker, but only as the reserve's explicit value: it makes no model call.)
         """
         if n < 1:
             raise ValueError(f"n must be at least 1, got {n}")
@@ -375,6 +386,12 @@ class BudgetMeter:
         if per.max_tokens <= 0 or per.max_tool_calls <= 0 or per.max_wall_s <= 0:
             raise ValueError(f"budget too small to give {n} samples a share after the "
                              f"reserve: {per}")
+        ranker_retests = res.max_retest_calls + retests - n * per.max_retest_calls
+        if total.max_retest_calls >= 1 and (per.max_retest_calls == 0 or ranker_retests == 0):
+            raise ValueError(f"{total.max_retest_calls} retest(s) cannot give the ranker and "
+                             f"each of {n} samples at least one; lower n, raise "
+                             "max_retest_calls, or split a meter with no retests when the "
+                             "retest tool is off")
         ranker_wall = max(0.0, total.max_wall_s - n * per_wall)
         while ranker_wall > 0 and ranker_wall + n * per_wall > total.max_wall_s:
             ranker_wall = math.nextafter(ranker_wall, 0.0)
@@ -382,7 +399,7 @@ class BudgetMeter:
             max_tokens=res.max_tokens + tokens - n * per.max_tokens,
             max_tool_calls=res.max_tool_calls + calls - n * per.max_tool_calls,
             max_wall_s=ranker_wall,
-            max_retest_calls=res.max_retest_calls + retests - n * per.max_retest_calls)
+            max_retest_calls=ranker_retests)
         # The shares are computed to sum to ``total`` exactly, so they are handed out
         # directly (re-checking each through carve would trip on float rounding).
         self._allocated = total

@@ -51,9 +51,8 @@ def test_control_split_shares_for_the_sample_arm() -> None:
     assert all(s.remaining().tool_calls > 0 and s.remaining().tokens > 0 for s in samples)
 
 
-@pytest.mark.xfail(strict=True, reason="QA-d: split floors a part's retest share to 0 "
-                   "silently while the parent has retests")
 def test_split_never_silently_gives_a_part_zero_retests() -> None:
+    """QA-d (fixed): the ranker and every sample get >= 1 retest, or split refuses."""
     case = _budget()  # 5 retests
     ranker, samples = BudgetMeter(case).split(RankerReserve().allowance(case, 3), 3)
     assert ranker.remaining().retest_calls >= 1

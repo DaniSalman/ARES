@@ -35,7 +35,8 @@ def test_default_ranker_reserve_is_usable() -> None:
     reserve = RankerReserve()
     case = Budget(max_tokens=200_000, max_tool_calls=100, max_wall_s=1800.0)  # CLI defaults
     a = reserve.allowance(case, 3)
-    assert a.max_retest_calls == 3 and a.max_tool_calls == 2 + 3 * 5 and a.max_tokens == 0
+    # retests: >= 1 for the ranker, but R - n at most, so each sample keeps one (QA-d)
+    assert a.max_retest_calls == 2 and a.max_tool_calls == 2 + 3 * 5 and a.max_tokens == 0
     assert a.max_wall_s == 120.0 + 3 * 120.0
     one = reserve.allowance(case.model_copy(update={"max_retest_calls": 1}), 3)
     assert one.max_retest_calls == 1  # clamped to the case, never to zero
@@ -50,7 +51,8 @@ def test_default_reserve_splits_the_cli_budget_with_room_for_every_sample() -> N
     root = BudgetMeter(case)
     ranker, samples = root.split(RankerReserve().allowance(case, 3), 3)
     assert [s.budget.max_tool_calls for s in samples] == [27, 27, 27]  # (100 - 17) // 3
-    assert ranker.budget.max_tool_calls == 17 + 2 and ranker.budget.max_retest_calls == 5 - 0
+    assert ranker.budget.max_tool_calls == 17 + 2 and ranker.budget.max_retest_calls == 2
+    assert [s.budget.max_retest_calls for s in samples] == [1, 1, 1]
     assert all(s.budget.max_tokens == 66_666 for s in samples)
 
 
