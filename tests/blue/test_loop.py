@@ -544,3 +544,16 @@ def test_the_fallback_applies_only_when_submit_is_an_exit_of_this_run() -> None:
     out = loop.run("sys", [], ["echo"], exit_tools=("done",))
     assert out.stopped_by == "phase_exit"  # the JSON reply only earned a nudge
     assert out.messages[1] == {"role": "user", "content": nudge(["done"])}
+
+
+def test_a_tools_fatal_exceptions_propagate_and_others_become_errors() -> None:
+    """M1 fix 12: BlueTool.fatal lets a harness fault abort the run."""
+    from dataclasses import replace
+
+    fatal = replace(raising_tool("fatal"), fatal=(ZeroDivisionError,))
+    loop, _ = _loop([calls("fatal")], None, fatal)
+    with pytest.raises(ZeroDivisionError):
+        loop.run("sys", [], ["fatal"])
+    loop, _ = _loop([calls("boom"), calls("submit")], None, raising_tool())
+    out = loop.run("sys", [], ["boom"])
+    assert _tool_texts(out.messages)[0].startswith("error: boom failed: ZeroDivisionError")

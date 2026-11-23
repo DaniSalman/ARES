@@ -45,6 +45,9 @@ class ToolCounters:
 
     edit_refusals: int = 0
     shell_write_denials: int = 0
+    # retest harness failures by exception type (never the message): the model only
+    # ever sees "inconclusive", but the run records that the harness, not the PoC, failed
+    retest_errors: dict[str, int] = field(default_factory=dict)
     raw_reads: list[RawRead] = field(default_factory=list)
     shell_outputs: list[str] = field(default_factory=list)
 

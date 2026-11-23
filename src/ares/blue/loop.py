@@ -450,6 +450,9 @@ class BlueTool:
     args_model: type[BaseModel]
     fn: Callable[[Any], ToolOutput | str]
     context: MeteredContext | None = field(default=None, compare=False, repr=False)
+    # Exceptions that abort the run instead of becoming an error result (a harness
+    # fault the model must not paper over, e.g. a provenance violation).
+    fatal: tuple[type[BaseException], ...] = field(default=(), compare=False, repr=False)
 
     def schema(self) -> dict[str, Any]:
         """The OpenAI function schema the model is shown."""
@@ -713,6 +716,9 @@ class LoopCore:
                 err = f"error: invalid arguments for {name}: {_validation_summary(exc)}"
                 span.finish(args, None, err)
                 return cap_text(err), False, None, args
+            except tool.fatal:
+                span.finish(args, None, "fatal")
+                raise
             except ToolError as exc:
                 err = f"error: {exc}"
                 meta = ToolOutput(text="", attributes=exc.attributes) if exc.attributes else None

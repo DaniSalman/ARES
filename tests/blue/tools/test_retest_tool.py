@@ -152,3 +152,62 @@ def test_no_wall_time_left_runs_no_retest(tmp_path: Path) -> None:
     with pytest.raises(ToolError, match="wall-time"):
         run_tool(retest_tool(ctx, runner))
     assert runner.attempts == 0 and ctx.meter.usage.retest_calls == 0
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 12: the harness signal (type only) and fatal faults
+# --------------------------------------------------------------------------- #
+
+
+def _raise(exc: BaseException) -> Any:
+    def outcome() -> Any:
+        raise exc
+
+    return outcome
+
+
+def test_a_harness_failure_is_inconclusive_to_the_model_but_recorded_by_type(
+    tmp_path: Path,
+) -> None:
+    tracer = RecordingTracer()
+    ctx = _ctx(tmp_path, tracer=tracer)
+    runner = FakeRetest(outcome=_raise(OSError(f"docker said {FakeRetest.PAYLOAD}")))
+    assert _run(ctx, runner, 2) == ["inconclusive", "inconclusive"]
+    assert ctx.counters.retest_errors == {"OSError": 2}
+    spans = [s for s in tracer.spans if s.get("tool") == "retest"]
+    assert [s["output"].attributes for s in spans] == [{"ares.retest_error": "OSError"}] * 2
+    _assert_no_payload(["inconclusive"], tracer)  # the message is never recorded
+
+
+def test_a_real_verdict_records_no_error(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    assert _run(ctx, FakeRetest(), 1) == ["not_reproduced"]
+    assert ctx.counters.retest_errors == {}
+
+
+@pytest.mark.parametrize("exc", [TypeError("bad arg"), AttributeError("no attr"),
+                                 "provenance"])
+def test_fatal_harness_faults_abort_the_run(tmp_path: Path, exc: Any) -> None:
+    from ares.eval.blue.backend import ProvenanceError
+
+    err = ProvenanceError("reference diff in the arm sandbox") if exc == "provenance" else exc
+    ctx = _ctx(tmp_path)
+    loop = BlueLoop(FakeLLM([calls("retest"), calls("submit")]),
+                    toolkit(ctx, FakeRetest(outcome=_raise(err))), ctx.meter, ctx.tracer)
+    with pytest.raises(type(err)):
+        loop.run("sys", [], ["retest"])
+    assert ctx.counters.retest_errors == {}
+
+
+def test_the_real_retest_tool_satisfies_the_runner_protocol() -> None:
+    import inspect
+
+    from ares.blue.tools.retest import RetestRunner
+    from ares.eval.blue.retest import RetestTool
+
+    assert isinstance(RetestTool.__new__(RetestTool), RetestRunner)
+    want = inspect.signature(RetestRunner.__call__).parameters
+    got = inspect.signature(RetestTool.__call__).parameters
+    assert [(p.name, p.kind) for p in got.values()] == [(p.name, p.kind) for p in want.values()]
+    assert got["timeout"].default is None
+    assert isinstance(RetestTool.__dict__["usage"], property)
