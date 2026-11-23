@@ -40,7 +40,7 @@
 
 ## 3. Prompts and loop
 
-- [ ] 3.1 `prompts.py`: the authorization block, untrusted-data framing, and the
+- [x] 3.1 `prompts.py`: the authorization block, untrusted-data framing, and the
       three comment policies (`spotlight` envelope and prefixes; logging of
       `stripped-first` raw reads). Add tests.
 - [x] 3.2a `loop.py`: the `BlueLoop` core, with budget totals and usage

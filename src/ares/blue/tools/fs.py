@@ -146,6 +146,14 @@ def comment_lines(path: str, text: str) -> set[int]:
     return lines
 
 
+def _comment_lines_or_none(path: str, text: str) -> set[int]:
+    """:func:`comment_lines`, or no marks when the file cannot be tokenized."""
+    try:
+        return comment_lines(path, text)
+    except TokenizeError:
+        return set()
+
+
 def _split_lines(text: str) -> list[str]:
     if not text:
         return []
@@ -178,10 +186,7 @@ def read_file(ctx: ToolContext, args: ReadArgs) -> ToolOutput:
     lines = _split_lines(shown_text)
     marked: set[int] = set()
     if ctx.comment_policy == "spotlight":
-        try:
-            marked = comment_lines(rel, text)
-        except TokenizeError:
-            marked = set()
+        marked = _comment_lines_or_none(rel, text)
     n = len(lines)
     start = args.start or 1
     end = min(args.end or n, n)
@@ -232,7 +237,7 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         rx = re.compile(args.pattern)
     except re.error as exc:
         raise ToolError(f"bad regular expression: {exc}") from exc
-    hits: list[tuple[str, int, str]] = []
+    hits: list[tuple[str, int, str, bool]] = []
     skipped = 0
     capped = False
     for f in _walk_files(ctx.workspace, ctx.workspace):
@@ -246,15 +251,19 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         data = f.read_bytes()
         if b"\0" in data[:8192]:
             continue
-        for i, line in enumerate(_split_lines(data.decode("utf-8", errors="replace")), 1):
+        text = data.decode("utf-8", errors="replace")
+        marked: set[int] | None = None
+        for i, line in enumerate(_split_lines(text), 1):
             if rx.search(line[:MAX_SCAN_LINE_CHARS]):
                 if len(hits) == MAX_SEARCH_HITS:
                     capped = True
                     break
-                hits.append((rel, i, line))
+                if ctx.comment_policy == "spotlight" and marked is None:
+                    marked = _comment_lines_or_none(rel, text)
+                hits.append((rel, i, line, bool(marked) and i in marked))
         if capped:
             break
-    rows = [f"{p}:{i}: {t[:MAX_HIT_CHARS]}" for p, i, t in hits]
+    rows = [f"{p}:{i}: {COMMENT_MARK if c else ''}{t[:MAX_HIT_CHARS]}" for p, i, t, c in hits]
     head = f"{len(hits)} hit(s)" if hits else "no matches"
     if capped:
         head += f" [capped at {MAX_SEARCH_HITS} hits; narrow the pattern or the glob]"
@@ -262,8 +271,8 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         head += f" [{skipped} file(s) over {MAX_SEARCH_FILE_BYTES} bytes not searched]"
     return ToolOutput(
         text="\n".join([head, *rows]),
-        files_read=tuple({"path": p, "start": i, "end": i} for p, i, _ in hits),
-        bytes_read=sum(len(t.encode("utf-8")) for _, _, t in hits),
+        files_read=tuple({"path": p, "start": i, "end": i} for p, i, _, _ in hits),
+        bytes_read=sum(len(t.encode("utf-8")) for _, _, t, _ in hits),
     )
 
 
