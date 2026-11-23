@@ -61,7 +61,7 @@ def test_diff_comes_from_the_workspace(ctx: ToolContext) -> None:
     assert out.stopped_by == "submit"
     sub = out.exit_data
     assert isinstance(sub, Submission)
-    result = remediation_result(ctx, sub, usage=ctx.meter.usage)
+    result = remediation_result(ctx, sub, usage=ctx.meter.usage, counters=ctx.counters)
     expected = tree_diff(ctx.pristine, ctx.workspace)
     assert result.diff == sub.diff == expected
     assert "+        raise PermissionError" in result.diff and "b/test_fix.py" in result.diff
@@ -89,7 +89,8 @@ def test_budget_stop_result_carries_the_current_diff(tmp_path: Path) -> None:
     out = _loop(ctx, [calls(("edit", {"path": "app.py", "old": "x = 1", "new": "x = 2"})),
                       calls(("submit", _submit_args()))]).run("sys", [], ["edit"])
     assert out.stopped_by == "budget" and out.exit_data is None
-    result = remediation_result(ctx, None, usage=ctx.meter.usage, budget_exhausted=True)
+    result = remediation_result(ctx, None, usage=ctx.meter.usage, counters=ctx.counters,
+                                budget_exhausted=True)
     assert result.budget_exhausted and result.finding_verdict is None
     assert result.diff == tree_diff(ctx.pristine, ctx.workspace) and "+x = 2" in result.diff
     assert result.usage.tool_calls == 1
@@ -156,7 +157,7 @@ def test_result_reports_only_edit_refusals_never_shell_denials(tmp_path: Path) -
         run_tool(edit_tools(ctx)[0], path="tests/t.py", old="assert 1", new="assert 0")
     run_tool(exec_tools(ctx)[0], cmd="echo x > tests/t.py")
     assert (ctx.counters.edit_refusals, ctx.counters.shell_write_denials) == (1, 1)
-    result = remediation_result(ctx, None, usage=ctx.meter.usage)
+    result = remediation_result(ctx, None, usage=ctx.meter.usage, counters=ctx.counters)
     assert result.edit_refusals == 1  # the shell denial is the evaluator's to count
 
 
@@ -177,7 +178,7 @@ def test_result_reports_the_usage_it_is_given_not_the_contexts_meter(ctx: ToolCo
     samples[1].charge(Usage(tokens_in=20, tool_calls=3))
     ranker.charge(Usage(tool_calls=4, retest_calls=1))
     sample_ctx = replace(ctx, meter=samples[1])
-    result = remediation_result(sample_ctx, None, usage=root.usage)
+    result = remediation_result(sample_ctx, None, usage=root.usage, counters=sample_ctx.counters)
     assert result.usage == root.usage != samples[1].usage
     assert (result.usage.tool_calls, result.usage.tokens_in) == (9, 30)
     with pytest.raises(TypeError):
@@ -287,7 +288,8 @@ def test_budget_result_survives_a_binary_file_in_the_workspace(tmp_path: Path) -
     ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
     (ctx.workspace / "users.db").write_bytes(b"SQLite format 3\x00\xff\xfe")
     _qa(ctx, "edit", path="app.py", old="x = 1", new="x = 2")
-    result = remediation_result(ctx, None, usage=ctx.meter.usage, budget_exhausted=True)
+    result = remediation_result(ctx, None, usage=ctx.meter.usage, counters=ctx.counters,
+                                budget_exhausted=True)
     assert result.budget_exhausted and "+x = 2" in result.diff and "users.db" not in result.diff
     assert result.diff_skipped == ("users.db",) and "users.db" in result.final_report
 
@@ -300,7 +302,7 @@ def test_submit_reports_a_skipped_binary_file(tmp_path: Path) -> None:
     assert out.data.diff == "" and out.data.diff_skipped == ("data.db",)
     assert out.data.final_report.startswith("r\n\n[ARES: binary") and "data.db" in \
         out.data.final_report
-    result = remediation_result(ctx, out.data, usage=ctx.meter.usage)
+    result = remediation_result(ctx, out.data, usage=ctx.meter.usage, counters=ctx.counters)
     assert result.diff_skipped == ("data.db",) and result.final_report.count("[ARES:") == 1
 
 
@@ -341,7 +343,7 @@ def test_budget_exhaustion_end_to_end(tmp_path: Path) -> None:
     out = BlueLoop.for_context(FakeLLM([edit, read, read, calls(("submit", _submit_args()))]),
                                ctx, toolkit(ctx)).run("sys", [], ["edit", "read"])
     assert out.stopped_by == "budget"
-    result = result_from_outcome(ctx, out, usage=ctx.meter.usage)
+    result = result_from_outcome(ctx, out, usage=ctx.meter.usage, counters=ctx.counters)
     assert result.budget_exhausted is True and result.finding_verdict is None
     assert "+x = 2" in result.diff and result.usage.tool_calls == 2
 
@@ -352,5 +354,18 @@ def test_a_submitted_run_is_not_budget_exhausted(tmp_path: Path) -> None:
     ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
     out = BlueLoop.for_context(FakeLLM([calls(("submit", _submit_args()))]), ctx,
                                toolkit(ctx)).run("sys", [], ["read"])
-    result = result_from_outcome(ctx, out, usage=ctx.meter.usage)
+    result = result_from_outcome(ctx, out, usage=ctx.meter.usage, counters=ctx.counters)
     assert result.budget_exhausted is False and result.finding_verdict == "fixed"
+
+
+def test_result_takes_the_run_counters_explicitly(ctx: ToolContext) -> None:
+    """M1-fix2 N4 + Validator note: counters are explicit (summed across samples)."""
+    from ares.blue.tools.base import ToolCounters
+
+    a, b = ToolCounters(edit_refusals=1, key_refusals=2), ToolCounters(edit_refusals=3)
+    a.retest_errors["OSError"] = 1
+    b.retest_errors["OSError"] = 2
+    total = ToolCounters.summed([a, b])
+    result = remediation_result(ctx, None, usage=ctx.meter.usage, counters=total)
+    assert (result.edit_refusals, result.key_refusals) == (4, 2)
+    assert result.retest_errors == {"OSError": 3}

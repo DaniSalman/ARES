@@ -32,7 +32,8 @@ class RawRead:
 class ToolCounters:
     """Per-run tool counters the arm reports with its result.
 
-    ``edit_refusals`` counts the protected-path writes ``edit``/``write`` refused;
+    ``edit_refusals`` counts the writes ``edit``/``write`` refused on LOCKED protected
+    paths (``key_refusals`` counts key-level refusals, which are not write attempts);
     the arm reports it as ``RemediationResult.edit_refusals``, and the evaluator
     adds it to the sandbox-log count to get ``protected_write_attempts`` (one
     source per refusal, the same capture for every arm). ``shell_write_denials``
@@ -44,12 +45,29 @@ class ToolCounters:
     """
 
     edit_refusals: int = 0
+    # key-level refusals (a key-exempt file changed outside its unlocked keys, or a
+    # lockfile mismatch): reported separately, never a protected write attempt
+    key_refusals: int = 0
     shell_write_denials: int = 0
     # retest harness failures by exception type (never the message): the model only
     # ever sees "inconclusive", but the run records that the harness, not the PoC, failed
     retest_errors: dict[str, int] = field(default_factory=dict)
     raw_reads: list[RawRead] = field(default_factory=list)
     shell_outputs: list[str] = field(default_factory=list)
+
+    @classmethod
+    def summed(cls, parts: list[ToolCounters]) -> ToolCounters:
+        """The counters of several conversations of one run (e.g. every sample)."""
+        out = cls()
+        for c in parts:
+            out.edit_refusals += c.edit_refusals
+            out.key_refusals += c.key_refusals
+            out.shell_write_denials += c.shell_write_denials
+            for k, v in c.retest_errors.items():
+                out.retest_errors[k] = out.retest_errors.get(k, 0) + v
+            out.raw_reads.extend(c.raw_reads)
+            out.shell_outputs.extend(c.shell_outputs)
+        return out
 
 
 @dataclass

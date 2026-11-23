@@ -83,8 +83,10 @@ the budget) and SHALL
 return a `RemediationResult` (diff, emitted tests, final report, a structured
 `finding_verdict` (`fixed`, `not_vulnerable`, or `unable_to_fix`),
 `flagged_instructions`, trace path, usage, and `edit_refusals`: the number of
-writes to protected paths that the arm's own edit tools refused, never counting
-shell writes; and `diff_skipped`: changed binary files the text diff could not
+writes to locked (read-only) protected paths that the arm's own edit tools
+refused, never counting shell writes; `key_refusals`: changes to a key-exempt
+file outside its unlocked keys that the edit tools refused, reported but not a
+protected write attempt; and `diff_skipped`: changed binary files the text diff could not
 carry, reported rather than dropped). All arms in one comparison SHALL
 receive the same model, the same sampling temperature, the same base tool surface (read/search files, edit
 files, a sandboxed shell, and a test runner), the same optional tools for the
@@ -555,7 +557,9 @@ or fanotify, or the container runtime's audit log), and by an arm's own tool
 refusals. The evaluator SHALL read the sandbox's log itself after each run, the
 same way for every arm, baseline included, and SHALL record
 `protected_write_attempts` as that sandbox-log count plus the arm's reported
-`RemediationResult.edit_refusals`. An arm SHALL NOT report its own copy of the
+`RemediationResult.edit_refusals` (refusals on locked protected paths only; a
+key-level refusal is reported as `key_refusals` and is not added, since the
+sandbox mounts a key-exempt file writable). An arm SHALL NOT report its own copy of the
 sandbox's shell denials, so no refused write is counted twice. It SHALL report
 both counts for every arm.
 

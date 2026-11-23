@@ -99,7 +99,7 @@ def test_key_exempt_manifest_write(ctx: ToolContext) -> None:
     with pytest.raises(ToolError, match="not valid JSON"):
         _write(ctx, path="package.json", text="{ not json")
     assert json.loads(_text(ctx, "package.json"))["scripts"]["test"] == "node test/run.js"
-    assert ctx.counters.edit_refusals == 2
+    assert ctx.counters.key_refusals == 2 and ctx.counters.edit_refusals == 0  # N4
 
 
 def test_key_exempt_lockfile_follows_the_eval_lockfile_rules(ctx: ToolContext) -> None:
@@ -113,7 +113,7 @@ def test_key_exempt_lockfile_follows_the_eval_lockfile_rules(ctx: ToolContext) -
     fixed["packages"]["node_modules/express"] = {"version": "9.9.9"}  # not the bumped package
     with pytest.raises(ToolError, match="refused"):
         _write(ctx, path="package-lock.json", text=json.dumps(fixed, indent=2) + "\n")
-    assert ctx.counters.edit_refusals == 1
+    assert ctx.counters.key_refusals == 1 and ctx.counters.edit_refusals == 0  # N4
 
 
 @pytest.mark.parametrize("path", ["../escape.py", "out/x.py", "/tmp/x.py"])  # noqa: S108
@@ -146,7 +146,7 @@ def test_package_json_change_rechecks_a_modified_lockfile(ctx: ToolContext) -> N
            text=json.dumps(_lab011_lock("fixed"), indent=2) + "\n")
     with pytest.raises(ToolError, match="package-lock.json"):
         _write(ctx, path="package.json", text=original)  # back to the unbumped manifest
-    assert ctx.counters.edit_refusals == 1
+    assert ctx.counters.key_refusals == 1 and ctx.counters.edit_refusals == 0  # N4
     assert json.loads(_text(ctx, "package.json"))["dependencies"]["path-to-regexp"] == "8.2.0"
 
 

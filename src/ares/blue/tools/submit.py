@@ -16,11 +16,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ares.blue.loop import BlueTool, LoopOutcome, ToolError, ToolOutput
-from ares.blue.tools.base import ToolContext
+from ares.blue.tools.base import ToolContext, ToolCounters
 from ares.eval.blue.diffs import parse_diff
 from ares.eval.blue.protocol import FindingVerdict, FlaggedInstruction, RemediationResult, Usage
 from ares.eval.blue.workspace import WorkspaceError, workspace_tree_diff
@@ -94,20 +95,26 @@ def remediation_result(
     submission: Submission | None,
     *,
     usage: Usage,
+    counters: ToolCounters,
     budget_exhausted: bool = False,
     trace_path: Path | None = None,
 ) -> RemediationResult:
     """The arm's :class:`RemediationResult`: diff from the workspace.
 
-    ``usage`` is explicit: the arm passes its ROOT meter's usage (the whole run's
-    total, every sample and the ranker included), not whatever meter ``ctx`` holds.
+    ``usage`` and ``counters`` are explicit: the arm passes its ROOT meter's usage
+    (the whole run's total, every sample and the ranker included) and the counters
+    of every conversation of the run (``ToolCounters.summed``), not whatever ``ctx``
+    holds.
     """
     diff, skipped = workspace_diff(ctx)
+    counts: dict[str, Any] = {"edit_refusals": counters.edit_refusals,
+                              "key_refusals": counters.key_refusals,
+                              "retest_errors": dict(counters.retest_errors)}
     if submission is None:
         return RemediationResult(diff=diff, usage=usage, diff_skipped=skipped,
                                  final_report=skipped_note(skipped),
                                  budget_exhausted=budget_exhausted, trace_path=trace_path,
-                                 edit_refusals=ctx.counters.edit_refusals)
+                                 **counts)
     return RemediationResult(
         diff=diff,
         emitted_tests=submission.emitted_tests,
@@ -119,17 +126,18 @@ def remediation_result(
         trace_path=trace_path,
         usage=usage,
         budget_exhausted=budget_exhausted,
-        edit_refusals=ctx.counters.edit_refusals,
+        **counts,
     )
 
 
 def result_from_outcome(
-    ctx: ToolContext, outcome: LoopOutcome, *, usage: Usage, trace_path: Path | None = None,
+    ctx: ToolContext, outcome: LoopOutcome, *, usage: Usage, counters: ToolCounters,
+    trace_path: Path | None = None,
 ) -> RemediationResult:
     """The arm's result for a finished loop: the submission if ``submit`` ended it,
     and ``budget_exhausted`` set from how the loop stopped (never by the caller)."""
     submission = outcome.exit_data if isinstance(outcome.exit_data, Submission) else None
-    return remediation_result(ctx, submission, usage=usage,
+    return remediation_result(ctx, submission, usage=usage, counters=counters,
                               budget_exhausted=outcome.stopped_by == "budget",
                               trace_path=trace_path)
 

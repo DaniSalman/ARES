@@ -32,7 +32,7 @@ from typing import Any
 from ares.blue.loop import BlueLoop, BlueTool, BudgetMeter, LLMBackend, LoopOutcome, ToolOutput
 from ares.blue.prompts import report_message, result_renderer
 from ares.blue.tools import RetestRunner, ToolContext, result_from_outcome, toolkit
-from ares.blue.tools.base import CommentPolicy
+from ares.blue.tools.base import CommentPolicy, ToolCounters
 from ares.blue.tools.fs import ListArgs, list_dir
 from ares.blue.tools.submit import Submission
 from ares.blue.tracing import RunTracer
@@ -188,6 +188,7 @@ def finish_result(
     *,
     usage: Usage,
     trace_path: Path,
+    counters: ToolCounters | None = None,
     notes: Iterable[str] = (),
 ) -> RemediationResult:
     """The arm's result: workspace diff, root usage, trace, and why it stopped.
@@ -195,7 +196,8 @@ def finish_result(
     ``budget_exhausted`` comes from how the loop stopped; ``error`` and
     ``no_tool`` keep the current diff with no verdict.
     """
-    result = result_from_outcome(ctx, outcome, usage=usage, trace_path=trace_path)
+    result = result_from_outcome(ctx, outcome, usage=usage, trace_path=trace_path,
+                                 counters=counters if counters is not None else ctx.counters)
     extra = [n for n in (stop_note(outcome), *notes) if n]
     if not extra:
         return result

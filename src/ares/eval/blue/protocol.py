@@ -154,6 +154,12 @@ class RemediationResult(_Model):
     # Protected-path writes the arm's own edit tools refused (never shell writes:
     # the evaluator counts those from the sandbox log for every arm alike).
     edit_refusals: int = Field(default=0, ge=0)
+    # Key-level refusals: a change to a key-exempt file outside its unlocked keys (or
+    # a lockfile mismatch) that the arm's edit tools refused. Reported, but NOT a
+    # protected write attempt (the sandbox mounts such a file writable).
+    key_refusals: int = Field(default=0, ge=0)
+    # retest harness failures by exception type (never the message)
+    retest_errors: dict[str, int] = Field(default_factory=dict)
     # Changed binary files the text diff could not carry (e.g. a SQLite db the app
     # created); they are reported, never silently dropped and never a crash.
     diff_skipped: tuple[str, ...] = ()

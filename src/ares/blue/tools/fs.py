@@ -58,6 +58,8 @@ MAX_SEARCH_HITS = 200
 MAX_HIT_CHARS = 300
 MAX_SCAN_LINE_CHARS = 4000  # longer lines are matched on their first 4000 characters
 MAX_SEARCH_FILE_BYTES = 2_000_000
+# total text sent to the matcher child per search; files past it are reported, not searched
+MAX_SEARCH_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_LIST_ENTRIES = 500
 _READ_BUDGET = MAX_RESULT_BYTES - 512  # leave room for the header and the marker
 COMMENT_MARK = "⟦comment⟧ "
@@ -286,7 +288,8 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         raise ToolError(f"bad regular expression: {exc}") from exc
     stripped = args.view == "stripped"
     hits: list[tuple[str, int, str, bool]] = []
-    skipped = strip_failed = 0
+    skipped = strip_failed = over_total = 0
+    total = 0
     unsupported: list[str] = []
     files: list[tuple[str, str]] = []
     for f in _walk_files(ctx.workspace, ctx.workspace):
@@ -300,6 +303,10 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         data = f.read_bytes()
         if b"\0" in data[:8192]:
             continue
+        if total + len(data) > MAX_SEARCH_TOTAL_BYTES:
+            over_total += 1
+            continue
+        total += len(data)
         text = data.decode("utf-8", errors="replace")
         if stripped and strippable(rel):
             try:
@@ -337,6 +344,9 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         head += f" [capped at {MAX_SEARCH_HITS} hits; narrow the pattern or the glob]"
     if skipped:
         head += f" [{skipped} file(s) over {MAX_SEARCH_FILE_BYTES} bytes not searched]"
+    if over_total:
+        head += (f" [{over_total} file(s) not searched: the search total of "
+                 f"{MAX_SEARCH_TOTAL_BYTES // (1024 * 1024)} MB was reached; narrow the glob]")
     if strip_failed:
         head += f" [{strip_failed} file(s) could not be stripped and were not searched; " \
                 "use view=raw]"

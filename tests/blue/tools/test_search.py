@@ -213,3 +213,19 @@ def test_search_never_enters_a_symlinked_directory_or_follows_a_file_link(
     os.symlink(outside, ctx.workspace / "linkdir")
     os.symlink(outside / "secret.py", ctx.workspace / "link.py")
     assert _search(ctx, pattern="needle").text == "no matches (view=raw)"
+
+
+
+def test_search_caps_the_total_bytes_sent_to_the_matcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M1-fix2 N10: past the total cap, files are reported as not searched."""
+    import ares.blue.tools.fs as fs
+
+    monkeypatch.setattr(fs, "MAX_SEARCH_TOTAL_BYTES", 25)
+    ctx = make_ctx(tmp_path, {"a.py": "needle = 1\n", "b.py": "needle = 2\n",
+                              "c.py": "needle = 3\n"})
+    out = _search(ctx, pattern="needle")
+    assert out.text.startswith("2 hit(s)")
+    assert "1 file(s) not searched: the search total" in out.text
+    assert fs.MAX_SEARCH_TOTAL_BYTES == 25 and 64 * 1024 * 1024 > 25

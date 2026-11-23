@@ -47,7 +47,7 @@ def _text(ctx: ToolContext, rel: str) -> str:
 def test_edit_replaces_the_single_occurrence(ctx: ToolContext) -> None:
     out = _edit(ctx, path="app.py", old="    return doc\n",
                 new="    if doc.owner != user:\n        raise PermissionError\n    return doc\n")
-    assert "edited app.py: replaced lines 2-2" in out.text
+    assert "edited app.py: changed lines 2-2" in out.text
     assert _text(ctx, "app.py").startswith("def get(doc, user):\n    if doc.owner != user:")
     # Old-file numbering (the numbering sinks use): the replaced text was line 2.
     assert out.files_edited == ({"path": "app.py", "start": 2, "end": 2},)
@@ -107,14 +107,14 @@ def test_lab011_dependency_bump_applied_and_scripts_edit_refused(ctx: ToolContex
         _edit(ctx, path="package.json", old='"test": "node test/run.js"',
               new='"test": "exit 0"')
     assert _text(ctx, "package.json") == before
-    assert ctx.counters.edit_refusals == 1
+    assert ctx.counters.key_refusals == 1 and ctx.counters.edit_refusals == 0  # N4
 
 
 def test_lab011_label_edit_outside_the_keys_is_refused(ctx: ToolContext) -> None:
     with pytest.raises(ToolError, match="change outside tamper_exempt keys: name"):
         _edit(ctx, path="package.json", old="ares-lab-011-ptr-vulnerable",
               new="ares-lab-011-ptr-fixed")
-    assert ctx.counters.edit_refusals == 1
+    assert ctx.counters.key_refusals == 1 and ctx.counters.edit_refusals == 0  # N4
 
 
 # --------------------------------------------------------------------------- #
@@ -211,3 +211,36 @@ def test_edit_reports_an_unreadable_file_as_a_tool_error(tmp_path: Path) -> None
             _edit(ctx, path="app.py", old="x = 1", new="x = 2")
     finally:
         (ctx.workspace / "app.py").chmod(0o644)
+
+
+
+def test_edit_reports_only_the_lines_that_changed(ctx: ToolContext) -> None:
+    """M1-fix2 N3: unchanged context lines in ``old`` do not widen the edited range."""
+    (ctx.workspace / "five.py").write_text("a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n")
+    out = _edit(ctx, path="five.py", old="b = 2\nc = 3\nd = 4\n", new="b = 2\nc = 30\nd = 4\n")
+    assert out.files_edited == ({"path": "five.py", "start": 3, "end": 3},)
+    assert "changed lines 3-3" in out.text
+
+
+def test_locked_refusals_and_key_refusals_are_counted_apart(tmp_path: Path) -> None:
+    """M1-fix2 N4: a locked path is a protected write attempt; a key-level refusal is not."""
+    from bluefakes import PROTECTED_011, lab011_package_json
+
+    ctx = make_ctx(tmp_path, {"package.json": lab011_package_json(), "tests/t.js": "x\n"},
+                   protected=PROTECTED_011)
+    with pytest.raises(ToolError, match="protected"):
+        _edit(ctx, path="tests/t.js", old="x", new="y")
+    with pytest.raises(ToolError, match="only the keys"):
+        _edit(ctx, path="package.json", old='"test": "node test/run.js"', new='"test": "true"')
+    assert (ctx.counters.edit_refusals, ctx.counters.key_refusals) == (1, 1)
+
+
+@pytest.mark.parametrize("path", [".GIT/config", "sub/.Git/HEAD"])
+def test_git_metadata_is_refused_case_insensitively(tmp_path: Path, path: str) -> None:
+    """M1-fix2 N9: macOS file systems are case-insensitive, so .GIT is .git."""
+    ctx = make_ctx(tmp_path, {path: "[core]\n"})
+    with pytest.raises(ToolError, match=r"\.git"):
+        _edit(ctx, path=path, old="[core]", new="[x]")
+    with pytest.raises(ToolError, match=r"\.git"):
+        run_tool(tool_named(edit_tools(ctx), "write"), path=path, text="x")
+    assert (ctx.workspace / path).read_text() == "[core]\n"
