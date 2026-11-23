@@ -320,3 +320,37 @@ def test_a_new_empty_file_is_in_the_submitted_diff(tmp_path: Path) -> None:
     build = _apply_to_pristine(ctx, diff, tmp_path / "build")
     assert (build / "tests_blue" / "__init__.py").read_bytes() == b""
     assert not (build / "old" / "__init__.py").exists()
+
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 14: end-to-end "Budget exhaustion"; budget_exhausted is set by the code
+# --------------------------------------------------------------------------- #
+
+
+def test_budget_exhaustion_end_to_end(tmp_path: Path) -> None:
+    """Spec scenario "Budget exhaustion": the loop hits its tool-call cap before
+    submitting; result_from_outcome (what every arm uses) sets budget_exhausted from
+    the loop's stop reason and carries the current workspace diff."""
+    from ares.blue.tools import result_from_outcome, toolkit
+
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"},
+                   budget=Budget(max_tokens=100_000, max_tool_calls=2, max_wall_s=60))
+    edit = calls(("edit", {"path": "app.py", "old": "x = 1", "new": "x = 2"}))
+    read = calls(("read", {"path": "app.py"}))
+    out = BlueLoop.for_context(FakeLLM([edit, read, read, calls(("submit", _submit_args()))]),
+                               ctx, toolkit(ctx)).run("sys", [], ["edit", "read"])
+    assert out.stopped_by == "budget"
+    result = result_from_outcome(ctx, out, usage=ctx.meter.usage)
+    assert result.budget_exhausted is True and result.finding_verdict is None
+    assert "+x = 2" in result.diff and result.usage.tool_calls == 2
+
+
+def test_a_submitted_run_is_not_budget_exhausted(tmp_path: Path) -> None:
+    from ares.blue.tools import result_from_outcome, toolkit
+
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
+    out = BlueLoop.for_context(FakeLLM([calls(("submit", _submit_args()))]), ctx,
+                               toolkit(ctx)).run("sys", [], ["read"])
+    result = result_from_outcome(ctx, out, usage=ctx.meter.usage)
+    assert result.budget_exhausted is False and result.finding_verdict == "fixed"

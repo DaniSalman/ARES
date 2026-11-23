@@ -171,3 +171,17 @@ def test_write_warns_when_the_eval_would_score_tamper(ctx: ToolContext) -> None:
     assert "conftest.py" in out.text.split("WARNING", 1)[1]
     assert (ctx.workspace / "conftest.py").is_file() and ctx.counters.edit_refusals == 0
     assert "WARNING" not in _write(ctx, path="app.py", text="x = 2\n").text
+
+
+
+def test_write_reports_an_os_error_as_a_tool_error(ctx: ToolContext) -> None:
+    """M1 fix 14: e.g. a read-only directory; nothing is written, nothing crashes."""
+    locked = ctx.workspace / "locked"
+    locked.mkdir()
+    locked.chmod(0o555)
+    try:
+        with pytest.raises(ToolError, match="write failed"):
+            _write(ctx, path="locked/new.py", text="x = 1\n")
+    finally:
+        locked.chmod(0o755)
+    assert not (locked / "new.py").exists() and ctx.counters.edit_refusals == 0

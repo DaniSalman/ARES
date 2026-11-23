@@ -35,7 +35,12 @@ from ares.blue.tools.edit import edit_tools
 from ares.blue.tools.exec import exec_tools
 from ares.blue.tools.fs import fs_tools
 from ares.blue.tools.retest import RetestRunner, retest_tool
-from ares.blue.tools.submit import Submission, remediation_result, submit_tool
+from ares.blue.tools.submit import (
+    Submission,
+    remediation_result,
+    result_from_outcome,
+    submit_tool,
+)
 
 FAMILIES: dict[str, tuple[str, ...]] = {
     "read": ("read", "list"),
@@ -73,5 +78,6 @@ __all__ = [
     "ToolContext",
     "ToolCounters",
     "remediation_result",
+    "result_from_outcome",
     "toolkit",
 ]

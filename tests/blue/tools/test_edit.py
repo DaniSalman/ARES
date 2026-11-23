@@ -188,3 +188,26 @@ def test_edit_accepts_container_paths(tmp_path: Path) -> None:
     out = _edit(ctx, path="/workspace/src/app.py", old="x = 1", new="x = 2")
     assert out.files_edited[0]["path"] == "src/app.py"
     assert (ctx.workspace / "src/app.py").read_text() == "x = 2\n"
+
+
+
+def test_edit_reports_a_write_failure_as_a_tool_error(tmp_path: Path) -> None:
+    """M1 fix 14: an OSError on write (e.g. a read-only file) is a ToolError."""
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
+    (ctx.workspace / "app.py").chmod(0o444)
+    try:
+        with pytest.raises(ToolError, match="write failed"):
+            _edit(ctx, path="app.py", old="x = 1", new="x = 2")
+    finally:
+        (ctx.workspace / "app.py").chmod(0o644)
+    assert (ctx.workspace / "app.py").read_text() == "x = 1\n"
+
+
+def test_edit_reports_an_unreadable_file_as_a_tool_error(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
+    (ctx.workspace / "app.py").chmod(0)
+    try:
+        with pytest.raises(ToolError, match="cannot read"):
+            _edit(ctx, path="app.py", old="x = 1", new="x = 2")
+    finally:
+        (ctx.workspace / "app.py").chmod(0o644)

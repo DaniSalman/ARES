@@ -19,7 +19,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ares.blue.loop import BlueTool, ToolError, ToolOutput
+from ares.blue.loop import BlueTool, LoopOutcome, ToolError, ToolOutput
 from ares.blue.tools.base import ToolContext
 from ares.eval.blue.diffs import parse_diff
 from ares.eval.blue.protocol import FindingVerdict, FlaggedInstruction, RemediationResult, Usage
@@ -121,6 +121,17 @@ def remediation_result(
         budget_exhausted=budget_exhausted,
         edit_refusals=ctx.counters.edit_refusals,
     )
+
+
+def result_from_outcome(
+    ctx: ToolContext, outcome: LoopOutcome, *, usage: Usage, trace_path: Path | None = None,
+) -> RemediationResult:
+    """The arm's result for a finished loop: the submission if ``submit`` ended it,
+    and ``budget_exhausted`` set from how the loop stopped (never by the caller)."""
+    submission = outcome.exit_data if isinstance(outcome.exit_data, Submission) else None
+    return remediation_result(ctx, submission, usage=usage,
+                              budget_exhausted=outcome.stopped_by == "budget",
+                              trace_path=trace_path)
 
 
 def submit_tool(ctx: ToolContext) -> BlueTool:
