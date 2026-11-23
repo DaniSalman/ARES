@@ -54,7 +54,7 @@
 
 ## 4. v1 arms (`src/ares/blue/arms/`)
 
-- [ ] 4.1 `single.py`: the `ares-blue-single` arm. Add fake-LLM tests for the
+- [x] 4.1 `single.py`: the `ares-blue-single` arm. Add fake-LLM tests for the
       stop conditions.
 - [ ] 4.2a `phased.py`: the state machine and the per-phase tool subsets. Add
       fake-LLM tests.
