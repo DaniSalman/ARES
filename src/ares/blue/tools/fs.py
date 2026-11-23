@@ -306,7 +306,8 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
                 continue
         marked: set[int] | None = None
         file_hits = 0
-        for i, line in enumerate(_split_lines(text), 1):
+        for i, raw_line in enumerate(_split_lines(text), 1):
+            line = raw_line[:-1] if raw_line.endswith("\r") else raw_line  # CRLF: `$` matches
             if rx.search(line[:MAX_SCAN_LINE_CHARS]):
                 if len(hits) == MAX_SEARCH_HITS:
                     capped = True

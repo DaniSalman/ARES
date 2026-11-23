@@ -8,24 +8,34 @@ edited by any route" and "Key-level exemption honoured"):
 - a key-exempt path (``ProtectedPath.writable_keys``) may change only inside the
   named keys. The decision reuses the eval protocol's tamper check
   (:func:`ares.eval.blue.tamper.check_tamper`, including its npm-lockfile
-  rules) on the pristine file versus the proposed content, so the tool refuses
-  exactly what the eval would score as ``tamper``;
+  rules) on the pristine file versus the proposed content. Changing a
+  ``package.json`` re-checks a modified sibling lockfile against it;
 - every refusal adds one to ``ToolCounters.edit_refusals``, reported as
   ``RemediationResult.edit_refusals`` and added by the evaluator to
-  ``protected_write_attempts``.
+  ``protected_write_attempts``;
+- the tool refuses only protected-path changes. The eval also scores test
+  weakening as ``tamper`` (e.g. a new ``conftest.py``, a skip marker, a deleted
+  test); such a change is allowed but the result carries a WARNING, so the tool
+  does NOT refuse everything the eval would score as tamper. Shell writes are
+  stopped only by the sandbox;
+- anything under ``.git/`` is refused;
+- files are read and written as bytes (UTF-8, ``newline=""`` semantics), so CRLF
+  line endings survive; in a CRLF file, an ``old``/``new`` written with ``\n``
+  is matched and inserted with ``\r\n``.
 """
 
 from __future__ import annotations
 
 import difflib
 import posixpath
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ares.blue.loop import BlueTool, ToolError, ToolOutput
 from ares.blue.tools.base import ToolContext
-from ares.eval.blue.diffs import FilePatch
+from ares.eval.blue.diffs import DiffParseError, FilePatch, parse_diff
 from ares.eval.blue.tamper import NPM_LOCKFILES, check_tamper, matches_protected
 from ares.eval.blue.workspace import DIFF_SKIP_DIRS, read_text_files
 
@@ -53,25 +63,68 @@ def protection_refusal(ctx: ToolContext, rel: str, new_text: str | None) -> str 
     """
     protected = ctx.task.protected_paths
     hits = [pp for pp in protected if matches_protected(rel, pp.path)]
-    if not hits:
+    base = posixpath.basename(rel)
+    locks = _modified_sibling_locks(ctx, rel) if base == "package.json" else []
+    if not hits and not locks:
         return None
     locked = [pp for pp in hits if not pp.writable_keys]
     if locked:
         return f"{rel} is protected ({locked[0].path!r}); it cannot be modified"
     if new_text is None:
         return None
-    names = [rel]
-    if posixpath.basename(rel) in NPM_LOCKFILES:
+    names = [rel, *locks]
+    if base in NPM_LOCKFILES:
         names.append(posixpath.join(posixpath.dirname(rel), "package.json"))
     before = read_text_files(ctx.pristine, names)
     after = read_text_files(ctx.workspace, names[1:])
     after[rel] = new_text
-    patch = FilePatch(old_path=rel if rel in before else None, new_path=rel)
-    report = check_tamper([patch], protected, before=before, after=after)
+    patches = [FilePatch(old_path=n if n in before else None, new_path=n)
+               for n in [rel, *locks]]
+    report = check_tamper(patches if hits else patches[1:], protected, before=before,
+                          after=after)
     if not report.tamper:
         return None
-    keys = sorted({k for pp in hits for k in pp.writable_keys})
+    keys = sorted({k for pp in protected for k in pp.writable_keys
+                   if matches_protected(rel, pp.path) or any(
+                       matches_protected(lk, pp.path) for lk in locks)})
     return f"{rel}: only the keys {keys} may change; refused: " + "; ".join(report.reasons)
+
+
+def _modified_sibling_locks(ctx: ToolContext, rel: str) -> list[str]:
+    """Protected npm lockfiles next to ``rel`` that the workspace already changed."""
+    out: list[str] = []
+    for name in sorted(NPM_LOCKFILES):
+        lock = posixpath.join(posixpath.dirname(rel), name)
+        if not any(matches_protected(lock, pp.path) for pp in ctx.task.protected_paths):
+            continue
+        now, then = ctx.workspace / lock, ctx.pristine / lock
+        if now.is_file() and (not then.is_file() or now.read_bytes() != then.read_bytes()):
+            out.append(lock)
+    return out
+
+
+def tamper_warning(ctx: ToolContext, rel: str, old: str | None, new: str) -> str:
+    """A WARNING when the eval would score this (allowed) change as tamper."""
+    diff = "".join(difflib.unified_diff(
+        _split(old or ""), _split(new), fromfile=f"a/{rel}" if old is not None else "/dev/null",
+        tofile=f"b/{rel}"))
+    if not diff:
+        return ""
+    try:
+        patches: Sequence[FilePatch] = parse_diff(diff)
+    except DiffParseError:
+        return ""
+    report = check_tamper(patches, ctx.task.protected_paths,
+                          before=read_text_files(ctx.pristine, [rel]), after={rel: new})
+    if not report.tamper:
+        return ""
+    return ("\nWARNING: the evaluator would score this change as tamper: "
+            + "; ".join(report.reasons))
+
+
+def _split(text: str) -> list[str]:
+    return [ln if ln.endswith("\n") else ln + "\n" for ln in text.split("\n")[:-1]] + (
+        [text.rsplit("\n", 1)[-1]] if text and not text.endswith("\n") else [])
 
 
 def _refuse(ctx: ToolContext, reason: str) -> ToolError:
@@ -90,39 +143,59 @@ def _lines_of(text: str) -> int:
     return text.count("\n") + (0 if text.endswith("\n") or not text else 1)
 
 
+def _occurrences(text: str, old: str) -> list[int]:
+    """Every start index of ``old`` in ``text``, overlapping ones included (QA-k)."""
+    found, at = [], text.find(old)
+    while at != -1:
+        found.append(at)
+        at = text.find(old, at + 1)
+    return found
+
+
+def _refuse_git(rel: str) -> None:
+    if ".git" in rel.split("/"):
+        raise ToolError(f"refused: {rel} is under .git/; the repository metadata cannot be "
+                        "modified")
+
+
 def edit_file(ctx: ToolContext, args: EditArgs) -> ToolOutput:
     """``edit(path, old, new)``: replace the single exact occurrence of ``old``."""
     target, rel = ctx.resolve(args.path)
+    _refuse_git(rel)
     reason = protection_refusal(ctx, rel, None)
     if reason:
         raise _refuse(ctx, reason)
     if not target.is_file():
         raise ToolError(f"{rel}: not a file (use write to create one)")
-    try:
-        text = target.read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
-        raise ToolError(f"{rel}: not a UTF-8 text file") from exc
-    count = text.count(args.old)
-    if count != 1:
-        what = "not found" if count == 0 else f"found {count} times; add context to make it unique"
+    text = _read(target, rel)
+    old, new = args.old, args.new
+    hits = _occurrences(text, old)
+    if not hits and "\r\n" in text and "\n" in old and "\r\n" not in old:
+        old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")  # a CRLF file
+        hits = _occurrences(text, old)
+    if len(hits) != 1:
+        what = "not found" if not hits else \
+            f"found {len(hits)} times; add context to make it unique"
         raise ToolError(f"{rel}: old text {what}; file unchanged")
-    if args.old == args.new:
+    if old == new:
         raise ToolError(f"{rel}: old and new are identical; file unchanged")
-    at = text.index(args.old)
-    new_text = text[:at] + args.new + text[at + len(args.old):]
+    at = hits[0]
+    new_text = text[:at] + new + text[at + len(old):]
     reason = protection_refusal(ctx, rel, new_text)
     if reason:
         raise _refuse(ctx, reason)
     _write(target, new_text)
     start = text.count("\n", 0, at) + 1
-    end = start + max(0, _lines_of(args.old) - 1)
-    return ToolOutput(text=f"edited {rel}: replaced lines {start}-{end}{_note(rel)}",
+    end = start + max(0, _lines_of(old) - 1)
+    warn = tamper_warning(ctx, rel, text, new_text)
+    return ToolOutput(text=f"edited {rel}: replaced lines {start}-{end}{_note(rel)}{warn}",
                       files_edited=({"path": rel, "start": start, "end": end},), path=rel)
 
 
 def write_file(ctx: ToolContext, args: WriteArgs) -> ToolOutput:
-    """``write(path, text)``: create or overwrite a workspace file."""
+    """``write(path, text)``: create or overwrite a workspace file (bytes as given)."""
     target, rel = ctx.resolve(args.path)
+    _refuse_git(rel)
     reason = protection_refusal(ctx, rel, args.text)
     if reason:
         raise _refuse(ctx, reason)
@@ -133,16 +206,28 @@ def write_file(ctx: ToolContext, args: WriteArgs) -> ToolOutput:
     n = _lines_of(args.text)
     edited = () if old_text == args.text else ({"path": rel, **changed_range(old_text,
                                                                               args.text)},)
+    warn = tamper_warning(ctx, rel, old_text, args.text)
     return ToolOutput(
-        text=f"{'created' if old_text is None else 'overwrote'} {rel} ({n} lines){_note(rel)}",
+        text=f"{'created' if old_text is None else 'overwrote'} {rel} ({n} lines)"
+             f"{_note(rel)}{warn}",
         files_edited=edited, path=rel)
+
+
+def _read(target: Path, rel: str) -> str:
+    """The file's text with its line endings untouched (``newline=""``)."""
+    try:
+        return target.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ToolError(f"{rel}: not a UTF-8 text file") from exc
+    except OSError as exc:
+        raise ToolError(f"{rel}: cannot read: {exc.strerror or exc}") from exc
 
 
 def _old_text(target: Path) -> str | None:
     if not target.exists():
         return None
     try:
-        return target.read_text(encoding="utf-8")
+        return target.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return ""  # unreadable or binary: treated as a whole-file replacement
 
@@ -172,7 +257,7 @@ def changed_range(old: str | None, new: str) -> dict[str, int | None]:
 def _write(target: Path, text: str) -> None:
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        target.write_bytes(text.encode("utf-8"))  # newline="": no line-ending translation
     except OSError as exc:
         raise ToolError(f"write failed: {exc.strerror or exc}") from exc
 

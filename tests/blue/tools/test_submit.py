@@ -252,9 +252,8 @@ def test_new_deleted_and_unterminated_files_round_trip_through_git_apply(
 CRLF = b"a = 1\r\nb = 2\r\nc = 3\r\n"
 
 
-@pytest.mark.xfail(strict=True, reason="QA-i: the submitted diff of an edited CRLF file does "
-                   "not reproduce the workspace when applied to the pristine copy")
 def test_crlf_edit_diff_reproduces_the_workspace(tmp_path: Path) -> None:
+    """QA-i: a CRLF edit gives a CRLF diff that git-applies byte-for-byte."""
     ctx = make_ctx(tmp_path, {"app.py": CRLF})
     _qa(ctx, "edit", path="app.py", old="b = 2", new="b = 20")
     diff = _qa(ctx, "submit", **QA_ARGS).data.diff

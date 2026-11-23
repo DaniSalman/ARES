@@ -165,11 +165,11 @@ def test_stripped_first_search_does_not_leak_comments_unrecorded(tmp_path: Path)
 CRLF = b"a = 1\r\nb = 2\r\nc = 3\r\n"
 
 
-@pytest.mark.xfail(strict=True, reason="QA-i: search keeps the \\r, so `$` never matches at "
-                   "the end of a CRLF line")
 def test_search_end_anchor_matches_crlf_lines(tmp_path: Path) -> None:
+    """QA-i: the \\r of a CRLF line end is not part of the line."""
     ctx = make_ctx(tmp_path, {"app.py": CRLF})
-    assert _search(ctx, pattern=r"b = 2$").text.startswith("1 hit(s)")
+    out = _search(ctx, pattern=r"b = 2$")
+    assert out.text.startswith("1 hit(s)") and "\r" not in out.text
 
 
 REDOS = """

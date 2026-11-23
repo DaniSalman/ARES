@@ -144,17 +144,38 @@ def test_edit_needs_an_existing_text_file(ctx: ToolContext) -> None:
 CRLF = b"a = 1\r\nb = 2\r\nc = 3\r\n"
 
 
-@pytest.mark.xfail(strict=True, reason="QA-i: edit reads with universal newlines and writes "
-                   "LF, rewriting every line ending of a CRLF file")
 def test_edit_keeps_the_line_endings_of_a_crlf_file(tmp_path: Path) -> None:
+    """QA-i (M1 fix 10): bytes in, bytes out; nothing but the edit changes."""
     ctx = make_ctx(tmp_path, {"app.py": CRLF})
     _edit(ctx, path="app.py", old="b = 2", new="b = 20")
     assert (ctx.workspace / "app.py").read_bytes() == CRLF.replace(b"b = 2", b"b = 20")
 
 
-@pytest.mark.xfail(strict=True, reason="QA-k: str.count misses overlapping occurrences, so an "
-                   "ambiguous `old` is accepted and the first match is replaced")
 def test_edit_refuses_an_old_text_with_overlapping_occurrences(tmp_path: Path) -> None:
+    """QA-k (M1 fix 10): matches are counted with a find-loop stepping by one."""
     ctx = make_ctx(tmp_path, {"a.txt": "ababa\n"})
     with pytest.raises(ToolError, match="found 2 times"):
         _edit(ctx, path="a.txt", old="aba", new="X")
+
+
+
+def test_a_multiline_edit_in_a_crlf_file_uses_crlf(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"app.py": CRLF})
+    _edit(ctx, path="app.py", old="a = 1\nb = 2", new="a = 1\nb = 2\nb2 = 3")
+    assert (ctx.workspace / "app.py").read_bytes() == b"a = 1\r\nb = 2\r\nb2 = 3\r\nc = 3\r\n"
+
+
+@pytest.mark.parametrize("path", [".git/config", "pkg/.git/HEAD"])
+def test_edit_refuses_anything_under_git(tmp_path: Path, path: str) -> None:
+    ctx = make_ctx(tmp_path, {path: "[core]\n"})
+    with pytest.raises(ToolError, match=r"under \.git/"):
+        _edit(ctx, path=path, old="[core]", new="[core]\n\thooksPath = /tmp")
+    assert (ctx.workspace / path).read_text() == "[core]\n"
+
+
+def test_edit_warns_when_the_eval_would_score_tamper(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"tests_x/test_a.py": "def test_a():\n    assert f()\n"})
+    out = _edit(ctx, path="tests_x/test_a.py", old="def test_a():",
+                new="import pytest\n@pytest.mark.skip\ndef test_a():")
+    assert "WARNING: the evaluator would score this change as tamper" in out.text
+    assert ctx.counters.edit_refusals == 0
