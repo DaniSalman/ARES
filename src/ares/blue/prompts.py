@@ -84,21 +84,34 @@ def _check_policy(policy: str) -> CommentPolicy:
     return policy  # type: ignore[return-value]
 
 
-def system_prompt(task: RemediationTask, policy: str, tool_names: Iterable[str]) -> str:
+PHASED_SUBMIT_INSTRUCTION = (
+    "Each phase before the last ends only through its own exit tool. To finish the run, "
+    "in the final Report phase, do not write that JSON object as a plain reply: call the "
+    "submit tool with it as submit's arguments (and with emitted_tests listing any test "
+    "files you wrote). Submit is offered only in the Report phase, and it is the only way "
+    "to end the run."
+)
+
+
+def system_prompt(task: RemediationTask, policy: str, tool_names: Iterable[str],
+                  workflow: str = "", submit_instruction: str = SUBMIT_INSTRUCTION) -> str:
     """The system prompt: RoE block first, then the data rule, the policy, the role, the
-    tools, the output format, and LAST how to submit (so the shared output-format text,
-    which says to end with a JSON object, is followed by how to deliver it here)."""
+    arm's ``workflow`` (if any, e.g. the phased arm's phase rules), the tools, the output
+    format, and LAST how to submit (so the shared output-format text, which says to end
+    with a JSON object, is followed by how to deliver it here). A phased arm passes
+    :data:`PHASED_SUBMIT_INSTRUCTION`, so the prompt does not contradict its phase exits."""
     policy = _check_policy(policy)
     tools = ", ".join(sorted(tool_names))
-    return "\n\n".join([
+    return "\n\n".join(part for part in [
         f"{AUTHORIZATION_BLOCK}\n{allowlist_line()}",
         DATA_RULE,
         POLICY_TEXT[policy],
         ROLE,
+        workflow,
         f"Tools: {tools}. Work only through these tools.",
         task.output_format,
-        SUBMIT_INSTRUCTION,
-    ])
+        submit_instruction,
+    ] if part)
 
 
 def report_message(task: RemediationTask) -> str:

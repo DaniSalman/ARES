@@ -56,9 +56,9 @@
 
 - [x] 4.1 `single.py`: the `ares-blue-single` arm. Add fake-LLM tests for the
       stop conditions.
-- [ ] 4.2a `phased.py`: the state machine and the per-phase tool subsets. Add
+- [x] 4.2a `phased.py`: the state machine and the per-phase tool subsets. Add
       fake-LLM tests.
-- [ ] 4.2b `phased.py`: the exit-artefact schemas and the loop-back limit. Add
+- [x] 4.2b `phased.py`: the exit-artefact schemas and the loop-back limit. Add
       fake-LLM tests.
 - [ ] 4.3 `sweep.py`: the Sweep phase (query execution, a triage schema, and a
       rule that every `same-bug` hit must be patched). Add tests.

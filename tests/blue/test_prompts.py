@@ -194,3 +194,16 @@ def test_spotlight_envelope_respects_the_result_cap() -> None:
             out.endswith("\n</untrusted_code>") and out.count("</untrusted_code>") == 1
     assert spotlight("read", ToolOutput(text="small")) == \
         '<untrusted_code tool="read">\nsmall\n</untrusted_code>'
+
+
+def test_workflow_and_submit_instruction_slots() -> None:
+    from ares.blue.prompts import PHASED_SUBMIT_INSTRUCTION, SUBMIT_INSTRUCTION, system_prompt
+    from ares.eval.blue.protocol import Budget, RemediationTask
+
+    task = RemediationTask(case_id="c", workspace=Path("ws"), report="r", exposure="blind",
+                           budget=Budget(max_tokens=1, max_tool_calls=1, max_wall_s=1))
+    plain = system_prompt(task, "raw", ["read"])
+    assert plain.endswith(SUBMIT_INSTRUCTION)
+    phased = system_prompt(task, "raw", ["read"], "PHASES HERE", PHASED_SUBMIT_INSTRUCTION)
+    assert phased.endswith(PHASED_SUBMIT_INSTRUCTION) and "PHASES HERE" in phased
+    assert phased.index("PHASES HERE") < phased.index("Tools: read")
