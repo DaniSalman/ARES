@@ -52,8 +52,11 @@ class RetestTool:
         """Usage to add to the run: one tool call per attempt; executed calls as retests."""
         return Usage(tool_calls=self.attempts, retest_calls=self.executed)
 
-    def __call__(self, workspace: Path) -> PocResult:
-        """Return exactly one of ``reproduced`` / ``not_reproduced`` / ``inconclusive``."""
+    def __call__(self, workspace: Path, *, timeout: float | None = None) -> PocResult:
+        """Return exactly one of ``reproduced`` / ``not_reproduced`` / ``inconclusive``.
+
+        ``timeout`` (seconds) caps the service start-up and the PoC run.
+        """
         require_backend("arm", self._executor.backend)
         self.attempts += 1
         if self.executed >= self._cap:
@@ -64,9 +67,10 @@ class RetestTool:
         try:
             self._executor.scope_check(self._case, scratch)
             build = copy_tree(workspace, scratch / "build", skip=SKIP_DIRS)
+            extra = {} if timeout is None else {"timeout": timeout}
             outcome = self._executor.poc_on_build(
                 self._case, build, scratch, self._case.oracles.poc or "", "retest",
-                provenance="arm")
+                provenance="arm", **extra)
             return outcome.result
         except ScopeError:
             self.scope_refusals += 1

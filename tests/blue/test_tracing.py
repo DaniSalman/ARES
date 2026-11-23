@@ -189,3 +189,21 @@ def test_strip_markers_reach_the_otel_spans(tmp_path: Path) -> None:
              if s["attributes"].get("gen_ai.tool.name") == "read"]
     assert reads[0]["ares.strip_failed"] is True
     assert reads[1]["ares.strip_unsupported"] is True
+
+
+def test_a_failed_model_call_marks_its_span_with_the_type_only(tmp_path: Path) -> None:
+    """M1 fix 8: a backend exception ends the run; the span keeps only the type."""
+    from opentelemetry.trace import StatusCode
+
+    def failing(_m: Any, _s: Any) -> LLMReply:
+        raise TimeoutError("provider echoed: SECRET-PROMPT")
+
+    tracer = RunTracer()
+    ctx = _ctx(tmp_path, tracer)
+    tools = toolkit(ctx)
+    out = BlueLoop(FakeLLM([failing]), tools, ctx.meter, ctx.tracer).run("sys", [], ["read"])
+    assert out.stopped_by == "error"
+    (span,) = tracer.finished_spans()
+    assert span.attributes is not None and span.attributes["error.type"] == "TimeoutError"
+    assert span.status.status_code == StatusCode.ERROR and not span.status.description
+    assert "SECRET" not in json.dumps(tracer.span_dicts(), default=str)

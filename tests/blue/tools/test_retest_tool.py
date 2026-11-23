@@ -16,7 +16,7 @@ from ares.blue.loop import Allowance, BlueLoop, FakeLLM
 from ares.blue.tools import toolkit
 from ares.blue.tools.base import ToolContext
 from ares.blue.tools.retest import REFUSED, retest_tool
-from ares.eval.blue.protocol import BASE_TOOLS, Budget
+from ares.eval.blue.protocol import BASE_TOOLS, Budget, Usage
 
 WITH_RETEST = BASE_TOOLS | {"retest"}
 
@@ -119,3 +119,36 @@ def test_a_sub_meter_without_retests_left_refuses_before_running(tmp_path: Path)
     assert run_tool(tool).text == REFUSED
     assert runner.attempts == 1  # the second call never reached the eval tool
     assert ctx.meter.parent is not None and ctx.meter.parent.usage.retest_calls == 1
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 8: each retest gets the wall time left as its timeout
+# --------------------------------------------------------------------------- #
+
+
+def test_each_retest_gets_the_wall_time_left_as_its_timeout(tmp_path: Path) -> None:
+    from bluefakes import FakeClock
+
+    from ares.blue.loop import BudgetMeter
+
+    ctx = _ctx(tmp_path)
+    clock = FakeClock()
+    ctx.meter = BudgetMeter(Budget(max_tokens=1000, max_tool_calls=10, max_wall_s=90.0,
+                                   max_retest_calls=5), clock=clock)
+    runner = FakeRetest()
+    tool = retest_tool(ctx, runner)
+    run_tool(tool)
+    ctx.meter.charge(Usage(wall_s=50.0))
+    run_tool(tool)
+    assert runner.timeouts == [90.0, 40.0]
+
+
+def test_no_wall_time_left_runs_no_retest(tmp_path: Path) -> None:
+    from ares.blue.loop import ToolError
+
+    ctx = _ctx(tmp_path)
+    ctx.meter.charge(Usage(wall_s=ctx.task.budget.max_wall_s))
+    runner = FakeRetest()
+    with pytest.raises(ToolError, match="wall-time"):
+        run_tool(retest_tool(ctx, runner))
+    assert runner.attempts == 0 and ctx.meter.usage.retest_calls == 0

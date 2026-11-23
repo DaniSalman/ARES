@@ -448,24 +448,34 @@ class OracleExecutor:
     # -- service helpers ---------------------------------------------------- #
     def _with_service(
         self, case: BlueCase, build: Path, scratch: Path, fn: Callable[[ServiceSpec,
-                                                                        RunningService], Any]
+                                                                        RunningService], Any],
+        *, ready_timeout: float | None = None,
     ) -> Any:
         state = Path(tempfile.mkdtemp(prefix="svc-", dir=scratch))
         spec = self._spec(case, build, state)
         running = start_service(self.runner, spec, log_dir=state / "logs",
-                                ready_timeout=self.cfg.ready_timeout_s)
+                                ready_timeout=self.cfg.ready_timeout_s if ready_timeout is None
+                                else ready_timeout)
         try:
             return fn(spec, running)
         finally:
             running.stop()
 
     def poc_on_build(self, case: BlueCase, build: Path, scratch: Path, script: str,
-                     name: str, *, provenance: Provenance) -> PocOutcome:
-        """Start ``build`` fresh, run one single-target PoC against it, stop it."""
+                     name: str, *, provenance: Provenance,
+                     timeout: float | None = None) -> PocOutcome:
+        """Start ``build`` fresh, run one single-target PoC against it, stop it.
+
+        ``timeout`` (the arm's wall time left, for ``retest``) lowers both the
+        service start-up wait and the PoC timeout; it never raises them.
+        """
         require_backend(provenance, self.backend)
         path = self._path(script)
+        poc_t, ready_t = self.cfg.poc_timeout_s, self.cfg.ready_timeout_s
+        if timeout is not None:
+            poc_t, ready_t = min(poc_t, timeout), min(ready_t, timeout)
         return self._with_service(case, build, scratch, lambda spec, _r: run_poc(
-            self.runner, path, spec, name=name, timeout=self.cfg.poc_timeout_s))
+            self.runner, path, spec, name=name, timeout=poc_t), ready_timeout=ready_t)
 
     def _script_pass(self, path: Path, spec: ServiceSpec) -> bool:
         res = self.runner.run([*interpreter_for(path), str(path), *spec.poc_args],

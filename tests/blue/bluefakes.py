@@ -191,14 +191,16 @@ class FakeRetest:
         self.verdicts, self.cap, self.outcome = list(verdicts), cap, outcome
         self.attempts = self.executed = 0
         self.ran: list[str] = []
+        self.timeouts: list[float | None] = []
 
     @property
     def usage(self) -> Usage:
         return Usage(tool_calls=self.attempts, retest_calls=self.executed)
 
-    def __call__(self, workspace: Path) -> Any:
+    def __call__(self, workspace: Path, *, timeout: float | None = None) -> Any:
         from ares.eval.blue.retest import RetestRefusedError
 
+        self.timeouts.append(timeout)
         self.attempts += 1
         if self.executed >= self.cap:
             raise RetestRefusedError(f"retest cap reached ({self.cap} calls)")
@@ -221,7 +223,7 @@ class RecordingTracer:
         self.step += 1
         rec: dict[str, Any] = {"kind": "llm", "agent": agent, "model": model, "step": self.step}
         self.spans.append(rec)
-        yield _Finisher(rec, ("reply",))
+        yield _Finisher(rec, ("reply", "error"))
 
     @contextmanager
     def tool_call(self, *, agent: str, tool: str, kind: str) -> Any:
@@ -237,7 +239,8 @@ class _Finisher:
         self.rec, self.names = rec, names
 
     def finish(self, *values: Any) -> None:
-        self.rec.update(zip(self.names, values, strict=True))
+        assert len(values) <= len(self.names)
+        self.rec.update(zip(self.names, values, strict=False))
 
 
 def blue_case(sinks: Sequence[dict[str, Any]], case_id: str = "c1") -> Any:

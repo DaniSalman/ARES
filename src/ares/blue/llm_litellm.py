@@ -97,10 +97,11 @@ class ChatLiteLLMBackend:
 
     def complete(
         self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]],
-        *, max_tokens: int | None = None,
+        *, max_tokens: int | None = None, timeout: float | None = None,
     ) -> LLMReply:
         model: Any = self._chat
-        extra: dict[str, Any] = {} if max_tokens is None else {"max_tokens": max_tokens}
+        extra: dict[str, Any] = {k: v for k, v in (("max_tokens", max_tokens),
+                                                   ("timeout", timeout)) if v is not None}
         if tool_schemas:
             model = self._chat.bind_tools([dict(t) for t in tool_schemas], **extra)
         elif extra:

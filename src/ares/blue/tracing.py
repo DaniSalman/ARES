@@ -63,12 +63,15 @@ class _LLMSpan:
     def __init__(self, span: Span) -> None:
         self._span = span
 
-    def finish(self, reply: LLMReply) -> None:
+    def finish(self, reply: LLMReply, error: str | None = None) -> None:
         self._span.set_attributes({
             "gen_ai.usage.input_tokens": reply.tokens_in,
             "gen_ai.usage.output_tokens": reply.tokens_out,
             "ares.cost_usd": float(reply.cost_usd),
         })
+        if error is not None:  # the exception type only, never its message
+            self._span.set_attribute("error.type", error)
+            self._span.set_status(Status(StatusCode.ERROR))
 
 
 class _ToolSpan:

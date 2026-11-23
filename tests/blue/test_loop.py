@@ -12,6 +12,7 @@ import pytest
 from bluefakes import (
     FakeClock,
     NoArgs,
+    RecordingTracer,
     big_tool,
     calls,
     echo_tool,
@@ -420,3 +421,77 @@ def test_fake_llm_fails_loudly_when_exhausted() -> None:
     loop, _ = _loop([calls("echo")])
     with pytest.raises(FakeLLMExhausted, match="exhausted after 1"):
         loop.run("sys", [], ["echo"])
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 8: loop robustness
+# --------------------------------------------------------------------------- #
+
+
+def _all_call_ids(messages: list[dict]) -> list[str]:
+    return [tc["id"] for m in messages for tc in m.get("tool_calls") or ()]
+
+
+def test_call_ids_stay_unique_across_runs_in_a_shared_history() -> None:
+    no_ids = LLMReply(tool_calls=[tool_call("echo"), tool_call("echo")])
+    loop, _ = _loop([no_ids, calls("done"), no_ids, calls("submit")],
+                    None, exit_tool("done"))
+    first = loop.run("sys", [], ["echo"], exit_tools=("done",))
+    second = loop.run("sys", first.messages, ["echo"])  # the next phase continues it
+    ids = _all_call_ids(second.messages)
+    assert len(ids) == 6 and len(set(ids)) == 6
+    # a fresh loop (e.g. the next role) continuing that history does not reuse an id
+    clash = LLMReply(tool_calls=[tool_call("echo", id=ids[0]), tool_call("echo")])
+    other, _ = _loop([clash, calls("submit")])
+    ids3 = _all_call_ids(other.run("sys", second.messages, ["echo"]).messages)
+    assert len(ids3) == len(set(ids3)) == 9
+
+
+def test_a_backend_exception_stops_the_run_with_error_and_its_type_only() -> None:
+    def failing(_m: Any, _s: Any) -> LLMReply:
+        raise ConnectionError("upstream said: sk-SECRET prompt text")
+
+    tracer = RecordingTracer()
+    meter = BudgetMeter(_budget())
+    loop = BlueLoop(FakeLLM([calls("echo"), failing]), [echo_tool(), exit_tool()], meter,
+                    tracer)
+    out = loop.run("sys", [], ["echo"])
+    assert out.stopped_by == "error" and out.reason == "model call failed: ConnectionError"
+    assert "SECRET" not in repr(out)
+    assert meter.usage.llm_calls == 2 and meter.usage.tool_calls == 1
+    assert tracer.spans[-1]["kind"] == "llm" and tracer.spans[-1]["error"] == "ConnectionError"
+
+
+def test_an_exhausted_fake_script_still_propagates() -> None:
+    loop, _ = _loop([calls("echo")])
+    with pytest.raises(FakeLLMExhausted):
+        loop.run("sys", [], ["echo"])
+
+
+def test_each_model_call_gets_the_wall_time_left_as_its_timeout() -> None:
+    clock = FakeClock()
+    meter = BudgetMeter(_budget(max_wall_s=100.0), clock=clock)
+
+    def slow(_a: object) -> str:
+        clock.advance(30.0)
+        return "ok"
+
+    slow_tool = BlueTool("slow", "other", "", NoArgs, slow)
+    loop, llm = _loop([calls("slow"), calls("slow"), calls("submit")], meter, slow_tool)
+    assert loop.run("sys", [], ["slow"]).stopped_by == "submit"
+    assert llm.timeouts == [100.0, 70.0, 40.0]
+
+
+def test_calls_after_an_exit_or_budget_stop_say_why_they_did_not_run() -> None:
+    loop, _ = _loop([LLMReply(tool_calls=[tool_call("done"), tool_call("echo")])], None,
+                    exit_tool("done"))
+    out = loop.run("sys", [], ["echo"], exit_tools=("done",))
+    assert out.stopped_by == "phase_exit"
+    assert _tool_texts(out.messages)[-1] == "not executed: this phase ended when done succeeded"
+    loop, _ = _loop([LLMReply(tool_calls=[tool_call("submit"), tool_call("echo")])])
+    out = loop.run("sys", [], ["echo"])
+    assert _tool_texts(out.messages)[-1] == "not executed: the run ended when submit succeeded"
+    meter = BudgetMeter(_budget(max_tool_calls=1))
+    loop, _ = _loop([LLMReply(tool_calls=[tool_call("echo")] * 3)], meter)
+    texts = _tool_texts(loop.run("sys", [], ["echo"]).messages)
+    assert texts[1] == texts[2] == "not executed: tool-call budget exhausted"

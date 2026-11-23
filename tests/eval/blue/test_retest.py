@@ -96,3 +96,34 @@ def test_retest_refuses_the_host_backend(tmp_path: Path) -> None:
     host = OracleExecutor(runner, ExecutorConfig(work_root=tmp_path, repo_root=repo))
     with pytest.raises(ProvenanceError):
         RetestTool(host, mini_case(), BUDGET)
+
+
+def test_retest_timeout_lowers_service_wait_and_poc_timeout(
+    setup: tuple[OracleExecutor, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M1 fix 8: the arm's wall time left caps a retest; it never raises the defaults."""
+    from ares.eval.blue import oracles
+
+    ex, ws = setup
+    seen: dict[str, list[float]] = {"ready": [], "poc": []}
+
+    class _Running:
+        def stop(self) -> None:
+            pass
+
+    def start(*_a: object, ready_timeout: float, **_k: object) -> _Running:
+        seen["ready"].append(ready_timeout)
+        return _Running()
+
+    def poc(*_a: object, timeout: float, **_k: object) -> PocOutcome:
+        seen["poc"].append(timeout)
+        return PocOutcome(result="not_reproduced", service_reachable=True)
+
+    monkeypatch.setattr(oracles, "start_service", start)
+    monkeypatch.setattr(oracles, "run_poc", poc)
+    tool = RetestTool(ex, mini_case(), BUDGET.model_copy(update={"max_retest_calls": 3}))
+    assert tool(ws, timeout=7.5) == tool(ws) == tool(ws, timeout=10_000) == "not_reproduced"
+    cfg = ex.cfg
+    assert seen["poc"] == [7.5, cfg.poc_timeout_s, cfg.poc_timeout_s]
+    assert seen["ready"] == [min(7.5, cfg.ready_timeout_s), cfg.ready_timeout_s,
+                             cfg.ready_timeout_s]

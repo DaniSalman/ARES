@@ -120,7 +120,9 @@ def test_max_tokens_is_bound_on_the_provider_call() -> None:
     backend.complete([{"role": "user", "content": "hi"}], [schema], max_tokens=123)
     backend.complete([{"role": "user", "content": "hi"}], [], max_tokens=7)
     backend.complete([{"role": "user", "content": "hi"}], [])
-    assert chat.bound == [{"tools": 1, "max_tokens": 123}, {"max_tokens": 7}]
+    backend.complete([{"role": "user", "content": "hi"}], [schema], max_tokens=5, timeout=9.5)
+    assert chat.bound == [{"tools": 1, "max_tokens": 123}, {"max_tokens": 7},
+                          {"tools": 1, "max_tokens": 5, "timeout": 9.5}]  # fix 8: timeout
 
 
 def test_loop_over_the_real_backend_stops_before_any_connection(

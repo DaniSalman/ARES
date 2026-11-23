@@ -58,7 +58,7 @@ NUDGE = (
 )
 
 Message = dict[str, Any]
-StopReason = Literal["submit", "phase_exit", "budget", "no_tool"]
+StopReason = Literal["submit", "phase_exit", "budget", "no_tool", "error"]
 
 
 # --------------------------------------------------------------------------- #
@@ -93,14 +93,15 @@ class LLMBackend(Protocol):
     """A chat model with tool calling. ``tool_schemas`` are OpenAI function schemas.
 
     ``max_tokens`` caps the reply's output tokens (the loop passes what the token
-    budget has left after the prompt).
+    budget has left after the prompt); ``timeout`` caps the call in seconds (the
+    loop passes the wall time left).
     """
 
     model_name: str
 
     def complete(
         self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]],
-        *, max_tokens: int | None = None,
+        *, max_tokens: int | None = None, timeout: float | None = None,
     ) -> LLMReply: ...
 
 
@@ -138,6 +139,7 @@ class FakeLLM:
         self._script = list(script)
         self.calls: list[tuple[list[Message], list[dict[str, Any]]]] = []
         self.max_tokens: list[int | None] = []  # the output cap of each call
+        self.timeouts: list[float | None] = []  # the timeout of each call
 
     @property
     def remaining(self) -> int:
@@ -145,10 +147,11 @@ class FakeLLM:
 
     def complete(
         self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]],
-        *, max_tokens: int | None = None,
+        *, max_tokens: int | None = None, timeout: float | None = None,
     ) -> LLMReply:
         self.calls.append((copy.deepcopy(list(messages)), [dict(s) for s in tool_schemas]))
         self.max_tokens.append(max_tokens)
+        self.timeouts.append(timeout)
         if not self._script:
             raise FakeLLMExhausted(
                 f"FakeLLM script exhausted after {len(self.calls) - 1} replies"
@@ -473,7 +476,8 @@ def cap_text(text: str, limit: int = MAX_RESULT_BYTES) -> str:
 
 
 class LLMSpan(Protocol):
-    def finish(self, reply: LLMReply) -> None: ...
+    def finish(self, reply: LLMReply, error: str | None = None) -> None:
+        """``error`` is the failed call's exception type name (never its message)."""
 
 
 class ToolSpan(Protocol):
@@ -578,11 +582,6 @@ class LoopCore:
         self.offered = offered
         self.exit_tools = exit_tools
         self.schemas = [t.schema() for t in offered.values()]
-        self._ids = 0
-
-    def _next_id(self) -> str:
-        self._ids += 1
-        return f"call_{self._ids}"
 
     def model_step(self, state: LoopState) -> LoopState:
         loop, meter = self.loop, self.loop.meter
@@ -599,17 +598,27 @@ class LoopCore:
                               f"tokens and {left} are left"}
         start = meter.clock()
         with loop.tracer.llm_call(agent=loop.agent, model=loop.llm.model_name) as span:
-            reply = loop.llm.complete(prompt, self.schemas, max_tokens=left - estimate)
+            try:
+                reply = loop.llm.complete(prompt, self.schemas, max_tokens=left - estimate,
+                                          timeout=meter.remaining().wall_s)
+            except FakeLLMExhausted:
+                raise  # a test-script bug, never a run outcome
+            except Exception as exc:  # noqa: BLE001 - a failed model call ends the run
+                kind = type(exc).__name__
+                span.finish(LLMReply(), kind)
+                meter.charge(Usage(llm_calls=1, wall_s=meter.clock() - start))
+                # only the type: provider messages can echo the prompt or credentials
+                return {"stopped_by": "error", "reason": f"model call failed: {kind}"}
             span.finish(reply)
         meter.charge(Usage(tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
                            tokens_cached=reply.tokens_cached, llm_calls=1,
                            wall_s=meter.clock() - start))
-        seen: set[str] = set()
+        seen = _call_ids(messages)  # ids already in the (possibly shared) history
         calls: list[ToolCall] = []
         for tc in reply.tool_calls:
             call_id = tc.get("id") or ""
-            if not call_id or call_id in seen:
-                call_id = self._next_id()
+            while not call_id or call_id in seen:
+                call_id = loop.next_call_id()
             seen.add(call_id)
             calls.append(ToolCall(id=call_id, name=tc["name"], args=dict(tc.get("args") or {})))
         messages.append({"role": "assistant", "content": reply.text,
@@ -629,16 +638,18 @@ class LoopCore:
         messages = list(state["messages"])
         update: LoopState = {"pending": []}
         stopped: StopReason | None = None
+        skipped = ""
         for call in state.get("pending", []):
             if stopped is not None:
-                messages.append(_tool_message(call, "not executed: the run has ended"))
+                messages.append(_tool_message(call, skipped))
                 continue
             try:
                 meter.require(tool_calls=1)
             except BudgetExhausted as exc:
                 stopped = "budget"
                 update["reason"] = str(exc)
-                messages.append(_tool_message(call, f"not executed: {exc}"))
+                skipped = f"not executed: {exc}"
+                messages.append(_tool_message(call, skipped))
                 continue
             meter.charge(Usage(tool_calls=1))
             start = meter.clock()
@@ -647,6 +658,9 @@ class LoopCore:
             messages.append(_tool_message(call, text))
             if ok and call["name"] in self.exit_tools:
                 stopped = "submit" if call["name"] == SUBMIT else "phase_exit"
+                skipped = ("not executed: the run ended when submit succeeded"
+                           if stopped == "submit" else
+                           f"not executed: this phase ended when {call['name']} succeeded")
                 update["exit_tool"] = call["name"]
                 update["exit_args"] = args
                 update["exit_data"] = out.data if out else None
@@ -688,6 +702,11 @@ class LoopCore:
         capped = ToolOutput(**{**out.__dict__, "text": cap_text(out.text)})
         text = loop.render_result(tool, capped) if loop.render_result else capped.text
         return text, True, out, args
+
+
+def _call_ids(messages: Iterable[Message]) -> set[str]:
+    return {str(tc.get("id")) for m in messages for tc in (m.get("tool_calls") or ())
+            if isinstance(tc, Mapping) and tc.get("id")}
 
 
 def _tool_message(call: ToolCall, text: str) -> Message:
@@ -739,12 +758,17 @@ class BlueLoop:
         self.tracer: LoopTracer = tracer
         self.agent = agent
         self.render_result = render_result
+        self._ids = 0  # tool-call ids the loop assigns: unique across all of its runs
         for name, tool in sorted(self.tools.items()):
             ctx = tool.context
             if ctx is not None and (ctx.meter is not meter or ctx.tracer is not tracer):
                 raise ValueError(f"tool {name!r} is bound to a context with a different "
                                  "meter or tracer than this loop; build one toolkit per "
                                  "context and the loop with BlueLoop.for_context")
+
+    def next_call_id(self) -> str:
+        self._ids += 1
+        return f"call_{self._ids}"
 
     @classmethod
     def for_context(

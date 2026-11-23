@@ -10,7 +10,8 @@ trace. Offered only when ``"retest"`` is in ``RemediationTask.tools``.
 
 Budget: the loop charges the tool call; this wrapper charges each executed
 retest (``retest_calls``) to the run's meter, and refuses without running when
-the meter (or a sub-meter, e.g. one sample's) has no retest left.
+the meter (or a sub-meter, e.g. one sample's) has no retest left. Each retest is
+given the wall time left as its timeout.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from typing import Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict
 
-from ares.blue.loop import BlueTool, BudgetExhausted, ToolOutput
+from ares.blue.loop import BlueTool, BudgetExhausted, ToolError, ToolOutput
 from ares.blue.tools.base import ToolContext
 from ares.eval.blue.protocol import PocResult, Usage
 from ares.eval.blue.retest import RetestRefusedError
@@ -35,7 +36,7 @@ class RetestRunner(Protocol):
     @property
     def usage(self) -> Usage: ...
 
-    def __call__(self, workspace: Path) -> PocResult: ...
+    def __call__(self, workspace: Path, *, timeout: float | None = None) -> PocResult: ...
 
 
 class RetestArgs(BaseModel):
@@ -48,9 +49,12 @@ def retest(ctx: ToolContext, runner: RetestRunner) -> ToolOutput:
         ctx.meter.require(retest_calls=1)
     except BudgetExhausted:
         return ToolOutput(text=REFUSED)
+    wall = ctx.meter.remaining().wall_s
+    if wall <= 0:
+        raise ToolError("wall-time budget exhausted; nothing ran")
     before = runner.usage.retest_calls
     try:
-        verdict: str = runner(ctx.workspace)
+        verdict: str = runner(ctx.workspace, timeout=wall)
     except RetestRefusedError:
         verdict = REFUSED
     except Exception:  # noqa: BLE001 - never surface PoC output or errors to the model
