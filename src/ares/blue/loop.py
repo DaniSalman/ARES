@@ -28,8 +28,12 @@ Behaviour (each point is tested in ``tests/blue/test_loop.py``):
   (:func:`estimate_input_tokens`, no tokenizer download). If the estimate does
   not fit the tokens left, the run stops (``budget``) without calling the model;
   otherwise the backend is asked for at most ``remaining - estimate`` output
-  tokens. The estimate is conservative but not exact, so any residual overshoot
-  is recorded on the meter (:attr:`BudgetMeter.token_overshoot`), never hidden.
+  tokens, clamped to the model's own output maximum (``LLMBackend.max_output_tokens``;
+  :data:`DEFAULT_MAX_OUTPUT_TOKENS` for a backend that does not say, no clamp for
+  ``None``), and the run stops (``budget``) when that cap is below
+  :data:`MIN_OUTPUT_TOKENS`. The estimate is conservative but not exact, so any
+  residual overshoot is recorded on the meter (:attr:`BudgetMeter.token_overshoot`),
+  never hidden.
 """
 
 from __future__ import annotations
@@ -106,8 +110,10 @@ class LLMBackend(Protocol):
     """A chat model with tool calling. ``tool_schemas`` are OpenAI function schemas.
 
     ``max_tokens`` caps the reply's output tokens (the loop passes what the token
-    budget has left after the prompt); ``timeout`` caps the call in seconds (the
-    loop passes the wall time left).
+    budget has left after the prompt, clamped to ``max_output_tokens``); ``timeout``
+    caps the call in seconds (the loop passes the wall time left).
+    ``max_output_tokens`` (optional attribute) is the model's own output maximum: a
+    provider rejects a larger ``max_tokens`` (e.g. HTTP 400 above DeepSeek's 8192).
     """
 
     model_name: str
@@ -116,6 +122,15 @@ class LLMBackend(Protocol):
         self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]],
         *, max_tokens: int | None = None, timeout: float | None = None,
     ) -> LLMReply: ...
+
+
+DEFAULT_MAX_OUTPUT_TOKENS = 4096  # for a backend that does not state its output maximum
+MIN_OUTPUT_TOKENS = 256  # a reply cap below this cannot hold a useful tool call: stop
+
+
+def output_limit(llm: object) -> int | None:
+    """The backend's output maximum (None: unbounded, e.g. a scripted fake)."""
+    return getattr(llm, "max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
 
 
 CHARS_PER_TOKEN = 3  # conservative: real tokenizers average ~4 characters per token
@@ -151,9 +166,11 @@ class FakeLLM:
     """
 
     def __init__(self, script: Iterable[ScriptStep], model_name: str = "fake/scripted",
-                 *, honour_max_tokens: bool = True) -> None:
+                 *, honour_max_tokens: bool = True,
+                 max_output_tokens: int | None = None) -> None:
         self.model_name = model_name
         self.honour_max_tokens = honour_max_tokens
+        self.max_output_tokens = max_output_tokens  # None: no model output maximum
         self._script = list(script)
         self.calls: list[tuple[list[Message], list[dict[str, Any]]]] = []
         self.max_tokens: list[int | None] = []  # the output cap of each call
@@ -638,10 +655,18 @@ class LoopCore:
             return {"stopped_by": "budget",
                     "reason": f"token budget exhausted: the next prompt is ~{estimate} "
                               f"tokens and {left} are left"}
+        cap = left - estimate
+        limit = output_limit(loop.llm)
+        if limit is not None:
+            cap = min(cap, limit)
+        if cap < MIN_OUTPUT_TOKENS:
+            return {"stopped_by": "budget",
+                    "reason": f"token budget exhausted: only {cap} tokens are left for the "
+                              f"reply (minimum {MIN_OUTPUT_TOKENS})"}
         start = meter.clock()
         with loop.tracer.llm_call(agent=loop.agent, model=loop.llm.model_name) as span:
             try:
-                reply = loop.llm.complete(prompt, self.schemas, max_tokens=left - estimate,
+                reply = loop.llm.complete(prompt, self.schemas, max_tokens=cap,
                                           timeout=meter.remaining().wall_s)
             except FakeLLMExhausted:
                 raise  # a test-script bug, never a run outcome

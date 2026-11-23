@@ -103,14 +103,14 @@ def _first_prompt_estimate() -> int:
 
 def test_token_budget_stops_before_the_next_model_call() -> None:
     est = _first_prompt_estimate()
-    meter = BudgetMeter(_budget(max_tokens=est + 50))
-    first = LLMReply(tool_calls=[tool_call("echo")], tokens_in=est, tokens_out=20)
+    meter = BudgetMeter(_budget(max_tokens=est + 300))
+    first = LLMReply(tool_calls=[tool_call("echo")], tokens_in=est, tokens_out=270)
     loop, llm = _loop([first, calls("echo")], meter)
     out = loop.run("sys", [], ["echo"])
     assert out.stopped_by == "budget" and "token" in out.reason
     assert len(llm.calls) == 1  # 30 tokens left cannot hold the next prompt
-    assert llm.max_tokens == [50]  # remaining - estimate
-    assert meter.usage.tokens_in + meter.usage.tokens_out == est + 20
+    assert llm.max_tokens == [300]  # remaining - estimate
+    assert meter.usage.tokens_in + meter.usage.tokens_out == est + 270
     assert meter.token_overshoot == 0
 
 
@@ -149,7 +149,7 @@ def test_every_call_is_capped_at_remaining_minus_estimate() -> None:
 
 def test_residual_overshoot_is_recorded_on_the_meter_and_its_parents() -> None:
     root = BudgetMeter(_budget(max_tokens=100_000))
-    sub = root.carve(_cap(_first_prompt_estimate() + 10, 10, 60.0))
+    sub = root.carve(_cap(_first_prompt_estimate() + 300, 10, 60.0))
     # a backend that ignores max_tokens and the estimate: 1000 tokens are charged anyway
     loop, llm = _loop([calls("echo", tokens=500)], sub)
     llm.honour_max_tokens = False
@@ -599,3 +599,38 @@ def test_a_malformed_tool_call_gets_an_error_not_a_nudge() -> None:
     assert "'echo' call could not be parsed (Expecting value: line 1)" in first
     assert NUDGE not in [m.get("content") for m in out.messages]
     assert meter.usage.tool_calls == 2
+
+
+
+# --------------------------------------------------------------------------- #
+# M1-fix2 N0: max_tokens never exceeds the model's own output maximum
+# --------------------------------------------------------------------------- #
+
+
+def test_max_tokens_is_clamped_to_the_model_output_maximum() -> None:
+    from ares.blue.loop import MIN_OUTPUT_TOKENS
+
+    meter = BudgetMeter(_budget(max_tokens=200_000))
+    loop, llm = _loop([calls("echo"), calls("submit")], meter)
+    llm.max_output_tokens = 8192
+    assert loop.run("sys", [], ["echo"]).stopped_by == "submit"
+    assert llm.max_tokens == [8192, 8192]  # not ~197k: a provider would answer 400
+    assert MIN_OUTPUT_TOKENS == 256
+
+
+def test_a_backend_without_an_output_maximum_gets_the_default() -> None:
+    from ares.blue.loop import DEFAULT_MAX_OUTPUT_TOKENS, output_limit
+
+    class Bare:
+        model_name = "x"
+
+    assert output_limit(Bare()) == DEFAULT_MAX_OUTPUT_TOKENS == 4096
+    assert output_limit(FakeLLM([])) is None  # scripted fakes are unbounded
+
+
+def test_reply_room_below_the_floor_stops_with_budget() -> None:
+    est = _first_prompt_estimate()
+    meter = BudgetMeter(_budget(max_tokens=est + 255))
+    loop, llm = _loop([], meter)
+    out = loop.run("sys", [], ["echo"])
+    assert out.stopped_by == "budget" and "minimum 256" in out.reason and llm.calls == []

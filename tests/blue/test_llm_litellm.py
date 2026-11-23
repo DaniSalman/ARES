@@ -188,3 +188,15 @@ def test_unknown_model_prints_no_provider_list_banner() -> None:
                                             "LITELLM_LOCAL_MODEL_COST_MAP": "True"})
     assert proc.returncode == 0, proc.stderr
     assert "Provider List" not in proc.stdout + proc.stderr
+
+
+
+def test_output_maximum_comes_from_the_offline_model_map() -> None:
+    """M1-fix2 N0: deepseek-chat caps output at 8192; the backend says so (no network)."""
+    from ares.blue.llm_litellm import model_max_output
+
+    assert 0 < model_max_output("deepseek/deepseek-chat") <= 8192
+    assert model_max_output("no-such-provider/model-zzz") == 4096
+    assert ChatLiteLLMBackend("deepseek/deepseek-chat").max_output_tokens <= 8192
+    assert ChatLiteLLMBackend("deepseek/deepseek-chat",
+                              max_output_tokens=1000).max_output_tokens == 1000

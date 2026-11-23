@@ -115,7 +115,9 @@ suite runs and `retest` calls SHALL count toward that same total.
 - **THEN** the loop stops the run with `budget` without calling the model or
   opening any connection
 - **AND** otherwise the model is asked for at most the tokens left minus that
-  estimate, and any residual overshoot is recorded, never hidden
+  estimate, never more than the model's own output maximum (from the offline
+  model map), and the run stops with `budget` when that cap is below 256 tokens
+- **AND** any residual overshoot is recorded, never hidden
 
 #### Scenario: Samples share one budget
 

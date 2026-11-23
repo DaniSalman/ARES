@@ -67,6 +67,18 @@ def _litellm() -> Any:
     return litellm
 
 
+def model_max_output(model: str) -> int:
+    """The model's output-token maximum from litellm's offline map (else the default)."""
+    from ares.blue.loop import DEFAULT_MAX_OUTPUT_TOKENS
+
+    try:
+        info = _litellm().get_model_info(model)
+        value = info.get("max_output_tokens") or info.get("max_tokens")
+        return int(value) if value else DEFAULT_MAX_OUTPUT_TOKENS
+    except Exception:  # noqa: BLE001 - an unmapped model gets the conservative default
+        return DEFAULT_MAX_OUTPUT_TOKENS
+
+
 def cost_usd(model: str, tokens_in: int, tokens_out: int, tokens_cached: int = 0) -> float:
     """litellm's price for the call, or 0.0 when the model is not priced.
 
@@ -104,7 +116,8 @@ def from_langchain(ai: AIMessage, model: str) -> LLMReply:
 class ChatLiteLLMBackend:
     """``LLMBackend`` over ``langchain_litellm.ChatLiteLLM``."""
 
-    def __init__(self, model_name: str, temperature: float = 0.7, **kwargs: Any) -> None:
+    def __init__(self, model_name: str, temperature: float = 0.7, *,
+                 max_output_tokens: int | None = None, **kwargs: Any) -> None:
         from langchain_litellm import ChatLiteLLM
 
         _litellm()
@@ -112,6 +125,9 @@ class ChatLiteLLMBackend:
             raise ValueError("a model name is required (e.g. ARES_MODEL_NAME)")
         self.model_name = model_name
         self.temperature = temperature
+        # the loop clamps every call's max_tokens to this (a provider 400s above it)
+        self.max_output_tokens = (max_output_tokens if max_output_tokens is not None
+                                  else model_max_output(model_name))
         self._chat = ChatLiteLLM(model=model_name, temperature=temperature, **kwargs)
 
     def complete(
