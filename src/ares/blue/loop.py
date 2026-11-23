@@ -416,15 +416,28 @@ class ToolOutput:
     path: str | None = None
 
 
+class MeteredContext(Protocol):
+    """What a tool context shares with the loop that runs its tools."""
+
+    meter: BudgetMeter
+    tracer: LoopTracer
+
+
 @dataclass(frozen=True)
 class BlueTool:
-    """A tool offered to the model: name, trace kind, schema and implementation."""
+    """A tool offered to the model: name, trace kind, schema and implementation.
+
+    ``context`` is the :class:`~ares.blue.tools.base.ToolContext` the tool is bound
+    to (set by :func:`ares.blue.tools.toolkit`); :class:`BlueLoop` refuses a tool
+    whose context charges a different meter or reports to a different tracer.
+    """
 
     name: str
     kind: ToolKind
     description: str
     args_model: type[BaseModel]
     fn: Callable[[Any], ToolOutput | str]
+    context: MeteredContext | None = field(default=None, compare=False, repr=False)
 
     def schema(self) -> dict[str, Any]:
         """The OpenAI function schema the model is shown."""
@@ -690,6 +703,12 @@ def _validation_summary(exc: ValidationError) -> str:
 class BlueLoop:
     """One agent conversation over the shared tools, budget and tracer.
 
+    The loop, its tools' context and every span share ONE meter and ONE tracer:
+    a tool bound to a context (``BlueTool.context``) must use the loop's meter and
+    tracer, or the loop refuses to start. :meth:`for_context` builds a loop from
+    a context. Without an explicit ``meter``/``tracer`` the loop takes them from
+    ``context`` or, failing that, from its tools' shared context.
+
     ``render_result`` (optional) turns a successful tool output into the text the
     model sees; the ``spotlight`` comment policy uses it for its envelope
     (:func:`ares.blue.prompts.result_renderer`).
@@ -699,18 +718,47 @@ class BlueLoop:
         self,
         llm: LLMBackend,
         tools: Mapping[str, BlueTool] | Iterable[BlueTool],
-        meter: BudgetMeter,
+        meter: BudgetMeter | None = None,
         tracer: LoopTracer | None = None,
         agent: str = "main",
         *,
+        context: MeteredContext | None = None,
         render_result: ResultRenderer | None = None,
     ) -> None:
         self.llm = llm
         self.tools = dict(tools) if isinstance(tools, Mapping) else {t.name: t for t in tools}
+        if context is None:
+            context = next((t.context for t in self.tools.values() if t.context), None)
+        if meter is None:
+            if context is None:
+                raise ValueError("a BlueLoop needs a meter or a tool context")
+            meter = context.meter
+        if tracer is None:
+            tracer = context.tracer if context is not None else NullTracer()
         self.meter = meter
-        self.tracer: LoopTracer = tracer if tracer is not None else NullTracer()
+        self.tracer: LoopTracer = tracer
         self.agent = agent
         self.render_result = render_result
+        for name, tool in sorted(self.tools.items()):
+            ctx = tool.context
+            if ctx is not None and (ctx.meter is not meter or ctx.tracer is not tracer):
+                raise ValueError(f"tool {name!r} is bound to a context with a different "
+                                 "meter or tracer than this loop; build one toolkit per "
+                                 "context and the loop with BlueLoop.for_context")
+
+    @classmethod
+    def for_context(
+        cls,
+        llm: LLMBackend,
+        context: MeteredContext,
+        tools: Mapping[str, BlueTool] | Iterable[BlueTool],
+        agent: str = "main",
+        *,
+        render_result: ResultRenderer | None = None,
+    ) -> BlueLoop:
+        """A loop on ``context``'s meter and tracer (the tools must be bound to it)."""
+        return cls(llm, tools, context.meter, context.tracer, agent, context=context,
+                   render_result=render_result)
 
     def run(
         self,

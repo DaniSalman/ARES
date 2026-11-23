@@ -11,11 +11,17 @@ tool is a :class:`~ares.blue.loop.BlueTool` bound to the run's
 - ``submit`` always;
 - ``retest`` only when ``"retest"`` is in ``task.tools``.
 
+Every tool carries its context (``BlueTool.context``), so a loop built on another
+meter or tracer refuses it: run a sample on its own carved meter by building a
+``ToolContext`` and a toolkit for it, then ``BlueLoop.for_context``.
+
 ``code_graph`` (tasks 2.6-2.8) is not built yet; a task that enables it is
 refused rather than silently run without it.
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
 
 from ares.blue.loop import BlueTool
 from ares.blue.tools.base import (
@@ -53,7 +59,8 @@ def toolkit(ctx: ToolContext, retest: RetestRunner | None = None) -> dict[str, B
     if "retest" in enabled and retest is not None:
         built["retest"] = retest_tool(ctx, retest)
     names = {n for fam in enabled for n in FAMILIES.get(fam, ())} | {"submit"}
-    return {n: built[n] for n in sorted(names)}
+    # bound to ctx, so a BlueLoop on another meter or tracer refuses them
+    return {n: replace(built[n], context=ctx) for n in sorted(names)}
 
 
 __all__ = [

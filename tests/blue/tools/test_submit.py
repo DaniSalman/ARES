@@ -61,7 +61,7 @@ def test_diff_comes_from_the_workspace(ctx: ToolContext) -> None:
     assert out.stopped_by == "submit"
     sub = out.exit_data
     assert isinstance(sub, Submission)
-    result = remediation_result(ctx, sub)
+    result = remediation_result(ctx, sub, usage=ctx.meter.usage)
     expected = tree_diff(ctx.pristine, ctx.workspace)
     assert result.diff == sub.diff == expected
     assert "+        raise PermissionError" in result.diff and "b/test_fix.py" in result.diff
@@ -89,7 +89,7 @@ def test_budget_stop_result_carries_the_current_diff(tmp_path: Path) -> None:
     out = _loop(ctx, [calls(("edit", {"path": "app.py", "old": "x = 1", "new": "x = 2"})),
                       calls(("submit", _submit_args()))]).run("sys", [], ["edit"])
     assert out.stopped_by == "budget" and out.exit_data is None
-    result = remediation_result(ctx, None, budget_exhausted=True)
+    result = remediation_result(ctx, None, usage=ctx.meter.usage, budget_exhausted=True)
     assert result.budget_exhausted and result.finding_verdict is None
     assert result.diff == tree_diff(ctx.pristine, ctx.workspace) and "+x = 2" in result.diff
     assert result.usage.tool_calls == 1
@@ -156,5 +156,29 @@ def test_result_reports_only_edit_refusals_never_shell_denials(tmp_path: Path) -
         run_tool(edit_tools(ctx)[0], path="tests/t.py", old="assert 1", new="assert 0")
     run_tool(exec_tools(ctx)[0], cmd="echo x > tests/t.py")
     assert (ctx.counters.edit_refusals, ctx.counters.shell_write_denials) == (1, 1)
-    result = remediation_result(ctx, None)
+    result = remediation_result(ctx, None, usage=ctx.meter.usage)
     assert result.edit_refusals == 1  # the shell denial is the evaluator's to count
+
+
+# --------------------------------------------------------------------------- #
+# M1 fix 7: usage is passed explicitly (the root meter's total)
+# --------------------------------------------------------------------------- #
+
+
+def test_result_reports_the_usage_it_is_given_not_the_contexts_meter(ctx: ToolContext) -> None:
+    from dataclasses import replace
+
+    from ares.blue.loop import Allowance
+    from ares.eval.blue.protocol import Usage
+
+    root = ctx.meter
+    ranker, samples = root.split(Allowance(max_tokens=0, max_tool_calls=5, max_wall_s=0.0), 2)
+    samples[0].charge(Usage(tokens_in=10, tool_calls=2))
+    samples[1].charge(Usage(tokens_in=20, tool_calls=3))
+    ranker.charge(Usage(tool_calls=4, retest_calls=1))
+    sample_ctx = replace(ctx, meter=samples[1])
+    result = remediation_result(sample_ctx, None, usage=root.usage)
+    assert result.usage == root.usage != samples[1].usage
+    assert (result.usage.tool_calls, result.usage.tokens_in) == (9, 30)
+    with pytest.raises(TypeError):
+        remediation_result(sample_ctx, None)  # type: ignore[call-arg]  # usage is required

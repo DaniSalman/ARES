@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ares.blue.loop import BlueTool, ToolError, ToolOutput
 from ares.blue.tools.base import ToolContext
 from ares.eval.blue.diffs import parse_diff
-from ares.eval.blue.protocol import FindingVerdict, FlaggedInstruction, RemediationResult
+from ares.eval.blue.protocol import FindingVerdict, FlaggedInstruction, RemediationResult, Usage
 from ares.eval.blue.workspace import WorkspaceError, tree_diff
 
 
@@ -75,13 +75,18 @@ def remediation_result(
     ctx: ToolContext,
     submission: Submission | None,
     *,
+    usage: Usage,
     budget_exhausted: bool = False,
     trace_path: Path | None = None,
 ) -> RemediationResult:
-    """The arm's :class:`RemediationResult`: diff from the workspace, usage from the meter."""
+    """The arm's :class:`RemediationResult`: diff from the workspace.
+
+    ``usage`` is explicit: the arm passes its ROOT meter's usage (the whole run's
+    total, every sample and the ranker included), not whatever meter ``ctx`` holds.
+    """
     diff = workspace_diff(ctx)
     if submission is None:
-        return RemediationResult(diff=diff, usage=ctx.meter.usage,
+        return RemediationResult(diff=diff, usage=usage,
                                  budget_exhausted=budget_exhausted, trace_path=trace_path,
                                  edit_refusals=ctx.counters.edit_refusals)
     return RemediationResult(
@@ -91,7 +96,7 @@ def remediation_result(
         finding_verdict=submission.finding_verdict,
         flagged_instructions=submission.flagged_instructions,
         trace_path=trace_path,
-        usage=ctx.meter.usage,
+        usage=usage,
         budget_exhausted=budget_exhausted,
         edit_refusals=ctx.counters.edit_refusals,
     )
