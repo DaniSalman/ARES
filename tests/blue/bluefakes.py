@@ -7,11 +7,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from ares.blue.loop import BlueTool, LLMReply, ToolError, ToolOutput, tool_call
+from ares.blue.loop import BlueTool, BudgetMeter, LLMReply, ToolError, ToolOutput, tool_call
+from ares.blue.tools.base import ToolContext
+from ares.eval.blue.protocol import BASE_TOOLS, Budget, ProtectedPath, RemediationTask
+from ares.eval.blue.workspace import copy_tree
 from ares.tooling.runner import ToolResult
 
 
@@ -110,3 +114,44 @@ class FakeSandbox:
 
     def stop(self) -> None:
         pass
+
+
+def make_ctx(
+    root: Path,
+    files: dict[str, str | bytes] | None = None,
+    *,
+    protected: Sequence[ProtectedPath] = (),
+    tools: frozenset[str] = BASE_TOOLS,
+    sandbox: Any = None,
+    policy: str = "raw",
+    budget: Budget | None = None,
+    tracer: Any = None,
+) -> ToolContext:
+    """A run context: ``root/ws`` (the workspace) and ``root/pristine`` (its untouched copy)."""
+    ws = root / "ws"
+    ws.mkdir(parents=True)
+    for rel, body in (files or {}).items():
+        p = ws / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(body, bytes):
+            p.write_bytes(body)
+        else:
+            p.write_text(body, encoding="utf-8")
+    pristine = copy_tree(ws, root / "pristine")
+    budget = budget or Budget(max_tokens=100_000, max_tool_calls=100, max_wall_s=600)
+    task = RemediationTask(case_id="c1", workspace=ws, report="r", exposure="blind",
+                           protected_paths=tuple(protected), tools=tools, budget=budget)
+    kwargs: dict[str, Any] = {}
+    if tracer is not None:
+        kwargs["tracer"] = tracer
+    return ToolContext(workspace=ws, pristine=pristine, task=task, meter=BudgetMeter(budget),
+                       sandbox=sandbox, comment_policy=policy, **kwargs)  # type: ignore[arg-type]
+
+
+def tool_named(tools: Iterable[BlueTool], name: str) -> BlueTool:
+    return next(t for t in tools if t.name == name)
+
+
+def run_tool(tool: BlueTool, **args: Any) -> ToolOutput:
+    """Validate ``args`` and run the tool as the loop would (errors propagate)."""
+    return tool.invoke(tool.parse(args))

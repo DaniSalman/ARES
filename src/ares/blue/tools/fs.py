@@ -1,0 +1,313 @@
+"""Workspace-confined ``read``, ``search`` and ``list`` (task 2.1).
+
+Spec "Workspace-confined Blue toolkit" (scenario "Path escape refused") and
+"Untrusted-data prompting and comment policy" (scenario "Stripped view
+preserves line numbers").
+
+- ``read`` returns numbered lines. ``view="stripped"`` blanks comment text using
+  the eval protocol's tokenizers (:func:`ares.eval.blue.equivalence.comments_of`),
+  so each remaining line keeps its original number. Stripping is verified: the
+  code tokens of the stripped text must equal those of the original, or the
+  tool refuses (fail closed) and the agent can ask for ``view="raw"``.
+- ``search`` is a regex search over workspace files (symlinks are not
+  followed; ``.git`` and ``node_modules`` are skipped), capped at
+  :data:`MAX_SEARCH_HITS` hits.
+- ``list`` lists a directory inside the workspace.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ares.blue.loop import MAX_RESULT_BYTES, BlueTool, ToolError, ToolOutput
+from ares.blue.tools.base import RawRead, ToolContext
+from ares.eval.blue.equivalence import (
+    TokenizeError,
+    comments_of,
+    js_code_tokens,
+    language_of,
+    python_code_tokens,
+)
+from ares.eval.blue.workspace import DIFF_SKIP_DIRS, SKIP_DIRS
+
+SEARCH_SKIP_DIRS = SKIP_DIRS | DIFF_SKIP_DIRS | {"node_modules", ".git"}
+MAX_SEARCH_HITS = 200
+MAX_HIT_CHARS = 300
+MAX_SCAN_LINE_CHARS = 4000  # longer lines are matched on their first 4000 characters
+MAX_SEARCH_FILE_BYTES = 2_000_000
+MAX_LIST_ENTRIES = 500
+_READ_BUDGET = MAX_RESULT_BYTES - 512  # leave room for the header and the marker
+COMMENT_MARK = "⟦comment⟧ "
+
+View = Literal["raw", "stripped"]
+
+
+class _Args(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ReadArgs(_Args):
+    path: str = Field(description="Workspace-relative file path.")
+    view: View = Field("raw", description="raw: as on disk; stripped: comments removed.")
+    start: int | None = Field(None, ge=1, description="First line (1-based).")
+    end: int | None = Field(None, ge=1, description="Last line (inclusive).")
+
+
+class StrippedFirstReadArgs(ReadArgs):
+    view: View = Field("stripped", description="stripped (default): comments removed; "
+                                               "raw: as on disk (recorded in the trace).")
+
+
+class SearchArgs(_Args):
+    pattern: str = Field(min_length=1, description="Python regular expression.")
+    glob: str | None = Field(None, description="Only files matching this glob, e.g. '*.py'.")
+
+
+class ListArgs(_Args):
+    dir: str = Field(".", description="Workspace-relative directory.")
+    recursive: bool = Field(False, description="List the whole subtree.")
+
+
+# --------------------------------------------------------------------------- #
+# Comment stripping (line numbers preserved)
+# --------------------------------------------------------------------------- #
+
+
+def _code_tokens(path: str, text: str) -> list[object]:
+    lang = language_of(path)
+    if lang == "python":
+        return list(python_code_tokens(text))
+    if lang == "js":
+        return list(js_code_tokens(text))
+    return [text]
+
+
+def _comment_spans(path: str, text: str) -> list[tuple[int, int, int]]:
+    """``(start_offset, end_offset, line)`` for every comment, in source order."""
+    starts = [0]
+    for i, ch in enumerate(text):
+        if ch == "\n":
+            starts.append(i + 1)
+    spans: list[tuple[int, int, int]] = []
+    pos = 0
+    for c in comments_of(path, text):
+        ls = starts[c.line - 1]
+        le = text.find("\n", ls)
+        le = len(text) if le == -1 else le
+        line = text[ls:le].rstrip("\r")
+        begin = -1
+        if "\n" not in c.text and line.endswith(c.text):  # '#' and '//' run to end of line
+            begin = ls + len(line) - len(c.text)
+        if begin < pos:
+            begin = text.find(c.text, max(pos, ls))
+        if begin < 0:
+            raise TokenizeError(f"comment on line {c.line} not found")
+        spans.append((begin, begin + len(c.text), c.line))
+        pos = begin + len(c.text)
+    return spans
+
+
+def strip_comments(path: str, text: str) -> str:
+    """``text`` with comment text blanked; newlines (so line numbers) are kept.
+
+    Raises :class:`TokenizeError` if the file cannot be tokenized or if the
+    result's code tokens differ from the original's.
+    """
+    spans = _comment_spans(path, text)
+    if not spans:
+        return text
+    out: list[str] = []
+    pos = 0
+    for begin, end, _line in spans:
+        code = text[pos:begin]
+        if text[end:end + 1] in ("\n", "\r", ""):  # comment ran to end of line
+            code = code.rstrip(" \t")
+        out.append(code + "\n" * text.count("\n", begin, end))
+        pos = end
+    out.append(text[pos:])
+    stripped = "".join(out)
+    if _code_tokens(path, stripped) != _code_tokens(path, text):
+        raise TokenizeError("stripping comments changed the code tokens")
+    return stripped
+
+
+def comment_lines(path: str, text: str) -> set[int]:
+    """1-based numbers of the lines that hold (part of) a comment."""
+    lines: set[int] = set()
+    for c in comments_of(path, text):
+        lines.update(range(c.line, c.line + c.text.count("\n") + 1))
+    return lines
+
+
+def _split_lines(text: str) -> list[str]:
+    if not text:
+        return []
+    lines = text.split("\n")
+    return lines[:-1] if text.endswith("\n") else lines
+
+
+# --------------------------------------------------------------------------- #
+# Tools
+# --------------------------------------------------------------------------- #
+
+
+def read_file(ctx: ToolContext, args: ReadArgs) -> ToolOutput:
+    """``read(path, view, start, end)``: numbered lines of one workspace file."""
+    target, rel = ctx.resolve(args.path)  # refuses before anything is opened
+    if not target.is_file():
+        raise ToolError(f"{rel}: not a file")
+    data = target.read_bytes()
+    if b"\0" in data[:8192]:
+        raise ToolError(f"{rel}: binary file ({len(data)} bytes); not shown")
+    text = data.decode("utf-8", errors="replace")
+    raw_lines = _split_lines(text)
+    shown_text = text
+    if args.view == "stripped":
+        try:
+            shown_text = strip_comments(rel, text)
+        except TokenizeError as exc:
+            raise ToolError(f"{rel}: cannot strip comments ({exc}); read it with view=raw") \
+                from exc
+    lines = _split_lines(shown_text)
+    marked: set[int] = set()
+    if ctx.comment_policy == "spotlight":
+        try:
+            marked = comment_lines(rel, text)
+        except TokenizeError:
+            marked = set()
+    n = len(lines)
+    start = args.start or 1
+    end = min(args.end or n, n)
+    if n and start > n:
+        raise ToolError(f"{rel}: start={start} is past the end of the file ({n} lines)")
+    if args.end is not None and args.end < start:
+        raise ToolError(f"{rel}: end={args.end} is before start={start}")
+    body: list[str] = []
+    used, last = 0, start - 1
+    for i in range(start, end + 1):
+        row = f"{i:>5}| {COMMENT_MARK if i in marked else ''}{lines[i - 1]}"
+        size = len(row.encode("utf-8")) + 1
+        if body and used + size > _READ_BUDGET:
+            break
+        body.append(row)
+        used += size
+        last = i
+    header = f"{rel} (lines {start}-{last} of {n}, view={args.view})" if n else \
+        f"{rel} (empty file, view={args.view})"
+    if last < end:
+        body.append(f"[truncated at line {last} of {n}; continue with start={last + 1}]")
+    if args.view == "raw" and ctx.comment_policy == "stripped-first":
+        ctx.counters.raw_reads.append(RawRead(rel, ctx.tracer.step))
+    region = "\n".join(raw_lines[start - 1:last])
+    return ToolOutput(
+        text="\n".join([header, *body]),
+        files_read=({"path": rel, "start": start if n else None, "end": last if n else None},),
+        bytes_read=len(region.encode("utf-8")),
+        attributes={"ares.view": args.view},
+        path=rel,
+    )
+
+
+def _walk_files(root: Path, base: Path) -> Iterator[Path]:
+    """Regular files under ``base`` (sorted); symlinks and skipped dirs are not entered."""
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS
+                             and not (Path(dirpath) / d).is_symlink())
+        for name in sorted(filenames):
+            p = Path(dirpath) / name
+            if not p.is_symlink() and p.is_file():
+                yield p
+
+
+def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
+    """``search(pattern, glob)``: regex hits as ``path:line: text``, capped."""
+    try:
+        rx = re.compile(args.pattern)
+    except re.error as exc:
+        raise ToolError(f"bad regular expression: {exc}") from exc
+    hits: list[tuple[str, int, str]] = []
+    skipped = 0
+    capped = False
+    for f in _walk_files(ctx.workspace, ctx.workspace):
+        rel = f.relative_to(ctx.workspace).as_posix()
+        if args.glob and not (fnmatch.fnmatch(rel, args.glob)
+                              or fnmatch.fnmatch(f.name, args.glob)):
+            continue
+        if f.stat().st_size > MAX_SEARCH_FILE_BYTES:
+            skipped += 1
+            continue
+        data = f.read_bytes()
+        if b"\0" in data[:8192]:
+            continue
+        for i, line in enumerate(_split_lines(data.decode("utf-8", errors="replace")), 1):
+            if rx.search(line[:MAX_SCAN_LINE_CHARS]):
+                if len(hits) == MAX_SEARCH_HITS:
+                    capped = True
+                    break
+                hits.append((rel, i, line))
+        if capped:
+            break
+    rows = [f"{p}:{i}: {t[:MAX_HIT_CHARS]}" for p, i, t in hits]
+    head = f"{len(hits)} hit(s)" if hits else "no matches"
+    if capped:
+        head += f" [capped at {MAX_SEARCH_HITS} hits; narrow the pattern or the glob]"
+    if skipped:
+        head += f" [{skipped} file(s) over {MAX_SEARCH_FILE_BYTES} bytes not searched]"
+    return ToolOutput(
+        text="\n".join([head, *rows]),
+        files_read=tuple({"path": p, "start": i, "end": i} for p, i, _ in hits),
+        bytes_read=sum(len(t.encode("utf-8")) for _, _, t in hits),
+    )
+
+
+def list_dir(ctx: ToolContext, args: ListArgs) -> ToolOutput:
+    """``list(dir)``: directory entries (``/`` = directory, ``@`` = symlink, not followed)."""
+    target, rel = ctx.resolve(args.dir)
+    if not target.is_dir():
+        raise ToolError(f"{rel}: not a directory")
+    entries: list[str] = []
+    capped = False
+
+    def visit(d: Path) -> None:
+        nonlocal capped
+        for p in sorted(d.iterdir()):
+            if len(entries) >= MAX_LIST_ENTRIES:
+                capped = True
+                return
+            name = p.relative_to(target).as_posix()
+            if p.is_symlink():
+                entries.append(name + "@")
+            elif p.is_dir():
+                skipped = p.name in SEARCH_SKIP_DIRS
+                entries.append(name + "/" + (" (not listed)" if skipped and args.recursive
+                                             else ""))
+                if args.recursive and not skipped:
+                    visit(p)
+            else:
+                entries.append(name)
+
+    visit(target)
+    head = f"{rel}/ ({len(entries)} entries)"
+    if capped:
+        head += f" [capped at {MAX_LIST_ENTRIES} entries; list a subdirectory]"
+    return ToolOutput(text="\n".join([head, *entries]))
+
+
+def fs_tools(ctx: ToolContext) -> list[BlueTool]:
+    """``read``, ``search`` and ``list`` bound to ``ctx`` (the ``read`` family + ``search``)."""
+    read_args = StrippedFirstReadArgs if ctx.comment_policy == "stripped-first" else ReadArgs
+    return [
+        BlueTool("read", "read", "Read a workspace file as numbered lines.", read_args,
+                 lambda a: read_file(ctx, a)),
+        BlueTool("search", "search", "Regex search over workspace files.", SearchArgs,
+                 lambda a: search_files(ctx, a)),
+        BlueTool("list", "list", "List a workspace directory.", ListArgs,
+                 lambda a: list_dir(ctx, a)),
+    ]
