@@ -7,6 +7,7 @@ constructing it opens no network connection.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -162,3 +163,28 @@ def test_malformed_tool_calls_are_not_silently_dropped() -> None:
     (call,) = reply.tool_calls  # QA-n: kept, marked with the problem
     assert call["name"] == "edit" and call["args"] == {} and "bad json" in call["error"]
     assert '{"path": "app.py", "old": ' in call["error"]
+
+
+def test_cached_input_tokens_are_priced_at_the_cache_rate() -> None:
+    """input_tokens includes cache_read; the cached part costs less (offline price map)."""
+    from ares.blue.llm_litellm import cost_usd
+
+    full = cost_usd("gpt-4o", 1000, 0)
+    half = cost_usd("gpt-4o", 1000, 0, tokens_cached=500)
+    assert full > 0 and 0 < half < full
+    usage = {"input_tokens": 1000, "output_tokens": 0, "total_tokens": 1000,
+             "input_token_details": {"cache_read": 500}}
+    reply = from_langchain(AIMessage(content="", usage_metadata=usage), "gpt-4o")
+    assert reply.tokens_cached == 500 and reply.cost_usd == pytest.approx(half)
+    assert cost_usd("not-a-real-provider/model-x", 10, 10, 5) == 0.0
+
+
+def test_unknown_model_prints_no_provider_list_banner() -> None:
+    """litellm's "Provider List" stdout banner is suppressed (child process, clean stdout)."""
+    code = ("from ares.blue.llm_litellm import cost_usd\n"
+            "assert cost_usd('no-such-model-xyz', 10, 10) == 0.0\n")
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,  # noqa: S603
+                          timeout=120, env={**os.environ,
+                                            "LITELLM_LOCAL_MODEL_COST_MAP": "True"})
+    assert proc.returncode == 0, proc.stderr
+    assert "Provider List" not in proc.stdout + proc.stderr

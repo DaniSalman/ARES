@@ -23,7 +23,7 @@ import html
 import re
 from collections.abc import Iterable
 
-from ares.blue.loop import BlueTool, ResultRenderer, ToolOutput
+from ares.blue.loop import MAX_RESULT_BYTES, BlueTool, ResultRenderer, ToolOutput, cap_text
 from ares.blue.tools.base import COMMENT_POLICIES, CommentPolicy
 from ares.eval.blue.protocol import RemediationTask
 from ares.judge.judge import ROE_AUTHORIZATION_BLOCK, allowlist_line
@@ -115,10 +115,12 @@ def spotlight(tool: BlueTool | str, out: ToolOutput) -> str:
     as a path or a validation message quoting the model's own arguments.
     """
     name = tool if isinstance(tool, str) else tool.name
-    body = _neutralize(out.text, "untrusted_code")
     attr = (f'path="{html.escape(out.path, quote=True)}"' if out.path
             else f'tool="{html.escape(name, quote=True)}"')
-    return f"<untrusted_code {attr}>\n{body}\n</untrusted_code>"
+    head, tail = f"<untrusted_code {attr}>\n", "\n</untrusted_code>"
+    room = MAX_RESULT_BYTES - len((head + tail).encode("utf-8"))
+    body = cap_text(_neutralize(out.text, "untrusted_code"), room)  # envelope included
+    return f"{head}{body}{tail}"
 
 
 def result_renderer(policy: str) -> ResultRenderer | None:

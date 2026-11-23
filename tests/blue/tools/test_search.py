@@ -199,3 +199,17 @@ def test_search_with_no_wall_time_left_runs_nothing(tmp_path: Path) -> None:
     ctx.meter.charge(Usage(wall_s=ctx.task.budget.max_wall_s))
     with pytest.raises(ToolError, match="wall-time"):
         _search(ctx, pattern="a")
+
+
+def test_search_never_enters_a_symlinked_directory_or_follows_a_file_link(
+    tmp_path: Path,
+) -> None:
+    """os.walk(followlinks=False) keeps symlinked dirs out (no extra check needed);
+    a symlinked file is skipped by the walk itself."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.py").write_text("needle = 1\n")
+    ctx = make_ctx(tmp_path / "run", {"app.py": "x = 1\n"})
+    os.symlink(outside, ctx.workspace / "linkdir")
+    os.symlink(outside / "secret.py", ctx.workspace / "link.py")
+    assert _search(ctx, pattern="needle").text == "no matches (view=raw)"

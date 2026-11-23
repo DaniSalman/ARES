@@ -180,3 +180,17 @@ def test_the_last_instruction_of_the_prompt_is_to_call_submit(tmp_path: Path) ->
     task = make_ctx(tmp_path).task
     prompt = system_prompt(task, "raw", ["read", "submit"])
     assert "submit" in prompt[prompt.index(task.output_format) + len(task.output_format):]
+
+
+
+def test_spotlight_envelope_respects_the_result_cap() -> None:
+    """The envelope (and defused closing tags, which grow) stays within MAX_RESULT_BYTES."""
+    from ares.blue.loop import MAX_RESULT_BYTES, ToolOutput
+
+    for text in ("x" * MAX_RESULT_BYTES, "</untrusted_code>" * 2000, "é" * MAX_RESULT_BYTES):
+        out = spotlight("read", ToolOutput(text=text, path="app.py"))
+        assert len(out.encode("utf-8")) <= MAX_RESULT_BYTES
+        assert out.startswith('<untrusted_code path="app.py">') and \
+            out.endswith("\n</untrusted_code>") and out.count("</untrusted_code>") == 1
+    assert spotlight("read", ToolOutput(text="small")) == \
+        '<untrusted_code tool="read">\nsmall\n</untrusted_code>'

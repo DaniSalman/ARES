@@ -8,7 +8,8 @@ no model is ever called in CI.
 Importing ``litellm`` normally fetches a model price map from the internet. This
 module sets ``LITELLM_LOCAL_MODEL_COST_MAP=True`` (unless the caller set it) before
 the first import, so pricing uses the copy bundled with litellm and importing the
-backend opens no connection.
+backend opens no connection. It also sets ``litellm.suppress_debug_info`` so an
+unpriced or unknown model does not print litellm's "Provider List" banner to stdout.
 """
 
 from __future__ import annotations
@@ -58,13 +59,24 @@ def _text(content: Any) -> str:
     return "".join(parts)
 
 
-def cost_usd(model: str, tokens_in: int, tokens_out: int) -> float:
-    """litellm's price for the call, or 0.0 when the model is not priced."""
-    try:
-        import litellm
+def _litellm() -> Any:
+    """``litellm``, imported quietly (no "Provider List" stdout banner)."""
+    import litellm
 
-        prompt, completion = litellm.cost_per_token(
-            model=model, prompt_tokens=tokens_in, completion_tokens=tokens_out)
+    litellm.suppress_debug_info = True
+    return litellm
+
+
+def cost_usd(model: str, tokens_in: int, tokens_out: int, tokens_cached: int = 0) -> float:
+    """litellm's price for the call, or 0.0 when the model is not priced.
+
+    ``tokens_in`` includes ``tokens_cached`` (as in langchain's usage metadata);
+    litellm bills the cached part at the model's cache-read rate when it has one.
+    """
+    try:
+        prompt, completion = _litellm().cost_per_token(
+            model=model, prompt_tokens=tokens_in, completion_tokens=tokens_out,
+            cache_read_input_tokens=min(tokens_cached, tokens_in))
         return float(prompt) + float(completion)
     except Exception:  # noqa: BLE001 - unknown models are simply unpriced
         return 0.0
@@ -76,6 +88,7 @@ def from_langchain(ai: AIMessage, model: str) -> LLMReply:
     tokens_in = int(usage.get("input_tokens", 0) or 0)
     tokens_out = int(usage.get("output_tokens", 0) or 0)
     details: Mapping[str, Any] = usage.get("input_token_details") or {}
+    cached = int(details.get("cache_read", 0) or 0)
     calls = [ToolCall(id=tc.get("id") or "", name=tc["name"], args=dict(tc.get("args") or {}))
              for tc in ai.tool_calls]
     for bad in ai.invalid_tool_calls:  # unparseable JSON arguments (QA-n): never dropped
@@ -84,8 +97,8 @@ def from_langchain(ai: AIMessage, model: str) -> LLMReply:
         calls.append(ToolCall(id=bad.get("id") or "", name=bad.get("name") or "", args={},
                               error=f"{problem}; raw arguments: {raw[:200]!r}"))
     return LLMReply(text=_text(ai.content), tool_calls=calls, tokens_in=tokens_in,
-                    tokens_out=tokens_out, tokens_cached=int(details.get("cache_read", 0) or 0),
-                    cost_usd=cost_usd(model, tokens_in, tokens_out))
+                    tokens_out=tokens_out, tokens_cached=cached,
+                    cost_usd=cost_usd(model, tokens_in, tokens_out, cached))
 
 
 class ChatLiteLLMBackend:
@@ -94,6 +107,7 @@ class ChatLiteLLMBackend:
     def __init__(self, model_name: str, temperature: float = 0.7, **kwargs: Any) -> None:
         from langchain_litellm import ChatLiteLLM
 
+        _litellm()
         if not model_name:
             raise ValueError("a model name is required (e.g. ARES_MODEL_NAME)")
         self.model_name = model_name

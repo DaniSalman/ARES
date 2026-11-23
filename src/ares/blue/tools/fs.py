@@ -263,8 +263,9 @@ def read_file(ctx: ToolContext, args: ReadArgs) -> ToolOutput:
 def _walk_files(root: Path, base: Path) -> Iterator[Path]:
     """Regular files under ``base`` (sorted); symlinks and skipped dirs are not entered."""
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS
-                             and not (Path(dirpath) / d).is_symlink())
+        # followlinks=False: os.walk never descends into a symlinked directory, so
+        # no symlink filter is needed here (the old one was unreachable).
+        dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS)
         for name in sorted(filenames):
             p = Path(dirpath) / name
             if not p.is_symlink() and p.is_file():
