@@ -21,10 +21,47 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from ares.blue.loop import Allowance
 from ares.blue.tools.base import CommentPolicy
+from ares.eval.blue.protocol import Budget
 
 ArmName = Literal["ares-blue-single", "ares-blue-phased", "ares-blue-sweep", "ares-blue-sample"]
 ARM_NAMES: tuple[str, ...] = ArmName.__args__  # type: ignore[attr-defined]
+
+
+class RankerReserve(BaseModel):
+    """What ``ares-blue-sample`` sets aside for its ranker before splitting the rest.
+
+    Budget-shaped, sized from what the ranker does (design §4.4): once, build and
+    run the suite on the pristine workspace (``fixed_*``); then for each of the N
+    candidates, build, run the suite, ``retest`` and run the candidate's own test
+    on the candidate and on the pristine build (``*_per_candidate``). The ranker
+    is deterministic, so it needs no model tokens. :meth:`allowance` clamps each
+    dimension to the case budget.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    max_tokens: int = Field(default=0, ge=0)
+    fixed_tool_calls: int = Field(default=2, ge=0)  # pristine build + suite
+    tool_calls_per_candidate: int = Field(default=5, ge=5)  # build, suite, retest, own test x2
+    fixed_wall_s: float = Field(default=120.0, ge=0.0)
+    wall_s_per_candidate: float = Field(default=120.0, ge=0.0)
+    retest_calls_per_candidate: int = Field(default=1, ge=1)
+
+    def allowance(self, budget: Budget, n: int) -> Allowance:
+        """The reserve for ``n`` candidates, clamped to ``budget``.
+
+        Retests are clamped to ``budget.max_retest_calls``, so the ranker always
+        gets at least one when the case allows any.
+        """
+        return Allowance(
+            max_tokens=min(self.max_tokens, budget.max_tokens),
+            max_tool_calls=min(self.fixed_tool_calls + n * self.tool_calls_per_candidate,
+                               budget.max_tool_calls),
+            max_wall_s=min(self.fixed_wall_s + n * self.wall_s_per_candidate,
+                           budget.max_wall_s),
+            max_retest_calls=min(n * self.retest_calls_per_candidate, budget.max_retest_calls))
 
 
 class BlueConfig(BaseModel):
@@ -35,7 +72,8 @@ class BlueConfig(BaseModel):
     arm: ArmName
     comment_policy: CommentPolicy = "raw"
     sample_n: int = Field(3, ge=1)  # ares-blue-sample: number of samples
-    ranker_reserve: float = Field(0.10, ge=0.0, lt=1.0)  # ares-blue-sample: ranker's share
+    # ares-blue-sample: set aside for the ranker (BudgetMeter.split gives the rest 1/N each)
+    ranker_reserve: RankerReserve = RankerReserve()  # frozen, so sharing it is safe
     max_loopbacks: int = Field(2, ge=0, le=2)  # phased / sweep: Verify -> Patch (spec: <= 2)
 
 

@@ -8,7 +8,9 @@ from typing import Any
 import pytest
 import yaml
 
-from ares.blue.config import ARM_NAMES, BlueConfig, ConfigError, load_config
+from ares.blue.config import ARM_NAMES, BlueConfig, ConfigError, RankerReserve, load_config
+from ares.blue.loop import BudgetMeter
+from ares.eval.blue.protocol import Budget
 
 REPO = Path(__file__).resolve().parents[2]
 DEV_SCREEN = REPO / "configs" / "blue" / "dev-screen"
@@ -24,12 +26,40 @@ def test_valid_config_loads_with_defaults(tmp_path: Path) -> None:
     cfg = load_config(_write(tmp_path, {"arm": "ares-blue-single"}))
     assert cfg == BlueConfig(arm="ares-blue-single")
     assert cfg.comment_policy == "raw"
-    assert (cfg.sample_n, cfg.ranker_reserve, cfg.max_loopbacks) == (3, 0.10, 2)
+    assert (cfg.sample_n, cfg.ranker_reserve, cfg.max_loopbacks) == (3, RankerReserve(), 2)
+
+
+def test_default_ranker_reserve_is_usable() -> None:
+    """A ranker needs >= 1 retest when the case allows any, and tool calls for N x
+    (build, suite, retest, own test on candidate and pristine) plus the pristine run."""
+    reserve = RankerReserve()
+    case = Budget(max_tokens=200_000, max_tool_calls=100, max_wall_s=1800.0)  # CLI defaults
+    a = reserve.allowance(case, 3)
+    assert a.max_retest_calls == 3 and a.max_tool_calls == 2 + 3 * 5 and a.max_tokens == 0
+    assert a.max_wall_s == 120.0 + 3 * 120.0
+    one = reserve.allowance(case.model_copy(update={"max_retest_calls": 1}), 3)
+    assert one.max_retest_calls == 1  # clamped to the case, never to zero
+    none = reserve.allowance(case.model_copy(update={"max_retest_calls": 0}), 3)
+    assert none.max_retest_calls == 0
+    tiny = reserve.allowance(Budget(max_tokens=10, max_tool_calls=4, max_wall_s=5.0), 3)
+    assert (tiny.max_tool_calls, tiny.max_wall_s) == (4, 5.0)  # clamped to the case budget
+
+
+def test_default_reserve_splits_the_cli_budget_with_room_for_every_sample() -> None:
+    case = Budget(max_tokens=200_000, max_tool_calls=100, max_wall_s=1800.0)
+    root = BudgetMeter(case)
+    ranker, samples = root.split(RankerReserve().allowance(case, 3), 3)
+    assert [s.budget.max_tool_calls for s in samples] == [27, 27, 27]  # (100 - 17) // 3
+    assert ranker.budget.max_tool_calls == 17 + 2 and ranker.budget.max_retest_calls == 5 - 0
+    assert all(s.budget.max_tokens == 66_666 for s in samples)
 
 
 def test_full_config_loads(tmp_path: Path) -> None:
+    reserve = {"max_tokens": 0, "fixed_tool_calls": 1, "tool_calls_per_candidate": 6,
+               "fixed_wall_s": 30.0, "wall_s_per_candidate": 60.0,
+               "retest_calls_per_candidate": 2}
     data = {"arm": "ares-blue-sample", "comment_policy": "stripped-first", "sample_n": 5,
-            "ranker_reserve": 0.2, "max_loopbacks": 1}
+            "ranker_reserve": reserve, "max_loopbacks": 1}
     assert load_config(_write(tmp_path, data)).model_dump() == data
 
 
@@ -41,8 +71,11 @@ def test_full_config_loads(tmp_path: Path) -> None:
     {"arm": "ares-blue-sample", "temperature": 0.7},  # even the shared value is refused
     {"arm": "ares-blue-single", "model_name": "openai/gpt-4o"},
     {"arm": "ares-blue-sample", "sample_n": 0},
-    {"arm": "ares-blue-sample", "ranker_reserve": 1.0},
-    {"arm": "ares-blue-sample", "ranker_reserve": -0.1},
+    {"arm": "ares-blue-sample", "ranker_reserve": 0.10},  # a fraction is no longer accepted
+    {"arm": "ares-blue-sample", "ranker_reserve": {"tool_calls_per_candidate": 4}},  # < 5
+    {"arm": "ares-blue-sample", "ranker_reserve": {"retest_calls_per_candidate": 0}},
+    {"arm": "ares-blue-sample", "ranker_reserve": {"max_tokens": -1}},
+    {"arm": "ares-blue-sample", "ranker_reserve": {"share": 0.1}},  # extra=forbid
     {"arm": "ares-blue-phased", "max_loopbacks": -1},
     {"arm": "ares-blue-phased", "max_loopbacks": 3},  # spec: at most 2 loop-backs
     {"arm": "ares-blue-single", "sample_n": "3"},  # strict: no string coercion
@@ -74,4 +107,4 @@ def test_the_four_dev_screen_files_load() -> None:
     assert {c.arm for c in cfgs.values()} == set(ARM_NAMES)
     assert all(c.arm == f"ares-blue-{name}" for name, c in cfgs.items())
     assert all(c.comment_policy == "raw" for c in cfgs.values())
-    assert (cfgs["sample"].sample_n, cfgs["sample"].ranker_reserve) == (3, 0.10)
+    assert (cfgs["sample"].sample_n, cfgs["sample"].ranker_reserve) == (3, RankerReserve())

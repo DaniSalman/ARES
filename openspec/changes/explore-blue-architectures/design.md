@@ -115,7 +115,13 @@ This arm targets `variant_recall`. The precision cost is measured by
 N = 3 sequential, independent `ares-blue-single` repetitions of the same single
 loop. There is no role split and no inter-agent communication. The ranker's own
 builds, suite runs and `retest` calls count toward the run's total budget, so a
-ranker reserve is set aside first and each sample gets 1/N of the remainder. A
+ranker reserve is set aside first and each sample gets 1/N of the remainder
+(`BudgetMeter.split`: atomic, only on an unspent meter, integer shares rounded
+down with the leftover going to the ranker, so the parts sum exactly to the case
+budget). The reserve is Budget-shaped (`RankerReserve` in the arm config), sized
+for the ranker's own work: a pristine build and suite run once, then per
+candidate a build, a suite run, one `retest` and the candidate's own test on the
+candidate and on the pristine build; no model tokens. A
 deterministic ranker picks one candidate. It uses **only signals Blue may see**:
 
 1. the diff applies and builds;

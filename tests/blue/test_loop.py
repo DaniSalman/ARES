@@ -20,6 +20,8 @@ from bluefakes import (
 from ares.blue.loop import (
     MAX_RESULT_BYTES,
     NUDGE,
+    ZERO,
+    Allowance,
     BlueLoop,
     BlueTool,
     BudgetExhausted,
@@ -129,12 +131,17 @@ def test_two_loops_on_one_meter_sum_usage() -> None:
     assert u.tokens_in == 5 + 7 + 11 + 13 and u.tokens_out == u.tokens_in
 
 
+def _cap(tokens: int, calls: int, wall: float, retests: int = 0) -> Allowance:
+    return Allowance(max_tokens=tokens, max_tool_calls=calls, max_wall_s=wall,
+                     max_retest_calls=retests)
+
+
 def test_carve_enforces_its_own_cap_and_charges_the_parent() -> None:
     parent = BudgetMeter(_budget(max_tokens=1000, max_tool_calls=10, max_wall_s=100.0,
                                  max_retest_calls=5))
-    child = parent.carve(0.5)
-    assert child.budget == Budget(max_tokens=500, max_tool_calls=5, max_wall_s=50.0,
-                                  max_retest_calls=2)
+    child = parent.carve(Budget(max_tokens=500, max_tool_calls=5, max_wall_s=50.0,
+                                max_retest_calls=2))
+    assert child.budget == _cap(500, 5, 50.0, 2) and child.parent is parent
     child.charge(Usage(tool_calls=5, tokens_in=100))
     assert child.exhausted and not parent.exhausted
     assert parent.usage.tool_calls == 5 and parent.usage.tokens_in == 100
@@ -145,44 +152,113 @@ def test_carve_enforces_its_own_cap_and_charges_the_parent() -> None:
 
 def test_carved_meter_is_limited_by_what_the_parent_has_left() -> None:
     parent = BudgetMeter(_budget(max_tool_calls=10))
-    child = parent.carve(1.0)
-    parent.charge(Usage(tool_calls=9))  # spent elsewhere (e.g. the ranker)
+    child = parent.carve(_cap(100, 10, 60.0))
+    parent.charge(Usage(tool_calls=9))  # spent on the parent itself
     assert child.remaining().tool_calls == 1
     child.charge(Usage(tool_calls=1))
     assert child.exhausted and parent.exhausted
 
 
-def test_carved_samples_never_exceed_the_case_budget() -> None:
-    root = BudgetMeter(_budget(max_tokens=1001, max_tool_calls=31, max_wall_s=90.0,
-                               max_retest_calls=5))
-    reserve = 0.10
-    pool = root.remaining()
-    subs = [root.carve((1 - reserve) / 3) for _ in range(1)]
-    left = root.remaining()  # carving charges nothing
-    assert left == pool
-    subs += [root.carve((1 - reserve) / 3) for _ in range(2)]
-    assert sum(s.budget.max_tokens for s in subs) <= 1001
-    assert sum(s.budget.max_tool_calls for s in subs) <= 31
-    for s in subs:  # each sample spends its whole cap
-        s.charge(Usage(tokens_in=s.budget.max_tokens, tool_calls=s.budget.max_tool_calls))
-    assert root.usage.within(root.budget)
+def test_carves_never_sum_past_the_parent() -> None:
+    parent = BudgetMeter(_budget(max_tokens=1000, max_tool_calls=10, max_wall_s=100.0))
+    parent.carve(_cap(600, 6, 60.0))
+    with pytest.raises(BudgetExhausted, match="unallocated"):
+        parent.carve(_cap(500, 1, 1.0))  # 600 + 500 tokens > 1000
+    parent.charge(Usage(tool_calls=3))  # direct spending also shrinks what can be carved
+    with pytest.raises(BudgetExhausted):
+        parent.carve(_cap(1, 2, 1.0))  # 6 carved + 3 spent + 2 > 10
+    parent.carve(_cap(400, 1, 40.0))  # exactly what is left still fits
 
 
 def test_loop_on_a_carved_meter_stops_at_the_sub_cap() -> None:
     root = BudgetMeter(_budget(max_tool_calls=10))
-    sub = root.carve(0.3)  # 3 tool calls
+    sub = root.carve(_cap(10_000, 3, 600.0))
     loop, _ = _loop([calls("echo")] * 5, sub)
     assert loop.run("sys", [], ["echo"]).stopped_by == "budget"
     assert sub.usage.tool_calls == 3 and root.usage.tool_calls == 3
 
 
-def test_carve_rejects_bad_fractions_and_empty_budgets() -> None:
-    meter = BudgetMeter(_budget(max_tool_calls=1))
-    for bad in (0, -0.1, 1.5):
-        with pytest.raises(ValueError):
-            meter.carve(bad)
+# --------------------------------------------------------------------------- #
+# split: ranker reserve + N samples (spec "Samples share one budget")
+# --------------------------------------------------------------------------- #
+
+
+def test_split_gives_each_sample_exactly_one_nth_and_the_leftover_to_the_ranker() -> None:
+    root = BudgetMeter(_budget(max_tokens=1001, max_tool_calls=31, max_wall_s=90.0,
+                               max_retest_calls=5))
+    ranker, samples = root.split(_cap(0, 10, 30.0, 1), 3)
+    assert len(samples) == 3 and all(s.parent is root for s in [ranker, *samples])
+    # remainder: 1001 tokens, 21 calls, 60 s, 4 retests -> 333/7/20/1 each
+    assert {s.budget for s in samples} == {_cap(333, 7, samples[0].budget.max_wall_s, 1)}
+    assert samples[0].budget.max_wall_s == pytest.approx(20.0)
+    assert ranker.budget.max_tokens == 0 + 1001 - 999  # rounding leftover -> ranker
+    assert ranker.budget.max_tool_calls == 10 and ranker.budget.max_retest_calls == 1 + 1
+    total = sum((m.budget for m in [ranker, *samples]), start=ZERO)
+    assert (total.max_tokens, total.max_tool_calls, total.max_retest_calls) == (1001, 31, 5)
+    assert total.max_wall_s <= 90.0 and total.max_wall_s == pytest.approx(90.0)
+
+
+def test_samples_share_one_budget_end_to_end() -> None:
+    """Scenario "Samples share one budget": split, run every sample loop to its cap,
+    charge the ranker fully, and check the reported totals."""
+    budget = _budget(max_tokens=600, max_tool_calls=20, max_wall_s=600.0, max_retest_calls=4)
+    root = BudgetMeter(budget)
+    ranker, samples = root.split(_cap(0, 8, 120.0, 1), 3)
+    for i, sample in enumerate(samples):  # each sample loops until its own cap stops it
+        loop, _ = _loop([calls("echo", tokens=10)] * 20, sample, agent=f"sample-{i}")
+        assert loop.run("sys", [], ["echo"]).stopped_by == "budget"
+        assert sample.usage.tool_calls == sample.budget.max_tool_calls == 4
+        assert sample.usage.within(budget)
+    rb = ranker.budget  # the samples could not eat into the reserve
+    assert ranker.remaining().as_allowance() == rb
+    ranker.require(tool_calls=rb.max_tool_calls, retest_calls=rb.max_retest_calls)
+    ranker.charge(Usage(tool_calls=rb.max_tool_calls, retest_calls=rb.max_retest_calls,
+                        wall_s=rb.max_wall_s))
     with pytest.raises(BudgetExhausted):
-        meter.carve(0.5)  # half of one tool call rounds down to zero
+        ranker.require(tool_calls=1)
+    parts = [ranker, *samples]
+    summed = sum((m.usage for m in parts), start=Usage())
+    assert root.usage == summed  # the reported usage is the samples' plus the ranker's
+    assert root.usage.within(budget)  # and never exceeds the case budget
+    assert root.usage.tool_calls == budget.max_tool_calls  # every cap was usable
+
+
+def test_split_refuses_after_any_charge_or_carve() -> None:
+    charged = BudgetMeter(_budget())
+    charged.charge(Usage(tokens_in=1))
+    with pytest.raises(ValueError, match="already"):
+        charged.split(_cap(0, 1, 1.0), 2)
+    carved = BudgetMeter(_budget())
+    carved.carve(_cap(1, 1, 1.0))
+    with pytest.raises(ValueError, match="already"):
+        carved.split(_cap(0, 1, 1.0), 2)
+    once = BudgetMeter(_budget())
+    once.split(_cap(0, 1, 1.0), 2)
+    with pytest.raises(ValueError, match="already"):  # split is not repeatable either
+        once.split(_cap(0, 1, 1.0), 2)
+
+
+def test_split_refuses_a_reserve_or_n_that_does_not_fit() -> None:
+    meter = BudgetMeter(_budget(max_tokens=100, max_tool_calls=10, max_wall_s=60.0,
+                                max_retest_calls=1))
+    with pytest.raises(ValueError, match="does not fit"):
+        meter.split(_cap(0, 11, 1.0), 2)
+    with pytest.raises(ValueError, match="does not fit"):
+        meter.split(_cap(0, 1, 1.0, retests=2), 2)
+    with pytest.raises(ValueError, match="too small"):
+        meter.split(_cap(0, 8, 1.0), 3)  # 2 calls left for 3 samples
+    with pytest.raises(ValueError, match="at least 1"):
+        meter.split(_cap(0, 1, 1.0), 0)
+    assert meter._allocated == ZERO  # a refused split hands nothing out
+
+
+def test_split_wall_shares_never_round_past_the_parent() -> None:
+    for wall, n in ((1.0, 3), (0.7, 7), (1e-3, 9), (1800.0, 11)):
+        meter = BudgetMeter(_budget(max_tool_calls=100, max_wall_s=wall))
+        ranker, samples = meter.split(_cap(0, 1, 0.0), n)
+        assert sum(s.budget.max_wall_s for s in samples) <= wall
+        assert ranker.budget.max_wall_s + sum(s.budget.max_wall_s for s in samples) <= (
+            wall * (1 + 1e-12))
 
 
 # --------------------------------------------------------------------------- #

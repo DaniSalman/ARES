@@ -32,13 +32,14 @@ Behaviour (each point is tested in ``tests/blue/test_loop.py``):
 from __future__ import annotations
 
 import copy
+import math
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, TypedDict
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ares.blue.graph import drive
 from ares.eval.blue.protocol import Budget, Usage
@@ -138,12 +139,48 @@ class BudgetExhausted(RuntimeError):
     """A budget dimension is spent; the action was not run."""
 
 
+class Allowance(BaseModel):
+    """A Budget-shaped cap whose dimensions may be zero (e.g. a ranker with no model calls)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_tokens: int = Field(ge=0)
+    max_tool_calls: int = Field(ge=0)
+    max_wall_s: float = Field(ge=0)
+    max_retest_calls: int = Field(default=0, ge=0)
+
+    @classmethod
+    def of(cls, budget: Budget | Allowance) -> Allowance:
+        return budget if isinstance(budget, Allowance) else cls(
+            max_tokens=budget.max_tokens, max_tool_calls=budget.max_tool_calls,
+            max_wall_s=budget.max_wall_s, max_retest_calls=budget.max_retest_calls)
+
+    def __add__(self, other: Allowance) -> Allowance:
+        return Allowance(max_tokens=self.max_tokens + other.max_tokens,
+                         max_tool_calls=self.max_tool_calls + other.max_tool_calls,
+                         max_wall_s=self.max_wall_s + other.max_wall_s,
+                         max_retest_calls=self.max_retest_calls + other.max_retest_calls)
+
+    def fits(self, cap: Allowance) -> bool:
+        """True if every dimension is at most ``cap``'s."""
+        return (self.max_tokens <= cap.max_tokens and self.max_tool_calls <= cap.max_tool_calls
+                and self.max_wall_s <= cap.max_wall_s
+                and self.max_retest_calls <= cap.max_retest_calls)
+
+
+ZERO = Allowance(max_tokens=0, max_tool_calls=0, max_wall_s=0.0)
+
+
 @dataclass(frozen=True)
 class Remaining:
     tokens: int
     tool_calls: int
     wall_s: float
     retest_calls: int
+
+    def as_allowance(self) -> Allowance:
+        return Allowance(max_tokens=self.tokens, max_tool_calls=self.tool_calls,
+                         max_wall_s=self.wall_s, max_retest_calls=self.retest_calls)
 
 
 class BudgetMeter:
@@ -152,21 +189,26 @@ class BudgetMeter:
     ``charge`` records usage here and in every ancestor, so the root meter holds
     the run's total. ``remaining`` is the minimum over this meter and its
     ancestors, so a sub-meter can never spend more than its parent has left.
-    Wall time is charged explicitly (the loop measures each step with
-    :attr:`clock`), so summed usage is deterministic under a fake clock.
+    Sub-meters come from :meth:`carve` or :meth:`split`; the caps handed out
+    never sum to more than the parent's own cap. Wall time is charged explicitly
+    (the loop measures each step with :attr:`clock`), so summed usage is
+    deterministic under a fake clock.
     """
 
     def __init__(
         self,
-        budget: Budget,
+        budget: Budget | Allowance,
         *,
         parent: BudgetMeter | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
-        self.budget = budget
+        self.budget = Allowance.of(budget)
         self.parent = parent
         self.clock: Callable[[], float] = clock or (parent.clock if parent else time.monotonic)
         self._usage = Usage()
+        self._direct = Usage()  # charged on this meter itself, not through a sub-meter
+        self._allocated = ZERO  # caps handed to sub-meters
+        self.token_overshoot = 0  # tokens charged beyond the cap (recorded, never hidden)
 
     @property
     def usage(self) -> Usage:
@@ -174,9 +216,13 @@ class BudgetMeter:
 
     def charge(self, usage: Usage) -> None:
         """Record ``usage`` on this meter and every ancestor (never refused)."""
+        self._direct = self._direct + usage
         meter: BudgetMeter | None = self
         while meter is not None:
+            before = meter._own_remaining().tokens
             meter._usage = meter._usage + usage
+            spent = usage.tokens_in + usage.tokens_out
+            meter.token_overshoot += max(0, spent - before)
             meter = meter.parent
 
     def _own_remaining(self) -> Remaining:
@@ -232,22 +278,77 @@ class BudgetMeter:
         if retest_calls and rem.retest_calls < retest_calls:
             raise BudgetExhausted("retest budget exhausted")
 
-    def carve(self, fraction: float) -> BudgetMeter:
-        """A sub-meter capped at ``fraction`` of what is left now; it charges this meter.
+    def _unallocated(self) -> Allowance:
+        """This meter's cap minus its direct spending and the caps already handed out."""
+        b, d, a = self.budget, self._direct, self._allocated
+        own = Allowance(
+            max_tokens=max(0, b.max_tokens - d.tokens_in - d.tokens_out - a.max_tokens),
+            max_tool_calls=max(0, b.max_tool_calls - d.tool_calls - a.max_tool_calls),
+            max_wall_s=max(0.0, b.max_wall_s - d.wall_s - a.max_wall_s),
+            max_retest_calls=max(0, b.max_retest_calls - d.retest_calls - a.max_retest_calls))
+        rem = self.remaining().as_allowance()
+        return Allowance(max_tokens=min(own.max_tokens, rem.max_tokens),
+                         max_tool_calls=min(own.max_tool_calls, rem.max_tool_calls),
+                         max_wall_s=min(own.max_wall_s, rem.max_wall_s),
+                         max_retest_calls=min(own.max_retest_calls, rem.max_retest_calls))
 
-        Caps are rounded down, so sub-meters carved from one meter never sum to
-        more than it had left (spec "Samples share one budget").
+    def carve(self, budget: Budget | Allowance) -> BudgetMeter:
+        """A sub-meter capped at ``budget``; it charges this meter.
+
+        Refused unless ``budget`` fits in what this meter has not yet spent or
+        handed out, so carved caps never sum to more than this meter's cap.
         """
-        if not 0 < fraction <= 1:
-            raise ValueError(f"fraction must be in (0, 1], got {fraction}")
-        rem = self.remaining()
-        tokens, calls = int(rem.tokens * fraction), int(rem.tool_calls * fraction)
-        wall = rem.wall_s * fraction
-        if tokens <= 0 or calls <= 0 or wall <= 0:
-            raise BudgetExhausted(f"nothing left to carve ({rem})")
-        sub = Budget(max_tokens=tokens, max_tool_calls=calls, max_wall_s=wall,
-                     max_retest_calls=int(rem.retest_calls * fraction))
-        return BudgetMeter(sub, parent=self)
+        cap = Allowance.of(budget)
+        free = self._unallocated()
+        if not cap.fits(free):
+            raise BudgetExhausted(f"cannot carve {cap}: only {free} is unallocated")
+        self._allocated = self._allocated + cap
+        return BudgetMeter(cap, parent=self)
+
+    def split(
+        self, reserve: Budget | Allowance, n: int
+    ) -> tuple[BudgetMeter, list[BudgetMeter]]:
+        """Atomically split this meter into a ranker and ``n`` samples (spec "Samples share
+        one budget").
+
+        Refused if anything was charged or carved already. ``reserve`` is set aside
+        for the ranker; each sample gets exactly ``1/n`` of the remainder in every
+        dimension (integers rounded down), and the rounding leftovers go to the
+        ranker, so ranker + samples equal this meter's cap exactly.
+        """
+        if n < 1:
+            raise ValueError(f"n must be at least 1, got {n}")
+        if self._usage != Usage() or self._allocated != ZERO:
+            raise ValueError("split must come first: this meter was already charged or carved")
+        total = self._unallocated()
+        res = Allowance.of(reserve)
+        if not res.fits(total):
+            raise ValueError(f"ranker reserve {res} does not fit the budget {total}")
+        tokens = total.max_tokens - res.max_tokens
+        calls = total.max_tool_calls - res.max_tool_calls
+        wall = total.max_wall_s - res.max_wall_s
+        retests = total.max_retest_calls - res.max_retest_calls
+        per_wall = wall / n
+        while per_wall * n > wall:  # float rounding must never overshoot the remainder
+            per_wall = math.nextafter(per_wall, 0.0)
+        per = Allowance(max_tokens=tokens // n, max_tool_calls=calls // n, max_wall_s=per_wall,
+                        max_retest_calls=retests // n)
+        if per.max_tokens <= 0 or per.max_tool_calls <= 0 or per.max_wall_s <= 0:
+            raise ValueError(f"budget too small to give {n} samples a share after the "
+                             f"reserve: {per}")
+        ranker_wall = max(0.0, total.max_wall_s - n * per_wall)
+        while ranker_wall > 0 and ranker_wall + n * per_wall > total.max_wall_s:
+            ranker_wall = math.nextafter(ranker_wall, 0.0)
+        ranker_cap = Allowance(
+            max_tokens=res.max_tokens + tokens - n * per.max_tokens,
+            max_tool_calls=res.max_tool_calls + calls - n * per.max_tool_calls,
+            max_wall_s=ranker_wall,
+            max_retest_calls=res.max_retest_calls + retests - n * per.max_retest_calls)
+        # The shares are computed to sum to ``total`` exactly, so they are handed out
+        # directly (re-checking each through carve would trip on float rounding).
+        self._allocated = total
+        return BudgetMeter(ranker_cap, parent=self), [
+            BudgetMeter(per, parent=self) for _ in range(n)]
 
 
 # --------------------------------------------------------------------------- #

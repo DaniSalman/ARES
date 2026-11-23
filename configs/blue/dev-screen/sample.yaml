@@ -5,4 +5,11 @@
 arm: ares-blue-sample
 comment_policy: raw
 sample_n: 3
-ranker_reserve: 0.10
+# Set aside for the ranker before each sample gets 1/N of the rest (RankerReserve).
+ranker_reserve:
+  max_tokens: 0                 # the ranker is deterministic: no model calls
+  fixed_tool_calls: 2           # pristine build + suite, once
+  tool_calls_per_candidate: 5   # build, suite, retest, own test on candidate and pristine
+  fixed_wall_s: 120.0
+  wall_s_per_candidate: 120.0
+  retest_calls_per_candidate: 1

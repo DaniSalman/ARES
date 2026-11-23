@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from bluefakes import FakeRetest, RecordingTracer, calls, make_ctx, run_tool
 
-from ares.blue.loop import BlueLoop, FakeLLM
+from ares.blue.loop import Allowance, BlueLoop, FakeLLM
 from ares.blue.tools import toolkit
 from ares.blue.tools.base import ToolContext
 from ares.blue.tools.retest import REFUSED, retest_tool
@@ -109,7 +109,10 @@ def test_eval_tool_refusal_maps_to_the_refused_token(tmp_path: Path) -> None:
 
 def test_a_sub_meter_without_retests_left_refuses_before_running(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)  # max_retest_calls defaults to 5
-    ctx.meter = ctx.meter.carve(0.25)  # one sample's share: 1 retest
+    _ranker, samples = ctx.meter.split(Allowance(max_tokens=0, max_tool_calls=5,
+                                                 max_wall_s=0.0, max_retest_calls=1), 4)
+    ctx.meter = samples[0]  # one sample's share: (5 - 1) // 4 = 1 retest
+    assert ctx.meter.budget.max_retest_calls == 1
     runner = FakeRetest()
     tool = retest_tool(ctx, runner)
     assert run_tool(tool).text == "not_reproduced"
