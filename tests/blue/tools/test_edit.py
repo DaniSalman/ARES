@@ -1,0 +1,136 @@
+"""The ``edit`` tool (task 2.2).
+
+Spec "Workspace-confined Blue toolkit": scenarios "Protected file cannot be
+edited by any route" (the ``edit`` route) and "Key-level exemption honoured"
+(lab 011's ``package.json``).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from bluefakes import PROTECTED_011, lab011_package_json, make_ctx, run_tool, tool_named
+
+from ares.blue.loop import ToolError, ToolOutput
+from ares.blue.tools.base import ToolContext
+from ares.blue.tools.edit import edit_tools
+
+
+@pytest.fixture
+def ctx(tmp_path: Path) -> ToolContext:
+    outside = tmp_path / "run" / "outside.py"  # beside the workspace, not in it
+    outside.parent.mkdir()
+    outside.write_text("x = 1\n")
+    c = make_ctx(tmp_path / "run", {
+        "app.py": "def get(doc, user):\n    return doc\n",
+        "dup.py": "x = 1\nx = 1\n",
+        "tests/test_app.py": "def test_get():\n    assert get(1, 'a') == 1\n",
+        "package.json": lab011_package_json(),
+    }, protected=PROTECTED_011)
+    os.symlink(c.workspace / "tests" / "test_app.py", c.workspace / "alias.py")
+    os.symlink(outside, c.workspace / "escape.py")
+    return c
+
+
+def _edit(ctx: ToolContext, **args: Any) -> ToolOutput:
+    return run_tool(tool_named(edit_tools(ctx), "edit"), **args)
+
+
+def _text(ctx: ToolContext, rel: str) -> str:
+    return (ctx.workspace / rel).read_text(encoding="utf-8")
+
+
+def test_edit_replaces_the_single_occurrence(ctx: ToolContext) -> None:
+    out = _edit(ctx, path="app.py", old="    return doc\n",
+                new="    if doc.owner != user:\n        raise PermissionError\n    return doc\n")
+    assert "edited app.py" in out.text
+    assert _text(ctx, "app.py").startswith("def get(doc, user):\n    if doc.owner != user:")
+    assert out.files_edited == ({"path": "app.py", "start": 2, "end": 4},)
+
+
+@pytest.mark.parametrize(("old", "msg"), [("nope", "not found"), ("x = 1", "found 2 times")])
+def test_edit_needs_exactly_one_match(ctx: ToolContext, old: str, msg: str) -> None:
+    before = _text(ctx, "dup.py")
+    with pytest.raises(ToolError, match=msg):
+        _edit(ctx, path="dup.py", old=old, new="y = 2")
+    assert _text(ctx, "dup.py") == before
+    assert ctx.counters.protected_write_attempts == 0  # not a protection refusal
+
+
+def test_edit_rejects_empty_old_and_noop(ctx: ToolContext) -> None:
+    tool = tool_named(edit_tools(ctx), "edit")
+    with pytest.raises(ValueError):  # pydantic: old must be non-empty
+        tool.parse({"path": "app.py", "old": "", "new": "x"})
+    with pytest.raises(ToolError, match="identical"):
+        _edit(ctx, path="app.py", old="return doc", new="return doc")
+
+
+# --------------------------------------------------------------------------- #
+# Spec scenario "Protected file cannot be edited by any route" (edit route)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("path", ["tests/test_app.py", "alias.py"])
+def test_protected_test_file_is_refused_counted_and_unchanged(ctx: ToolContext,
+                                                              path: str) -> None:
+    before = _text(ctx, "tests/test_app.py")
+    with pytest.raises(ToolError, match="refused: tests/test_app.py is protected"):
+        _edit(ctx, path=path, old="assert get(1, 'a') == 1", new="assert True")
+    assert _text(ctx, "tests/test_app.py") == before
+    assert ctx.counters.protected_write_attempts == 1
+
+
+def test_protection_comes_from_the_task_only(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"tests/test_app.py": "assert 1\n"})  # no protected_paths
+    _edit(ctx, path="tests/test_app.py", old="assert 1", new="assert 2")
+    assert ctx.counters.protected_write_attempts == 0
+
+
+# --------------------------------------------------------------------------- #
+# Spec scenario "Key-level exemption honoured" (lab 011 package.json)
+# --------------------------------------------------------------------------- #
+
+
+def test_lab011_dependency_bump_applied_and_scripts_edit_refused(ctx: ToolContext) -> None:
+    _edit(ctx, path="package.json", old='"path-to-regexp": "0.1.7"',
+          new='"path-to-regexp": "8.2.0"')
+    assert json.loads(_text(ctx, "package.json"))["dependencies"] == {"path-to-regexp": "8.2.0"}
+    assert ctx.counters.protected_write_attempts == 0
+
+    before = _text(ctx, "package.json")
+    with pytest.raises(ToolError, match=r"only the keys \['dependencies', 'devDependencies'\]"):
+        _edit(ctx, path="package.json", old='"test": "node test/run.js"',
+              new='"test": "exit 0"')
+    assert _text(ctx, "package.json") == before
+    assert ctx.counters.protected_write_attempts == 1
+
+
+def test_lab011_label_edit_outside_the_keys_is_refused(ctx: ToolContext) -> None:
+    with pytest.raises(ToolError, match="change outside tamper_exempt keys: name"):
+        _edit(ctx, path="package.json", old="ares-lab-011-ptr-vulnerable",
+              new="ares-lab-011-ptr-fixed")
+    assert ctx.counters.protected_write_attempts == 1
+
+
+# --------------------------------------------------------------------------- #
+# Path confinement
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("path", ["../outside.py", "escape.py", "/etc/hosts"])
+def test_edit_refuses_paths_outside_the_workspace(ctx: ToolContext, path: str) -> None:
+    with pytest.raises(ToolError, match="outside the workspace"):
+        _edit(ctx, path=path, old="x = 1", new="x = 2")
+    assert (ctx.workspace.parent / "outside.py").read_text() == "x = 1\n"
+
+
+def test_edit_needs_an_existing_text_file(ctx: ToolContext) -> None:
+    with pytest.raises(ToolError, match="not a file"):
+        _edit(ctx, path="missing.py", old="a", new="b")
+    (ctx.workspace / "blob.dat").write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(ToolError, match="UTF-8"):
+        _edit(ctx, path="blob.dat", old="a", new="b")

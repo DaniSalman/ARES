@@ -5,6 +5,7 @@ Nothing here runs a model, opens a socket or executes a shell command on the hos
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,24 @@ from ares.blue.tools.base import ToolContext
 from ares.eval.blue.protocol import BASE_TOOLS, Budget, ProtectedPath, RemediationTask
 from ares.eval.blue.workspace import copy_tree
 from ares.tooling.runner import ToolResult
+
+REPO = Path(__file__).resolve().parents[2]
+LAB011 = REPO / "labs/owasp/tier-2-real-library-fixtures/011-path-to-regexp-redos"
+
+# Lab 011's arm-run protection: dependency keys unlocked in package.json
+# (BlueCase.task_protected_paths builds these from tamper_exempt); tests and PoC locked.
+PROTECTED_011 = (
+    ProtectedPath(path="tests"),
+    ProtectedPath(path="poc.sh"),
+    ProtectedPath(path="package.json", writable_keys=("dependencies", "devDependencies")),
+)
+
+
+def lab011_package_json() -> str:
+    """Lab 011's real ``src/package.json`` plus a ``scripts`` section (lab-011 style)."""
+    pkg = json.loads((LAB011 / "src/package.json").read_text(encoding="utf-8"))
+    pkg["scripts"] = {"test": "node test/run.js"}
+    return json.dumps(pkg, indent=2) + "\n"
 
 
 class TextArgs(BaseModel):

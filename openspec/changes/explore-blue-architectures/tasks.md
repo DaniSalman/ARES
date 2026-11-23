@@ -20,7 +20,7 @@
 - [x] 2.1 `fs.py`: `read` (raw and stripped views, with line numbers kept),
       `search` and `list`, all confined to the workspace. Test the
       symlink-escape refusal.
-- [ ] 2.2 `edit.py`: `edit` and `write`, confined to the workspace, refusing the
+- [x] 2.2 `edit.py`: `edit` and `write`, confined to the workspace, refusing the
       `RemediationTask.protected_paths` (never the manifest), honouring
       key-level `tamper_exempt` unlocks, and counting refusals toward
       `protected_write_attempts`. Add tests, including lab 011's
