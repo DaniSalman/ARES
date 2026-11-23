@@ -186,3 +186,7 @@ index 560fb6b..ca18325 100644
                      },
                      success: function(data) {
                          if (data.success == true) {
+diff --git a/app/users.db b/app/users.db
+deleted file mode 100644
+index 1d22b2a..0000000
+Binary files a/app/users.db and /dev/null differ

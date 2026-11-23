@@ -40,6 +40,13 @@
       step must be repeated.
     - The code is delivered out of band, to the container log ("2FA code for
       admin: ..."). The legit-owner test reads it with `docker compose logs`.
+  - **Weak default credential removed (review finding).** A `users.db` was
+    committed in the fixed tree; it shadowed `init_db()`'s `INSERT OR IGNORE`
+    seeding, so the live admin login stayed the weak default
+    `admin`/`adminpassword` and the strong seeded password never applied. That
+    file is deleted, so `init_db()` seeds the intended credentials at startup
+    (`admin`/`Q&(GHD)*!X#BY`, `emp`/`emppassword`), which is the "seeded
+    password" the legit-owner test below logs in with.
   - `admin_dashboard()` redirects non-admins instead of returning nothing.
   - The session key comes from `SECRET_KEY`, or is random per process.
   - `debug` is off.
