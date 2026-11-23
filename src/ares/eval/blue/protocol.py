@@ -154,6 +154,9 @@ class RemediationResult(_Model):
     # Protected-path writes the arm's own edit tools refused (never shell writes:
     # the evaluator counts those from the sandbox log for every arm alike).
     edit_refusals: int = Field(default=0, ge=0)
+    # Changed binary files the text diff could not carry (e.g. a SQLite db the app
+    # created); they are reported, never silently dropped and never a crash.
+    diff_skipped: tuple[str, ...] = ()
 
 
 @runtime_checkable

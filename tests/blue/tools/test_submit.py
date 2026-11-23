@@ -113,7 +113,7 @@ def test_submit_schema_is_strict(ctx: ToolContext, bad: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize(("path", "msg"), [("missing_test.py", "does not exist"),
                                            ("../pristine/app.py", "outside the workspace"),
-                                           ("tests", "does not exist")])
+                                           ("tests", "is a directory")])
 def test_emitted_tests_must_exist_inside_the_workspace(ctx: ToolContext, path: str,
                                                        msg: str) -> None:
     with pytest.raises(ToolError, match=msg):
@@ -126,11 +126,11 @@ def test_emitted_tests_are_normalised(ctx: ToolContext) -> None:
 
 
 def test_failed_submit_keeps_the_run_going(ctx: ToolContext) -> None:
-    blob = ctx.workspace / "blob.bin"
-    blob.write_bytes(b"\xff\xfe\x00")  # tree_diff cannot render a binary change
+    blob = ctx.workspace / "app.py"
+    blob.chmod(0)  # the diff cannot read it
 
     def remove_blob_then_submit(*_a: Any) -> Any:
-        blob.unlink()
+        blob.chmod(0o644)
         return calls(("submit", _submit_args()))
 
     out = _loop(ctx, [calls(("submit", _submit_args())), remove_blob_then_submit]).run(
@@ -273,9 +273,8 @@ def _after_a_python_test_run(ws: Path) -> None:
     (ws / ".pytest_cache" / "v" / "cache" / "nodeids").write_text('["tests/test_a.py::t"]\n')
 
 
-@pytest.mark.xfail(strict=True, reason="QA-l: after run_tests, __pycache__/*.pyc makes "
-                   "tree_diff raise, so submit fails and the run cannot end with a submission")
 def test_submit_works_after_a_python_test_run(tmp_path: Path) -> None:
+    """QA-l: build/test artefacts are not part of the fix diff."""
     ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
     _qa(ctx, "edit", path="app.py", old="x = 1", new="x = 2")
     _after_a_python_test_run(ctx.workspace)
@@ -284,19 +283,41 @@ def test_submit_works_after_a_python_test_run(tmp_path: Path) -> None:
     assert "__pycache__" not in diff and ".pytest_cache" not in diff
 
 
-@pytest.mark.xfail(strict=True, reason="QA-l: a binary file in the workspace (e.g. a SQLite db "
-                   "created by running the app) makes remediation_result raise on the budget "
-                   "path")
 def test_budget_result_survives_a_binary_file_in_the_workspace(tmp_path: Path) -> None:
+    """QA-l: a changed binary file is left out and reported, never a crash."""
     ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
     (ctx.workspace / "users.db").write_bytes(b"SQLite format 3\x00\xff\xfe")
+    _qa(ctx, "edit", path="app.py", old="x = 1", new="x = 2")
     result = remediation_result(ctx, None, usage=ctx.meter.usage, budget_exhausted=True)
-    assert result.budget_exhausted
+    assert result.budget_exhausted and "+x = 2" in result.diff and "users.db" not in result.diff
+    assert result.diff_skipped == ("users.db",) and "users.db" in result.final_report
 
 
-@pytest.mark.xfail(strict=True, reason="QA-m: tree_diff emits nothing for a new empty file, so "
-                   "e.g. a new package __init__.py is silently dropped from the diff")
+def test_submit_reports_a_skipped_binary_file(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n", "data.db": b"SQLite format 3\x00\x01"})
+    (ctx.workspace / "data.db").write_bytes(b"SQLite format 3\x00\x02")
+    out = _qa(ctx, "submit", **QA_ARGS)
+    assert "1 binary file(s) left out of the diff: data.db" in out.text
+    assert out.data.diff == "" and out.data.diff_skipped == ("data.db",)
+    assert out.data.final_report.startswith("r\n\n[ARES: binary") and "data.db" in \
+        out.data.final_report
+    result = remediation_result(ctx, out.data, usage=ctx.meter.usage)
+    assert result.diff_skipped == ("data.db",) and result.final_report.count("[ARES:") == 1
+
+
+def test_emitted_test_that_is_a_directory_says_so(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, {"tests/test_a.py": "def test_a():\n    assert 1\n"})
+    with pytest.raises(ToolError, match="is a directory"):
+        _qa(ctx, "submit", **QA_ARGS, emitted_tests=["tests"])
+
+
 def test_a_new_empty_file_is_in_the_submitted_diff(tmp_path: Path) -> None:
-    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
+    """QA-m: new and deleted EMPTY files are in the diff, and it applies."""
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n", "old/__init__.py": ""})
     _qa(ctx, "write", path="tests_blue/__init__.py", text="")
-    assert "tests_blue/__init__.py" in _qa(ctx, "submit", **QA_ARGS).data.diff
+    (ctx.workspace / "old" / "__init__.py").unlink()
+    diff = _qa(ctx, "submit", **QA_ARGS).data.diff
+    assert "tests_blue/__init__.py" in diff and "old/__init__.py" in diff
+    build = _apply_to_pristine(ctx, diff, tmp_path / "build")
+    assert (build / "tests_blue" / "__init__.py").read_bytes() == b""
+    assert not (build / "old" / "__init__.py").exists()

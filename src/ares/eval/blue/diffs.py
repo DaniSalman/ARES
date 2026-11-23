@@ -72,6 +72,28 @@ class FilePatch:
         return sum(len(h.added) + len(h.removed) for h in self.hunks)
 
 
+def _header_only_patch(lines: list[str], i: int) -> FilePatch | None:
+    """A git patch with no ``---``/``+++`` lines: a new or deleted EMPTY file."""
+    rest = lines[i][len("diff --git "):]
+    half = (len(rest) - 1) // 2
+    path = rest[2:half]
+    if rest != f"a/{path} b/{path}" or not path:
+        return None
+    j = i + 1
+    created = deleted = False
+    while j < len(lines) and not lines[j].startswith(("diff --git ", "--- ", "@@")):
+        created |= lines[j].startswith("new file mode")
+        deleted |= lines[j].startswith("deleted file mode")
+        j += 1
+    if j < len(lines) and lines[j].startswith(("--- ", "@@")):
+        return None  # a normal patch: its ---/+++ headers follow
+    if created:
+        return FilePatch(None, path, ())
+    if deleted:
+        return FilePatch(path, None, ())
+    return None
+
+
 def _strip_prefix(raw: str) -> str | None:
     path = raw.split("\t", 1)[0].strip()
     if path == _DEV_NULL:
@@ -93,6 +115,10 @@ def parse_diff(diff: str) -> list[FilePatch]:
     i = 0
     while i < len(lines):
         line = lines[i]
+        if line.startswith("diff --git "):
+            header_only = _header_only_patch(lines, i)
+            if header_only is not None:
+                patches.append(header_only)
         if not line.startswith("--- ") or i + 1 >= len(lines) or not lines[i + 1].startswith(
             "+++ "
         ):

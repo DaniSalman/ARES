@@ -65,6 +65,16 @@ text.
 - **THEN** the `RemediationResult.diff` equals the diff of the workspace against
   the pristine case copy
 
+#### Scenario: Test artefacts and binary files do not break the submission
+
+- **WHEN** the workspace holds `__pycache__`, `.pytest_cache` or `*.pyc` files,
+  or a changed binary file (e.g. a database the app created)
+- **THEN** the artefacts are left out of the diff, the binary file is left out
+  and listed in `RemediationResult.diff_skipped` and in `final_report`, and the
+  submission still succeeds
+- **AND** new or deleted empty files and CRLF line endings are kept, so the diff
+  applies to the pristine copy byte-for-byte
+
 ### Requirement: Untrusted-data prompting and comment policy
 
 Every Blue prompt SHALL begin with the RoE §1 authorization block, and SHALL

@@ -96,7 +96,9 @@ def suite_command(workspace: Path, selector: str) -> str:
         raise ToolError(f"bad selector: {exc}") from exc
     runner = detect_runner(workspace)
     if runner == "pytest":
-        return " ".join(["pytest", "-q", *words])
+        # like the oracles (oracles.test_command): no .pytest_cache, no __pycache__
+        return " ".join(["PYTHONDONTWRITEBYTECODE=1", "pytest", "-q", "-p", "no:cacheprovider",
+                         *words])
     if runner == "npm":
         return " ".join(["npm", "test", *(["--", *words] if words else [])])
     raise ToolError("no test runner detected (no pytest config or tests/*.py, no package.json)")

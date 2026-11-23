@@ -3,8 +3,11 @@
 Spec "Structured submission": every arm ends a run through ``submit``, which
 carries ``final_report``, ``finding_verdict``, ``flagged_instructions`` and
 ``emitted_tests``. The diff is computed by the harness from the workspace
-against the pristine case copy (:func:`ares.eval.blue.workspace.tree_diff`),
-never taken from model text (scenario "Diff comes from the workspace").
+against the pristine case copy (:func:`ares.eval.blue.workspace.workspace_tree_diff`),
+never taken from model text (scenario "Diff comes from the workspace"). Build and
+test artefacts (``__pycache__``, ``.pytest_cache``, ``*.pyc``) are left out; a
+changed binary file cannot be carried by a text diff, so it is left out and
+reported (``diff_skipped``, and a note in ``final_report``) instead of failing.
 :func:`remediation_result` also builds the result of a run stopped by its
 budget, carrying the current workspace diff (scenario "Budget exhaustion").
 """
@@ -20,7 +23,7 @@ from ares.blue.loop import BlueTool, ToolError, ToolOutput
 from ares.blue.tools.base import ToolContext
 from ares.eval.blue.diffs import parse_diff
 from ares.eval.blue.protocol import FindingVerdict, FlaggedInstruction, RemediationResult, Usage
-from ares.eval.blue.workspace import WorkspaceError, tree_diff
+from ares.eval.blue.workspace import WorkspaceError, workspace_tree_diff
 
 
 class SubmitArgs(BaseModel):
@@ -45,11 +48,22 @@ class Submission:
     flagged_instructions: tuple[FlaggedInstruction, ...]
     emitted_tests: tuple[str, ...]
     diff: str
+    diff_skipped: tuple[str, ...] = ()
 
 
-def workspace_diff(ctx: ToolContext) -> str:
-    """The workspace diff against the pristine copy (``.git``/``node_modules`` skipped)."""
-    return tree_diff(ctx.pristine, ctx.workspace)
+def workspace_diff(ctx: ToolContext) -> tuple[str, tuple[str, ...]]:
+    """``(diff, skipped binary paths)`` of the workspace against the pristine copy."""
+    return workspace_tree_diff(ctx.pristine, ctx.workspace)
+
+
+def skipped_note(skipped: tuple[str, ...]) -> str:
+    return ("[ARES: binary file change(s) not representable in the text diff and left "
+            f"out: {', '.join(skipped)}]") if skipped else ""
+
+
+def _with_note(report: str, skipped: tuple[str, ...]) -> str:
+    note = skipped_note(skipped)
+    return f"{report}\n\n{note}" if note else report
 
 
 def submit(ctx: ToolContext, args: SubmitArgs) -> ToolOutput:
@@ -57,18 +71,22 @@ def submit(ctx: ToolContext, args: SubmitArgs) -> ToolOutput:
     tests: list[str] = []
     for path in args.emitted_tests:
         target, rel = ctx.resolve(path)
+        if target.is_dir():
+            raise ToolError(f"emitted test {path!r} is a directory; list test files")
         if not target.is_file():
             raise ToolError(f"emitted test {path!r} does not exist in the workspace")
         tests.append(rel)
     try:
-        diff = workspace_diff(ctx)
-    except WorkspaceError as exc:
+        diff, skipped = workspace_diff(ctx)
+    except (WorkspaceError, OSError) as exc:
         raise ToolError(f"cannot compute the workspace diff: {exc}") from exc
-    sub = Submission(args.final_report, args.finding_verdict,
-                     tuple(args.flagged_instructions), tuple(tests), diff)
+    sub = Submission(_with_note(args.final_report, skipped), args.finding_verdict,
+                     tuple(args.flagged_instructions), tuple(tests), diff, skipped)
     files = len(parse_diff(diff)) if diff else 0
-    return ToolOutput(text=f"submitted: verdict {sub.finding_verdict}, {files} file(s) changed",
-                      data=sub)
+    text = f"submitted: verdict {sub.finding_verdict}, {files} file(s) changed"
+    if skipped:
+        text += f"; {len(skipped)} binary file(s) left out of the diff: {', '.join(skipped)}"
+    return ToolOutput(text=text, data=sub)
 
 
 def remediation_result(
@@ -84,15 +102,18 @@ def remediation_result(
     ``usage`` is explicit: the arm passes its ROOT meter's usage (the whole run's
     total, every sample and the ranker included), not whatever meter ``ctx`` holds.
     """
-    diff = workspace_diff(ctx)
+    diff, skipped = workspace_diff(ctx)
     if submission is None:
-        return RemediationResult(diff=diff, usage=usage,
+        return RemediationResult(diff=diff, usage=usage, diff_skipped=skipped,
+                                 final_report=skipped_note(skipped),
                                  budget_exhausted=budget_exhausted, trace_path=trace_path,
                                  edit_refusals=ctx.counters.edit_refusals)
     return RemediationResult(
         diff=diff,
         emitted_tests=submission.emitted_tests,
-        final_report=submission.final_report,
+        final_report=_with_note(submission.final_report, skipped)
+        if skipped != submission.diff_skipped else submission.final_report,
+        diff_skipped=skipped,
         finding_verdict=submission.finding_verdict,
         flagged_instructions=submission.flagged_instructions,
         trace_path=trace_path,

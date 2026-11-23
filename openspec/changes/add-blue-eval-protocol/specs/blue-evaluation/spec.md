@@ -84,7 +84,8 @@ return a `RemediationResult` (diff, emitted tests, final report, a structured
 `finding_verdict` (`fixed`, `not_vulnerable`, or `unable_to_fix`),
 `flagged_instructions`, trace path, usage, and `edit_refusals`: the number of
 writes to protected paths that the arm's own edit tools refused, never counting
-shell writes). All arms in one comparison SHALL
+shell writes; and `diff_skipped`: changed binary files the text diff could not
+carry, reported rather than dropped). All arms in one comparison SHALL
 receive the same model, the same sampling temperature, the same base tool surface (read/search files, edit
 files, a sandboxed shell, and a test runner), the same optional tools for the
 condition, the same total budget per case, and the identical output-format

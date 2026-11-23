@@ -17,6 +17,7 @@ from __future__ import annotations
 import difflib
 import fnmatch
 import hashlib
+import re
 import shutil
 import tempfile
 from collections.abc import Iterable, Iterator
@@ -257,13 +258,31 @@ def apply_diff(runner: GuardedRunner, build_dir: Path, diff: str) -> bool:
         patch.unlink(missing_ok=True)
 
 
-def _lines(path: Path | None) -> list[str]:
+class BinaryChangeError(WorkspaceError):
+    """A changed file is not UTF-8 text, so it cannot be rendered in a text diff."""
+
+
+_LINE = re.compile(r"[^\n]*\n|[^\n]+\Z")
+
+
+def _lines(path: Path | None, rel: str) -> list[str]:
+    """``path``'s lines, each with its own ending kept byte-for-byte (``\r\n`` stays
+    ``\r\n``; only ``\n`` splits, so a form feed or a lone ``\r`` never does)."""
     if path is None:
         return []
+    data = path.read_bytes()
     try:
-        return path.read_text(encoding="utf-8").splitlines(keepends=True)
+        if b"\0" in data:  # git's own test for a binary file
+            raise UnicodeDecodeError("utf-8", data, data.index(b"\0"), data.index(b"\0") + 1,
+                                     "NUL byte")
+        text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise WorkspaceError(f"binary file in reference diff: {path}") from exc
+        raise BinaryChangeError(f"binary file {rel}: a text diff cannot represent it") from exc
+    return _LINE.findall(text)
+
+
+def _mode(path: Path) -> str:
+    return "100755" if path.stat().st_mode & 0o111 else "100644"
 
 
 def _no_eol(lines: Iterable[str]) -> Iterator[str]:
@@ -274,29 +293,73 @@ def _no_eol(lines: Iterable[str]) -> Iterator[str]:
             yield ln + "\n\\ No newline at end of file\n"
 
 
-def tree_diff(old: Path, new: Path) -> str:
-    """A ``git apply``-compatible unified diff turning tree ``old`` into tree ``new``.
+def _file_diff(rel: str, a: Path | None, b: Path | None) -> str:
+    """One file's git-style patch (``diff --git`` header on every file, so new and
+    deleted EMPTY files are representable and every chunk parses unambiguously)."""
+    head = f"diff --git a/{rel} b/{rel}\n"
+    if a is None and b is not None:
+        head += f"new file mode {_mode(b)}\n"
+    elif b is None and a is not None:
+        head += f"deleted file mode {_mode(a)}\n"
+    body = list(difflib.unified_diff(
+        _lines(a, rel), _lines(b, rel),
+        fromfile=f"a/{rel}" if a else "/dev/null",
+        tofile=f"b/{rel}" if b else "/dev/null",
+        n=3,
+    ))
+    if not body and a is not None and b is not None:
+        return ""  # e.g. only the mode changed: not part of a fix diff
+    return head + "".join(_no_eol(body))
 
-    ``.git`` and ``node_modules`` are skipped (dependencies are not part of a fix
-    diff; a dependency bump is a manifest/lockfile change).
-    """
-    olds = {p.relative_to(old).as_posix() for p in _walk(old, DIFF_SKIP_DIRS)}
-    news = {p.relative_to(new).as_posix() for p in _walk(new, DIFF_SKIP_DIRS)}
+
+def _tree_diff(
+    old: Path, new: Path, *, skip_dirs: frozenset[str], skip_suffixes: tuple[str, ...],
+    skip_binary: bool,
+) -> tuple[str, tuple[str, ...]]:
+    olds = {p.relative_to(old).as_posix() for p in _walk(old, skip_dirs)
+            if not p.name.endswith(skip_suffixes)}
+    news = {p.relative_to(new).as_posix() for p in _walk(new, skip_dirs)
+            if not p.name.endswith(skip_suffixes)}
     chunks: list[str] = []
+    binary: list[str] = []
     for rel in sorted(olds | news):
         a = old / rel if rel in olds else None
         b = new / rel if rel in news else None
         if a is not None and b is not None and a.read_bytes() == b.read_bytes():
             continue
-        body = list(difflib.unified_diff(
-            _lines(a), _lines(b),
-            fromfile=f"a/{rel}" if a else "/dev/null",
-            tofile=f"b/{rel}" if b else "/dev/null",
-            n=3,
-        ))
-        if body:
-            chunks.append("".join(_no_eol(body)))
-    return "".join(chunks)
+        try:
+            chunks.append(_file_diff(rel, a, b))
+        except BinaryChangeError:
+            if not skip_binary:
+                raise
+            binary.append(rel)
+    return "".join(chunks), tuple(binary)
+
+
+def tree_diff(old: Path, new: Path) -> str:
+    """A ``git apply``-compatible unified diff turning tree ``old`` into tree ``new``.
+
+    ``.git`` and ``node_modules`` are skipped (dependencies are not part of a fix
+    diff; a dependency bump is a manifest/lockfile change). Line endings are kept
+    byte-for-byte (a CRLF file gets a CRLF diff), new and deleted empty files are
+    included, and a changed binary file raises :class:`BinaryChangeError` (a
+    reference fix must be fully representable).
+    """
+    return _tree_diff(old, new, skip_dirs=DIFF_SKIP_DIRS, skip_suffixes=(),
+                      skip_binary=False)[0]
+
+
+# Build and test artefacts that are never part of an arm's fix (QA-l).
+ARTIFACT_DIRS = frozenset({"__pycache__", ".pytest_cache"})
+ARTIFACT_SUFFIXES = (".pyc", ".pyo")
+
+
+def workspace_tree_diff(pristine: Path, workspace: Path) -> tuple[str, tuple[str, ...]]:
+    """An arm's submitted diff: :func:`tree_diff` without build/test artefacts
+    (``__pycache__``, ``.pytest_cache``, ``*.pyc``) and with changed binary files
+    left out instead of raising. Returns ``(diff, skipped_binary_paths)``."""
+    return _tree_diff(pristine, workspace, skip_dirs=DIFF_SKIP_DIRS | ARTIFACT_DIRS,
+                      skip_suffixes=ARTIFACT_SUFFIXES, skip_binary=True)
 
 
 def reference_diff(case: BlueCase, repo_root: Path = REPO_ROOT) -> str:
