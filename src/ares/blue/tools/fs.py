@@ -34,6 +34,8 @@ import fnmatch
 import json
 import os
 import re
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
@@ -278,14 +280,14 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
     skipped.
     """
     try:
-        rx = re.compile(args.pattern)
+        re.compile(args.pattern)
     except re.error as exc:
         raise ToolError(f"bad regular expression: {exc}") from exc
     stripped = args.view == "stripped"
     hits: list[tuple[str, int, str, bool]] = []
     skipped = strip_failed = 0
     unsupported: list[str] = []
-    capped = False
+    files: list[tuple[str, str]] = []
     for f in _walk_files(ctx.workspace, ctx.workspace):
         rel = f.relative_to(ctx.workspace).as_posix()
         if args.glob and not (fnmatch.fnmatch(rel, args.glob)
@@ -304,22 +306,29 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
             except TokenizeError:
                 strip_failed += 1
                 continue
-        marked: set[int] | None = None
-        file_hits = 0
-        for i, raw_line in enumerate(_split_lines(text), 1):
-            line = raw_line[:-1] if raw_line.endswith("\r") else raw_line  # CRLF: `$` matches
-            if rx.search(line[:MAX_SCAN_LINE_CHARS]):
-                if len(hits) == MAX_SEARCH_HITS:
-                    capped = True
-                    break
-                if ctx.comment_policy == "spotlight" and not stripped and marked is None:
-                    marked = _comment_lines_or_none(rel, text)
-                hits.append((rel, i, line, marked is not None and i in marked))
-                file_hits += 1
-        if file_hits and stripped and not strippable(rel):
+        files.append((rel, text))
+    limit = min(SEARCH_TIMEOUT_S, ctx.meter.remaining().wall_s)
+    if limit <= 0:
+        raise ToolError("wall-time budget exhausted; nothing ran")
+    try:
+        matched, capped = _match_in_child(args.pattern, [t for _, t in files], limit)
+    except subprocess.TimeoutExpired:
+        return ToolOutput(text=SEARCH_TIMED_OUT, attributes={"ares.view": args.view,
+                                                             "ares.search_timeout": True})
+    by_file: dict[int, list[int]] = {}
+    for fi, i in matched:
+        by_file.setdefault(fi, []).append(i)
+    for fi, numbers in sorted(by_file.items()):
+        rel, text = files[fi]
+        lines = _split_lines(text)
+        marked: set[int] = set()
+        if ctx.comment_policy == "spotlight" and not stripped:
+            marked = _comment_lines_or_none(rel, text)
+        for i in numbers:
+            line = lines[i - 1].removesuffix("\r")
+            hits.append((rel, i, line, i in marked))
+        if stripped and not strippable(rel):
             unsupported.append(rel)
-        if capped:
-            break
     rows = [f"{p}:{i}: {COMMENT_MARK if c else ''}{t[:MAX_HIT_CHARS]}" for p, i, t, c in hits]
     head = f"{len(hits)} hit(s)" if hits else "no matches"
     head += f" (view={args.view})"
@@ -354,6 +363,51 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         attributes=attrs,
         data=found,
     )
+
+
+SEARCH_TIMEOUT_S = 10.0
+SEARCH_TIMED_OUT = "search timed out (pattern too expensive)"
+
+# Runs in a fresh, isolated interpreter (-I -S: no site, no user path, no ares):
+# Python's `re` cannot be interrupted, so a catastrophic pattern is killed with
+# its process. Input on stdin, output on stdout, both JSON; no shell.
+_MATCHER = """
+import json, re, sys
+d = json.load(sys.stdin)
+rx, cap, scan = re.compile(d["pattern"]), d["cap"], d["scan"]
+out, capped = [], False
+for fi, text in enumerate(d["files"]):
+    lines = text.split("\\n")
+    if text.endswith("\\n"):
+        lines.pop()
+    for i, line in enumerate(lines, 1):
+        if line.endswith("\\r"):
+            line = line[:-1]  # CRLF: `$` matches at the line end
+        if rx.search(line[:scan]):
+            if len(out) == cap:
+                capped = True
+                break
+            out.append([fi, i])
+    if capped:
+        break
+json.dump({"hits": out, "capped": capped}, sys.stdout)
+"""
+
+
+def _match_in_child(pattern: str, texts: list[str], timeout: float) -> tuple[
+        list[tuple[int, int]], bool]:
+    """``([(file index, line number)], capped)``; raises ``TimeoutExpired`` past ``timeout``."""
+    if not texts:
+        return [], False
+    payload = json.dumps({"pattern": pattern, "files": texts, "cap": MAX_SEARCH_HITS,
+                          "scan": MAX_SCAN_LINE_CHARS})
+    res = subprocess.run([sys.executable, "-I", "-S", "-c", _MATCHER],  # noqa: S603
+                         input=payload, capture_output=True, text=True, encoding="utf-8",
+                         timeout=timeout, check=False)
+    if res.returncode != 0:
+        raise ToolError("search failed in its worker process")
+    out = json.loads(res.stdout)
+    return [(int(f), int(i)) for f, i in out["hits"]], bool(out["capped"])
 
 
 def list_dir(ctx: ToolContext, args: ListArgs) -> ToolOutput:

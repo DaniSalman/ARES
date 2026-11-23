@@ -62,6 +62,9 @@ def recursion_limit(core: LoopCore) -> int:
 
 def drive(core: LoopCore, state: LoopState) -> LoopState:
     """Run the graph from ``state`` until a stop condition; return the final state."""
-    final: LoopState = build_graph(core).invoke(
-        state, config={"recursion_limit": recursion_limit(core)})
+    from ares.blue.privacy import no_langsmith
+
+    with no_langsmith():  # the loop state holds prompts and workspace code
+        final: LoopState = build_graph(core).invoke(
+            state, config={"recursion_limit": recursion_limit(core)})
     return final

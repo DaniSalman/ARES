@@ -106,5 +106,8 @@ class ChatLiteLLMBackend:
             model = self._chat.bind_tools([dict(t) for t in tool_schemas], **extra)
         elif extra:
             model = self._chat.bind(**extra)
-        ai = model.invoke(to_langchain(messages))
+        from ares.blue.privacy import no_langsmith
+
+        with no_langsmith():
+            ai = model.invoke(to_langchain(messages))
         return from_langchain(ai, self.model_name)

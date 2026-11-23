@@ -11,8 +11,6 @@ import os
 import subprocess
 import sys
 
-import pytest
-
 BLOCK = """
 import socket
 attempts = []
@@ -47,10 +45,8 @@ def test_control_backend_first_then_litellm_is_offline() -> None:
     assert _attempts("import ares.blue.llm_litellm\nimport litellm\n") == 0
 
 
-@pytest.mark.xfail(strict=True, reason="QA-o: LITELLM_LOCAL_MODEL_COST_MAP is set only when "
-                   "ares.blue.llm_litellm is imported; any earlier `import litellm` (e.g. "
-                   "ares.judge's lazy import) fetches the remote price map")
 def test_importing_ares_then_litellm_is_offline() -> None:
+    """QA-o (M1 fix 13): ares/__init__.py sets the offline price-map switch."""
     # What ares.judge.judge._litellm_completion does before any Blue import.
     assert _attempts("import ares.judge.judge\nimport litellm\n"
                      "import ares.blue.llm_litellm\n") == 0
@@ -80,8 +76,8 @@ def test_control_the_loop_is_offline_without_tracing_env() -> None:
     assert _attempts(LOOP) == 0
 
 
-@pytest.mark.xfail(strict=True, reason="QA-p: with LANGCHAIN_TRACING_V2/LANGSMITH_TRACING set, "
-                   "LangGraph ships the loop state (prompts, tool args, code) to LangSmith")
 def test_the_loop_stays_offline_with_langsmith_tracing_env() -> None:
+    """QA-p (M1 fix 13): the env is forced off and the run is wrapped in
+    langsmith.tracing_context(enabled=False)."""
     assert _attempts(LOOP, LANGCHAIN_TRACING_V2="true", LANGSMITH_TRACING="true",
                      LANGSMITH_API_KEY="lsv2_fake_key_for_test") == 0

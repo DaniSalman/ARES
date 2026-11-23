@@ -172,25 +172,30 @@ def test_search_end_anchor_matches_crlf_lines(tmp_path: Path) -> None:
     assert out.text.startswith("1 hit(s)") and "\r" not in out.text
 
 
-REDOS = """
-import sys, tempfile
-from pathlib import Path
-sys.path.insert(0, {blue!r})
-from bluefakes import make_ctx, run_tool, tool_named
-from ares.blue.tools.fs import fs_tools
-ctx = make_ctx(Path(tempfile.mkdtemp()), {{"a.txt": "a" * 40 + "b\\n"}})
-print(run_tool(tool_named(fs_tools(ctx), "search"), pattern="(a+)+$").text)
-"""
+def test_search_with_a_catastrophic_regex_returns_within_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """QA-4 / M1 fix 13: `re` cannot be interrupted, so the match runs in a child
+    process that is killed at the limit (10 s by default; 1 s here)."""
+    import time
+
+    from ares.blue.tools import fs
+
+    assert fs.SEARCH_TIMEOUT_S == 10.0
+    monkeypatch.setattr(fs, "SEARCH_TIMEOUT_S", 1.0)
+    ctx = make_ctx(tmp_path, {"a.txt": "a" * 40 + "b\n", "ok.py": "x = 1\n"})
+    start = time.monotonic()
+    out = _search(ctx, pattern="(a+)+$")
+    assert time.monotonic() - start < 5.0
+    assert out.text == "search timed out (pattern too expensive)"
+    assert out.attributes["ares.search_timeout"] is True
+    assert _search(ctx, pattern="x = 1$").text.startswith("1 hit(s)")  # normal search still works
 
 
-@pytest.mark.xfail(strict=True, raises=__import__("subprocess").TimeoutExpired,
-                   reason="QA-4: search runs Python `re` in-process with no time limit; "
-                   "`(a+)+$` on 41 chars hangs the run")
-def test_search_with_a_catastrophic_regex_returns_promptly() -> None:
-    import subprocess
-    import sys
+def test_search_with_no_wall_time_left_runs_nothing(tmp_path: Path) -> None:
+    from ares.eval.blue.protocol import Usage
 
-    blue = str(Path(__file__).resolve().parents[1])
-    res = subprocess.run([sys.executable, "-c", REDOS.format(blue=blue)],  # noqa: S603
-                         capture_output=True, text=True, timeout=5, check=False)
-    assert res.returncode == 0, res.stderr
+    ctx = make_ctx(tmp_path, {"a.txt": "a\n"})
+    ctx.meter.charge(Usage(wall_s=ctx.task.budget.max_wall_s))
+    with pytest.raises(ToolError, match="wall-time"):
+        _search(ctx, pattern="a")
