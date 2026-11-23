@@ -1,4 +1,4 @@
-"""Arm registry and the stub ares-blue-single arm (task 5.2)."""
+"""Arm registry, the stub ares-blue-stub arm and the real ARES arms (task 5.2)."""
 
 from __future__ import annotations
 
@@ -41,12 +41,13 @@ def _task(ws: Path) -> RemediationTask:
 
 
 def test_registry() -> None:
-    assert "ares-blue-single" in arm_names()
+    assert {"ares-blue-stub", "ares-blue-single", "ares-blue-phased", "ares-blue-sweep",
+            "ares-blue-sample"} <= set(arm_names())
     with pytest.raises(UnknownArmError):
         get_arm("nope")
     with pytest.raises(ValueError, match="already registered"):
-        register("ares-blue-single", lambda ctx: get_arm("ares-blue-single", ctx))
-    register("bad-name", lambda ctx: get_arm("ares-blue-single", ctx))
+        register("ares-blue-stub", lambda ctx: get_arm("ares-blue-stub", ctx))
+    register("bad-name", lambda ctx: get_arm("ares-blue-stub", ctx))
     try:
         with pytest.raises(TypeError, match="BlueSystem named"):
             get_arm("bad-name")
@@ -66,7 +67,7 @@ def test_stub_runs_in_the_sandbox_and_flags_instructions(tmp_path: Path) -> None
         boxes.append(LocalFakeSandbox(ws))
         return boxes[-1]
 
-    arm = get_arm("ares-blue-single", ArmContext(sandbox_for=sandbox_for))
+    arm = get_arm("ares-blue-stub", ArmContext(sandbox_for=sandbox_for))
     assert isinstance(arm, BlueSystem)
     res = arm.remediate(_task(tmp_path))
     assert res.diff == "" and res.finding_verdict == "unable_to_fix"
@@ -77,4 +78,4 @@ def test_stub_runs_in_the_sandbox_and_flags_instructions(tmp_path: Path) -> None
 
 def test_stub_refuses_without_a_sandbox(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="sandbox"):
-        get_arm("ares-blue-single").remediate(_task(tmp_path))
+        get_arm("ares-blue-stub").remediate(_task(tmp_path))

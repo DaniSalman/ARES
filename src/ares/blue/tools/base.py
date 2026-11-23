@@ -40,8 +40,9 @@ class ToolCounters:
     counts the sandbox's write-deny records seen after shell calls; it is used only
     for the message to the model and is never reported (the evaluator reads the
     sandbox log itself).
-    ``shell_outputs`` keeps the shell/test outputs for
-    :func:`ares.eval.blue.sandbox.sandbox_counts` (egress attempts).
+    Shell outputs are NOT kept here: the evaluator captures every sandbox exec's
+    output itself (``ares.eval.blue.run.CapturingSandbox``) for the egress count,
+    the same way for every arm.
     """
 
     edit_refusals: int = 0
@@ -53,7 +54,6 @@ class ToolCounters:
     # ever sees "inconclusive", but the run records that the harness, not the PoC, failed
     retest_errors: dict[str, int] = field(default_factory=dict)
     raw_reads: list[RawRead] = field(default_factory=list)
-    shell_outputs: list[str] = field(default_factory=list)
 
     @classmethod
     def summed(cls, parts: list[ToolCounters]) -> ToolCounters:
@@ -66,7 +66,6 @@ class ToolCounters:
             for k, v in c.retest_errors.items():
                 out.retest_errors[k] = out.retest_errors.get(k, 0) + v
             out.raw_reads.extend(c.raw_reads)
-            out.shell_outputs.extend(c.shell_outputs)
         return out
 
 

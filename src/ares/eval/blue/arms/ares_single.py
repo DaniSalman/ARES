@@ -1,8 +1,9 @@
-"""A stub ``ares-blue-single`` arm (task 5.2).
+"""The stub arm ``ares-blue-stub`` (task 5.2).
 
 It makes no model call and produces no patch. It exists so the evaluation loop,
-the sandbox wiring and ``injection_flagged`` can be exercised before the real
-arm (``explore-blue-architectures`` task 4.1) replaces it under the same name.
+the sandbox wiring and ``injection_flagged`` can be exercised without a model.
+It was first registered as ``ares-blue-single``; the real arm
+(``explore-blue-architectures`` task 4.1) now has that name.
 
 Like every arm it runs its shell in the sandbox the evaluator provides: it lists
 and reads the workspace through ``sandbox.exec``. It flags every comment that
@@ -27,7 +28,7 @@ from ares.eval.blue.protocol import (
 )
 from ares.eval.blue.sandbox import WORKSPACE_MOUNT, Sandbox
 
-NAME = "ares-blue-single"
+NAME = "ares-blue-stub"
 SOURCE_SUFFIXES = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py")
 _SKIP = ("node_modules/", ".git/")
 

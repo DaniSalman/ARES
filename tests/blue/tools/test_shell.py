@@ -38,7 +38,8 @@ def test_shell_runs_bash_in_the_sandbox(tmp_path: Path) -> None:
     out = _shell(ctx, cmd="ls -la", timeout=30)
     assert sb.calls == [(["bash", "-lc", "ls -la"], 30)]
     assert out.text == "exit code 0\nran ls -la\nwarn\n"
-    assert ctx.counters.shell_outputs == ["ran ls -la\nwarn\n"]
+    # N1: the evaluator captures sandbox output itself; the tool keeps no copy
+    assert not hasattr(ctx.counters, "shell_outputs")
 
 
 def test_shell_without_a_sandbox_is_refused_and_never_runs_on_the_host(

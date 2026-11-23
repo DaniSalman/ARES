@@ -230,6 +230,8 @@ def finish_result(
     """
     result = result_from_outcome(ctx, outcome, usage=usage, trace_path=trace_path,
                                  counters=counters if counters is not None else ctx.counters)
+    result = result.model_copy(update={"stopped_by": outcome.stopped_by,
+                                       "stop_reason": outcome.reason})
     extra = [n for n in (stop_note(outcome), *notes) if n]
     if not extra:
         return result

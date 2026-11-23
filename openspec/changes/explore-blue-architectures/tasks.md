@@ -73,7 +73,7 @@
 - [x] 5.1 `BlueAgent.propose_patch`: the exposure filter, then the arm from
       `BlueConfig`, mapping the result to a `PatchProposal`. Add a test that
       `blind` exposure hides trace payloads.
-- [ ] 5.2 Register the real ARES arms as `BlueSystem`s in the eval protocol's
+- [x] 5.2 Register the real ARES arms as `BlueSystem`s in the eval protocol's
       arm registry (created, with a stub `ares-blue-single`, by eval task 5.2).
 
 ## 6. Selection (dev split only)

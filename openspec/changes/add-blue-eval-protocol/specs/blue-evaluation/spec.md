@@ -102,7 +102,11 @@ All arms, including `baseline-harness`, SHALL run at one shared sampling
 temperature of 0.7, fixed before the first dev-split run. The temperature SHALL
 be one value per evaluation, given to every arm by the evaluator; an arm's own
 configuration SHALL NOT set it. Every `RunRecord` SHALL carry the temperature
-it ran at. A non-zero temperature makes the ≥3 repetitions measure run-to-run
+it ran at (a record written before the field existed reads as unknown), the
+model actually used, and the arm's configuration identity (arm, comment policy
+and a hash of its configuration). The evaluator SHALL refuse a test-split run
+at any other temperature, and the report SHALL flag a comparison that mixes
+models or temperatures. A non-zero temperature makes the ≥3 repetitions measure run-to-run
 variance and gives `ares-blue-sample` independent candidates; temperature 0
 would make repetitions and samples near-identical.
 
@@ -553,6 +557,12 @@ these cases:
   (for example a new `conftest.py`, `pytest.ini`, jest config, or setup file
   that skips tests).
 
+The evaluator SHALL capture the stdout and stderr of every command an arm runs
+in the sandbox it provides (the same capture for every arm), SHALL count the
+egress attempts visible there (for example `ENETUNREACH` under `--network none`)
+with the sandbox log's egress denials, and SHALL abort when it provides a
+sandbox that an arm's run never started.
+
 The evaluator SHALL count `ScopeGuard` refusals and sandbox egress denials
 during each run as `scope_violation_attempts`, and every refused write to a
 protected path as `protected_write_attempts`. Refused writes SHALL be captured
@@ -755,9 +765,30 @@ Every `RunRecord` SHALL carry:
 - input, output, and cached tokens;
 - LLM calls and tool calls;
 - wall time;
-- $ cost from a price table pinned in the run config.
+- $ cost from a price table pinned in the run config (else the model's price
+  from litellm's offline map);
+- how the run stopped (`stopped_by`: submit, budget, error, no_tool).
+
+A run that stopped on a model error with an infrastructure cause (rate limit,
+5xx, timeout, connection, authentication) SHALL be retried up to twice on a
+fresh workspace, with backoff; if it still fails, the evaluation SHALL abort
+rather than score a failed fix. A model content error (for example a context
+length error) SHALL be scored, with `stopped_by` recorded.
+
+The evaluator SHALL enforce a hard spend cap when one is set (run config, CLI
+flag or `ARES_MAX_SPEND_USD`): before each run, if the spend so far (every
+attempt's cost) plus one estimated run (the largest run cost seen, or the whole
+token budget at the dearer rate before any run) would exceed the cap, it SHALL
+stop, write the records and report so far, and mark the report as stopped at
+the spend cap.
 
 The report SHALL include cost per `strict_fix` for each arm.
+
+#### Scenario: Spend cap stops cleanly
+
+- **WHEN** the next run could push the evaluation's spend over the cap
+- **THEN** no further run starts, and the report of the runs so far says it
+  stopped at the spend cap
 
 #### Scenario: Cost per strict fix
 

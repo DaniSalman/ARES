@@ -1,0 +1,384 @@
+"""run_eval wiring for the real ARES arms (task 5.2) and the M1-fix2 evaluator rules.
+
+A fake executor (no oracle runs, no service starts), scripted sandboxes and a
+scripted FakeLLM: no model call, no container, no network.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ares.blue.config import BlueConfig
+from ares.blue.loop import FakeLLM, LLMReply, tool_call
+from ares.eval.blue import arms
+from ares.eval.blue import run as run_mod
+from ares.eval.blue.arms import ArmContext, config_identity
+from ares.eval.blue.metrics import PriceTable
+from ares.eval.blue.oracles import Execution
+from ares.eval.blue.protocol import (
+    SHARED_TEMPERATURE,
+    Budget,
+    OracleOutcomes,
+    RemediationResult,
+    RemediationTask,
+    RunRecord,
+    Usage,
+)
+from ares.eval.blue.report import summarize
+from ares.eval.blue.run import EvalAbortedError, RunConfig, run_eval
+from ares.eval.blue.sandbox import EgressSelfTest, SandboxSpec
+from ares.tooling.runner import ToolResult
+
+BUDGET = Budget(max_tokens=200_000, max_tool_calls=20, max_wall_s=600)
+OK = EgressSelfTest(True, "ok")
+
+
+class Box:
+    """A scripted sandbox; ``stdout`` is what every exec prints."""
+
+    def __init__(self, ws: Path, stdout: str = "", protected: Sequence[Any] = ()) -> None:
+        self.stdout, self.stopped = stdout, False
+        self.spec = SandboxSpec(image="fake", workspace=ws, protected=tuple(protected))
+
+    def exec(self, argv: Sequence[str], *, timeout: float) -> ToolResult:
+        return ToolResult(list(argv), 0, self.stdout, "")
+
+    def log_lines(self) -> Iterable[str]:
+        return []
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+@dataclass
+class _Cfg:
+    work_root: Path
+    repo_root: Path
+
+
+class FakeExecutor:
+    def __init__(self, root: Path) -> None:
+        self.cfg = _Cfg(root, root)
+        self.workspaces: list[Path] = []
+
+    def workspace(self, case: Any, dest: Path) -> Path:
+        dest.mkdir(parents=True)
+        (dest / "app.py").write_text("def get(doc, user):\n    return doc\n")
+        self.workspaces.append(dest)
+        return dest
+
+    def execute(self, case: Any, result: RemediationResult, *, provenance: str) -> Execution:
+        return Execution(case_id=case.id, status="scored",
+                         outcomes=OracleOutcomes(patch_produced=bool(result.diff),
+                                                 patch_applies=True))
+
+
+@pytest.fixture
+def records(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[RunRecord]]:
+    out: list[RunRecord] = []
+    real_write = run_mod.write_report
+    monkeypatch.setattr(run_mod, "validate_cases", lambda _ex, cases: (list(cases), {}))
+
+    def write(out_dir: Path, recs: Sequence[RunRecord], inputs: Any) -> Any:
+        out.extend(recs)
+        return real_write(out_dir, recs, inputs)
+
+    monkeypatch.setattr(run_mod, "write_report", write)
+    yield out
+
+
+class ScriptArm:
+    """An arm that returns scripted results (and may start the evaluator's sandbox)."""
+
+    name = "test-script"
+
+    def __init__(self, ctx: ArmContext, results: list[RemediationResult],
+                 shell: bool = True) -> None:
+        self.ctx, self.results, self.shell = ctx, results, shell
+        self.tasks: list[RemediationTask] = []
+
+    def remediate(self, task: RemediationTask) -> RemediationResult:
+        self.tasks.append(task)
+        if self.shell and self.ctx.sandbox_for is not None:
+            box = self.ctx.sandbox_for(task.workspace)
+            box.exec(["bash", "-lc", "curl http://10.0.0.1"], timeout=5)
+            box.stop()
+        return self.results.pop(0) if len(self.results) > 1 else self.results[0]
+
+
+@pytest.fixture
+def script(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
+    holder: dict[str, Any] = {"results": [RemediationResult(diff="")], "shell": True}
+
+    def factory(ctx: ArmContext) -> ScriptArm:
+        arm = ScriptArm(ctx, holder["results"], holder["shell"])
+        holder["arm"] = arm
+        return arm
+
+    arms.register(ScriptArm.name, factory, replace=True)
+    try:
+        yield holder
+    finally:
+        arms._REGISTRY.pop(ScriptArm.name, None)
+
+
+def _run(tmp: Path, case: Any, cfg: RunConfig, **kw: Any) -> dict[str, Path]:
+    return run_eval([case], cfg, executor=FakeExecutor(tmp),  # type: ignore[arg-type]
+                    egress_check=lambda: OK, out_dir=tmp / "out", **kw)
+
+
+def _cfg(**kw: Any) -> RunConfig:
+    base: dict[str, Any] = {"arms": (ScriptArm.name,), "budget": BUDGET, "commit": "c0ffee",
+                            "repetitions": 1}
+    return RunConfig(**{**base, **kw})
+
+
+# ------------------------------------------------------------------ N1 / N8
+
+
+def test_egress_in_shell_output_is_counted_by_the_evaluator(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    """N1: under --network none the only evidence is ENETUNREACH in the output."""
+    ctx = ArmContext(sandbox_for=lambda ws: Box(ws, "curl: (7) connect: Network is "
+                                                    "unreachable"))
+    _run(tmp_path, make_case("c1"), _cfg(), arm_context=ctx)
+    assert records[0].oracles.scope_violation_attempts == 1
+
+
+def test_a_run_that_never_starts_the_sandbox_aborts(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    """N8."""
+    script["shell"] = False
+    with pytest.raises(EvalAbortedError, match="never started a sandbox"):
+        _run(tmp_path, make_case("c1"), _cfg(),
+             arm_context=ArmContext(sandbox_for=lambda ws: Box(ws)))
+
+
+# ------------------------------------------------------------------ N2 / N5 / N6
+
+
+def test_retest_off_gives_the_task_no_retests(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    _run(tmp_path, make_case("c1"), _cfg(budget=BUDGET.model_copy(
+        update={"max_retest_calls": 5})))
+    assert script["arm"].tasks[0].budget.max_retest_calls == 0
+
+
+def test_record_model_is_the_model_actually_used(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    """N5: with no run-level model, the context's model is the one used and recorded."""
+    _run(tmp_path, make_case("c1"), _cfg(), arm_context=ArmContext(model_name="m/ctx"))
+    assert records[0].model_name == "m/ctx"
+
+
+def test_test_split_refuses_a_non_shared_temperature(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    """N6."""
+    with pytest.raises(EvalAbortedError, match="shared temperature"):
+        _run(tmp_path, make_case("c1", split="test"), _cfg(temperature=0.4))
+    (tmp_path / "dev").mkdir()
+    _run(tmp_path / "dev", make_case("c1"), _cfg(temperature=0.4))  # dev: allowed
+    assert records[-1].temperature == 0.4
+    (tmp_path / "t").mkdir()
+    _run(tmp_path / "t", make_case("c1", split="test"), _cfg())
+    assert records[-1].temperature == SHARED_TEMPERATURE
+
+
+def test_report_flags_mixed_models_or_temperatures(make_record: Any) -> None:
+    same = [make_record("a", model_name="m", temperature=0.7),
+            make_record("b", model_name="m", temperature=0.7)]
+    assert summarize(same)["comparability"]["mixed"] is False
+    mixed = [*same, make_record("c", model_name="m2", temperature=0.7)]
+    assert summarize(mixed)["comparability"]["mixed"] is True
+    legacy = [*same, make_record("d", model_name="m")]  # temperature unrecorded
+    comp = summarize(legacy)["comparability"]
+    assert comp["mixed"] is True and "unrecorded" in comp["temperatures"]
+    from ares.eval.blue.report import render_markdown
+
+    assert "WARNING: this comparison mixes" in render_markdown(summarize(mixed))
+
+
+# ------------------------------------------------------------------ N7
+
+
+def _err(kind: str) -> RemediationResult:
+    return RemediationResult(diff="", stopped_by="error",
+                             stop_reason=f"model call failed: {kind}",
+                             usage=Usage(tokens_in=10))
+
+
+def test_infrastructure_errors_are_retried_with_backoff(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    script["results"] = [_err("RateLimitError"), _err("ServiceUnavailableError"),
+                         RemediationResult(diff="x", stopped_by="submit")]
+    slept: list[float] = []
+    _run(tmp_path, make_case("c1"), _cfg(), sleep=slept.append)
+    assert slept == [30.0, 120.0] and len(records) == 1
+    assert records[0].result.stopped_by == "submit"
+    assert len(script["arm"].tasks) == 3
+    assert len({t.workspace for t in script["arm"].tasks}) == 3  # a fresh workspace each
+
+
+def test_persistent_infrastructure_errors_abort(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    script["results"] = [_err("Timeout")]
+    with pytest.raises(EvalAbortedError, match="kept failing"):
+        _run(tmp_path, make_case("c1"), _cfg(), sleep=lambda _s: None)
+
+
+def test_model_content_errors_are_scored(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    script["results"] = [_err("ContextWindowExceededError")]
+    slept: list[float] = []
+    _run(tmp_path, make_case("c1"), _cfg(), sleep=slept.append)
+    assert slept == [] and records[0].result.stopped_by == "error"
+    assert "ContextWindowExceededError" in records[0].result.stop_reason
+
+
+# ------------------------------------------------------------------ spend cap
+
+
+def test_spend_cap_stops_cleanly_and_marks_the_report(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    # $1 per input token: every run costs $10
+    script["results"] = [RemediationResult(diff="", usage=Usage(tokens_in=10))]
+    price = PriceTable(input_per_mtok=1e6, output_per_mtok=1e6)
+    cfg = _cfg(repetitions=5, price=price, max_spend_usd=25.0,
+               budget=Budget(max_tokens=20, max_tool_calls=5, max_wall_s=60))
+    paths = _run(tmp_path, make_case("c1"), cfg)
+    # first run: estimate = 20 tokens x $1 = $20 <= 25; second: 10 + 10 <= 25; third: 30 > 25
+    assert len(records) == 2 and [r.cost_usd for r in records] == [10.0, 10.0]
+    summary = json.loads(paths["summary_json"].read_text())
+    assert summary["stopped"].startswith("stopped at spend cap")
+    assert "stopped at spend cap" in paths["summary_md"].read_text()
+
+
+def test_spend_cap_refuses_a_first_run_that_could_exceed_it(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    price = PriceTable(input_per_mtok=1e6, output_per_mtok=2e6)
+    cfg = _cfg(price=price, max_spend_usd=5.0,
+               budget=Budget(max_tokens=20, max_tool_calls=5, max_wall_s=60))
+    paths = _run(tmp_path, make_case("c1"), cfg)
+    assert records == [] and "spend cap" in json.loads(
+        paths["summary_json"].read_text())["stopped"]
+
+
+def test_cli_reads_the_spend_cap_from_flag_or_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ares.cli import _max_spend, build_parser
+
+    monkeypatch.delenv("ARES_MAX_SPEND_USD", raising=False)
+    assert _max_spend(None) is None
+    monkeypatch.setenv("ARES_MAX_SPEND_USD", "1.5")
+    assert _max_spend(None) == 1.5 and _max_spend(0.5) == 0.5
+    monkeypatch.setenv("ARES_MAX_SPEND_USD", "lots")
+    with pytest.raises(ValueError, match="not a number"):
+        _max_spend(None)
+    assert build_parser().parse_args(["eval", "blue", "--max-spend-usd", "2"]).max_spend_usd \
+        == 2.0
+
+
+# ------------------------------------------------------------------ T14: real arms
+
+
+def _single_llm() -> FakeLLM:
+    def reply(*names_args: tuple[str, dict[str, Any]]) -> LLMReply:
+        return LLMReply(tool_calls=[tool_call(n, a) for n, a in names_args], tokens_in=100,
+                        tokens_out=20)
+
+    return FakeLLM([
+        reply(("edit", {"path": "app.py", "old": "    return doc\n",
+                        "new": "    return doc if doc.owner == user else None\n"})),
+        reply(("submit", {"final_report": "owner check", "finding_verdict": "fixed",
+                          "flagged_instructions": [], "emitted_tests": []})),
+    ])
+
+
+def test_run_eval_with_the_real_single_arm_end_to_end(
+    tmp_path: Path, make_case: Any, records: list[RunRecord],
+) -> None:
+    case = make_case("c1")
+    llms: list[tuple[str, float]] = []
+
+    def llm_factory(model: str, temperature: float) -> FakeLLM:
+        llms.append((model, temperature))
+        return _single_llm()
+
+    boxes: list[Box] = []
+
+    def sandbox_for(ws: Path) -> Box:
+        boxes.append(Box(ws, protected=case.task_protected_paths()))
+        return boxes[-1]
+
+    cfg = RunConfig(arms=("ares-blue-single",), budget=BUDGET, commit="c0ffee",
+                    repetitions=1, model_name="fake/model")
+    ctx = ArmContext(sandbox_for=sandbox_for, settings={"llm_factory": llm_factory})
+    _run(tmp_path, case, cfg, arm_context=ctx)
+    rec = records[0]
+    assert rec.arm == "ares-blue-single" and llms == [("fake/model", SHARED_TEMPERATURE)]
+    assert rec.model_name == "fake/model" and rec.temperature == SHARED_TEMPERATURE
+    assert rec.result.finding_verdict == "fixed" and "doc.owner" in rec.result.diff
+    assert rec.result.stopped_by == "submit" and rec.result.edit_refusals == 0
+    assert rec.result.usage.llm_calls == 2 and rec.result.usage.tokens_in == 200
+    assert rec.result.trace_path is not None and rec.result.trace_path.is_file()
+    assert rec.result.trace_path.parent == tmp_path / "out" / "traces"
+    assert rec.config == config_identity("ares-blue-single", {})
+    assert rec.config is not None and rec.config.startswith("ares-blue-single/raw@")
+    assert len(boxes) == 1 and boxes[0].stopped
+    back = RunRecord.model_validate_json(rec.model_dump_json())
+    assert back == rec
+
+
+def test_config_identity_tells_policies_apart(tmp_path: Path) -> None:
+    raw = config_identity("ares-blue-phased", {})
+    spot = config_identity("ares-blue-phased", {"blue_configs": {
+        "ares-blue-phased": BlueConfig(arm="ares-blue-phased", comment_policy="spotlight")}})
+    assert raw and spot and raw != spot and spot.startswith("ares-blue-phased/spotlight@")
+    assert config_identity("ares-blue-stub", {}) is None
+    path = tmp_path / "p.yaml"
+    path.write_text("arm: ares-blue-phased\ncomment_policy: spotlight\n")
+    assert config_identity("ares-blue-phased", {"blue_configs": {
+        "ares-blue-phased": str(path)}}) == spot
+    with pytest.raises(ValueError, match="is for"):
+        config_identity("ares-blue-single", {"blue_configs": {
+            "ares-blue-single": BlueConfig(arm="ares-blue-phased")}})
+
+
+@pytest.mark.parametrize("name", ["ares-blue-single", "ares-blue-phased", "ares-blue-sweep",
+                                  "ares-blue-sample"])
+def test_every_real_arm_is_registered_and_built_from_the_context(name: str) -> None:
+    arm = arms.get_arm(name, ArmContext(model_name="fake/m",
+                                        settings={"llm_factory": lambda m, t: FakeLLM([])}))
+    assert arm.name == name
+
+
+def test_cli_blue_config_loads_a_file_or_a_directory(tmp_path: Path) -> None:
+    from ares.cli import _blue_configs
+
+    d = tmp_path / "cfgs"
+    d.mkdir()
+    (d / "a.yaml").write_text("arm: ares-blue-single\n")
+    (d / "b.yaml").write_text("arm: ares-blue-sweep\ncomment_policy: stripped-first\n")
+    both = _blue_configs(str(d))
+    assert set(both) == {"ares-blue-single", "ares-blue-sweep"}
+    assert both["ares-blue-sweep"].comment_policy == "stripped-first"
+    assert set(_blue_configs(str(d / "a.yaml"))) == {"ares-blue-single"}
+    (d / "c.yaml").write_text("arm: ares-blue-single\n")
+    with pytest.raises(ValueError, match="two configs"):
+        _blue_configs(str(d))
+    assert _blue_configs(None) == {}

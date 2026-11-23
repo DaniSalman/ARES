@@ -69,7 +69,6 @@ def run_in_sandbox(ctx: ToolContext, tool: str, cmd: str, timeout: float) -> Too
     output = res.stdout
     if res.stderr:
         output += ("" if not output or output.endswith("\n") else "\n") + res.stderr
-    ctx.counters.shell_outputs.append(output)
     head = f"exit code {res.returncode}"
     if res.timed_out:
         head += f" (timed out after {limit:g}s)"

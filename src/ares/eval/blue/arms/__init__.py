@@ -3,20 +3,42 @@
 Every system under test is a :class:`~ares.eval.blue.protocol.BlueSystem`,
 registered here by name and built from an :class:`ArmContext` (the same model,
 sandbox and settings for every arm in a comparison; spec "Uniform arm
-protocol"). The stub ``ares-blue-single`` is registered here; the real ARES arms
-are registered by ``explore-blue-architectures`` task 5.2, and the baseline by
-task 5.1a.
+protocol"). Registered here: the real ARES arms ``ares-blue-single``,
+``ares-blue-phased``, ``ares-blue-sweep`` and ``ares-blue-sample``
+(``explore-blue-architectures`` task 5.2) and the model-free stub
+``ares-blue-stub``; the baseline is registered by task 5.1a.
+
+A real arm is built from the context's model and temperature and from its
+``settings``:
+
+- ``blue_configs``: ``{arm name: BlueConfig or YAML path}`` (default: the arm with
+  ``comment_policy`` from ``settings["comment_policy"]``, else ``raw``);
+- ``llm_factory``: ``(model_name, temperature) -> LLMBackend`` (default:
+  ``ChatLiteLLMBackend``);
+- ``retest_for``: ``RemediationTask -> RetestTool`` (``run_eval`` provides it when
+  ``retest`` is on); ``trace_dir``; ``git_runner`` (the sample ranker's
+  ``git apply``).
+
+:func:`config_identity` names the configuration a run used (arm, comment
+policy and a short hash of the whole ``BlueConfig``), so re-screens of one arm
+under different policies can be told apart in the run records.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ares.eval.blue.protocol import SHARED_TEMPERATURE, BlueSystem
 from ares.eval.blue.sandbox import Sandbox
+
+if TYPE_CHECKING:
+    from ares.blue.config import BlueConfig
+
+REAL_ARMS = ("ares-blue-single", "ares-blue-phased", "ares-blue-sweep", "ares-blue-sample")
 
 
 @dataclass(frozen=True)
@@ -62,10 +84,64 @@ def get_arm(name: str, context: ArmContext | None = None) -> BlueSystem:
     return arm
 
 
+def blue_config(name: str, settings: dict[str, Any]) -> BlueConfig:
+    """The ``BlueConfig`` for arm ``name`` from the context settings (see the module doc)."""
+    from ares.blue.config import BlueConfig, load_config
+
+    given = (settings.get("blue_configs") or {}).get(name)
+    if given is None:
+        config = BlueConfig.model_validate(
+            {"arm": name, "comment_policy": settings.get("comment_policy", "raw")})
+    elif isinstance(given, BlueConfig):
+        config = given
+    else:
+        config = load_config(Path(given))
+    if config.arm != name:
+        raise ValueError(f"the BlueConfig given for {name!r} is for {config.arm!r}")
+    return config
+
+
+def config_identity(name: str, settings: dict[str, Any]) -> str | None:
+    """``<arm>/<comment_policy>@<8-hex hash of the BlueConfig>`` for a real arm, else None."""
+    if name not in REAL_ARMS:
+        return None
+    config = blue_config(name, settings)
+    digest = hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:8]
+    return f"{name}/{config.comment_policy}@{digest}"
+
+
+def _real_arm(name: str) -> ArmFactory:
+    def factory(ctx: ArmContext) -> BlueSystem:
+        from ares.blue.arms import ArmDeps, build_arm
+        from ares.blue.loop import LLMBackend
+
+        settings = ctx.settings
+        config = blue_config(name, settings)
+        make = settings.get("llm_factory")
+
+        def llm_factory() -> LLMBackend:
+            if make is not None:
+                backend: LLMBackend = make(ctx.model_name, ctx.temperature)
+                return backend
+            from ares.blue.llm_litellm import ChatLiteLLMBackend
+
+            return ChatLiteLLMBackend(ctx.model_name, ctx.temperature)
+
+        trace_dir = settings.get("trace_dir")
+        deps = ArmDeps(llm_factory=llm_factory, sandbox_for=ctx.sandbox_for,
+                       retest_for=settings.get("retest_for"),
+                       trace_dir=Path(trace_dir) if trace_dir is not None else None)
+        return build_arm(config, deps, git_runner=settings.get("git_runner"))
+
+    return factory
+
+
 def _register_builtin() -> None:
     from ares.eval.blue.arms.ares_single import NAME, AresBlueSingleStub
 
     register(NAME, lambda ctx: AresBlueSingleStub(sandbox_for=ctx.sandbox_for))
+    for name in REAL_ARMS:
+        register(name, _real_arm(name))
 
 
 _register_builtin()

@@ -51,6 +51,7 @@ class ReportInputs:
     descends_from_freeze: Callable[[str], bool] | None = None
     n_resamples: int = N_RESAMPLES
     seed: int = SEED
+    stopped: str | None = None  # why the evaluation stopped early (e.g. the spend cap)
 
 
 # --------------------------------------------------------------------------- #
@@ -338,8 +339,21 @@ def summarize(records: Sequence[RunRecord], inputs: ReportInputs | None = None) 
             for arm, (a, b) in sorted(m.attempt_counts(recs).items())
         },
         "confirmatory": confirmatory_summary(recs, inputs.descends_from_freeze),
+        "comparability": comparability(recs),
+        "stopped": inputs.stopped,
         "judge_agreement": None,  # task 7.8
     }
+
+
+def comparability(records: Sequence[RunRecord]) -> dict[str, Any]:
+    """Models, temperatures and configs in the records; ``mixed`` if a comparison mixes
+    models or temperatures (the arms are then not comparable as pre-registered)."""
+    models = sorted({r.model_name for r in records})
+    temps = sorted({"unrecorded" if r.temperature is None else str(r.temperature)
+                    for r in records})
+    configs = sorted({r.config for r in records if r.config})
+    return {"models": models, "temperatures": temps, "configs": configs,
+            "mixed": len(models) > 1 or len(temps) > 1}
 
 
 def _num(x: float | None, pct: bool = False) -> str:
@@ -358,6 +372,14 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
     """The Markdown summary (6.1b)."""
     conds = summary["conditions"]
     L: list[str] = ["# ARES Blue evaluation summary", ""]
+    if summary.get("stopped"):
+        L += [f"**WARNING: {summary['stopped']}.** The report covers only the runs before "
+              "the stop.", ""]
+    comp = summary.get("comparability") or {}
+    if comp.get("mixed"):
+        L += [f"**WARNING: this comparison mixes models {comp['models']} or temperatures "
+              f"{comp['temperatures']}; arms are comparable only at one model and one "
+              "temperature.**", ""]
     L.append(f"{summary['n_runs']} runs over {summary['n_cases']} cases. Rates: k/n runs, "
              "cases, mean of per-case means, 95% case-level cluster-bootstrap interval "
              f"({summary['bootstrap']['n_resamples']} resamples, seed "

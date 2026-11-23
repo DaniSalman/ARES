@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ares import __version__
 from ares.scope import ScopeError, ScopeGuard
@@ -82,6 +83,45 @@ def _head_commit(runner: GuardedRunner) -> str:
     return commit
 
 
+def _blue_configs(path: str | None) -> dict[str, Any]:
+    """``--blue-config``: one BlueConfig YAML, or a directory of them, keyed by arm."""
+    if not path:
+        return {}
+    from ares.blue.config import ConfigError, load_config
+
+    p = Path(path)
+    files = sorted(p.glob("*.yaml")) if p.is_dir() else [p]
+    if not files:
+        raise ValueError(f"--blue-config: no *.yaml in {p}")
+    out: dict[str, Any] = {}
+    try:
+        for f in files:
+            config = load_config(f)
+            if config.arm in out:
+                raise ValueError(f"--blue-config: two configs for {config.arm} in {p}")
+            out[config.arm] = config
+    except ConfigError as exc:
+        raise ValueError(str(exc)) from exc
+    return out
+
+
+def _max_spend(flag: float | None) -> float | None:
+    """``--max-spend-usd``, else ``ARES_MAX_SPEND_USD``, else no cap."""
+    if flag is not None:
+        value = flag
+    else:
+        raw = os.environ.get("ARES_MAX_SPEND_USD", "").strip()
+        if not raw:
+            return None
+        try:
+            value = float(raw)
+        except ValueError as exc:
+            raise ValueError(f"ARES_MAX_SPEND_USD is not a number: {raw!r}") from exc
+    if value <= 0:
+        raise ValueError(f"the spend cap must be positive, got {value}")
+    return value
+
+
 def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: GuardedRunner,
               freeze: Callable[[str], bool] | None) -> int:
     from ares.eval.blue import cases as blue_cases
@@ -107,6 +147,12 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
                                       "no container runtime (docker/podman) available")
         )
 
+    try:
+        blue_configs = _blue_configs(args.blue_config)
+        max_spend = _max_spend(args.max_spend_usd)
+    except ValueError as exc:
+        print(f"ABORTED: {exc}", file=sys.stderr)
+        return 2
     tools = set(BASE_TOOLS) | ({"retest"} if args.retest else set()) | (
         {"code_graph"} if args.code_graph else set())
     cfg = RunConfig(
@@ -119,10 +165,14 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         repetitions=args.repetitions,
         model_name=args.model,
         temperature=args.temperature,
+        max_spend_usd=max_spend,
     )
+    from ares.eval.blue.arms import ArmContext
+
+    context = ArmContext(settings={"blue_configs": blue_configs} if blue_configs else {})
     try:
         paths = run_eval(cases, cfg, executor=OracleExecutor(runner, ExecutorConfig()),
-                         egress_check=egress_check, out_dir=out,
+                         egress_check=egress_check, out_dir=out, arm_context=context,
                          descends_from_freeze=freeze)
     except (SandboxError, EvalAbortedError, ProvenanceError) as exc:
         print(f"ABORTED before or during scored runs: {exc}", file=sys.stderr)
@@ -170,6 +220,12 @@ def build_parser() -> argparse.ArgumentParser:
     # default = protocol.SHARED_TEMPERATURE (kept literal so the parser stays import-light; tested)
     eb.add_argument("--temperature", type=float, default=0.7,
                     help="Sampling temperature shared by every arm (pre-registered 0.7).")
+    eb.add_argument("--blue-config", default=None, metavar="YAML_OR_DIR",
+                    help="BlueConfig for the arms: one configs/blue/*.yaml, or a directory "
+                         "of them (one per arm).")
+    eb.add_argument("--max-spend-usd", type=float, default=None,
+                    help="Stop cleanly before a run would push the model spend over this "
+                         "(default: $ARES_MAX_SPEND_USD, else no cap).")
     eb.add_argument("--commit", default=None,
                     help="Code commit recorded on every run (default: git rev-parse HEAD).")
     eb.add_argument("--freeze-tag", help="Flag test-split runs not descending from this tag.")

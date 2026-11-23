@@ -189,9 +189,9 @@ def test_every_run_record_carries_the_runs_temperature(
                  egress_check=lambda: EgressSelfTest(True, "ok"), out_dir=tmp_path / out / "o",
                  arm_context=ArmContext(sandbox_for=lambda _ws: LogSandbox()))
     assert [r.temperature for r in records] == [0.7, 0.3]
-    # JSONL round trip keeps it; an old record without the field reads as the default
+    # JSONL round trip keeps it; an old record without the field reads as unknown
     back = RunRecord.model_validate_json(records[1].model_dump_json())
     assert back.temperature == 0.3
     legacy = records[0].model_dump(mode="json")
     del legacy["temperature"]
-    assert RunRecord.model_validate(legacy).temperature == 0.7
+    assert RunRecord.model_validate(legacy).temperature is None  # N6: unknown, not 0.7

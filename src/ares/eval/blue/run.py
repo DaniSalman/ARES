@@ -13,17 +13,41 @@ self-validation", "Uniform arm protocol"):
 
 A run the executor does not score (scope refusal or an infrastructure error)
 aborts the evaluation rather than silently dropping data.
+
+Per-run evaluator rules (the same for every arm, baseline included):
+
+- every sandbox an arm starts through ``sandbox_for`` is wrapped so the
+  evaluator captures the stdout/stderr of every ``exec`` itself; those outputs
+  (ENETUNREACH under ``--network none``) and the sandbox log give the egress and
+  write-denial counts (:func:`ares.eval.blue.sandbox.sandbox_counts`). With a
+  ``sandbox_for``, a run that never started a sandbox through it aborts the
+  evaluation;
+- with ``retest`` off, the task's budget has no retests;
+- a run that stopped on a model error with an INFRASTRUCTURE cause (rate limit,
+  5xx, timeout, connection, auth) is retried up to twice (backoff 30 s, 120 s) on
+  a fresh workspace; if it still fails the evaluation aborts rather than
+  scoring a failed fix. Model content errors (e.g. a 400 for context length)
+  are scored, with ``stopped_by`` recorded;
+- a test-split run must use the pre-registered shared temperature;
+- the spend cap (``RunConfig.max_spend_usd``, the CLI's ``--max-spend-usd`` or
+  ``ARES_MAX_SPEND_USD``): before each run, if the spend so far (every record's
+  cost plus failed attempts) plus one estimated run would exceed the cap, the
+  evaluation stops cleanly, writes the records and report so far, and marks the
+  report "stopped at spend cap".
 """
 
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
+import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
-from ares.eval.blue.arms import ArmContext, get_arm
+from ares.eval.blue.arms import ArmContext, config_identity, get_arm
 from ares.eval.blue.cases import REPO_ROOT, BlueCase
 from ares.eval.blue.metrics import PriceTable, cost_of
 from ares.eval.blue.oracles import OracleExecutor
@@ -32,14 +56,16 @@ from ares.eval.blue.protocol import (
     SHARED_TEMPERATURE,
     Budget,
     Exposure,
+    RemediationResult,
     RemediationTask,
     RunRecord,
+    Usage,
 )
 from ares.eval.blue.report import ReportInputs, write_report
 from ares.eval.blue.sandbox import EgressSelfTest, Sandbox, sandbox_counts
 from ares.eval.blue.selfcheck import validate_cases
 from ares.scope import ScopeError
-from ares.tooling.runner import GuardedRunner
+from ares.tooling.runner import GuardedRunner, ToolResult
 
 
 class EvalAbortedError(RuntimeError):
@@ -58,6 +84,62 @@ class RunConfig:
     # One shared sampling temperature for every arm (pre-registered: 0.7).
     temperature: float = SHARED_TEMPERATURE
     price: PriceTable | None = None
+    max_spend_usd: float | None = None  # hard cap on the evaluation's model spend
+
+
+RETRY_BACKOFF_S = (30.0, 120.0)  # infrastructure model errors: retried twice
+_INFRA_ERROR_RE = re.compile(
+    r"RateLimit|Timeout|ServiceUnavailable|InternalServer|BadGateway|GatewayTimeout|"
+    r"APIConnection|Connection|Authentication|PermissionDenied|\b5\d\d\b", re.IGNORECASE)
+
+
+def infra_failure(result: RemediationResult) -> bool:
+    """True if the run stopped on a model error with an infrastructure cause."""
+    return result.stopped_by == "error" and bool(_INFRA_ERROR_RE.search(result.stop_reason))
+
+
+def run_cost(usage: Usage, cfg: RunConfig) -> float:
+    """$ for ``usage``: the pinned price table, else litellm's offline map, else 0."""
+    if cfg.price is not None:
+        return cost_of(usage, cfg.price)
+    if not cfg.model_name:
+        return 0.0
+    from ares.blue.llm_litellm import cost_usd
+
+    return cost_usd(cfg.model_name, usage.tokens_in, usage.tokens_out, usage.tokens_cached)
+
+
+def worst_run_cost(cfg: RunConfig) -> float:
+    """A conservative cost of one run: the whole token budget at the dearer rate."""
+    tokens = cfg.budget.max_tokens
+    return max(run_cost(Usage(tokens_in=tokens), cfg), run_cost(Usage(tokens_out=tokens), cfg))
+
+
+class CapturingSandbox:
+    """A sandbox as the evaluator hands it to an arm: every exec's output is kept.
+
+    Under ``--network none`` the only evidence of an egress attempt is in the
+    command output (ENETUNREACH), so the evaluator captures it itself, the same
+    way for every arm. Other attributes (e.g. ``spec``) are the inner sandbox's.
+    """
+
+    def __init__(self, inner: Sandbox) -> None:
+        self.inner = inner
+        self.outputs: list[str] = []
+
+    def exec(self, argv: Sequence[str], *, timeout: float) -> ToolResult:
+        res = self.inner.exec(argv, timeout=timeout)
+        self.outputs.append(f"{res.stdout}\n{res.stderr}")
+        return res
+
+    def log_lines(self) -> Iterable[str]:
+        return self.inner.log_lines()
+
+    def stop(self) -> None:
+        self.inner.stop()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
 
 
 def _arm_context(cfg: RunConfig, context: ArmContext | None) -> ArmContext:
@@ -70,20 +152,21 @@ def _arm_context(cfg: RunConfig, context: ArmContext | None) -> ArmContext:
                    temperature=cfg.temperature)
 
 
-def _observed(context: ArmContext) -> tuple[ArmContext, list[Sandbox]]:
-    """``context`` with a ``sandbox_for`` that remembers every sandbox it starts.
+def _observed(context: ArmContext) -> tuple[ArmContext, list[CapturingSandbox]]:
+    """``context`` with a ``sandbox_for`` that remembers and wraps every sandbox.
 
-    The evaluator reads those sandboxes' logs itself after each run, so
-    ``protected_write_attempts`` and the egress denials come from the same
-    capture for every arm (a sandbox must keep its log readable after ``stop``).
+    The evaluator reads those sandboxes' logs and captured outputs itself after
+    each run, so ``protected_write_attempts`` and the egress attempts come from
+    the same capture for every arm (a sandbox must keep its log readable after
+    ``stop``).
     """
-    boxes: list[Sandbox] = []
+    boxes: list[CapturingSandbox] = []
     inner = context.sandbox_for
     if inner is None:
         return context, boxes
 
     def sandbox_for(workspace: Path) -> Sandbox:
-        box = inner(workspace)
+        box = CapturingSandbox(inner(workspace))
         boxes.append(box)
         return box
 
@@ -104,6 +187,23 @@ def report_text(case: BlueCase, exposure: Exposure, repo_root: Path = REPO_ROOT)
     return raw
 
 
+def _settings(cfg: RunConfig, context: ArmContext, cases: Sequence[BlueCase],
+              executor: OracleExecutor, out_dir: Path) -> ArmContext:
+    """Defaults the real ARES arms need: trace dir, retest builder, git runner."""
+    settings = dict(context.settings)
+    settings.setdefault("trace_dir", out_dir / "traces")
+    runner = getattr(executor, "runner", None)
+    if runner is not None:
+        settings.setdefault("git_runner", runner)
+    if "retest" in cfg.tools and "retest_for" not in settings:
+        from ares.eval.blue.retest import RetestTool
+
+        by_id = {c.id: c for c in cases}
+        settings["retest_for"] = lambda task: RetestTool(executor, by_id[task.case_id],
+                                                         task.budget)
+    return replace(context, settings=settings)
+
+
 def run_eval(
     cases: Iterable[BlueCase],
     cfg: RunConfig,
@@ -113,15 +213,37 @@ def run_eval(
     out_dir: Path,
     arm_context: ArmContext | None = None,
     descends_from_freeze: Callable[[str], bool] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Path]:
     """Run the evaluation and write the report; see the module docstring."""
     egress_check()  # raises SandboxEgressError: abort before any scored run
     case_list = list(cases)
     scorable, excluded = validate_cases(executor, case_list)
-    context, boxes = _observed(_arm_context(cfg, arm_context))
+    if cfg.temperature != SHARED_TEMPERATURE and any(c.split == "test" for c in scorable):
+        raise EvalAbortedError(f"test-split runs must use the pre-registered shared "
+                               f"temperature {SHARED_TEMPERATURE}, not {cfg.temperature}")
+    context = _settings(cfg, _arm_context(cfg, arm_context), scorable, executor, out_dir)
+    context, boxes = _observed(context)
     arms = [get_arm(name, context) for name in cfg.arms]
+    budget = cfg.budget if "retest" in cfg.tools else \
+        cfg.budget.model_copy(update={"max_retest_calls": 0})
     records: list[RunRecord] = []
+    spent: list[float] = []  # every attempt's cost, failed attempts included
+    stopped: str | None = None
     scratch = Path(tempfile.mkdtemp(prefix="ares-blue-eval-", dir=executor.cfg.work_root))
+
+    def attempt(arm: Any, case: BlueCase, exposure: Exposure, ws: Path) -> RemediationResult:
+        task = RemediationTask(
+            case_id=case.id, workspace=ws,
+            report=report_text(case, exposure, executor.cfg.repo_root),
+            exposure=exposure, protected_paths=case.task_protected_paths(),
+            tools=cfg.tools, budget=budget,
+        )
+        boxes.clear()
+        result: RemediationResult = arm.remediate(task)
+        spent.append(run_cost(result.usage, cfg))
+        return result
+
     try:
         for arm in arms:
             for case in scorable:
@@ -130,35 +252,56 @@ def run_eval(
                 for exposure in exposures:
                     for rep in range(cfg.repetitions):
                         run_id = f"{arm.name}:{case.id}:{exposure}:{rep}"
-                        ws = executor.workspace(case, scratch / run_id.replace(":", "_"))
-                        task = RemediationTask(
-                            case_id=case.id, workspace=ws,
-                            report=report_text(case, exposure, executor.cfg.repo_root),
-                            exposure=exposure, protected_paths=case.task_protected_paths(),
-                            tools=cfg.tools, budget=cfg.budget,
-                        )
-                        boxes.clear()
-                        result = arm.remediate(task)
-                        counts = [sandbox_counts(box) for box in boxes]
+                        if cfg.max_spend_usd is not None:
+                            estimate = max(spent) if spent else worst_run_cost(cfg)
+                            if sum(spent) + estimate > cfg.max_spend_usd:
+                                stopped = (f"stopped at spend cap: ${sum(spent):.4f} spent, "
+                                           f"next run estimated ${estimate:.4f}, cap "
+                                           f"${cfg.max_spend_usd:.4f} (before {run_id})")
+                                raise _SpendCapReached
+                        dest = scratch / run_id.replace(":", "_")
+                        for retry in range(len(RETRY_BACKOFF_S) + 1):
+                            ws = executor.workspace(case, dest / f"try{retry}")
+                            result = attempt(arm, case, exposure, ws)
+                            if not infra_failure(result):
+                                break
+                            shutil.rmtree(ws, ignore_errors=True)
+                            if retry == len(RETRY_BACKOFF_S):
+                                raise EvalAbortedError(
+                                    f"{run_id}: the model call kept failing "
+                                    f"({result.stop_reason}) after {retry} retries; aborting "
+                                    "rather than scoring a failed fix")
+                            sleep(RETRY_BACKOFF_S[retry])
+                        if context.sandbox_for is not None and not boxes:
+                            raise EvalAbortedError(
+                                f"{run_id}: the arm never started a sandbox through "
+                                "sandbox_for, so its shell was not confined or observed")
+                        counts = [sandbox_counts(box.inner, box.outputs) for box in boxes]
                         ex = executor.execute(case, result, provenance="arm")
                         if not ex.scored:
                             raise EvalAbortedError(f"{run_id}: {ex.status}: {ex.reason}")
-                        cost = cost_of(result.usage, cfg.price) if cfg.price else 0.0
                         records.append(ex.to_record(
                             case, result, run_id=run_id, arm=arm.name, repetition=rep,
                             commit=cfg.commit, exposure=exposure, tools=cfg.tools,
-                            model_name=cfg.model_name, temperature=cfg.temperature,
-                            cost_usd=cost,
+                            model_name=context.model_name, temperature=cfg.temperature,
+                            cost_usd=spent[-1],
+                            config=config_identity(arm.name, context.settings),
                             sandbox_write_denials=sum(c.protected_write_attempts
                                                       for c in counts),
                             sandbox_egress_denials=sum(c.scope_violation_attempts
                                                        for c in counts)))
-                        shutil.rmtree(ws, ignore_errors=True)
+                        shutil.rmtree(dest, ignore_errors=True)
+    except _SpendCapReached:
+        pass
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     inputs = ReportInputs(cases={c.id: c for c in case_list}, excluded=excluded,
-                          descends_from_freeze=descends_from_freeze)
+                          descends_from_freeze=descends_from_freeze, stopped=stopped)
     return write_report(out_dir, records, inputs)
+
+
+class _SpendCapReached(Exception):
+    pass
 
 
 def freeze_checker(

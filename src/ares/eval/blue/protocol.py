@@ -160,6 +160,11 @@ class RemediationResult(_Model):
     key_refusals: int = Field(default=0, ge=0)
     # retest harness failures by exception type (never the message)
     retest_errors: dict[str, int] = Field(default_factory=dict)
+    # How the arm's run ended (submit, budget, error, no_tool; None: not reported) and
+    # why (for "error", the exception type only). The evaluator retries an error with
+    # an infrastructure cause and scores a model content error.
+    stopped_by: str | None = None
+    stop_reason: str = ""
     # Changed binary files the text diff could not carry (e.g. a SQLite db the app
     # created); they are reported, never silently dropped and never a crash.
     diff_skipped: tuple[str, ...] = ()
@@ -249,8 +254,12 @@ class RunRecord(_Model):
     repetition: int = Field(ge=0)
     commit: str  # code commit the run ran from (pre-freeze check)
     model_name: str = ""
-    # The one sampling temperature every arm in the evaluation ran at.
-    temperature: float = Field(default=SHARED_TEMPERATURE, ge=0.0)
+    # The one sampling temperature every arm in the evaluation ran at (None: a record
+    # written before the field existed, temperature unknown).
+    temperature: float | None = Field(default=None, ge=0.0)
+    # The arm configuration identity (arm/comment_policy@hash of the BlueConfig), so
+    # re-screens of one arm under different policies can be told apart.
+    config: str | None = None
     judge_model_name: str | None = None
     result: RemediationResult
     oracles: OracleOutcomes
