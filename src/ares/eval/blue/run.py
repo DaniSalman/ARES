@@ -56,6 +56,7 @@ from ares.eval.blue.protocol import (
     SHARED_TEMPERATURE,
     Budget,
     Exposure,
+    ProtectedPath,
     RemediationResult,
     RemediationTask,
     RunRecord,
@@ -66,6 +67,23 @@ from ares.eval.blue.sandbox import EgressSelfTest, Sandbox, sandbox_counts
 from ares.eval.blue.selfcheck import validate_cases
 from ares.scope import ScopeError
 from ares.tooling.runner import GuardedRunner, ToolResult
+
+
+class CurrentTask:
+    """The task being run (the evaluator runs one at a time).
+
+    A sandbox factory reads :meth:`protected_paths` when an arm starts a sandbox:
+    an arm may start it on a copy of the workspace (the sample arm does), so the
+    protected paths cannot be looked up by workspace path.
+    """
+
+    def __init__(self) -> None:
+        self.task: RemediationTask | None = None
+
+    def protected_paths(self) -> tuple[ProtectedPath, ...]:
+        if self.task is None:
+            raise RuntimeError("no task is running: a sandbox was requested outside a run")
+        return self.task.protected_paths
 
 
 class EvalAbortedError(RuntimeError):
@@ -214,6 +232,7 @@ def run_eval(
     arm_context: ArmContext | None = None,
     descends_from_freeze: Callable[[str], bool] | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    current: CurrentTask | None = None,
 ) -> dict[str, Path]:
     """Run the evaluation and write the report; see the module docstring."""
     egress_check()  # raises SandboxEgressError: abort before any scored run
@@ -240,7 +259,13 @@ def run_eval(
             tools=cfg.tools, budget=budget,
         )
         boxes.clear()
-        result: RemediationResult = arm.remediate(task)
+        if current is not None:
+            current.task = task
+        try:
+            result: RemediationResult = arm.remediate(task)
+        finally:
+            if current is not None:
+                current.task = None
         spent.append(run_cost(result.usage, cfg))
         return result
 

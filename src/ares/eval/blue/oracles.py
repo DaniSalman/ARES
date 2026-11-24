@@ -81,9 +81,9 @@ from ares.eval.blue.services import (
     PortBusyError,
     RunningService,
     ServiceSpec,
-    http_status,
     lab_for_case,
     lab_service,
+    probe_statuses,
     run_poc,
     start_service,
 )
@@ -265,13 +265,15 @@ def health_window(
     probes = failed = sent = errors = 0
     deadline = time.monotonic() + window_s
     while True:
-        status = http_status(base + probe.path)
+        # one batch per tick: the probe, then the replay (a container runner sends
+        # them from inside the sandbox, where the service listens)
+        statuses = probe_statuses(runner, [(base + probe.path, "GET", None, {}),
+                                           *((base + r.path, r.method, r.body, r.headers)
+                                             for r in traffic)])
         probes += 1
-        if not running.alive() or status != probe.expect_status:
+        if not running.alive() or statuses[0] != probe.expect_status:
             failed += 1
-        for req in traffic:
-            got = http_status(base + req.path, method=req.method, body=req.body,
-                              headers=req.headers)
+        for req, got in zip(traffic, statuses[1:], strict=True):
             sent += 1
             if got is None or (req.expect_status is not None and got != req.expect_status):
                 errors += 1

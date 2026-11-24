@@ -19,7 +19,6 @@ from ares.scope import ScopeError, ScopeGuard
 
 if TYPE_CHECKING:
     from ares.eval.blue.protocol import Budget
-    from ares.eval.blue.sandbox import EgressSelfTest
     from ares.tooling.runner import GuardedRunner
 
 
@@ -149,14 +148,12 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
     if args.split:
         cases = tuple(c for c in cases if c.split == args.split)
 
-    def egress_check() -> EgressSelfTest:
-        runtime = available_runtime()
-        raise SandboxError(
-            "no sandbox backend: " + (f"{runtime} found but the runtime backend is not "
-                                      "implemented yet (task 3.8)" if runtime else
-                                      "no container runtime (docker/podman) available")
-        )
-
+    runtime = available_runtime()
+    if runtime != "docker":
+        print("ABORTED: no sandbox backend: " + (
+            f"{runtime} found, but only the docker backend is implemented" if runtime
+            else "no container runtime (docker) available"), file=sys.stderr)
+        return 3
     try:
         blue_configs = _blue_configs(args.blue_config)
         max_spend = _max_spend(args.max_spend_usd)
@@ -177,15 +174,31 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         max_spend_usd=max_spend,
     )
     from ares.eval.blue.arms import ArmContext
+    from ares.eval.blue.container import DockerSandboxBackend, egress_check, sandbox_factory
+    from ares.eval.blue.run import CurrentTask
 
-    context = ArmContext(settings={"blue_configs": blue_configs} if blue_configs else {})
+    # Every arm's shell, every oracle on an arm's diff, and every retest run in
+    # --network none containers (task 3.8); the egress self-test runs first (3.9).
+    work_root = (out / "work").resolve()
+    current = CurrentTask()
+    make_sandbox = sandbox_factory(runner, current.protected_paths, image=args.sandbox_image)
+    backend = DockerSandboxBackend(runner, work_root, image=args.sandbox_image)
+    context = ArmContext(sandbox_for=make_sandbox,
+                         settings={"blue_configs": blue_configs} if blue_configs else {})
     try:
-        paths = run_eval(cases, cfg, executor=OracleExecutor(runner, ExecutorConfig()),
-                         egress_check=egress_check, out_dir=out, arm_context=context,
-                         descends_from_freeze=freeze)
+        backend.start()
+        executor = OracleExecutor(backend.runner, ExecutorConfig(work_root=work_root),
+                                  backend=backend)
+        check = egress_check(backend, sandbox_factory(runner, lambda: (),
+                                                      image=args.sandbox_image),
+                             work_root / "egress-probe")
+        paths = run_eval(cases, cfg, executor=executor, egress_check=check, out_dir=out,
+                         arm_context=context, descends_from_freeze=freeze, current=current)
     except (SandboxError, EvalAbortedError, ProvenanceError) as exc:
         print(f"ABORTED before or during scored runs: {exc}", file=sys.stderr)
         return 3
+    finally:
+        backend.stop()
     print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
     return 0
 
@@ -235,6 +248,8 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--max-spend-usd", type=float, default=None,
                     help="Stop cleanly before a run would push the model spend over this "
                          "(default: $ARES_MAX_SPEND_USD, else no cap).")
+    eb.add_argument("--sandbox-image", default="ares-blue-sandbox:py3.12-node24",
+                    help="The sandbox image (build: python -m ares.eval.blue.container build).")
     eb.add_argument("--commit", default=None,
                     help="Code commit recorded on every run (default: git rev-parse HEAD).")
     eb.add_argument("--freeze-tag", help="Flag test-split runs not descending from this tag.")

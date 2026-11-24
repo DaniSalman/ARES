@@ -105,7 +105,7 @@
       errors.
 - [x] 3.7 Test in `tests/eval/blue/test_scope.py`: an out-of-allowlist oracle
       target raises `ScopeError` and spawns no process.
-- [ ] 3.8 Add `src/ares/eval/blue/sandbox.py` and the sandbox image definition
+- [x] 3.8 Add `src/ares/eval/blue/sandbox.py` and the sandbox image definition
       (`labs/blue/sandbox/`): the arm container with no host networking (host
       networking forbidden; container-internal loopback only, e.g.
       `--network none` with the case service in the same container or pod),
@@ -120,7 +120,7 @@
       run-time install), and non-loopback egress routed to a logging deny-proxy
       or firewall log that feeds `scope_violation_attempts`. Tests in
       `tests/eval/blue/test_sandbox.py`.
-- [ ] 3.9 Add to `sandbox.py` the egress self-test (connecting to 192.0.2.1 must
+- [x] 3.9 Add to `sandbox.py` the egress self-test (connecting to 192.0.2.1 must
       fail), run before any scored run and aborting on failure. Depends on 3.8.
 - [x] 3.10 Add `src/ares/eval/blue/selfcheck.py`: oracle self-validation
       (reference fix passes every stage, empty diff fails `poc_blocked`, every

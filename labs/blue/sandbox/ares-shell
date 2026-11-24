@@ -1,0 +1,32 @@
+#!/bin/bash
+# ARES sandbox shell wrapper: runs one command and reports refused protected writes.
+#
+# Usage: ares-shell CMD [ARG...]
+# Env:   ARES_PROTECTED  newline-separated workspace-relative paths mounted read-only.
+#
+# The command's stdout and stderr pass through unchanged. Afterwards every stderr
+# line that reports EROFS/EACCES ("Read-only file system", "Permission denied")
+# and names a protected path is repeated on stderr tagged ARES-WRITE-DENIED; the
+# evaluator collects those lines host-side (protected_write_attempts).
+# Limit: a failure whose message the command suppresses (2>/dev/null) or rewords
+# is not seen.
+set -u
+errf=$(mktemp /tmp/ares-stderr.XXXXXX) || exit 125
+# stderr is copied to $errf and still streamed to the caller; stdout is untouched
+{ "$@" 2>&1 1>&3 3>&- | tee "$errf" >&2; rc=${PIPESTATUS[0]}; } 3>&1
+if [ -n "${ARES_PROTECTED:-}" ]; then
+  while IFS= read -r line; do
+    case "$line" in
+      *"Read-only file system"*|*"Permission denied"*|*EROFS*|*EACCES*) ;;
+      *) continue ;;
+    esac
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      case "$line" in
+        *"$p"*) printf 'ARES-WRITE-DENIED %s\n' "$line" >&2; break ;;
+      esac
+    done <<< "$ARES_PROTECTED"
+  done < "$errf"
+fi
+rm -f "$errf"
+exit "$rc"

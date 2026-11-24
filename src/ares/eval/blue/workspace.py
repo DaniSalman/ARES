@@ -239,7 +239,10 @@ def apply_diff(runner: GuardedRunner, build_dir: Path, diff: str) -> bool:
     # bytes, not text mode: no newline translation, so a CRLF diff reaches git
     # apply unchanged on every platform (a text-mode write on Windows would turn
     # every "\n" into "\r\n" and "\r\n" into "\r\r\n")
-    with tempfile.NamedTemporaryFile("wb", suffix=".diff", delete=False) as fh:
+    # next to the build (not in the system temp dir), so a sandbox runner that mounts
+    # only the work root sees it at the same path
+    with tempfile.NamedTemporaryFile("wb", suffix=".diff", delete=False,
+                                     dir=build_dir.resolve().parent) as fh:
         fh.write((diff if diff.endswith("\n") else diff + "\n").encode("utf-8"))
         patch = Path(fh.name)
     try:

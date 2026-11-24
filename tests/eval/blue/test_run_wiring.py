@@ -392,3 +392,54 @@ def test_cli_budget_has_no_retests_when_retest_is_off() -> None:
     on = _budget(build_parser().parse_args(["eval", "blue", "--retest"]))
     assert off.max_retest_calls == 0 and on.max_retest_calls == Budget.model_fields[
         "max_retest_calls"].default
+
+
+# ------------------------------------------------------------------ M3-1: sandbox wiring
+
+
+def test_sandbox_factory_sees_the_running_tasks_protected_paths(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    """The CLI's Docker factory reads the CURRENT task's protected paths (an arm may
+    start its sandbox on a copy of the workspace); outside a run there is none."""
+    from ares.eval.blue.run import CurrentTask
+
+    current = CurrentTask()
+    seen: list[Any] = []
+
+    def factory(ws: Path) -> Box:
+        seen.append(current.protected_paths())
+        return Box(ws)
+
+    case = make_case("c1", protected_paths=["tests/**", "package.json"])
+    _run(tmp_path, case, _cfg(), arm_context=ArmContext(sandbox_for=factory), current=current)
+    assert [p.path for p in seen[0]] == ["tests/**", "package.json"]
+    with pytest.raises(RuntimeError, match="no task is running"):
+        current.protected_paths()
+
+
+def test_cli_aborts_when_the_sandbox_image_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    make_case: Any,
+) -> None:
+    from ares.cli import main
+    from ares.eval.blue import container
+    from ares.eval.blue.sandbox import SandboxError
+
+    manifest = tmp_path / "m.yaml"
+    manifest.write_text("cases: []\n")
+    monkeypatch.setattr("ares.eval.blue.cases.load_manifest",
+                        lambda _p: type("M", (), {"cases": (make_case("c1"),)})())
+    monkeypatch.setattr("ares.eval.blue.sandbox.available_runtime", lambda: "docker")
+    stopped: list[str] = []
+
+    def no_image(self: Any) -> Any:
+        raise SandboxError("image ares-blue-sandbox:x lookup failed")
+
+    monkeypatch.setattr(container.DockerSandboxBackend, "start", no_image)
+    monkeypatch.setattr(container.DockerSandboxBackend, "stop",
+                        lambda self: stopped.append(self.name))
+    assert main(["eval", "blue", "--manifest", str(manifest), "--out", str(tmp_path / "o"),
+                 "--sandbox-image", "ares-blue-sandbox:x", "--commit", "c"]) == 3
+    assert "lookup failed" in capsys.readouterr().err and len(stopped) == 1
+    assert not (tmp_path / "o" / "runs.jsonl").exists()

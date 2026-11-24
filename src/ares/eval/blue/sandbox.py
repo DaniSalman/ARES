@@ -13,13 +13,12 @@ baseline alike, runs its tools in an identical container that:
 - passes the egress self-test (a connection to 192.0.2.1, TEST-NET-1, must be
   refused) before any scored run.
 
-STATUS: no container runtime is available on the development host, so this
-module provides the backend-independent parts only: the :class:`Sandbox`
+This module holds the backend-independent parts: the :class:`Sandbox`
 interface, :func:`container_run_argv`, the default-deny egress policy derived
 from :mod:`ares.scope.allowlist` (read only), the log counters, and
-:func:`require_egress_blocked`. The runtime backend and the image definition
-(``labs/blue/sandbox/``) are paused until a runtime is available; tests use a
-fake sandbox.
+:func:`require_egress_blocked`. The Docker backend (:class:`DockerSandbox`, the
+oracle :class:`~ares.eval.blue.container.DockerSandboxBackend`) is in
+:mod:`ares.eval.blue.container`; the image is ``labs/blue/sandbox/Dockerfile``.
 """
 
 from __future__ import annotations
@@ -70,6 +69,7 @@ class SandboxSpec:
     memory: str = "2g"
     pids_limit: int = 512
     env: dict[str, str] = field(default_factory=dict)
+    user: str | None = None  # "uid:gid" (the host user, so bind-mount writes keep ownership)
 
     def __post_init__(self) -> None:
         if self.network != "none":
@@ -103,8 +103,11 @@ def container_run_argv(runtime: str, spec: SandboxSpec, name: str) -> list[str]:
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--memory", spec.memory, "--pids-limit", str(spec.pids_limit),
         "--workdir", WORKSPACE_MOUNT,
+        "--label", "ares.sandbox=arm",
         "--volume", f"{ws}:{WORKSPACE_MOUNT}:rw",
     ]
+    if spec.user:
+        argv += ["--user", spec.user]
     for rel in protected_mounts(ws, spec.protected):
         argv += ["--volume", f"{ws / rel}:{WORKSPACE_MOUNT}/{rel}:ro"]
     for k, v in sorted(spec.env.items()):

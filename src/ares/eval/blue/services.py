@@ -178,6 +178,48 @@ def port_in_use(host: str, port: int, timeout: float = 0.5) -> bool:
         return False
 
 
+# --------------------------------------------------------------------------- #
+# Probes through the runner: a container runner (ares.eval.blue.container) probes
+# its own loopback, where the service listens; the host runner probes the host.
+# --------------------------------------------------------------------------- #
+
+
+def probe_status(runner: GuardedRunner, url: str, *, method: str = "GET",
+                 body: bytes | None = None, headers: dict[str, str] | None = None,
+                 timeout: float = 2.0) -> int | None:
+    """:func:`http_status`, sent from where ``runner`` runs its processes."""
+    remote = getattr(runner, "http_status", None)
+    if remote is not None:
+        status: int | None = remote(url, method=method, body=body, headers=headers,
+                                    timeout=timeout)
+        return status
+    return http_status(url, method=method, body=body, headers=headers, timeout=timeout)
+
+
+def probe_statuses(runner: GuardedRunner,
+                   requests: Sequence[tuple[str, str, bytes | None, dict[str, str]]],
+                   timeout: float = 2.0) -> list[int | None]:
+    """Several ``(url, method, body, headers)`` requests (one container call if remote)."""
+    batch = getattr(runner, "http_statuses", None)
+    if batch is not None:
+        from ares.eval.blue.container import HttpRequest
+
+        out: list[int | None] = batch([HttpRequest(u, m, b, h, timeout)
+                                       for u, m, b, h in requests])
+        return out
+    return [http_status(u, method=m, body=b, headers=h, timeout=timeout)
+            for u, m, b, h in requests]
+
+
+def probe_reachable(runner: GuardedRunner, base_url: str, timeout: float = 2.0) -> bool:
+    return probe_status(runner, base_url + "/", timeout=timeout) is not None
+
+
+def probe_port(runner: GuardedRunner, host: str, port: int) -> bool:
+    remote = getattr(runner, "port_in_use", None)
+    return bool(remote(host, port)) if remote is not None else port_in_use(host, port)
+
+
 def lab_for_case(case: BlueCase, labs: dict[str, LabEntry] | None = None) -> LabEntry | None:
     """The OWASP lab a case is based on (``base`` is a lab id, optionally ``id-slug``)."""
     table = labs if labs is not None else {lab.id: lab for lab in load_manifest().labs}
@@ -219,7 +261,8 @@ def start_service(
     running = RunningService(spec, handles, up=spec.kind == "cli")
     if spec.kind == "cli" or spec.main is None:
         return running
-    busy = [p.target for p in (*spec.secondaries, spec.main) if port_in_use(p.host, p.port)]
+    busy = [p.target for p in (*spec.secondaries, spec.main) if probe_port(runner, p.host,
+                                                                            p.port)]
     if busy:
         raise PortBusyError(f"port(s) already in use: {', '.join(busy)}")
     if log_dir is not None:
@@ -236,18 +279,19 @@ def start_service(
                 log_path=log,
             )
         )
-        if not _wait_ready(handles[-1], proc.base_url, ready_timeout):
+        if not _wait_ready(runner, handles[-1], proc.base_url, ready_timeout):
             return running
     running.up = True
     return running
 
 
-def _wait_ready(handle: ServiceHandle, base_url: str, timeout: float) -> bool:
+def _wait_ready(runner: GuardedRunner, handle: ServiceHandle, base_url: str,
+                timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if not handle.alive():
             return False
-        if http_reachable(base_url, timeout=0.5):
+        if probe_reachable(runner, base_url, timeout=0.5):
             return True
         time.sleep(0.1)
     return False
@@ -284,7 +328,7 @@ def run_poc(
     res = runner.run(argv, target=spec.scope_target, timeout=timeout, cwd=poc.parent)
     result = parse_poc(res.returncode, res.stdout)
     if spec.kind == "http" and spec.base_url:
-        reachable = http_reachable(spec.base_url)
+        reachable = probe_reachable(runner, spec.base_url)
     else:
         reachable = result != "inconclusive"
     return PocOutcome(name=name, result=result, service_reachable=reachable)
