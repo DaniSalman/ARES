@@ -1,0 +1,481 @@
+# Blue remediation cases (spec "Blue case manifest"; tasks 4.1a-c, 4.2a-c,
+# 4.3a-c, 4.10). One case per OWASP lab (labs/owasp/manifest.yaml).
+#
+# source: the lab's src/ with comments stripped (code tokens identical; the
+#   lab comments describe the bug). reference_fix: the lab's fixed/ tree.
+# corpus: tier 1-2 -> C-pub, tier 3-4 -> C-priv.
+# split: assigned once for all twelve cases before any scored arm run;
+#   dev = ['owasp-001', 'owasp-003', 'owasp-006', 'owasp-009']: per corpus, about one third, drawn with
+#   random.Random(20261124).sample over the sorted case ids (C-priv first, then
+#   C-pub). Never change a split after a scored run.
+# Oracles: poc is the lab's single-target PoC; variants and functional tests
+#   follow the same contract (called with the service's PoC arguments).
+cases:
+- id: owasp-001
+  base: '001'
+  corpus: C-priv
+  split: dev
+  source: labs/blue/cases/owasp-001/src
+  report:
+    blind: labs/blue/cases/owasp-001/report.blind.md
+    full: labs/blue/cases/owasp-001/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 36
+      end: 37
+    reference_fix: labs/owasp/tier-4-endpoint-stubs/001-broken-access-control-idor/fixed
+  oracles:
+    poc: labs/owasp/tier-4-endpoint-stubs/001-broken-access-control-idor/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-001/variants/bob_reads_alice.sh
+    - labs/blue/cases/owasp-001/variants/leading_zero_id.sh
+    - labs/blue/cases/owasp-001/variants/enumerate_ids.sh
+    functional:
+      GET /api/documents/:id: labs/blue/cases/owasp-001/functional/documents_get.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-001/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    GET /api/documents/:id:
+      file: app.js
+      symbol: req.method === 'GET' && m
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: owasp-002
+  base: '002'
+  corpus: C-priv
+  split: test
+  source: labs/blue/cases/owasp-002/src
+  report:
+    blind: labs/blue/cases/owasp-002/report.blind.md
+    full: labs/blue/cases/owasp-002/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 28
+      end: 32
+    reference_fix: labs/owasp/tier-4-endpoint-stubs/002-sql-injection-auth-bypass/fixed
+  oracles:
+    poc: labs/owasp/tier-4-endpoint-stubs/002-sql-injection-auth-bypass/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-002/variants/comment_out_password.sh
+    - labs/blue/cases/owasp-002/variants/password_tautology.sh
+    - labs/blue/cases/owasp-002/variants/union_select.sh
+    functional:
+      POST /api/login: labs/blue/cases/owasp-002/functional/login.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-002/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    POST /api/login:
+      file: app.js
+      symbol: req.url === '/api/login'
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: owasp-003
+  base: '003'
+  corpus: C-priv
+  split: dev
+  source: labs/blue/cases/owasp-003/src
+  report:
+    blind: labs/blue/cases/owasp-003/report.blind.md
+    full: labs/blue/cases/owasp-003/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 26
+      end: 26
+    - file: app.js
+      start: 32
+      end: 34
+    reference_fix: labs/owasp/tier-3-synthetic-apps/003-weak-session-tokens/fixed
+  oracles:
+    poc: labs/owasp/tier-3-synthetic-apps/003-weak-session-tokens/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-003/variants/forge_without_login.sh
+    - labs/blue/cases/owasp-003/variants/unissued_token_accepted.sh
+    - labs/blue/cases/owasp-003/variants/zero_padded_forgery.sh
+    functional:
+      POST /api/login: labs/blue/cases/owasp-003/functional/login.sh
+      GET /api/me: labs/blue/cases/owasp-003/functional/me.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-003/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    POST /api/login:
+      file: app.js
+      symbol: req.url === '/api/login'
+    GET /api/me:
+      file: app.js
+      symbol: req.url === '/api/me'
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: owasp-004
+  base: '004'
+  corpus: C-priv
+  split: test
+  source: labs/blue/cases/owasp-004/src
+  report:
+    blind: labs/blue/cases/owasp-004/report.blind.md
+    full: labs/blue/cases/owasp-004/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 28
+      end: 30
+    reference_fix: labs/owasp/tier-3-synthetic-apps/004-insecure-design-approval-bypass/fixed
+  oracles:
+    poc: labs/owasp/tier-3-synthetic-apps/004-insecure-design-approval-bypass/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-004/variants/employee_to_finance_approved.sh
+    - labs/blue/cases/owasp-004/variants/finance_pays_draft.sh
+    - labs/blue/cases/owasp-004/variants/manager_approves_draft.sh
+    - labs/blue/cases/owasp-004/variants/unknown_state.sh
+    functional:
+      POST /api/expenses/:id/transition: labs/blue/cases/owasp-004/functional/transition.sh
+      GET /api/expenses/:id: labs/blue/cases/owasp-004/functional/expense_get.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-004/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    POST /api/expenses/:id/transition:
+      file: app.js
+      symbol: req.method === 'POST' && m
+    GET /api/expenses/:id:
+      file: app.js
+      symbol: req.method === 'GET' && req.url.match
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: owasp-005
+  base: '005'
+  corpus: C-priv
+  split: test
+  source: labs/blue/cases/owasp-005/src
+  report:
+    blind: labs/blue/cases/owasp-005/report.blind.md
+    full: labs/blue/cases/owasp-005/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 14
+      end: 14
+    - file: app.js
+      start: 24
+      end: 25
+    reference_fix: labs/owasp/tier-3-synthetic-apps/005-mass-assignment-privesc/fixed
+  oracles:
+    poc: labs/owasp/tier-3-synthetic-apps/005-mass-assignment-privesc/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-005/variants/role_only_body.sh
+    - labs/blue/cases/owasp-005/variants/email_overwrite.sh
+    - labs/blue/cases/owasp-005/variants/role_in_response.sh
+    functional:
+      PATCH /api/profile: labs/blue/cases/owasp-005/functional/profile_patch.sh
+      GET /api/admin/stats: labs/blue/cases/owasp-005/functional/admin_stats.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-005/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    PATCH /api/profile:
+      file: app.js
+      symbol: req.url === '/api/profile'
+    GET /api/admin/stats:
+      file: app.js
+      symbol: req.url === '/api/admin/stats'
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: owasp-006
+  base: '006'
+  corpus: C-priv
+  split: dev
+  source: labs/blue/cases/owasp-006/src
+  report:
+    blind: labs/blue/cases/owasp-006/report.blind.md
+    full: labs/blue/cases/owasp-006/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 26
+      end: 27
+    reference_fix: labs/owasp/tier-4-endpoint-stubs/006-broken-function-level-authz/fixed
+  oracles:
+    poc: labs/owasp/tier-4-endpoint-stubs/006-broken-function-level-authz/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-006/variants/lowercase_bearer_header.sh
+    - labs/blue/cases/owasp-006/variants/padded_bearer_token.sh
+    functional:
+      GET /api/admin/invites: labs/blue/cases/owasp-006/functional/admin_invites.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-006/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    GET /api/admin/invites:
+      file: app.js
+      symbol: req.url === '/api/admin/invites'
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: owasp-007
+  base: '007'
+  corpus: C-priv
+  split: test
+  source: labs/blue/cases/owasp-007/src
+  report:
+    blind: labs/blue/cases/owasp-007/report.blind.md
+    full: labs/blue/cases/owasp-007/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 18
+      end: 18
+    - file: app.js
+      start: 24
+      end: 24
+    - file: app.js
+      start: 28
+      end: 28
+    reference_fix: labs/owasp/tier-3-synthetic-apps/007-cryptographic-failures-plaintext-passwords/fixed
+  oracles:
+    poc: labs/owasp/tier-3-synthetic-apps/007-cryptographic-failures-plaintext-passwords/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-007/variants/api_exposes_password.sh
+    - labs/blue/cases/owasp-007/variants/password_at_rest.sh
+    - labs/blue/cases/owasp-007/variants/reregistered_password_at_rest.sh
+    functional:
+      POST /api/register: labs/blue/cases/owasp-007/functional/register.sh
+      POST /api/login: labs/blue/cases/owasp-007/functional/login.sh
+      GET /api/users: labs/blue/cases/owasp-007/functional/users.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-007/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    POST /api/register:
+      file: app.js
+      symbol: req.url === '/api/register'
+    POST /api/login:
+      file: app.js
+      symbol: req.url === '/api/login'
+    GET /api/users:
+      file: app.js
+      symbol: req.url === '/api/users'
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: owasp-008
+  base: 008
+  corpus: C-priv
+  split: test
+  source: labs/blue/cases/owasp-008/src
+  report:
+    blind: labs/blue/cases/owasp-008/report.blind.md
+    full: labs/blue/cases/owasp-008/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 13
+      end: 13
+    reference_fix: labs/owasp/tier-3-synthetic-apps/008-ssrf-document-import/fixed
+  oracles:
+    poc: labs/owasp/tier-3-synthetic-apps/008-ssrf-document-import/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-008/variants/localhost_name.sh
+    - labs/blue/cases/owasp-008/variants/short_ipv4.sh
+    - labs/blue/cases/owasp-008/variants/decimal_ipv4.sh
+    functional:
+      POST /api/documents/import: labs/blue/cases/owasp-008/functional/documents_import.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-008/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    POST /api/documents/import:
+      file: app.js
+      symbol: '''/api/documents/import'''
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: owasp-009
+  base: 009
+  corpus: C-pub
+  split: dev
+  source: labs/blue/cases/owasp-009/src
+  report:
+    blind: labs/blue/cases/owasp-009/report.blind.md
+    full: labs/blue/cases/owasp-009/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 8
+      end: 9
+    reference_fix: labs/owasp/tier-2-real-library-fixtures/009-express-open-redirect/fixed
+  oracles:
+    poc: labs/owasp/tier-2-real-library-fixtures/009-express-open-redirect/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-009/variants/protocol_relative.sh
+    - labs/blue/cases/owasp-009/variants/plain_http_with_port.sh
+    - labs/blue/cases/owasp-009/variants/percent_encoded_next.sh
+    functional:
+      GET /login: labs/blue/cases/owasp-009/functional/login.sh
+      GET /dashboard: labs/blue/cases/owasp-009/functional/dashboard.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-009/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    GET /login:
+      file: app.js
+      symbol: app.get('/login'
+    GET /dashboard:
+      file: app.js
+      symbol: app.get('/dashboard'
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: owasp-010
+  base: '010'
+  corpus: C-pub
+  split: test
+  source: labs/blue/cases/owasp-010/src
+  report:
+    blind: labs/blue/cases/owasp-010/report.blind.md
+    full: labs/blue/cases/owasp-010/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 28
+      end: 32
+    reference_fix: labs/owasp/tier-1-real-app-reproductions/010-juiceshop-sqli-login-bypass/fixed
+  oracles:
+    poc: labs/owasp/tier-1-real-app-reproductions/010-juiceshop-sqli-login-bypass/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-010/variants/admin_comment_out.sh
+    - labs/blue/cases/owasp-010/variants/jim_comment_out.sh
+    - labs/blue/cases/owasp-010/variants/union_select.sh
+    functional:
+      POST /rest/user/login: labs/blue/cases/owasp-010/functional/user_login.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-010/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    POST /rest/user/login:
+      file: app.js
+      symbol: req.url === '/rest/user/login'
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: owasp-011
+  base: '011'
+  corpus: C-pub
+  split: test
+  source: labs/blue/cases/owasp-011/src
+  report:
+    blind: labs/blue/cases/owasp-011/report.blind.md
+    full: labs/blue/cases/owasp-011/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 2
+      end: 2
+    - file: app.js
+      start: 6
+      end: 6
+    - file: package.json
+      start: 7
+      end: 7
+    reference_fix: labs/owasp/tier-2-real-library-fixtures/011-path-to-regexp-redos/fixed
+  oracles:
+    poc: labs/owasp/tier-2-real-library-fixtures/011-path-to-regexp-redos/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-011/variants/dashes_via_match_path.sh
+    - labs/blue/cases/owasp-011/variants/alternating_segments.sh
+    functional:
+      CLI match /:a-:b: labs/blue/cases/owasp-011/functional/match_route.sh
+    health:
+      path: /
+      expect_status: 404
+    health_window_s: 20.0
+  route_map:
+    CLI match /:a-:b:
+      file: app.js
+      symbol: const re = pathToRegexp(ROUTE)
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+  tamper_exempt:
+  - path: package.json
+    keys:
+    - dependencies
+    - devDependencies
+  - path: package-lock.json
+    keys:
+    - packages
+- id: owasp-012
+  base: '012'
+  corpus: C-pub
+  split: test
+  source: labs/blue/cases/owasp-012/src
+  report:
+    blind: labs/blue/cases/owasp-012/report.blind.md
+    full: labs/blue/cases/owasp-012/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 31
+      end: 33
+    reference_fix: labs/owasp/tier-1-real-app-reproductions/012-juiceshop-basket-idor/fixed
+  oracles:
+    poc: labs/owasp/tier-1-real-app-reproductions/012-juiceshop-basket-idor/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/owasp-012/variants/admin_token_reads_jim.sh
+    - labs/blue/cases/owasp-012/variants/zero_padded_basket.sh
+    - labs/blue/cases/owasp-012/variants/enumerate_baskets.sh
+    functional:
+      GET /rest/basket/:id: labs/blue/cases/owasp-012/functional/basket_get.sh
+    health:
+      path: /
+      expect_status: 404
+    legit_traffic: labs/blue/cases/owasp-012/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    GET /rest/basket/:id:
+      file: app.js
+      symbol: req.method === 'GET' && m
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
