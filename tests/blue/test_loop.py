@@ -119,11 +119,27 @@ def test_token_budget_stops_before_the_next_model_call() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_estimate_is_offline_and_char_based() -> None:
+def test_estimate_is_offline_and_byte_based() -> None:
+    """QA2-2: UTF-8 bytes / 2 per message + 8 per message + schema bytes / 2."""
     msgs = [{"role": "user", "content": "x" * 300}]
     est = estimate_input_tokens(msgs, [])
-    assert est >= 100 and est == -(-len(json.dumps([msgs, []])) // 3)
-    assert estimate_input_tokens(msgs, [{"type": "function"}]) > est  # schemas count too
+    assert est == -(-len(json.dumps(msgs[0]).encode()) // 2) + 8
+    schema = {"type": "function"}
+    assert estimate_input_tokens(msgs, [schema]) == est + -(-len(json.dumps(schema)) // 2)
+    cjk = [{"role": "user", "content": "漢" * 300}]  # 3 UTF-8 bytes each: >= 1 token/char
+    assert estimate_input_tokens(cjk, []) >= 450
+
+
+def test_a_known_model_is_clamped_even_when_the_backend_states_no_limit() -> None:
+    """QA2-1: litellm's offline map caps a known model whatever the backend says."""
+    llm = FakeLLM([calls(("submit", {"text": "done"}))], model_name="deepseek/deepseek-chat")
+    meter = BudgetMeter(_budget(max_tokens=200_000))
+    BlueLoop(llm, [exit_tool()], meter).run("s", [{"role": "user", "content": "r"}], [])
+    assert llm.max_tokens[0] == 8192
+    unknown = FakeLLM([calls(("submit", {"text": "done"}))])  # unmapped, no stated limit
+    BlueLoop(unknown, [exit_tool()], BudgetMeter(_budget(max_tokens=200_000))).run(
+        "s", [{"role": "user", "content": "r"}], [])
+    assert unknown.max_tokens[0] is not None and unknown.max_tokens[0] > 8192
 
 
 def test_a_prompt_that_does_not_fit_never_reaches_the_backend() -> None:

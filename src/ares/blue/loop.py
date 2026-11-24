@@ -25,12 +25,14 @@ Behaviour (each point is tested in ``tests/blue/test_loop.py``):
 - tool calls and retest calls are checked before they run (a call that would
   exceed the cap is not executed); wall time is checked before every model call;
 - before every model call the prompt's input tokens are estimated offline
-  (:func:`estimate_input_tokens`, no tokenizer download). If the estimate does
-  not fit the tokens left, the run stops (``budget``) without calling the model;
-  otherwise the backend is asked for at most ``remaining - estimate`` output
-  tokens, clamped to the model's own output maximum (``LLMBackend.max_output_tokens``;
-  :data:`DEFAULT_MAX_OUTPUT_TOKENS` for a backend that does not say, no clamp for
-  ``None``), and the run stops (``budget``) when that cap is below
+  (:func:`estimate_input_tokens`: UTF-8 bytes / 2 plus fixed allowances, no
+  tokenizer download). If the estimate does not fit the tokens left, the run
+  stops (``budget``) without calling the model; otherwise the backend is asked
+  for at most ``remaining - estimate`` output tokens, clamped to the model's own
+  output maximum (:func:`output_limit`: the backend's ``max_output_tokens``,
+  :data:`DEFAULT_MAX_OUTPUT_TOKENS` for a backend that does not say, and in every
+  case litellm's offline map for the model name when it knows the model), and
+  the run stops (``budget``) when that cap is below
   :data:`MIN_OUTPUT_TOKENS`. The estimate is conservative but not exact, so any
   residual overshoot is recorded on the meter (:attr:`BudgetMeter.token_overshoot`),
   never hidden.
@@ -129,11 +131,41 @@ MIN_OUTPUT_TOKENS = 256  # a reply cap below this cannot hold a useful tool call
 
 
 def output_limit(llm: object) -> int | None:
-    """The backend's output maximum (None: unbounded, e.g. a scripted fake)."""
-    return getattr(llm, "max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
+    """The output maximum a call to ``llm`` may ask for (None: unbounded).
+
+    The smaller of the backend's stated ``max_output_tokens`` (missing:
+    :data:`DEFAULT_MAX_OUTPUT_TOKENS`; ``None``: no statement) and litellm's
+    offline map for its ``model_name`` (QA2-1: a backend that states nothing, or
+    too much, still never asks a known model for more than it accepts). An
+    unknown model name (e.g. a scripted fake's) adds no limit.
+    """
+    stated = getattr(llm, "max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
+    mapped = _mapped_max_output(str(getattr(llm, "model_name", "") or ""))
+    limits = [v for v in (stated, mapped) if v is not None]
+    return min(limits) if limits else None
 
 
-CHARS_PER_TOKEN = 3  # conservative: real tokenizers average ~4 characters per token
+def _mapped_max_output(model: str) -> int | None:
+    if not model:
+        return None
+    try:
+        from ares.blue.llm_litellm import mapped_max_output
+    except ImportError:  # litellm not installed: nothing to look up
+        return None
+    return mapped_max_output(model)
+
+
+# QA2-2: a conservative, offline token estimate. Byte-level BPE tokenizers emit
+# about one token per 1-1.5 UTF-8 bytes for CJK, Arabic or base64 and ~4 bytes
+# per token for English and code, so bytes / 2 stays above the real count for
+# everything but pathological input (e.g. long runs of emoji or random bytes),
+# where the meter's token_overshoot still records the excess.
+BYTES_PER_TOKEN = 2
+MESSAGE_OVERHEAD_TOKENS = 8  # role markers and separators per message
+
+
+def _json_bytes(value: object) -> int:
+    return len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
 
 
 def estimate_input_tokens(
@@ -141,11 +173,13 @@ def estimate_input_tokens(
 ) -> int:
     """An offline, deliberately high estimate of a prompt's input tokens.
 
-    Character-based (``len / 3``) over the serialized messages and tool schemas,
-    so no tokenizer is downloaded and nothing is sent anywhere.
+    ``ceil(bytes / 2)`` of each serialized message plus
+    :data:`MESSAGE_OVERHEAD_TOKENS` per message, plus ``ceil(bytes / 2)`` of each
+    serialized tool schema. No tokenizer is downloaded and nothing is sent anywhere.
     """
-    text = json.dumps([list(messages), list(tool_schemas)], ensure_ascii=False, default=str)
-    return math.ceil(len(text) / CHARS_PER_TOKEN)
+    msgs = sum(math.ceil(_json_bytes(m) / BYTES_PER_TOKEN) + MESSAGE_OVERHEAD_TOKENS
+               for m in messages)
+    return msgs + sum(math.ceil(_json_bytes(s) / BYTES_PER_TOKEN) for s in tool_schemas)
 
 
 class FakeLLMExhausted(RuntimeError):
@@ -821,7 +855,7 @@ def trailing_json_object(text: str) -> dict[str, Any] | None:
             continue
         try:
             obj, end = decoder.raw_decode(body, i)
-        except ValueError:
+        except (ValueError, RecursionError):  # QA2-6: deep nesting is not an object for us
             continue
         if end == len(body) and isinstance(obj, dict):
             return obj

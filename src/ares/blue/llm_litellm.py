@@ -14,6 +14,7 @@ unpriced or unknown model does not print litellm's "Provider List" banner to std
 
 from __future__ import annotations
 
+import functools
 import os
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -67,16 +68,27 @@ def _litellm() -> Any:
     return litellm
 
 
+@functools.lru_cache(maxsize=64)
+def mapped_max_output(model: str) -> int | None:
+    """The model's output-token maximum in litellm's offline map, None if unmapped.
+
+    The map is the bundled copy (``ares/__init__.py`` sets
+    ``LITELLM_LOCAL_MODEL_COST_MAP``), so the lookup never fetches anything.
+    """
+    try:
+        info = _litellm().get_model_info(model)
+        value = info.get("max_output_tokens") or info.get("max_tokens")
+        return int(value) if value else None
+    except Exception:  # noqa: BLE001 - an unmapped model is simply not in the map
+        return None
+
+
 def model_max_output(model: str) -> int:
     """The model's output-token maximum from litellm's offline map (else the default)."""
     from ares.blue.loop import DEFAULT_MAX_OUTPUT_TOKENS
 
-    try:
-        info = _litellm().get_model_info(model)
-        value = info.get("max_output_tokens") or info.get("max_tokens")
-        return int(value) if value else DEFAULT_MAX_OUTPUT_TOKENS
-    except Exception:  # noqa: BLE001 - an unmapped model gets the conservative default
-        return DEFAULT_MAX_OUTPUT_TOKENS
+    mapped = mapped_max_output(model)
+    return mapped if mapped is not None else DEFAULT_MAX_OUTPUT_TOKENS
 
 
 def cost_usd(model: str, tokens_in: int, tokens_out: int, tokens_cached: int = 0) -> float:

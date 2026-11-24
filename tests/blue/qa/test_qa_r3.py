@@ -43,10 +43,6 @@ def _tool(ctx: ToolContext, name: str, **args: Any) -> Any:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.xfail(strict=True, reason="QA2-1: max_tokens = remaining - estimate is never "
-                   "clamped to the model's output limit; with the CLI default budget "
-                   "(200k) the first call asks for ~197k output tokens, which providers "
-                   "reject (Anthropic 64k, OpenAI 16k), so every live run ends 'error'")
 def test_the_output_cap_never_exceeds_the_models_output_limit() -> None:
     from ares.blue.llm_litellm import _litellm
 
@@ -59,10 +55,6 @@ def test_the_output_cap_never_exceeds_the_models_output_limit() -> None:
     assert llm.max_tokens[0] <= limit, (llm.max_tokens[0], limit)
 
 
-@pytest.mark.xfail(strict=True, reason="QA2-2: estimate_input_tokens is len(json)/3 chars; "
-                   "CJK/emoji/Arabic text is >= 1 token per character in every current "
-                   "tokenizer (measured cl100k: CJK 2.98x, emoji 7.35x the estimate), so "
-                   "a prompt with non-ASCII comments overshoots the case token cap")
 def test_a_non_ascii_prompt_cannot_overshoot_the_token_cap() -> None:
     cjk = "这是一个用于测试的中文注释，包含许多汉字。" * 300  # 6300 chars
 
@@ -187,9 +179,6 @@ def test_spotlight_message_for_a_long_unknown_tool_name_is_capped() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.xfail(strict=True, raises=RecursionError, reason="QA2-6: trailing_json_object "
-                   "catches only ValueError; a deeply nested reply (60 kB, within the "
-                   "64 kB window) raises RecursionError out of the loop and crashes the run")
 def test_a_deeply_nested_trailing_reply_does_not_crash_the_loop() -> None:
     deep = '{"a":' * 10_000 + "1" + "}" * 10_000
     llm = FakeLLM([LLMReply(text=deep), calls(SUBMIT)])

@@ -85,7 +85,7 @@ def test_unchanged_workspace_submits_an_empty_diff(ctx: ToolContext) -> None:
 
 def test_budget_stop_result_carries_the_current_diff(tmp_path: Path) -> None:
     ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"},
-                   budget=Budget(max_tokens=1000, max_tool_calls=1, max_wall_s=60))
+                   budget=Budget(max_tokens=50_000, max_tool_calls=1, max_wall_s=60))
     out = _loop(ctx, [calls(("edit", {"path": "app.py", "old": "x = 1", "new": "x = 2"})),
                       calls(("submit", _submit_args()))]).run("sys", [], ["edit"])
     assert out.stopped_by == "budget" and out.exit_data is None

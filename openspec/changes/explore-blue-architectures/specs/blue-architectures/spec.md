@@ -110,13 +110,14 @@ suite runs and `retest` calls SHALL count toward that same total.
 
 #### Scenario: Token cap checked before every model call
 
-- **WHEN** the offline estimate of the next prompt's input tokens is at least
-  the tokens left in the budget
+- **WHEN** the offline estimate of the next prompt's input tokens (UTF-8 bytes
+  / 2 of every message and tool schema, plus a fixed allowance per message, so
+  non-ASCII text is not undercounted) is at least the tokens left in the budget
 - **THEN** the loop stops the run with `budget` without calling the model or
   opening any connection
 - **AND** otherwise the model is asked for at most the tokens left minus that
-  estimate, never more than the model's own output maximum (from the offline
-  model map), and the run stops with `budget` when that cap is below 256 tokens
+  estimate, never more than the model's own output maximum (the smaller of the
+  backend's stated maximum and the offline model map's, for every backend), and the run stops with `budget` when that cap is below 256 tokens
 - **AND** any residual overshoot is recorded, never hidden
 
 #### Scenario: Samples share one budget
