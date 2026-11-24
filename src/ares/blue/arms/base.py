@@ -64,10 +64,14 @@ class ArmDeps:
     tests refuse); ``retest_for`` builds the run's eval ``RetestTool`` (needed
     only when ``"retest"`` is in ``task.tools``); traces are written to
     ``trace_dir`` (default: a fresh temporary directory per run).
+    ``ranker_sandbox_for`` (M2-fix V9): the sandbox factory for the sample arm's
+    ranker, which the evaluator tags so the ranker's sandbox counts are recorded
+    apart from the samples' (default: ``sandbox_for``).
     """
 
     llm_factory: LLMFactory
     sandbox_for: SandboxFactory | None = None
+    ranker_sandbox_for: SandboxFactory | None = None
     comment_policy: CommentPolicy = "raw"
     retest_for: RetestFactory | None = None
     trace_dir: Path | None = None

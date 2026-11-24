@@ -184,6 +184,22 @@ all candidates and the ranking falls back to the signals gathered so far, then
 diff size. When `retest` is not in `task.tools`, the evaluator gives the run a
 budget with no retests and the ranker never retests.
 
+The retest signal is inert at the reference retest budget (M2-fix V8): with
+`max_retest_calls` R = 5 and N = 3 the ranker's reserve gets
+`max(1, min(N, R - N))` = 2 retests, fewer than N, so the "retest all N
+candidates" rule always skips it (and the dev screen runs with retest off). This
+is accepted: N stays 3, and a sample-arm result under `retest: on` is read as
+ranked on builds, suite, own tests and diff size only.
+
+Counters (M2-fix V9): the ranker starts its sandboxes through a factory the
+evaluator tags (`ArmDeps.ranker_sandbox_for`), so their write and egress
+denials go to the run record's `ranker_sandbox_write_denials` and
+`ranker_sandbox_egress_denials`, not to the arm's `protected_write_attempts` /
+`scope_violation_attempts` (the ranker runs candidate code, not the agent's
+commands). Every other counter of a sample run (`protected_write_attempts`,
+`scope_violation_attempts`, `edit_refusals`, tool calls, usage) is the SUM over
+the N samples, so it is not comparable one-to-one with a single run's.
+
 Localisation (`loc_*@1`, `steps_to_sink`) is measured on the SELECTED
 candidate's trace (the arm's `trace_path`); the merged trace of all samples and
 the ranker is written next to it (`<trace>.all.jsonl`, agent labels

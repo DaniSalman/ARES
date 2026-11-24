@@ -289,6 +289,10 @@ class RunRecord(_Model):
     # failed ones; the run's total spend is cost_usd + attempts_cost_usd.
     attempts: int = Field(default=1, ge=1)
     attempts_cost_usd: float = Field(default=0.0, ge=0.0)
+    # V9: the sample arm's ranker sandboxes (builds and test runs of the candidates),
+    # counted apart from the arm's own; the arm's counts sum over its N samples.
+    ranker_sandbox_write_denials: int = Field(default=0, ge=0)
+    ranker_sandbox_egress_denials: int = Field(default=0, ge=0)
     # Where the price came from: config, pinned:<model>@<date> (configs/prices.yaml),
     # litellm (fallback) or unpriced. None: a legacy record.
     price_source: str | None = None

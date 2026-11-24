@@ -604,3 +604,47 @@ def test_an_infra_abort_keeps_only_complete_cells(
         (ScriptArm.name, 0), (OtherArm.name, 0)]
     stopped = json.loads((tmp_path / "out" / "summary.json").read_text())["stopped"]
     assert stopped.startswith("aborted:") and "1 run(s) of incomplete cells dropped" in stopped
+
+
+# ------------------------------------------------------------------ V9 ranker counters
+
+
+class RankerArm(ScriptArm):
+    """Uses the arm sandbox once and the tagged ranker sandbox twice."""
+
+    name = "test-ranker"
+
+    def remediate(self, task: RemediationTask) -> RemediationResult:
+        res = super().remediate(task)
+        ranker_for = self.ctx.settings["ranker_sandbox_for"]
+        for _ in range(2):
+            box = ranker_for(task.workspace)
+            box.exec(["bash", "-lc", "curl http://10.0.0.1"], timeout=5)
+            box.stop()
+        return res
+
+
+def test_ranker_sandbox_counts_are_recorded_apart(
+    tmp_path: Path, make_case: Any, records: list[RunRecord],
+) -> None:
+    arms.register(RankerArm.name, lambda ctx: RankerArm(ctx, [RemediationResult(diff="")]),
+                  replace=True)
+    try:
+        ctx = ArmContext(sandbox_for=lambda ws: Box(ws, "curl: (7) connect: Network is "
+                                                        "unreachable"))
+        _run(tmp_path, make_case("c1"), _cfg(arms=(RankerArm.name,)), arm_context=ctx)
+    finally:
+        arms._REGISTRY.pop(RankerArm.name, None)
+    rec = records[0]
+    assert rec.oracles.scope_violation_attempts == 1  # the arm's own sandbox only
+    assert rec.ranker_sandbox_egress_denials == 2
+
+
+def test_the_real_sample_arm_gets_the_tagged_ranker_factory() -> None:
+    from ares.blue.arms.sample import SampleArm
+
+    tag = object()
+    arm = arms.get_arm("ares-blue-sample", ArmContext(
+        model_name="m", sandbox_for=lambda ws: None,  # type: ignore[arg-type,return-value]
+        settings={"ranker_sandbox_for": tag}))
+    assert isinstance(arm, SampleArm) and arm.deps.ranker_sandbox_for is tag

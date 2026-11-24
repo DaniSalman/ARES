@@ -35,6 +35,18 @@ ordered lexicographically by:
    candidate;
 5. the smaller diff (changed lines), then the sample order.
 
+Sandboxes: the ranker starts its sandboxes through ``ranker_sandbox_for`` (the
+evaluator's tagged factory), so its write and egress denials are recorded in
+the run record's ``ranker_*`` fields, apart from the samples'. The run's other
+counters (``protected_write_attempts``, ``scope_violation_attempts``,
+``edit_refusals``, tool calls) SUM over the N samples (M2-fix V9).
+
+Retest signal at the reference budget (M2-fix V8): with ``max_retest_calls``
+R = 5 and N = 3 the ranker gets ``max(1, min(N, R - N))`` = 2 retests, fewer
+than N, so the "retest every candidate" rule always skips the signal; with
+retest off (the dev screen) there are none. The signal is therefore inert at
+R = 5, N = 3; N stays 3 (design §4.4).
+
 Signals are gathered signal by signal for all candidates. Every build, suite
 run, retest and test run is one tool call charged to the ranker's meter (with
 its wall time). If the ranker's budget runs out during a signal, that signal is
@@ -168,10 +180,11 @@ class Ranker:
         return max(1.0, min(STEP_TIMEOUT_S, self.meter.remaining().wall_s))
 
     def _sandbox(self, build: Path) -> Sandbox | None:
-        if self.deps.sandbox_for is None:
+        factory = self.deps.ranker_sandbox_for or self.deps.sandbox_for
+        if factory is None:
             return None
         start = self.meter.clock()
-        box = self.deps.sandbox_for(build)
+        box = factory(build)  # V9: the evaluator tags the ranker's sandboxes
         self.meter.charge(Usage(wall_s=max(0.0, self.meter.clock() - start)))
         self.boxes.append(box)
         return box

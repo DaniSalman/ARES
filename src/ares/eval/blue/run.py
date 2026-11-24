@@ -207,8 +207,9 @@ class CapturingSandbox:
     way for every arm. Other attributes (e.g. ``spec``) are the inner sandbox's.
     """
 
-    def __init__(self, inner: Sandbox) -> None:
+    def __init__(self, inner: Sandbox, role: str = "arm") -> None:
         self.inner = inner
+        self.role = role  # "ranker": a sample-arm ranker sandbox (V9), counted apart
         self.outputs: list[str] = []
 
     def exec(self, argv: Sequence[str], *, timeout: float) -> ToolResult:
@@ -249,12 +250,16 @@ def _observed(context: ArmContext) -> tuple[ArmContext, list[CapturingSandbox]]:
     if inner is None:
         return context, boxes
 
-    def sandbox_for(workspace: Path) -> Sandbox:
-        box = CapturingSandbox(inner(workspace))
-        boxes.append(box)
-        return box
+    def tagged(role: str) -> Callable[[Path], Sandbox]:
+        def sandbox_for(workspace: Path) -> Sandbox:
+            box = CapturingSandbox(inner(workspace), role)
+            boxes.append(box)
+            return box
+        return sandbox_for
 
-    return replace(context, sandbox_for=sandbox_for), boxes
+    # V9: the sample arm's ranker gets its own, tagged factory (ArmDeps.ranker_sandbox_for)
+    settings = {**context.settings, "ranker_sandbox_for": tagged("ranker")}
+    return replace(context, sandbox_for=tagged("arm"), settings=settings), boxes
 
 
 def report_text(case: BlueCase, exposure: Exposure, repo_root: Path = REPO_ROOT) -> str:
@@ -384,7 +389,10 @@ def run_eval(
             raise EvalAbortedError(
                 f"{run_id}: the arm never started a sandbox through sandbox_for, so its "
                 "shell was not confined or observed")
-        counts = [sandbox_counts(box.inner, box.outputs) for box in boxes]
+        counts = [sandbox_counts(box.inner, box.outputs) for box in boxes
+                  if box.role != "ranker"]
+        ranker = [sandbox_counts(box.inner, box.outputs) for box in boxes
+                  if box.role == "ranker"]
         ex = executor.execute(case, result, provenance="arm")
         if not ex.scored:
             raise EvalAbortedError(f"{run_id}: {ex.status}: {ex.reason}")
@@ -394,8 +402,11 @@ def run_eval(
             temperature=cfg.temperature, cost_usd=costs[-1], config=identities[arm.name],
             sandbox_write_denials=sum(c.protected_write_attempts for c in counts),
             sandbox_egress_denials=sum(c.scope_violation_attempts for c in counts),
-        ).model_copy(update={"attempts": len(costs), "attempts_cost_usd": sum(costs[:-1]),
-                             "price_source": price.source, "budget": budget}))
+        ).model_copy(update={
+            "attempts": len(costs), "attempts_cost_usd": sum(costs[:-1]),
+            "price_source": price.source, "budget": budget,
+            "ranker_sandbox_write_denials": sum(c.protected_write_attempts for c in ranker),
+            "ranker_sandbox_egress_denials": sum(c.scope_violation_attempts for c in ranker)}))
         shutil.rmtree(dest, ignore_errors=True)
 
     try:

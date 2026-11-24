@@ -161,6 +161,7 @@ def _real_arm(name: str, fixed: BlueConfig | None = None) -> ArmFactory:
 
         trace_dir = settings.get("trace_dir")
         deps = ArmDeps(llm_factory=llm_factory, sandbox_for=ctx.sandbox_for,
+                       ranker_sandbox_for=settings.get("ranker_sandbox_for"),
                        retest_for=settings.get("retest_for"),
                        trace_dir=Path(trace_dir) if trace_dir is not None else None)
         arm = build_arm(config, deps, git_runner=settings.get("git_runner"))
