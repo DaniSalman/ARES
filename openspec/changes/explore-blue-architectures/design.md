@@ -90,9 +90,25 @@ use in each phase and what it must produce before the next phase starts.
 |-------|-------|--------------------------------|
 | Localize | read, search, list, [code_graph] | `sink_hypotheses: [{file, symbol, evidence}]` (at least 1) |
 | Root-cause | read, search, [code_graph] | `invariant` (what must hold), `pattern` (how the violation looks in code) |
-| Patch | + edit | Non-empty workspace diff |
-| Verify | + shell, run_tests, [retest] | `verify_log`. The agent may return to Patch at most 2 times. |
-| Report | submit | — |
+| Patch | + edit | Non-empty workspace diff, or `no_change_reason` with an empty diff (then straight to Report) |
+| Verify | + shell, run_tests, [retest] (no edit) | `verify_log`. The agent may return to Patch at most 2 times. After every `shell` or `run_tests` call the harness compares the workspace with the start of Verify (test files and build/test artefacts excluded), reverts any code change and tells the agent to use `back_to_patch`. |
+| Report | submit | — (after a `no_change_reason` Patch, the verdict must be `not_vulnerable` or `unable_to_fix`) |
+
+**No-change patch** (M2-fix V6, decided 2026-11-24). `finish_patch(no_change_reason)`
+is accepted only with an empty workspace diff. It records the reason in the Patch
+artefact and jumps to Report, skipping Verify (there is nothing to verify). The
+final `finding_verdict` must then be `not_vulnerable` or `unable_to_fix`: a
+`submit` with `fixed` is refused and the agent must submit again. Without this
+exit a phased run that concludes "not vulnerable" could only end on its budget.
+
+**Verify code guard** (M2-fix V7). Verify offers no `edit`, but `shell` can
+write. The harness snapshots the workspace on entering Verify and, after every
+`shell` or `run_tests` call, puts back every changed non-test file (deleting
+files Verify created), appends a note to the tool result, and records the
+revert (`verify reverts` in `harness_notes`; `ares.verify_reverted` on the
+span). Test files (the tamper guard's test-path rule) and build/test artefacts
+stay. Changing the code therefore goes through `back_to_patch`, which the
+loop-back limit bounds.
 
 This arm tests whether **structure alone** helps, with no separation of
 contexts.
@@ -105,7 +121,25 @@ The phased arm plus a **Sweep** phase between Root-cause and Patch:
    tree-sitter query, or `code_graph` refs).
 2. It runs them and triages every hit as `same-bug`, `safe` or `unsure`, with
    evidence for each.
-3. It must patch every `same-bug` hit.
+3. It must patch every `same-bug` hit: a changed line within ±5 lines of it, or
+   (M2-fix V10) an entry in `finish_patch(resolved_elsewhere=[{hit, by,
+   justification}])` naming the `file:line` of a changed line elsewhere in the
+   diff that resolves it (e.g. a shared helper) and why. `by` must fall inside a
+   changed hunk (old-file numbering of a changed line, or the hunk's new-file
+   range). Both are recorded in the Patch artefact and `harness_notes`.
+
+Hit integrity (M2-fix QA3-4, QA3-5, V15): the harness records only the hits
+the agent was shown. A `sweep_query` result fits the tool-result cap by
+shortening hit texts; if even bare `path:line:` rows do not fit, only the first
+rows are shown, the result says so, and only those are recorded (the query is
+marked truncated). `finish_sweep` refuses an entry for a hit no query returned
+and a hit triaged twice. Its artefact records whether any query was `capped`
+(200-hit cap), `truncated` or `partial` (wall time ran out, or the stripped
+prefilter was used under time pressure). Under `stripped-first`, `sweep_query`
+strips EVERY strippable file; the raw prefilter (which can miss a match that
+spans a removed comment) is used only with less than 30 s of wall time left,
+and the result is then marked `ares.search_partial`. A plain `search` with
+`view=stripped` always prefilters and says so in its result.
 
 This arm targets `variant_recall`. The precision cost is measured by
 `variant_precision`.

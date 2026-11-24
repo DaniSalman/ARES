@@ -16,7 +16,8 @@ Localize      read, search, list                     ``finish_localize`` (>= 1 s
 Root-cause    read, search                           ``finish_root_cause``
                                                      (invariant, pattern)
 Patch         read, search, edit, write              ``finish_patch`` (refused while
-                                                     the workspace diff is empty)
+                                                     the workspace diff is empty,
+                                                     unless ``no_change_reason``)
 Verify        read, search, shell, run_tests,        ``finish_verify(verify_log)`` or
               [retest]                               ``back_to_patch(reason)``, at
                                                      most ``max_loopbacks`` (<= 2)
@@ -25,8 +26,19 @@ Report        (none)                                 ``submit``
 ============  =====================================  ===============================
 
 Verify does not offer ``edit``/``write``: changing the code means going back to
-Patch, which is what the loop-back limit bounds. ``code_graph`` is not built, so
-it is never offered (the toolkit refuses a task that enables it).
+Patch, which is what the loop-back limit bounds. ``shell`` could still write, so
+after every ``shell`` or ``run_tests`` call in Verify the harness compares the
+workspace with its state at the start of Verify (test files and build/test
+artefacts excluded), reverts any code change and tells the model to use
+``back_to_patch`` (M2-fix V7; recorded as ``verify reverts``).
+
+``finish_patch(no_change_reason)`` with an empty diff (M2-fix V6) ends Patch
+without a change and jumps straight to Report; the report's ``finding_verdict``
+must then be ``not_vulnerable`` or ``unable_to_fix`` (``submit`` with ``fixed``
+is refused). With a non-empty diff a ``no_change_reason`` is refused.
+
+``code_graph`` is not built, so it is never offered (the toolkit refuses a task
+that enables it).
 
 Every exit artefact is recorded on its tool span (``ares.phase``,
 ``ares.artefact``) and listed in ``harness_notes``. A phase that stops on the
@@ -36,8 +48,10 @@ current workspace diff (``budget_exhausted`` set by the budget only).
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -68,7 +82,10 @@ from ares.blue.loop import (
 from ares.blue.prompts import PHASED_SUBMIT_INSTRUCTION, system_prompt
 from ares.blue.tools.base import ToolContext
 from ares.blue.tools.submit import workspace_diff
+from ares.eval.blue.diffs import parse_diff
 from ares.eval.blue.protocol import RemediationResult, RemediationTask
+from ares.eval.blue.tamper import is_test_path
+from ares.eval.blue.workspace import SKIP_DIRS, copy_tree, workspace_tree_diff
 
 NAME = "ares-blue-phased"
 MAX_LOOPBACKS = 2
@@ -78,6 +95,8 @@ FINISH_ROOT_CAUSE = "finish_root_cause"
 FINISH_PATCH = "finish_patch"
 FINISH_VERIFY = "finish_verify"
 BACK_TO_PATCH = "back_to_patch"
+NO_CHANGE_VERDICTS = ("not_vulnerable", "unable_to_fix")
+VERIFY_GUARDED = ("shell", "run_tests")  # the Verify tools that can write
 
 
 class _Args(BaseModel):
@@ -101,7 +120,12 @@ class FinishRootCauseArgs(_Args):
 
 
 class FinishPatchArgs(_Args):
-    pass
+    no_change_reason: str | None = Field(
+        None, min_length=1,
+        description="Only if no code change is right (the code is not vulnerable, or "
+                    "you cannot fix it): why. Patch then ends with no change, the run "
+                    "goes straight to Report, and the verdict must be not_vulnerable or "
+                    "unable_to_fix.")
 
 
 class FinishVerifyArgs(_Args):
@@ -128,7 +152,8 @@ PHASES: dict[str, Phase] = {p.name: p for p in (
     Phase("root_cause", "Root-cause", READ_TOOLS, (FINISH_ROOT_CAUSE,),
           "State the invariant the code must keep and the code pattern that breaks it."),
     Phase("patch", "Patch", (*READ_TOOLS, "edit", "write"), (FINISH_PATCH,),
-          "Make the smallest correct change that restores the invariant."),
+          "Make the smallest correct change that restores the invariant. If no change "
+          "is right, call finish_patch with no_change_reason instead."),
     Phase("verify", "Verify", (*READ_TOOLS, "shell", "run_tests", "retest"),
           (FINISH_VERIFY, BACK_TO_PATCH),
           "Check the patch: run the tests (and retest, if offered). If it is wrong, go "
@@ -154,6 +179,13 @@ class PhasedRun:
     loopbacks: int = 0
     artefacts: list[dict[str, Any]] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)  # subclass state (sweep)
+    phase: str = ""  # the current phase
+    workspace: Path | None = None
+    scratch: Path | None = None  # where the Verify snapshots go
+    verify_base: Path | None = None  # the workspace at the start of the current Verify
+    verify_entries: int = 0
+    no_change_reason: str | None = None  # V6: Patch ended without a change
+    verify_reverts: list[dict[str, Any]] = field(default_factory=list)  # V7
 
 
 class PhasedArm:
@@ -180,28 +212,67 @@ class PhasedArm:
                   FinishLocalizeArgs, lambda a: self._localize(ctx, a)),
             _exit(FINISH_ROOT_CAUSE, "End Root-cause with the invariant and the pattern.",
                   FinishRootCauseArgs, lambda a: _artefact("root_cause", a.model_dump())),
-            _exit(FINISH_PATCH, "End Patch (refused while the workspace diff is empty).",
-                  FinishPatchArgs, lambda _a: self._patch(ctx, state)),
+            _exit(FINISH_PATCH, "End Patch (refused while the workspace diff is empty, "
+                  "unless you give no_change_reason).",
+                  FinishPatchArgs, lambda a: self._patch(ctx, state, a)),
             _exit(FINISH_VERIFY, "End Verify with what you ran and what it showed.",
                   FinishVerifyArgs, lambda a: _artefact("verify", a.model_dump())),
             _exit(BACK_TO_PATCH, "Go back to Patch (limited number of times).",
                   BackToPatchArgs, lambda a: self._back(state, a)),
         ]
 
-    def patch_problems(self, ctx: ToolContext, state: PhasedRun) -> list[str]:
+    def patch_problems(self, ctx: ToolContext, state: PhasedRun,
+                       args: FinishPatchArgs | None = None) -> list[str]:
         """Why Patch may not end yet (empty: it may)."""
         diff, skipped = workspace_diff(ctx)
         if not diff:
             more = f" (only binary changes: {', '.join(skipped)})" if skipped else ""
-            return [f"the workspace diff is empty{more}; change the code first"]
+            return [f"the workspace diff is empty{more}; change the code first, or give "
+                    "no_change_reason if no change is right"]
         return []
 
     def on_tool_output(self, state: PhasedRun) -> ToolOutputHook | None:
-        """The loop's tool-output hook for this run (None: phased needs none)."""
-        return None
+        """The loop's tool-output hook: the Verify code guard (V7) and the no-change
+        verdict rule (V6)."""
+
+        def guard(name: str, out: ToolOutput) -> ToolOutput | None:
+            if name == SUBMIT and state.no_change_reason is not None:
+                verdict = getattr(out.data, "finding_verdict", None)
+                if verdict not in NO_CHANGE_VERDICTS:
+                    raise ToolError(
+                        f"refused: Patch ended with no change ({FINISH_PATCH} "
+                        f"no_change_reason), so the verdict must be one of "
+                        f"{', '.join(NO_CHANGE_VERDICTS)}, not {verdict}")
+            if state.phase == "verify" and name in VERIFY_GUARDED:
+                return self._revert_code_changes(state, name, out)
+            return None
+
+        return guard
 
     def report_notes(self, state: PhasedRun) -> list[str]:
-        return [artefact_note("phase artefacts", state.artefacts)] if state.artefacts else []
+        notes = [artefact_note("phase artefacts", state.artefacts)] if state.artefacts else []
+        if state.verify_reverts:
+            notes.append(artefact_note("verify reverts", state.verify_reverts))
+        return notes
+
+    def _revert_code_changes(self, state: PhasedRun, name: str,
+                             out: ToolOutput) -> ToolOutput | None:
+        """V7: undo code changes made in Verify (test files and artefacts excluded)."""
+        if state.verify_base is None or state.workspace is None:
+            return None
+        changed = code_changes(state.verify_base, state.workspace)
+        if not changed:
+            return None
+        failed = restore(state.verify_base, state.workspace, changed)
+        state.verify_reverts.append({"tool": name, "files": changed, "failed": failed})
+        note = (f"\n\n[harness] This {name} call changed code file(s) "
+                f"{', '.join(changed[:10])}{' ...' if len(changed) > 10 else ''}. Verify may "
+                "not change code: the change was reverted to the start of Verify. To change "
+                f"the code, call {BACK_TO_PATCH} with the reason.")
+        if failed:
+            note += f" Could not revert: {', '.join(failed)}."
+        return replace(out, text=out.text + note,
+                       attributes={**out.attributes, "ares.verify_reverted": json_attr(changed)})
 
     # -- exits ----------------------------------------------------------------------
 
@@ -221,12 +292,25 @@ class PhasedArm:
                             + "; ".join(missing))
         return _artefact("localize", {"sink_hypotheses": sinks})
 
-    def _patch(self, ctx: ToolContext, state: PhasedRun) -> ToolOutput:
-        problems = self.patch_problems(ctx, state)
+    def _patch(self, ctx: ToolContext, state: PhasedRun, args: FinishPatchArgs) -> ToolOutput:
+        diff, skipped = workspace_diff(ctx)
+        if args.no_change_reason is not None:
+            if diff or skipped:
+                raise ToolError("refused: no_change_reason is only for a Patch that changes "
+                                "nothing, and the workspace has changes; revert them or call "
+                                f"{FINISH_PATCH} without no_change_reason")
+            state.no_change_reason = args.no_change_reason
+            return _artefact("patch", {"diff_lines": 0,
+                                       "no_change_reason": args.no_change_reason})
+        problems = self.patch_problems(ctx, state, args)
         if problems:
             raise ToolError("refused: Patch cannot end yet: " + "; ".join(problems))
-        diff, _ = workspace_diff(ctx)
-        return _artefact("patch", {"diff_lines": diff.count("\n")})
+        return _artefact("patch", {"diff_lines": diff.count("\n"),
+                                   **self.patch_artefact(state, args)})
+
+    def patch_artefact(self, state: PhasedRun, args: FinishPatchArgs) -> dict[str, Any]:
+        """Extra fields of the Patch artefact (sweep: the resolutions)."""
+        return {}
 
     def _back(self, state: PhasedRun, args: BackToPatchArgs) -> ToolOutput:
         if state.loopbacks >= state.max_loopbacks:
@@ -243,6 +327,7 @@ class PhasedArm:
         phases = self.phases()
         with scratch_dir(f"{self.name}-") as scratch:
             pristine = snapshot(task.workspace, scratch)
+            state.workspace, state.scratch = task.workspace, scratch
             meter = BudgetMeter(task.budget, clock=deps.clock)
             run = open_run(task, deps, llm=deps.llm_factory(), meter=meter, pristine=pristine,
                            retest=retest_runner(task, deps),
@@ -276,6 +361,13 @@ class PhasedArm:
         while True:
             phase = phases[order[i]]
             number += 1
+            state.phase = phase.name
+            if phase.name == "verify" and state.workspace is not None \
+                    and state.scratch is not None:
+                state.verify_entries += 1  # V7: the code state Verify must keep
+                state.verify_base = copy_tree(
+                    state.workspace, state.scratch / f"verify-{state.verify_entries}",
+                    skip=SKIP_DIRS)
             allowed = [n for n in phase.tools if n in tools]
             messages = [*messages, {"role": "user",
                                     "content": _brief(phase, allowed, state, number)}]
@@ -288,6 +380,8 @@ class PhasedArm:
                                     "artefact": data.get("artefact")})
             if outcome.exit_tool == BACK_TO_PATCH:
                 i = order.index("patch")
+            elif outcome.exit_tool == FINISH_PATCH and state.no_change_reason is not None:
+                i = order.index("report")  # V6: nothing to verify
             else:
                 i += 1
 
@@ -301,6 +395,32 @@ def _brief(phase: Phase, allowed: list[str], state: PhasedRun, number: int) -> s
         left = state.max_loopbacks - state.loopbacks
         text += f" Loop-backs to Patch left: {left}."
     return text
+
+
+def code_changes(base: Path, workspace: Path) -> list[str]:
+    """Files that differ from ``base`` (build/test artefacts and test files excluded)."""
+    diff, skipped = workspace_tree_diff(base, workspace)
+    paths = {p.path for p in parse_diff(diff)} if diff else set()
+    for patch in parse_diff(diff) if diff else ():
+        paths.update(x for x in (patch.old_path, patch.new_path) if x)
+    paths.update(skipped)
+    return sorted(p for p in paths if not is_test_path(p))
+
+
+def restore(base: Path, workspace: Path, rels: list[str]) -> list[str]:
+    """Put ``rels`` back as they are in ``base`` (delete those ``base`` lacks)."""
+    failed = []
+    for rel in rels:
+        src, dst = base / rel, workspace / rel
+        try:
+            if src.is_file():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+            elif dst.is_file() or dst.is_symlink():
+                dst.unlink()
+        except OSError:
+            failed.append(rel)
+    return failed
 
 
 def _artefact(phase: str, artefact: dict[str, Any]) -> ToolOutput:

@@ -250,8 +250,63 @@ def test_stripped_search_strips_only_files_with_a_raw_hit(
     files["n.py"] = "needle = 2\n"
     ctx = make_ctx(tmp_path, files, policy="stripped-first")
     out = _search(ctx, pattern="needle")
-    assert out.text.splitlines() == ["1 hit(s) (view=stripped)", "n.py:1: needle = 2"]
+    head, *rows = out.text.splitlines()
+    assert head.startswith("1 hit(s) (view=stripped) [prefiltered: only files with a raw")
+    assert rows == ["n.py:1: needle = 2"]
+    assert out.attributes.get("ares.search_prefiltered") is True
+    assert "ares.search_partial" not in out.attributes
     assert sorted(stripped_paths) == ["c.py", "n.py"]  # the 30 others never tokenized
+
+
+def test_complete_stripped_search_strips_every_strippable_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stripped-search ruling: sweep_query (complete=True) strips ALL strippable files."""
+    import ares.blue.tools.fs as fs
+
+    stripped_paths: list[str] = []
+    real = fs.strip_comments
+
+    def spy(path: str, text: str) -> str:
+        stripped_paths.append(path)
+        return real(path, text)
+
+    monkeypatch.setattr(fs, "strip_comments", spy)
+    files = {f"m{i}.py": f"x{i} = {i}\n" for i in range(5)}
+    files["n.py"] = "needle = 2\n"
+    ctx = make_ctx(tmp_path, files, policy="stripped-first")
+    out = fs.search_files(ctx, fs.StrippedFirstSearchArgs(pattern="needle"), complete=True)
+    assert out.text.splitlines() == ["1 hit(s) (view=stripped)", "n.py:1: needle = 2"]
+    assert len(stripped_paths) == 6 and "ares.search_prefiltered" not in out.attributes
+
+
+def test_complete_search_under_time_pressure_prefilters_and_is_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ares.blue.tools.fs as fs
+
+    monkeypatch.setattr(fs, "STRIP_ALL_MIN_S", 1e9)  # always "under time pressure"
+    ctx = make_ctx(tmp_path, {"n.py": "needle = 2\n"}, policy="stripped-first")
+    out = fs.search_files(ctx, fs.StrippedFirstSearchArgs(pattern="needle"), complete=True)
+    assert "[time pressure:" in out.text.splitlines()[0]
+    assert out.attributes.get("ares.search_partial") is True
+
+
+def test_hits_that_cannot_all_be_shown_are_cut_and_not_handed_on(tmp_path: Path) -> None:
+    """QA3-4: when even bare path:line rows overflow the result cap, only the rows
+    shown are in ``data``, and the result says so."""
+    from ares.blue.loop import MAX_RESULT_BYTES
+
+    deep = "d/" * 60
+    files = {f"{deep}f{i}.py": "needle\n" for i in range(MAX_SEARCH_HITS)}
+    ctx = make_ctx(tmp_path, files)
+    out = _search(ctx, pattern="needle")
+    shown = out.text.splitlines()[1:]
+    assert len(out.text.encode()) <= MAX_RESULT_BYTES
+    assert 0 < len(shown) < MAX_SEARCH_HITS
+    assert "showing the first" in out.text.splitlines()[0]
+    assert out.attributes.get("ares.search_truncated") is True
+    assert len(out.data) == len(shown)
 
 
 def test_search_reports_files_it_had_no_wall_time_for(

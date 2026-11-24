@@ -129,3 +129,65 @@ def test_sweep_phase_order(tmp_path: Path) -> None:
               if m["role"] == "user" and m["content"].startswith("Phase")]
     assert briefs == ["Phase 1: Localize", "Phase 2: Root-cause", "Phase 3: Sweep",
                       "Phase 4: Patch", "Phase 5: Verify", "Phase 6: Report"]
+
+
+# ------------------------------------------------------------------ M2-fix V10 / V15
+
+
+def _resolve(hit: str, by: str) -> tuple[str, dict[str, Any]]:
+    return ("finish_patch", {"resolved_elsewhere": [
+        {"hit": hit, "by": by, "justification": "both handlers go through get()"}]})
+
+
+def test_a_same_bug_hit_can_be_resolved_by_a_change_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """V10: the model names the changed line that resolves the hit, with a reason; a
+    line outside every changed hunk is refused; both are recorded."""
+    spy = TracerSpy(monkeypatch)
+    task, _ = make_task(tmp_path, files=FILES)
+    both = {"triage": [_t(2, "same-bug"), _t(16, "same-bug")]}
+    script = [calls(LOCALIZE), calls(ROOT), calls(QUERY), calls(("finish_sweep", both)),
+              calls(_fix(2)),
+              calls(_resolve("app.py:16", "app.py:10")),     # line 10 is not changed
+              calls(_resolve("app.py:16", "app.py:2")),
+              calls(VERIFY), calls(SUBMIT)]
+    llm = FakeLLM(script)
+    res = _arm(llm, tmp_path).remediate(task)
+    results = _tool_results(llm)
+    assert "refused" in results[5] and "app.py:10 is not a line in a changed hunk" in results[5]
+    assert results[6].startswith("patch artefact recorded")
+    art = json.loads(spy.tool_attrs("finish_patch")[-1]["ares.artefact"])
+    assert art["resolved_elsewhere"] == [{"hit": "app.py:16", "by": "app.py:2",
+                                          "justification": "both handlers go through get()"}]
+    assert any("sweep resolved elsewhere" in n for n in res.harness_notes)
+    assert res.finding_verdict == "fixed" and res.diff.count("doc.owner") == 1
+
+
+def test_resolved_elsewhere_must_name_an_unpatched_same_bug_hit(tmp_path: Path) -> None:
+    task, _ = make_task(tmp_path, files=FILES)
+    one = {"triage": [_t(2, "same-bug"), _t(16, "safe")]}
+    script = [calls(LOCALIZE), calls(ROOT), calls(QUERY), calls(("finish_sweep", one)),
+              calls(_fix(2)), calls(_resolve("app.py:16", "app.py:2")),
+              calls("finish_patch"), calls(VERIFY), calls(SUBMIT)]
+    llm = FakeLLM(script)
+    _arm(llm, tmp_path).remediate(task)
+    assert "app.py:16 is not an unpatched same-bug hit" in _tool_results(llm)[5]
+
+
+def test_the_sweep_artefact_records_capped_truncated_and_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """V15: a capped query is recorded on the finish_sweep artefact."""
+    import ares.blue.tools.fs as fs
+
+    monkeypatch.setattr(fs, "MAX_SEARCH_HITS", 1)
+    spy = TracerSpy(monkeypatch)
+    task, _ = make_task(tmp_path, files=FILES)
+    script = [calls(LOCALIZE), calls(ROOT), calls(QUERY),
+              calls(("finish_sweep", {"triage": [_t(2, "same-bug")]})),
+              calls(_fix(2)), calls("finish_patch"), calls(VERIFY), calls(SUBMIT)]
+    _arm(FakeLLM(script), tmp_path).remediate(task)
+    art = json.loads(spy.tool_attrs("finish_sweep")[-1]["ares.artefact"])
+    assert art["capped"] is True and art["truncated"] is False and art["partial"] is False
+    assert art["hits"] == 1

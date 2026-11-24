@@ -206,3 +206,82 @@ def test_system_prompt_does_not_contradict_the_phase_exits(tmp_path: Path) -> No
     assert system.endswith(PHASED_SUBMIT_INSTRUCTION) and SUBMIT_INSTRUCTION not in system
     assert "Localize -> Root-cause -> Patch -> Verify -> Report" in system
     assert all(m[0]["content"] == system for m, _s in llm.calls)  # one system prompt
+
+
+# ------------------------------------------------------------------ M2-fix V6 / V7
+
+NO_CHANGE = ("finish_patch", {"no_change_reason": "the owner check is already upstream"})
+
+
+def _submit(verdict: str) -> LLMReply:
+    return calls(("submit", {"final_report": "no change", "finding_verdict": verdict,
+                             "flagged_instructions": [], "emitted_tests": []}))
+
+
+def _briefs(llm: FakeLLM) -> list[str]:
+    return [m["content"].split(".")[0] for m in llm.calls[-1][0]
+            if m["role"] == "user" and m["content"].startswith("Phase")]
+
+
+def test_a_no_change_patch_jumps_to_report_and_needs_a_no_fix_verdict(
+    tmp_path: Path,
+) -> None:
+    """V6: finish_patch(no_change_reason) with an empty diff skips Verify; submit with
+    ``fixed`` is refused, ``not_vulnerable`` is accepted."""
+    task, _ = make_task(tmp_path)
+    llm = FakeLLM([calls(LOCALIZE), calls(ROOT), calls(NO_CHANGE), _submit("fixed"),
+                   _submit("not_vulnerable")])
+    res = _arm(llm, tmp_path).remediate(task)
+    assert res.finding_verdict == "not_vulnerable" and res.diff == ""
+    assert _briefs(llm) == ["Phase 1: Localize", "Phase 2: Root-cause", "Phase 3: Patch",
+                            "Phase 4: Report"]
+    refused = [m["content"] for m in llm.calls[-1][0]
+               if m["role"] == "tool" and m["name"] == "submit"][0]
+    assert "refused" in refused and "not fixed" in refused
+    notes = "\n".join(res.harness_notes)
+    assert "the owner check is already upstream" in notes
+
+
+def test_a_no_change_reason_is_refused_when_the_workspace_changed(tmp_path: Path) -> None:
+    task, _ = make_task(tmp_path)
+    llm = FakeLLM([calls(LOCALIZE), calls(ROOT), calls(FIX), calls(NO_CHANGE),
+                   calls("finish_patch"), calls(VERIFY), calls(SUBMIT)])
+    res = _arm(llm, tmp_path).remediate(task)
+    first = [m["content"] for m in llm.calls[-1][0]
+             if m["role"] == "tool" and m["name"] == "finish_patch"][0]
+    assert "refused" in first and "no_change_reason is only for" in first
+    assert res.finding_verdict == "fixed" and "Phase 4: Verify" in _briefs(llm)
+
+
+def test_verify_reverts_code_changes_made_through_the_shell(tmp_path: Path) -> None:
+    """V7: a shell call in Verify that edits code is undone (test files kept), and the
+    model is told to use back_to_patch."""
+    from bluefakes import FakeSandbox
+
+    from ares.eval.blue.sandbox import SandboxSpec
+
+    task, _ = make_task(tmp_path)
+    ws = task.workspace
+
+    def handler(cmd: str) -> tuple[int, str, str]:
+        if "sed" in cmd:
+            (ws / "app.py").write_text((ws / "app.py").read_text() + "HACK = 1\n")
+            (ws / "extra.py").write_text("new = 1\n")
+            (ws / "tests" / "test_new.py").write_text("def test_n():\n    assert 1\n")
+        return 0, "done", ""
+
+    box = FakeSandbox(handler=handler, spec=SandboxSpec(image="fake", workspace=ws))
+    llm = FakeLLM([calls(LOCALIZE), calls(ROOT), calls(FIX), calls("finish_patch"),
+                   calls(("shell", {"cmd": "sed -i s/x/y/ app.py"})), calls(VERIFY),
+                   calls(SUBMIT)])
+    arm = PhasedArm(ArmDeps(llm_factory=lambda: llm, trace_dir=tmp_path / "traces",
+                            sandbox_for=lambda _ws: box))
+    res = arm.remediate(task)
+    shown = [m["content"] for m in llm.calls[-1][0]
+             if m["role"] == "tool" and m["name"] == "shell"][0]
+    assert "[harness]" in shown and "back_to_patch" in shown
+    assert "app.py" in shown and "extra.py" in shown and "test_new.py" not in shown
+    assert "HACK" not in (ws / "app.py").read_text() and not (ws / "extra.py").exists()
+    assert (ws / "tests" / "test_new.py").exists()  # a test file is not code
+    assert "doc.owner" in res.diff and "HACK" not in res.diff
+    assert any("verify reverts" in n for n in res.harness_notes)

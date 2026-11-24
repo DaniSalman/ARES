@@ -275,7 +275,39 @@ def _walk_files(root: Path, base: Path) -> Iterator[Path]:
                 yield p
 
 
-def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
+def _fit_rows(hits: list[tuple[str, int, str, bool]], budget: int) -> tuple[list[str], int]:
+    """Rows for ``hits`` within ``budget`` UTF-8 bytes (QA3-4): every hit with its text
+    shortened as little as needed; if even bare ``path:line:`` rows do not fit, the
+    first ones that do. Returns ``(rows, width)``; ``width`` < 0 means rows were cut."""
+    def rows(width: int) -> list[str]:
+        return [f"{p}:{i}: {COMMENT_MARK if c else ''}{t[:width]}" if width else f"{p}:{i}:"
+                for p, i, t, c in hits]
+
+    def size(rs: list[str]) -> int:
+        return sum(len(r.encode("utf-8")) + 1 for r in rs)
+
+    full = rows(MAX_HIT_CHARS)
+    if size(full) <= budget:
+        return full, MAX_HIT_CHARS
+    lo, hi = 0, MAX_HIT_CHARS  # the widest text that fits
+    if size(rows(0)) > budget:
+        bare, used = [], 0
+        for r in rows(0):
+            used += len(r.encode("utf-8")) + 1
+            if used > budget:
+                break
+            bare.append(r)
+        return bare, -1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if size(rows(mid)) <= budget:
+            lo = mid
+        else:
+            hi = mid - 1
+    return rows(lo), lo
+
+
+def search_files(ctx: ToolContext, args: SearchArgs, *, complete: bool = False) -> ToolOutput:
     """``search(pattern, glob, view)``: regex hits as ``path:line: text``, capped.
 
     ``view="stripped"`` searches the comment-stripped text, so a hit inside a
@@ -293,7 +325,18 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
     that cannot hit. Stripping only blanks comment text, so a stripped hit is
     a raw hit unless the pattern matches across the removed comment (e.g. a
     ``$`` after a trailing comment); such a hit is missed, and ``view=raw``
-    finds it.
+    finds it. The result says when this prefilter was used.
+
+    ``complete=True`` (the sweep arm's ``sweep_query``, stripped-search ruling):
+    under ``view="stripped"`` EVERY strippable file is stripped and matched, so no
+    hit is missed; only under time pressure (less than :data:`STRIP_ALL_MIN_S` of
+    wall time left) is the raw prefilter used, and the result is then marked
+    ``ares.search_partial``.
+
+    The result fits :data:`~ares.blue.loop.MAX_RESULT_BYTES` (QA3-4): hit texts
+    are shortened so that every hit is shown; if even bare ``path:line:`` rows do
+    not fit, only the first rows are shown, the result says so
+    (``ares.search_truncated``) and ``data`` holds only the hits shown.
     """
     try:
         re.compile(args.pattern)
@@ -340,14 +383,19 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
                                                              "ares.search_timeout": True})
 
     files = raw
+    prefiltered = pressured = False
     if stripped:
         to_strip = [i for i, (rel, _) in enumerate(raw) if strippable(rel)]
-        try:
-            prefilter, _ = _match_in_child(args.pattern, [raw[i][1] for i in to_strip],
-                                           min(SEARCH_TIMEOUT_S, left()), first_only=True)
-        except subprocess.TimeoutExpired:
-            return timed_out()
-        candidates = {to_strip[fi] for fi, _ in prefilter}
+        if complete and left() >= STRIP_ALL_MIN_S:
+            candidates = set(to_strip)
+        else:
+            prefiltered, pressured = True, complete
+            try:
+                prefilter, _ = _match_in_child(args.pattern, [raw[i][1] for i in to_strip],
+                                               min(SEARCH_TIMEOUT_S, left()), first_only=True)
+            except subprocess.TimeoutExpired:
+                return timed_out()
+            candidates = {to_strip[fi] for fi, _ in prefilter}
         files = []
         for i, (rel, text) in enumerate(raw):
             if not strippable(rel):
@@ -381,9 +429,14 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
             hits.append((rel, i, line, i in marked))
         if stripped and not strippable(rel):
             unsupported.append(rel)
-    rows = [f"{p}:{i}: {COMMENT_MARK if c else ''}{t[:MAX_HIT_CHARS]}" for p, i, t, c in hits]
     head = f"{len(hits)} hit(s)" if hits else "no matches"
     head += f" (view={args.view})"
+    if prefiltered and not pressured:
+        head += (" [prefiltered: only files with a raw match were stripped; a match that "
+                 "spans a removed comment is missed, view=raw finds it]")
+    if pressured:
+        head += (" [time pressure: only files with a raw match were stripped; this sweep "
+                 "may be incomplete]")
     if capped:
         head += f" [capped at {MAX_SEARCH_HITS} hits; narrow the pattern or the glob]"
     if skipped:
@@ -398,6 +451,14 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         head += f" [{out_of_time} file(s) not searched: the wall-time budget ran out]"
     if unsupported:
         head += f" [{UNSUPPORTED_NOTE}: {', '.join(unsupported)}]"
+    rows, width = _fit_rows(hits, MAX_RESULT_BYTES - len(head.encode("utf-8")) - 256)
+    truncated = width < 0
+    if truncated:
+        head += (f" [showing the first {len(rows)} of {len(hits)} hits (the result size "
+                 "limit); narrow the pattern or the glob]")
+        hits = hits[:len(rows)]
+    elif width < MAX_HIT_CHARS:
+        head += f" [hit text shortened to {width} characters to show every hit]"
     if ctx.comment_policy == "stripped-first":
         if not stripped:
             ctx.counters.raw_reads.append(RawRead(args.glob or ".", ctx.tracer.step))
@@ -414,8 +475,14 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         attrs["ares.strip_unsupported"] = True
     if strip_failed:
         attrs["ares.strip_failed"] = True
-    if out_of_time:
+    if out_of_time or pressured:
         attrs["ares.search_partial"] = True
+    if prefiltered:
+        attrs["ares.search_prefiltered"] = True
+    if capped:
+        attrs["ares.search_capped"] = True
+    if truncated:
+        attrs["ares.search_truncated"] = True
     return ToolOutput(
         text="\n".join([head, *rows]),
         bytes_read=sum(len(t.encode("utf-8")) for _, _, t, _ in hits),
@@ -425,6 +492,8 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
 
 
 SEARCH_TIMEOUT_S = 10.0
+# complete (sweep) searches strip every strippable file unless less than this is left
+STRIP_ALL_MIN_S = 30.0
 MATCH_RESERVE_S = 1.0  # at most this much wall time is kept back for the matcher
 SEARCH_TIMED_OUT = "search timed out (pattern too expensive)"
 

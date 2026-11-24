@@ -672,7 +672,10 @@ class LoopState(TypedDict, total=False):
 # Renders every tool message the model sees: (tool or tool name, output) -> text.
 ResultRenderer = Callable[["BlueTool | str", ToolOutput], str]
 # Sees every successful tool output (tool name, output), e.g. the sweep arm's hits.
-ToolOutputHook = Callable[[str, ToolOutput], None]
+# It may return a replacement output (what the model sees and the span records, e.g.
+# the phased arm's Verify revert note) or raise ToolError to refuse the call (it then
+# becomes an error result, e.g. a submit verdict a no-change patch does not allow).
+ToolOutputHook = Callable[[str, ToolOutput], "ToolOutput | None"]
 
 
 class LoopCore:
@@ -859,6 +862,9 @@ class LoopCore:
                 parsed = tool.parse(args)
                 args = parsed.model_dump(mode="json")
                 out = tool.invoke(parsed)
+                if loop.on_tool_output is not None:
+                    # the harness sees the full output (e.g. data); it may amend or refuse
+                    out = loop.on_tool_output(name, out) or out
             except ValidationError as exc:
                 err = f"error: invalid arguments for {name}: {_validation_summary(exc)}"
                 span.finish(args, None, err)
@@ -876,8 +882,6 @@ class LoopCore:
                 span.finish(args, None, err)
                 return cap_text(err), False, None, args
             span.finish(args, out, None)
-        if loop.on_tool_output is not None:
-            loop.on_tool_output(name, out)  # the harness sees the full output (e.g. data)
         return cap_text(out.text), True, out, args
 
 

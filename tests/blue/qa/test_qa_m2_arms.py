@@ -307,7 +307,6 @@ def test_untriaged_and_unqueried_sweeps_are_refused(tmp_path: Path) -> None:
     assert results[2].startswith("sweep triage recorded")
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-5")
 def test_triage_of_a_hit_that_was_never_recorded_is_refused(tmp_path: Path) -> None:
     """finish_sweep accepts entries for (file, line) no sweep_query returned, even for a
     file that does not exist, and records them in the triage artefact."""
@@ -320,7 +319,6 @@ def test_triage_of_a_hit_that_was_never_recorded_is_refused(tmp_path: Path) -> N
     assert not _result_of(llm, "finish_sweep")[0].startswith("sweep triage recorded")
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-5")
 def test_one_hit_triaged_twice_with_different_verdicts_is_refused(tmp_path: Path) -> None:
     """Duplicates collapse silently (last wins): same-bug then safe -> no patch needed."""
     task, _ = make_task(tmp_path, files=NUM_FILES)
@@ -331,7 +329,6 @@ def test_one_hit_triaged_twice_with_different_verdicts_is_refused(tmp_path: Path
     assert not _result_of(llm, "finish_sweep")[0].startswith("sweep triage recorded")
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-4")
 def test_every_recorded_sweep_hit_is_visible_to_the_model(tmp_path: Path) -> None:
     """The harness records up to 200 hits from ToolOutput.data, but the model sees the
     result capped at MAX_RESULT_BYTES: it must triage hits it was never shown."""
