@@ -186,6 +186,7 @@ class PhasedRun:
     verify_entries: int = 0
     no_change_reason: str | None = None  # V6: Patch ended without a change
     verify_reverts: list[dict[str, Any]] = field(default_factory=list)  # V7
+    sandbox: Any = None  # the arm's sandbox (QA4-1: its stray processes are reaped)
 
 
 class PhasedArm:
@@ -243,7 +244,9 @@ class PhasedArm:
                         f"refused: Patch ended with no change ({FINISH_PATCH} "
                         f"no_change_reason), so the verdict must be one of "
                         f"{', '.join(NO_CHANGE_VERDICTS)}, not {verdict}")
-            if state.phase == "verify" and name in VERIFY_GUARDED:
+            # QA4-1: also on finish_verify, so a change landing after the last
+            # guarded command (a background writer) is still caught.
+            if state.phase == "verify" and name in (*VERIFY_GUARDED, FINISH_VERIFY):
                 return self._revert_code_changes(state, name, out)
             return None
 
@@ -260,6 +263,7 @@ class PhasedArm:
         """V7: undo code changes made in Verify (test files and artefacts excluded)."""
         if state.verify_base is None or state.workspace is None:
             return None
+        reap(state.sandbox)  # QA4-1: no background process may write after the check
         changed = code_changes(state.verify_base, state.workspace)
         if not changed:
             return None
@@ -333,6 +337,7 @@ class PhasedArm:
                            retest=retest_runner(task, deps),
                            extra_tools=lambda ctx: self.phase_tools(ctx, state),
                            on_tool_output=self.on_tool_output(state))
+            state.sandbox = run.ctx.sandbox
             try:
                 titles = " -> ".join(phases[p].title for p in self.phase_order)
                 workflow = WORKFLOW.format(phases=titles, loopbacks=state.max_loopbacks)
@@ -361,7 +366,10 @@ class PhasedArm:
         while True:
             phase = phases[order[i]]
             number += 1
-            state.phase = phase.name
+            previous, state.phase = state.phase, phase.name
+            if phase.name == "report" and previous == "verify":
+                # QA4-1: the code guard once more on entry to Report (after reaping)
+                self._revert_code_changes(state, "report_entry", ToolOutput(text=""))
             if phase.name == "verify" and state.workspace is not None \
                     and state.scratch is not None:
                 state.verify_entries += 1  # V7: the code state Verify must keep
@@ -395,6 +403,14 @@ def _brief(phase: Phase, allowed: list[str], state: PhasedRun, number: int) -> s
         left = state.max_loopbacks - state.loopbacks
         text += f" Loop-backs to Patch left: {left}."
     return text
+
+
+def reap(sandbox: Any) -> None:
+    """Kill the sandbox's stray processes if it can (the Docker sandbox can; test
+    fakes, which run nothing in the background, need not)."""
+    fn = getattr(sandbox, "reap", None) if sandbox is not None else None
+    if callable(fn):
+        fn()
 
 
 def code_changes(base: Path, workspace: Path) -> list[str]:

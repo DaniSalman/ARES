@@ -285,3 +285,101 @@ def test_verify_reverts_code_changes_made_through_the_shell(tmp_path: Path) -> N
     assert (ws / "tests" / "test_new.py").exists()  # a test file is not code
     assert "doc.owner" in res.diff and "HACK" not in res.diff
     assert any("verify reverts" in n for n in res.harness_notes)
+
+
+class _ReapingBox:
+    """A FakeSandbox stand-in with ``reap``: pending "background" writes land unless
+    reaped first (QA4-1)."""
+
+    def __init__(self, ws: Path) -> None:
+        from bluefakes import FakeSandbox
+
+        from ares.eval.blue.sandbox import SandboxSpec
+
+        self.pending: list[Path] = []
+        self.reaps = 0
+        self.inner = FakeSandbox(handler=self._handle,
+                                 spec=SandboxSpec(image="fake", workspace=ws))
+        self.ws = ws
+
+    def _handle(self, cmd: str) -> tuple[int, str, str]:
+        if "&" in cmd:  # `(sleep 3; echo x >> app.py) &`: lands later unless reaped
+            self.pending.append(self.ws / "app.py")
+        return 0, "", ""
+
+    def land(self) -> None:
+        for p in self.pending:
+            p.write_text(p.read_text() + "BG = 1\n")
+        self.pending.clear()
+
+    def reap(self) -> None:
+        self.reaps += 1
+        self.pending.clear()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.inner, name)
+
+
+def test_verify_reaps_background_writers_after_each_guarded_command(tmp_path: Path) -> None:
+    """QA4-1: the sandbox's stray processes are killed before the code guard runs, so
+    a background writer started in Verify never lands."""
+    task, _ = make_task(tmp_path)
+    box = _ReapingBox(task.workspace)
+
+    def later(*_a: object) -> object:
+        box.land()  # nothing pending: it was reaped
+        return calls(VERIFY)
+
+    llm = FakeLLM([calls(LOCALIZE), calls(ROOT), calls(FIX), calls("finish_patch"),
+                   calls(("shell", {"cmd": "(sleep 3; echo x >> app.py) &"})), later,
+                   calls(SUBMIT)])
+    arm = PhasedArm(ArmDeps(llm_factory=lambda: llm, trace_dir=tmp_path / "traces",
+                            sandbox_for=lambda _ws: box))
+    res = arm.remediate(task)
+    assert box.reaps >= 2  # after the shell call and on finish_verify
+    assert "BG" not in (task.workspace / "app.py").read_text() and "BG" not in res.diff
+
+
+def test_a_change_landing_before_finish_verify_is_reverted(tmp_path: Path) -> None:
+    """QA4-1: the guard runs again on finish_verify (a write after the last command)."""
+    task, _ = make_task(tmp_path)
+    ws = task.workspace
+
+    def late_write_then_finish(*_a: object) -> object:
+        (ws / "app.py").write_text((ws / "app.py").read_text() + "LATE = 1\n")
+        return calls(VERIFY)
+
+    llm = FakeLLM([calls(LOCALIZE), calls(ROOT), calls(FIX), calls("finish_patch"),
+                   late_write_then_finish, calls(SUBMIT)])
+    res = _arm(llm, tmp_path).remediate(task)
+    assert "LATE" not in (ws / "app.py").read_text() and "LATE" not in res.diff
+    assert "doc.owner" in res.diff
+    assert any("finish_verify" in n for n in res.harness_notes if "verify reverts" in n)
+
+
+def test_the_guard_runs_again_on_entry_to_report(tmp_path: Path) -> None:
+    """QA4-1: on entry to Report (from Verify) the code guard runs once more; here the
+    finish_verify guard is switched off to isolate the Report-entry check."""
+    from ares.blue.arms import phased as phased_mod
+
+    task, _ = make_task(tmp_path)
+    ws = task.workspace
+
+    class NoFinishGuard(PhasedArm):
+        def on_tool_output(self, state: phased_mod.PhasedRun):  # type: ignore[override]
+            base = super().on_tool_output(state)
+
+            def hook(name: str, out: phased_mod.ToolOutput) -> object:
+                if name == phased_mod.FINISH_VERIFY:
+                    (ws / "app.py").write_text((ws / "app.py").read_text() + "LATE = 1\n")
+                    return None
+                return base(name, out) if base else None
+
+            return hook
+
+    llm = FakeLLM([calls(LOCALIZE), calls(ROOT), calls(FIX), calls("finish_patch"),
+                   calls(VERIFY), calls(SUBMIT)])
+    res = NoFinishGuard(ArmDeps(llm_factory=lambda: llm,
+                                trace_dir=tmp_path / "traces")).remediate(task)
+    assert "LATE" not in (ws / "app.py").read_text() and "LATE" not in res.diff
+    assert any("report_entry" in n for n in res.harness_notes if "verify reverts" in n)

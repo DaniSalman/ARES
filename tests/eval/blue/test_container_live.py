@@ -153,3 +153,23 @@ def test_arm_derived_code_cannot_read_the_repo_env_or_other_fixes(
         assert out.stdout.strip().splitlines()[-1] == "0"  # no key in the arm's env
     finally:
         box.stop()
+
+
+def test_reap_kills_a_background_writer_before_it_lands(
+    host: GuardedRunner, tmp_path: Path
+) -> None:
+    """QA4-1 live: ``(sleep 2; echo x >> app.js) &`` from the arm's shell never lands
+    once the sandbox is reaped; the container (PID 1) keeps running."""
+    ws = _ws(tmp_path)
+    box = DockerSandbox(host, SandboxSpec(image=DEFAULT_IMAGE, workspace=ws,
+                                          protected=(), user=host_user())).start()
+    try:
+        res = box.exec(["bash", "-lc", "(sleep 2; echo BG >> app.js) >/dev/null 2>&1 &"],
+                       timeout=30)
+        assert res.returncode == 0, res.stderr
+        box.reap()
+        time.sleep(3)
+        assert (ws / "app.js").read_text() == "x\n"
+        assert box.exec(["bash", "-lc", "echo alive"], timeout=30).stdout.strip() == "alive"
+    finally:
+        box.stop()

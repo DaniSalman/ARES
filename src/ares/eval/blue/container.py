@@ -178,6 +178,19 @@ class DockerSandbox:
         """The tagged refused-write lines of every exec (kept host-side; readable after stop)."""
         return list(self._log)
 
+    def reap(self) -> None:
+        """Kill every process in the container except PID 1 (QA4-1).
+
+        ``kill -9 -1`` inside the container's PID namespace signals every process
+        the arm's uid owns except the namespace init (``sleep infinity``) and the
+        caller, so a background writer (``(sleep 3; echo x >> app.js) &``) started
+        by an earlier command cannot outlive the harness's check. Not run through
+        the shell wrapper, so nothing is counted as the arm's."""
+        if not self._started:
+            return
+        self.host.run([self.runtime, "exec", self.name, "/bin/sh", "-c",
+                       "kill -9 -1 2>/dev/null; exit 0"], target=LOOPBACK, timeout=30)
+
     def stop(self) -> None:
         if self._started:
             self._started = False
