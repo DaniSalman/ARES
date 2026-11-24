@@ -60,6 +60,7 @@ Per-run evaluator rules (the same for every arm, baseline included):
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -137,6 +138,10 @@ class RunConfig:
     price: PriceTable | None = None  # explicit table; else configs/prices.yaml, else litellm
     max_spend_usd: float | None = None  # hard cap on the evaluation's model spend
     prices_file: Path | None = PRICES_FILE
+    # N2: the GLOBAL spend ledger every invocation reads and appends (the CLI's
+    # --spend-ledger / ARES_SPEND_LEDGER, default eval-out/spend.jsonl). The cap
+    # applies to its total, across --out directories. None: this --out only.
+    spend_ledger: Path | None = None
 
 
 RETRY_BACKOFF_S = (30.0, 120.0)  # infrastructure model errors: retried twice
@@ -194,12 +199,40 @@ def prior_spend(out_dir: Path) -> float:
     return 0.0
 
 
+def _ledger_entries(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines()
+            if ln.strip()]
+
+
+def global_spend(ledger: Path, out_dir: Path) -> float:
+    """N2: spend so far for the cap: the global ledger's total, plus any attempt of
+    ``out_dir``'s own ledger the global one does not have (an ``--out`` directory
+    written before the global ledger existed, e.g. the 2026-11-24 smoke run)."""
+    entries = _ledger_entries(ledger)
+    out = str(out_dir.resolve())
+    known = {(e.get("out"), e.get("run_id"), e.get("attempt")) for e in entries}
+    local = [e for e in _ledger_entries(out_dir / SPEND_LEDGER)
+             if (out, e.get("run_id"), e.get("attempt")) not in known]
+    return sum(float(e["cost_usd"]) for e in [*entries, *local])
+
+
 def _ledger(out_dir: Path, run_id: str, attempt: int, cost: float, stopped_by: str | None,
-            source: str) -> None:
+            source: str, global_ledger: Path | None = None) -> None:
+    """Append one attempt to ``out_dir``'s ledger and (N2) the global one, flushed."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    with (out_dir / SPEND_LEDGER).open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"run_id": run_id, "attempt": attempt, "cost_usd": cost,
-                             "stopped_by": stopped_by, "price_source": source}) + "\n")
+    entry = {"run_id": run_id, "attempt": attempt, "cost_usd": cost,
+             "stopped_by": stopped_by, "price_source": source}
+    targets = [(out_dir / SPEND_LEDGER, entry)]
+    if global_ledger is not None:
+        targets.append((global_ledger, {**entry, "out": str(out_dir.resolve())}))
+    for path, line in targets:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
 
 
 class CapturingSandbox:
@@ -323,7 +356,9 @@ def run_eval(
             "litellm's price map, so every run would cost $0 and the cap would enforce "
             "nothing; add the model's prices to configs/prices.yaml")
     worst = price.worst_run(cfg.budget.max_tokens)
-    baseline = prior_spend(out_dir)  # spend already recorded in this --out directory
+    # spend already recorded: the global ledger (N2), else this --out directory's
+    baseline = global_spend(cfg.spend_ledger, out_dir) if cfg.spend_ledger is not None \
+        else prior_spend(out_dir)
     context = _settings(cfg, _arm_context(cfg, arm_context), scorable, executor, out_dir)
     context, boxes = _observed(context)
     arms = [get_arm(name, context) for name in cfg.arms]
@@ -377,7 +412,8 @@ def run_eval(
             ws = executor.workspace(case, dest / f"try{retry}")
             result = attempt(arm, case, exposure, ws)
             costs.append(spent[-1])
-            _ledger(out_dir, run_id, retry + 1, spent[-1], result.stopped_by, price.source)
+            _ledger(out_dir, run_id, retry + 1, spent[-1], result.stopped_by, price.source,
+                    cfg.spend_ledger)
             if config_failure(result):
                 raise EvalAbortedError(
                     f"{run_id}: configuration error ({result.stop_reason}): check the "
@@ -446,7 +482,9 @@ def run_eval(
     inputs = ReportInputs(cases={c.id: c for c in case_list}, excluded=excluded,
                           descends_from_freeze=descends_from_freeze, stopped=stopped,
                           llm_latencies_s=load_llm_latencies(records, out_dir),
-                          spend_usd=prior_spend(out_dir), spend_cap_usd=cfg.max_spend_usd)
+                          spend_usd=global_spend(cfg.spend_ledger, out_dir)
+                          if cfg.spend_ledger is not None else prior_spend(out_dir),
+                          spend_cap_usd=cfg.max_spend_usd, spend_ledger=cfg.spend_ledger)
     paths = write_report(out_dir, records, inputs)
     if aborted is not None:
         raise aborted

@@ -58,6 +58,7 @@ class ReportInputs:
     llm_latencies_s: Mapping[str, Sequence[float]] = field(default_factory=dict)
     spend_usd: float | None = None
     spend_cap_usd: float | None = None
+    spend_ledger: Path | None = None  # N2: the global ledger spend_usd was read from
 
 
 # --------------------------------------------------------------------------- #
@@ -229,6 +230,8 @@ def spend_block(inputs: ReportInputs) -> dict[str, float | None]:
     """The evaluation's spend so far against its cap (``None`` where unknown)."""
     spent, cap = inputs.spend_usd, inputs.spend_cap_usd
     return {
+        "ledger": str(inputs.spend_ledger) if inputs.spend_ledger is not None else
+        ("this --out directory" if spent is not None else None),
         "spent_usd": None if spent is None else round(spent, 6),
         "cap_usd": cap,
         "remaining_usd": None if spent is None or cap is None else round(cap - spent, 6),
@@ -556,7 +559,8 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
         f"${sp['spent_usd']:.4f} spent" + (
             f" of a ${sp['cap_usd']:.4f} cap (${sp['remaining_usd']:.4f} left, "
             f"{100 * sp['fraction_used']:.1f}% used)" if sp.get("cap_usd") else
-            " (no cap set)")) + ". Latency is the model-call span time from the traces.")
+            " (no cap set)") + f" (ledger: {sp.get('ledger')})") +
+        ". Latency is the model-call span time from the traces.")
     L.append("")
     L += _table(["arm / condition", "runs", "wall s p50/p95", "LLM call s p50/p95",
                  "LLM calls (runs traced)", "tokens in/out/cached", "tokens per run",

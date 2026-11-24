@@ -324,3 +324,12 @@ def test_trajectory_to_trace_from_a_saved_trajectory() -> None:
     assert trace.events[2].files_read == (FileSpan(path="app.py", start=1, end=4),)
     assert trace.events[2].bytes_read == 4 and trace.events[1].bytes_read == 0
     assert final_json(messages) == {}
+
+
+def test_baseline_model_makes_no_litellm_retries() -> None:
+    """N2: the baseline passes num_retries=0 to litellm, like the ARES backend."""
+    from ares.eval.blue.arms.baseline import build_model
+
+    model = build_model("deepseek/deepseek-chat", 0.7, {"model": {}})
+    assert model.config.model_kwargs["num_retries"] == 0
+    assert model.config.model_kwargs["temperature"] == 0.7

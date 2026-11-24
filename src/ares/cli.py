@@ -187,6 +187,15 @@ def _max_spend(flag: float | None) -> float | None:
     return value
 
 
+def _spend_ledger(flag: str | None) -> Path:
+    """N2: ``--spend-ledger``, else ``ARES_SPEND_LEDGER``, else ``eval-out/spend.jsonl``
+    (at the repository root): one ledger for every invocation, whatever its --out."""
+    from ares.eval.blue.cases import REPO_ROOT
+
+    raw = flag or os.environ.get("ARES_SPEND_LEDGER", "").strip()
+    return Path(raw).resolve() if raw else REPO_ROOT / "eval-out" / "spend.jsonl"
+
+
 def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: GuardedRunner,
               freeze: Callable[[str], bool] | None) -> int:
     from ares.eval.blue import cases as blue_cases
@@ -234,6 +243,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         model_name=_model_name(args.model),
         temperature=args.temperature,
         max_spend_usd=max_spend,
+        spend_ledger=_spend_ledger(args.spend_ledger),
     )
     from ares.eval.blue.arms import ArmContext
     from ares.eval.blue.container import DockerSandboxBackend, egress_check, sandbox_factory
@@ -315,6 +325,10 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--max-spend-usd", type=float, default=None,
                     help="Stop cleanly before a run would push the model spend over this "
                          "(default: $ARES_MAX_SPEND_USD, else no cap).")
+    eb.add_argument("--spend-ledger", default=None, metavar="JSONL",
+                    help="The global spend ledger the cap applies to, across --out "
+                         "directories (default: $ARES_SPEND_LEDGER, else "
+                         "eval-out/spend.jsonl).")
     eb.add_argument("--sandbox-image", default="ares-blue-sandbox:py3.12-node24",
                     help="The sandbox image (build: python -m ares.eval.blue.container build).")
     eb.add_argument("--commit", default=None,

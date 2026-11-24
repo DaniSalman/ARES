@@ -140,7 +140,12 @@ class ChatLiteLLMBackend:
         # the loop clamps every call's max_tokens to this (a provider 400s above it)
         self.max_output_tokens = (max_output_tokens if max_output_tokens is not None
                                   else model_max_output(model_name))
-        self._chat = ChatLiteLLM(model=model_name, temperature=temperature, **kwargs)
+        # N2: no hidden retries (litellm's num_retries, ChatLiteLLM's tenacity loop):
+        # every attempt is the evaluator's, so each one is counted and paid for once.
+        model_kwargs = {**dict(kwargs.pop("model_kwargs", {}) or {}), "num_retries": 0}
+        kwargs.setdefault("max_retries", 1)  # tenacity stop_after_attempt(1): one try
+        self._chat = ChatLiteLLM(model=model_name, temperature=temperature,
+                                 model_kwargs=model_kwargs, **kwargs)
 
     def complete(
         self, messages: Sequence[Message], tool_schemas: Sequence[Mapping[str, Any]],

@@ -518,6 +518,7 @@ def build_model(model_name: str, temperature: float, config: Mapping[str, Any],
     model_cfg = dict(config.get("model") or {})
     kwargs = dict(model_cfg.pop("model_kwargs", {}) or {})
     kwargs["temperature"] = temperature
+    kwargs["num_retries"] = 0  # N2: no litellm-internal retries (the evaluator retries)
     model_cfg.pop("model_name", None)
     return SingleAttemptLitellmModel(model_name=model_name, model_kwargs=kwargs,
                                      cost_tracking="ignore_errors", **model_cfg)

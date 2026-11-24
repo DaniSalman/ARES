@@ -200,3 +200,11 @@ def test_output_maximum_comes_from_the_offline_model_map() -> None:
     assert ChatLiteLLMBackend("deepseek/deepseek-chat").max_output_tokens <= 8192
     assert ChatLiteLLMBackend("deepseek/deepseek-chat",
                               max_output_tokens=1000).max_output_tokens == 1000
+
+
+def test_no_hidden_retries() -> None:
+    """N2: litellm's num_retries is 0 and ChatLiteLLM makes one attempt per call."""
+    backend = ChatLiteLLMBackend("deepseek/deepseek-chat", model_kwargs={"top_k": 3})
+    assert backend._chat.model_kwargs == {"top_k": 3, "num_retries": 0}  # noqa: SLF001
+    assert backend._chat.max_retries == 1  # noqa: SLF001
+    assert backend._chat._default_params["num_retries"] == 0  # noqa: SLF001

@@ -78,11 +78,13 @@ def test_cost_latency_block_on_synthetic_runs(make_record: RecordFactory,
     assert cl["cost_usd"]["p50"] == pytest.approx(0.025)
     assert cl["cost_usd"]["p95"] == pytest.approx(0.0385)
     assert cl["cost_per_strict_fix"] == pytest.approx(0.10 / 3)  # run r3 still reproduces
-    assert s["spend"] == {"spent_usd": 0.12, "cap_usd": 1.70, "remaining_usd": 1.58,
+    assert s["spend"] == {"ledger": "this --out directory", "spent_usd": 0.12,
+                          "cap_usd": 1.70, "remaining_usd": 1.58,
                           "fraction_used": pytest.approx(0.0706, abs=1e-4)}
     md = render_markdown(s)
     section = md.split("## Cost and latency")[1].split("## Emitted tests")[0]
-    assert "$0.1200 spent of a $1.7000 cap ($1.5800 left, 7.1% used)" in section
+    assert ("$0.1200 spent of a $1.7000 cap ($1.5800 left, 7.1% used) "
+            "(ledger: this --out directory)") in section
     assert "25.000/38.500" in section and "2.500/3.850" in section and "4 (2/4)" in section
     assert "$0.0250/$0.0250/$0.0385" in section and "$0.0333" in section
 
@@ -91,11 +93,12 @@ def test_no_traces_no_ledger_no_cap(make_record: RecordFactory) -> None:
     s = summarize(_records(make_record, {}))
     cl = s["conditions"][0]["cost_latency"]
     assert cl["llm_latency_s"] == {"p50": None, "p95": None, "n_calls": 0, "runs_with_trace": 0}
-    assert s["spend"] == {"spent_usd": None, "cap_usd": None, "remaining_usd": None,
+    assert s["spend"] == {"ledger": None, "spent_usd": None, "cap_usd": None, "remaining_usd": None,
                           "fraction_used": None}
     assert "Spend vs cap: n/a (no spend ledger)" in render_markdown(s)
     assert spend_block(ReportInputs(spend_usd=0.5)) == {
-        "spent_usd": 0.5, "cap_usd": None, "remaining_usd": None, "fraction_used": None}
+        "ledger": "this --out directory", "spent_usd": 0.5, "cap_usd": None,
+        "remaining_usd": None, "fraction_used": None}
     assert "(no cap set)" in render_markdown(summarize(_records(make_record, {}),
                                                        ReportInputs(spend_usd=0.5)))
 
