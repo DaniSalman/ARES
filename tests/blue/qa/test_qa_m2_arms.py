@@ -618,7 +618,6 @@ def test_blind_exposure_hides_every_payload_token_from_every_arm(tmp_path: Path,
     assert _blind_leaks(tmp_path, arm, _finding("Broken access control on documents")) == []
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-1")
 @pytest.mark.parametrize("title", ["IDOR on /doc with token tok_alice",
                                    "Role header set to adm1n grants admin"])
 def test_blind_exposure_hides_a_payload_token_quoted_in_the_title(tmp_path: Path,

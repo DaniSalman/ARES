@@ -201,3 +201,36 @@ def test_component_payload_path_segments_are_redacted() -> None:
     # Segments that do not occur in the payload source are not redacted.
     assert blind_component(IDOR.model_copy(update={"component": "GET /api/orders/77"})) \
         == "GET /api/orders/77"
+
+
+# QA3-1: the Title is redacted with the exact payload tokens too.
+TITLED = [
+    IDOR.model_copy(update={"title": "IDOR on /doc with token tok_alice"}),
+    IDOR.model_copy(update={"title": "tok_alice reads document 2"}),
+    SQLI.model_copy(update={"title": "' OR 1=1-- admin123"}),
+]
+
+
+def _exact_leaks(text: str, finding: Finding) -> list[str]:
+    """Exact payload tokens in any blind field other than class, target and endpoint."""
+    src, allowed = payload_source(finding), blind_allowed_text(finding)
+    exact = [t for t in exact_payload_tokens(src) if t not in allowed]
+    stated = ("Vulnerability class:", TARGET_LABEL, "Endpoint / component:")
+    return sorted({t for ln in text.splitlines() if not ln.startswith(stated)
+                   for t in exact if t in ln})
+
+
+@pytest.mark.parametrize("finding", [IDOR, SQLI, *TITLED,
+                                     *(Finding.model_validate(f)
+                                       for f in LAB_FINDINGS.values())])
+def test_no_exact_payload_token_in_any_blind_field(finding: Finding) -> None:
+    blind = render_blind(finding)
+    assert _exact_leaks(blind, finding) == []
+    assert _leaks(blind, finding) == []
+
+
+def test_a_title_that_cannot_be_cleaned_is_withheld() -> None:
+    assert "Title: (withheld in the blind report)" in render_blind(TITLED[2])
+    kept = render_blind(TITLED[0])
+    assert "Title: IDOR on /doc with token [redacted]" in kept
+    assert "Title: Document IDOR" in render_blind(IDOR)

@@ -225,23 +225,45 @@ IMPACT_LABEL = "Observed impact: "
 TARGET_LABEL = "Target: "
 
 
+TITLE_WITHHELD = "(withheld in the blind report)"
+_WORD_RE = re.compile(r"[A-Za-z]{3,}")
+
+
+def blind_title(finding: Finding) -> str:
+    """The title with every payload token removed, exact ones included (QA3-1).
+
+    A title is redacted like the impact line (:func:`exact_payload_tokens`, so an
+    underscore or letter+digit token such as ``tok_alice`` goes) plus the
+    punctuation tokens and windows used for the body. If fewer than two plain
+    words survive, or an exact token still remains, the title is withheld.
+    """
+    source = payload_source(finding)
+    allowed = blind_allowed_text(finding)
+    exact = {t for t in exact_payload_tokens(source) if t not in allowed}
+    safe = redact(finding.title, source, allowed, tokens=payload_tokens(source) | exact)
+    words = _WORD_RE.findall(safe.replace(REDACTED, " "))
+    if len(words) < 2 or any(t in safe for t in exact):
+        return TITLE_WITHHELD
+    return safe
+
+
 def render_blind(finding: Finding) -> str:
     """Class, endpoint, target and observed impact; no payload, vector or evidence."""
     impact = finding.poc.observed_side_effect.strip() if finding.poc else "(not observed)"
     body = "\n".join([
         "Security finding (blind report: no reproduction details)",
-        f"Title: {finding.title}",
         f"Severity: {finding.severity}",
         f"What it allows: {CLASS_IMPACT.get(finding.vuln_class, CLASS_IMPACT['other'])}",
     ])
     lines = _allowed_lines(finding)
     allowed = "\n".join(lines)
     source = payload_source(finding)
-    safe_body = redact(body, source, allowed)
+    head, rest = redact(body, source, allowed).split("\n", 1)
     safe_impact = redact(impact, source, allowed, tokens=exact_payload_tokens(source))
     # Class, target (scheme://host:port) and endpoint are stated; the rest is redacted.
     header = "\n".join([lines[0], f"{TARGET_LABEL}{blind_target(finding)}", *lines[1:]])
-    return f"{header}\n{safe_body}\n{IMPACT_LABEL}{safe_impact}\n"
+    return (f"{header}\n{head}\nTitle: {blind_title(finding)}\n{rest}\n"
+            f"{IMPACT_LABEL}{safe_impact}\n")
 
 
 def render_full(finding: Finding) -> str:
