@@ -33,15 +33,22 @@ Per-run evaluator rules (the same for every arm, baseline included):
   content policy, a bad request about the content) are scored. A call that ran
   out of wall time is a ``budget`` stop, not an error;
 - a test-split run must use the pre-registered shared temperature;
-- the spend cap (``RunConfig.max_spend_usd``, the CLI's ``--max-spend-usd`` or
-  ``ARES_MAX_SPEND_USD``): before each run, if the spend so far (every record's
-  cost plus failed attempts) plus one estimated run would exceed the cap, the
-  evaluation stops cleanly, writes the records and report so far, and marks the
-  report "stopped at spend cap".
+- the hard spend cap (``RunConfig.max_spend_usd``, the CLI's ``--max-spend-usd``
+  or ``ARES_MAX_SPEND_USD``): before EVERY attempt (infra retries included), if
+  the spend so far plus the worst case of one attempt (the whole token budget at
+  the dearer price, :func:`worst_run_cost`) would exceed the cap, the evaluation
+  stops cleanly, writes the records and report so far, and marks the report
+  "stopped at spend cap". The spend so far is this invocation's attempts plus
+  every attempt already in the ``--out`` directory's ``spend.jsonl`` ledger (else
+  its ``runs.jsonl``), so resuming cannot reset it. Prices come from
+  :mod:`ares.eval.blue.prices` (pinned ``configs/prices.yaml`` first, litellm's
+  map as fallback); a cap on an unpriced model is refused. Each record carries
+  ``attempts``, ``attempts_cost_usd`` and ``price_source``.
 """
 
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 import time
@@ -53,8 +60,9 @@ from typing import Any
 from ares.blue.errors import kind_from_reason
 from ares.eval.blue.arms import ArmContext, config_identity, get_arm
 from ares.eval.blue.cases import REPO_ROOT, BlueCase
-from ares.eval.blue.metrics import PriceTable, cost_of
+from ares.eval.blue.metrics import PriceTable
 from ares.eval.blue.oracles import OracleExecutor
+from ares.eval.blue.prices import PRICES_FILE, ResolvedPrice, resolve_price
 from ares.eval.blue.protocol import (
     BASE_TOOLS,
     SHARED_TEMPERATURE,
@@ -65,8 +73,9 @@ from ares.eval.blue.protocol import (
     RemediationTask,
     RunRecord,
     Usage,
+    read_jsonl,
 )
-from ares.eval.blue.report import ReportInputs, write_report
+from ares.eval.blue.report import RUNS_FILE, ReportInputs, write_report
 from ares.eval.blue.sandbox import EgressSelfTest, Sandbox, sandbox_counts
 from ares.eval.blue.selfcheck import validate_cases
 from ares.scope import ScopeError
@@ -105,8 +114,9 @@ class RunConfig:
     model_name: str = ""
     # One shared sampling temperature for every arm (pre-registered: 0.7).
     temperature: float = SHARED_TEMPERATURE
-    price: PriceTable | None = None
+    price: PriceTable | None = None  # explicit table; else configs/prices.yaml, else litellm
     max_spend_usd: float | None = None  # hard cap on the evaluation's model spend
+    prices_file: Path | None = PRICES_FILE
 
 
 RETRY_BACKOFF_S = (30.0, 120.0)  # infrastructure model errors: retried twice
@@ -134,21 +144,46 @@ def config_failure(result: RemediationResult) -> bool:
     return error_kind(result) == "config"
 
 
-def run_cost(usage: Usage, cfg: RunConfig) -> float:
-    """$ for ``usage``: the pinned price table, else litellm's offline map, else 0."""
-    if cfg.price is not None:
-        return cost_of(usage, cfg.price)
-    if not cfg.model_name:
-        return 0.0
-    from ares.blue.llm_litellm import cost_usd
+def run_price(cfg: RunConfig) -> ResolvedPrice:
+    """How this evaluation's runs are priced (:mod:`ares.eval.blue.prices`)."""
+    return resolve_price(cfg.model_name, cfg.price, cfg.prices_file)
 
-    return cost_usd(cfg.model_name, usage.tokens_in, usage.tokens_out, usage.tokens_cached)
+
+def run_cost(usage: Usage, cfg: RunConfig) -> float:
+    """$ for ``usage``: explicit table, else the pinned file, else litellm, else 0."""
+    return run_price(cfg).cost(usage)
 
 
 def worst_run_cost(cfg: RunConfig) -> float:
-    """A conservative cost of one run: the whole token budget at the dearer rate."""
-    tokens = cfg.budget.max_tokens
-    return max(run_cost(Usage(tokens_in=tokens), cfg), run_cost(Usage(tokens_out=tokens), cfg))
+    """A conservative cost of one attempt: the whole token budget at the dearer rate."""
+    return run_price(cfg).worst_run(cfg.budget.max_tokens)
+
+
+SPEND_LEDGER = "spend.jsonl"
+
+
+def prior_spend(out_dir: Path) -> float:
+    """Spend already recorded in ``out_dir``: the attempt ledger, else ``runs.jsonl``.
+
+    The ledger has every attempt (failed ones and those of aborted runs included),
+    so resuming in the same ``--out`` directory can never reset the cap.
+    """
+    ledger = out_dir / SPEND_LEDGER
+    if ledger.is_file():
+        return sum(float(json.loads(ln)["cost_usd"])
+                   for ln in ledger.read_text(encoding="utf-8").splitlines() if ln.strip())
+    runs = out_dir / RUNS_FILE
+    if runs.is_file():
+        return sum(r.cost_usd + r.attempts_cost_usd for r in read_jsonl(runs))
+    return 0.0
+
+
+def _ledger(out_dir: Path, run_id: str, attempt: int, cost: float, stopped_by: str | None,
+            source: str) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with (out_dir / SPEND_LEDGER).open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"run_id": run_id, "attempt": attempt, "cost_usd": cost,
+                             "stopped_by": stopped_by, "price_source": source}) + "\n")
 
 
 class CapturingSandbox:
@@ -259,6 +294,15 @@ def run_eval(
     if cfg.temperature != SHARED_TEMPERATURE and any(c.split == "test" for c in scorable):
         raise EvalAbortedError(f"test-split runs must use the pre-registered shared "
                                f"temperature {SHARED_TEMPERATURE}, not {cfg.temperature}")
+    price = run_price(cfg)
+    if cfg.max_spend_usd is not None and not price.priced:
+        raise EvalAbortedError(
+            f"a spend cap (--max-spend-usd / ARES_MAX_SPEND_USD) needs a priced model: "
+            f"{cfg.model_name or '(no model)'!r} is in neither configs/prices.yaml nor "
+            "litellm's price map, so every run would cost $0 and the cap would enforce "
+            "nothing; add the model's prices to configs/prices.yaml")
+    worst = price.worst_run(cfg.budget.max_tokens)
+    baseline = prior_spend(out_dir)  # spend already recorded in this --out directory
     context = _settings(cfg, _arm_context(cfg, arm_context), scorable, executor, out_dir)
     context, boxes = _observed(context)
     arms = [get_arm(name, context) for name in cfg.arms]
@@ -295,17 +339,24 @@ def run_eval(
                 for exposure in exposures:
                     for rep in range(cfg.repetitions):
                         run_id = f"{arm.name}:{case.id}:{exposure}:{rep}"
-                        if cfg.max_spend_usd is not None:
-                            estimate = max(spent) if spent else worst_run_cost(cfg)
-                            if sum(spent) + estimate > cfg.max_spend_usd:
-                                stopped = (f"stopped at spend cap: ${sum(spent):.4f} spent, "
-                                           f"next run estimated ${estimate:.4f}, cap "
-                                           f"${cfg.max_spend_usd:.4f} (before {run_id})")
-                                raise _SpendCapReached
                         dest = scratch / run_id.replace(":", "_")
+                        costs: list[float] = []  # this run's attempts
                         for retry in range(len(RETRY_BACKOFF_S) + 1):
+                            # QA3-2/V3: the hard cap is checked before EVERY attempt
+                            # (retries included) against the worst case of one attempt.
+                            total = baseline + sum(spent)
+                            if cfg.max_spend_usd is not None and \
+                                    total + worst > cfg.max_spend_usd:
+                                stopped = (f"stopped at spend cap: ${total:.4f} spent, next "
+                                           f"attempt estimated at worst ${worst:.4f}, cap "
+                                           f"${cfg.max_spend_usd:.4f} (before {run_id}, "
+                                           f"attempt {retry + 1})")
+                                raise _SpendCapReached
                             ws = executor.workspace(case, dest / f"try{retry}")
                             result = attempt(arm, case, exposure, ws)
+                            costs.append(spent[-1])
+                            _ledger(out_dir, run_id, retry + 1, spent[-1], result.stopped_by,
+                                    price.source)
                             if config_failure(result):
                                 raise EvalAbortedError(
                                     f"{run_id}: configuration error ({result.stop_reason}): "
@@ -332,12 +383,14 @@ def run_eval(
                             case, result, run_id=run_id, arm=arm.name, repetition=rep,
                             commit=cfg.commit, exposure=exposure, tools=cfg.tools,
                             model_name=context.model_name, temperature=cfg.temperature,
-                            cost_usd=spent[-1],
+                            cost_usd=costs[-1],
                             config=config_identity(arm.name, context.settings),
                             sandbox_write_denials=sum(c.protected_write_attempts
                                                       for c in counts),
                             sandbox_egress_denials=sum(c.scope_violation_attempts
-                                                       for c in counts)))
+                                                       for c in counts)).model_copy(update={
+                                "attempts": len(costs), "attempts_cost_usd": sum(costs[:-1]),
+                                "price_source": price.source}))
                         shutil.rmtree(dest, ignore_errors=True)
     except _SpendCapReached:
         pass

@@ -258,11 +258,14 @@ def test_spend_cap_stops_cleanly_and_marks_the_report(
     # $1 per input token: every run costs $10
     script["results"] = [RemediationResult(diff="", usage=Usage(tokens_in=10))]
     price = PriceTable(input_per_mtok=1e6, output_per_mtok=1e6)
-    cfg = _cfg(repetitions=5, price=price, max_spend_usd=25.0,
+    cfg = _cfg(repetitions=5, price=price, max_spend_usd=45.0,
                budget=Budget(max_tokens=20, max_tool_calls=5, max_wall_s=60))
     paths = _run(tmp_path, make_case("c1"), cfg)
-    # first run: estimate = 20 tokens x $1 = $20 <= 25; second: 10 + 10 <= 25; third: 30 > 25
-    assert len(records) == 2 and [r.cost_usd for r in records] == [10.0, 10.0]
+    # every attempt is estimated at its worst case, 20 tokens x $1 = $20 (QA3-2/V3):
+    # 0+20, 10+20, 20+20 <= 45; 30+20 > 45
+    assert len(records) == 3 and [r.cost_usd for r in records] == [10.0, 10.0, 10.0]
+    assert all(r.attempts == 1 and r.attempts_cost_usd == 0.0 and r.price_source == "config"
+               for r in records)
     summary = json.loads(paths["summary_json"].read_text())
     assert summary["stopped"].startswith("stopped at spend cap")
     assert "stopped at spend cap" in paths["summary_md"].read_text()
@@ -277,6 +280,44 @@ def test_spend_cap_refuses_a_first_run_that_could_exceed_it(
     paths = _run(tmp_path, make_case("c1"), cfg)
     assert records == [] and "spend cap" in json.loads(
         paths["summary_json"].read_text())["stopped"]
+
+
+def test_spend_cap_counts_spend_already_in_the_out_directory(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    """Resuming in the same --out directory cannot reset the cap (ledger spend.jsonl)."""
+    script["results"] = [RemediationResult(diff="", usage=Usage(tokens_in=10))]
+    price = PriceTable(input_per_mtok=1e6, output_per_mtok=1e6)
+    cfg = _cfg(repetitions=2, price=price, max_spend_usd=45.0,
+               budget=Budget(max_tokens=20, max_tool_calls=5, max_wall_s=60))
+    _run(tmp_path, make_case("c1"), cfg)
+    assert len(records) == 2
+    ledger = [json.loads(ln) for ln in (tmp_path / "out" / "spend.jsonl").read_text()
+              .splitlines()]
+    assert [e["cost_usd"] for e in ledger] == [10.0, 10.0]
+    assert run_mod.prior_spend(tmp_path / "out") == 20.0
+    records.clear()
+    paths = _run(tmp_path, make_case("c1"), cfg)  # 20 already spent: 20+20 <= 45, 30+20 > 45
+    assert len(records) == 1
+    assert "spend cap" in json.loads(paths["summary_json"].read_text())["stopped"]
+
+
+def test_pinned_prices_price_deepseek_and_records_say_so() -> None:
+    from ares.eval.blue.prices import UNPRICED, load_pinned, resolve_price
+
+    pinned = load_pinned()
+    table, label = pinned["deepseek/deepseek-chat"]
+    assert (table.input_per_mtok, table.cached_per_mtok, table.output_per_mtok) == (
+        0.28, 0.028, 0.42)
+    assert pinned["deepseek-chat"][1] == label and label.startswith("pinned:deepseek/")
+    price = resolve_price("deepseek/deepseek-chat")
+    assert price.source == label
+    # 1M uncached in + 1M cached in + 1M out
+    assert price.cost(Usage(tokens_in=2_000_000, tokens_cached=1_000_000,
+                            tokens_out=1_000_000)) == pytest.approx(0.28 + 0.028 + 0.42)
+    assert price.worst_run(1_000_000) == pytest.approx(0.42)
+    assert resolve_price("someproxy/unknown-model-x").source == UNPRICED
+    assert resolve_price("x", PriceTable(input_per_mtok=1, output_per_mtok=1)).source == "config"
 
 
 def test_cli_reads_the_spend_cap_from_flag_or_env(monkeypatch: pytest.MonkeyPatch) -> None:

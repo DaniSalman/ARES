@@ -273,7 +273,14 @@ class RunRecord(_Model):
     result: RemediationResult
     oracles: OracleOutcomes
     tamper: bool = False
-    cost_usd: float = 0.0
+    cost_usd: float = 0.0  # the scored attempt's model cost
+    # V11: attempts made for this run (infra retries included) and the cost of the
+    # failed ones; the run's total spend is cost_usd + attempts_cost_usd.
+    attempts: int = Field(default=1, ge=1)
+    attempts_cost_usd: float = Field(default=0.0, ge=0.0)
+    # Where the price came from: config, pinned:<model>@<date> (configs/prices.yaml),
+    # litellm (fallback) or unpriced. None: a legacy record.
+    price_source: str | None = None
     # Who authored the executed diff: an arm (sandbox only) or the team (reference
     # fix / empty diff, host allowed). See ares.eval.blue.backend.
     provenance: Literal["arm", "reference"] = "arm"

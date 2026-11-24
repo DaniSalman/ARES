@@ -367,16 +367,17 @@ def test_control_spend_cap_stops_cleanly_with_a_marked_report(
     tmp_path: Path, records: list[RunRecord], cost_arm: dict[str, Any],
 ) -> None:
     cost_arm["results"] = [_spend(10)]
+    # QA3-2/V3: each attempt is estimated at its worst case ($20): after 0, 10 and 20
+    # spent the next run still fits a $45 cap (<= 45), after 30 it does not (50 > 45).
     cfg = RunConfig(arms=(CostArm.name,), budget=TINY, commit="c", repetitions=5,
-                    price=PRICE, max_spend_usd=25.0)
+                    price=PRICE, max_spend_usd=45.0)
     paths = _run(tmp_path, cfg)
-    assert len(records) == 2
+    assert len(records) == 3
     summary = json.loads(paths["summary_json"].read_text())
     assert summary["stopped"].startswith("stopped at spend cap")
     assert "stopped at spend cap" in paths["summary_md"].read_text()
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-2")
 def test_spend_cap_is_never_exceeded(tmp_path: Path, records: list[RunRecord],
                                      cost_arm: dict[str, Any]) -> None:
     """After the first run the estimate is max(observed), not the worst case: a cheap
@@ -389,7 +390,6 @@ def test_spend_cap_is_never_exceeded(tmp_path: Path, records: list[RunRecord],
     assert sum(r.cost_usd for r in records) <= 20.0
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-2")
 def test_spend_cap_is_checked_before_an_infra_retry(tmp_path: Path, records: list[RunRecord],
                                                     cost_arm: dict[str, Any]) -> None:
     """Failed attempts are summed into the spend but the cap is checked only before a
@@ -403,7 +403,6 @@ def test_spend_cap_is_checked_before_an_infra_retry(tmp_path: Path, records: lis
     assert len(cost_arm["arm"].tasks) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-9")
 def test_a_spend_cap_on_an_unpriced_model_is_refused(tmp_path: Path, records: list[RunRecord],
                                                      cost_arm: dict[str, Any]) -> None:
     """No price table and a model litellm's offline map does not know: every run costs
