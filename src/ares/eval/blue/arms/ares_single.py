@@ -73,7 +73,7 @@ class AresBlueSingleStub:
             sandbox.stop()
         return RemediationResult(
             diff="",
-            final_report=f"{NAME} stub: no patch produced (placeholder arm).",
+            harness_notes=(f"[ARES {NAME} stub: no patch produced (placeholder arm)]",),
             finding_verdict="unable_to_fix",
             flagged_instructions=tuple(flagged),
             usage=Usage(tool_calls=calls, wall_s=time.monotonic() - start),

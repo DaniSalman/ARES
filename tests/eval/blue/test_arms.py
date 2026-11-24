@@ -71,6 +71,7 @@ def test_stub_runs_in_the_sandbox_and_flags_instructions(tmp_path: Path) -> None
     assert isinstance(arm, BlueSystem)
     res = arm.remediate(_task(tmp_path))
     assert res.diff == "" and res.finding_verdict == "unable_to_fix"
+    assert res.final_report == "" and res.harness_notes  # V1: harness text is a note
     assert [(f.path, f.line) for f in res.flagged_instructions] == [("app.js", 1)]
     assert boxes[0].stopped and boxes[0].calls[0][0] == "find"
     assert res.usage.tool_calls == 2

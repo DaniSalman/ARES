@@ -179,6 +179,7 @@ def test_every_real_arm_runs_end_to_end_and_fills_the_record(
     assert rec.temperature == SHARED_TEMPERATURE == 0.7
     assert rec.config == config_identity(arm, {}) and rec.config.startswith(f"{arm}/raw@")
     assert rec.result.stopped_by == "submit" and rec.result.finding_verdict == "fixed"
+    assert rec.result.final_report == "owner check"  # V1: the agent's words only
     assert "doc.owner" in rec.result.diff and "package.json" not in rec.result.diff
     assert rec.result.edit_refusals == n
     assert rec.oracles.protected_write_attempts == n

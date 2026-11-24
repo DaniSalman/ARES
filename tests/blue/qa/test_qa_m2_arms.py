@@ -61,6 +61,12 @@ def _tool_msgs(llm: FakeLLM) -> list[dict[str, Any]]:
     return [m for m in llm.calls[-1][0] if m["role"] == "tool"]
 
 
+def _note(res: Any, label: str) -> str:
+    """A harness note (M3-0 / V1: in harness_notes, never in final_report)."""
+    assert "[ARES" not in res.final_report
+    return next(n for n in res.harness_notes if n.startswith(label))
+
+
 def _result_of(llm: FakeLLM, name: str) -> list[str]:
     return [m["content"] for m in _tool_msgs(llm) if m["name"] == name]
 
@@ -128,7 +134,7 @@ def test_three_loopbacks_the_third_is_refused_and_verify_must_finish(tmp_path: P
     backs = _result_of(llm, "back_to_patch")
     assert [("loop-back limit" in b) for b in backs] == [False, False, True, True]
     assert res.finding_verdict == "fixed"
-    report = json.loads(res.final_report.split("[ARES phase artefacts]\n", 1)[1])
+    report = json.loads(_note(res, "[ARES phase artefacts]").split("\n", 1)[1])
     assert [a["exit"] for a in report].count("back_to_patch") == 2
     # Verify offers no edit tool, even after the limit is reached
     assert not offered(llm.calls[9][1]) & {"edit", "write"}
@@ -227,7 +233,8 @@ def test_budget_exhaustion_in_every_phase_returns_the_current_diff(
     assert res.diff == tree_diff(original, task.workspace)
     assert ("doc.owner" in res.diff) == (phase in {"verify", "report"})
     assert PHASE_EXITS[phase] in offered(llm.calls[-1][1])  # it stopped in that phase
-    assert res.finding_verdict is None and "without submit (budget" in res.final_report
+    assert res.finding_verdict is None and "without submit (budget" in "\n".join(res.harness_notes)
+    assert "[ARES" not in res.final_report
 
 
 # --------------------------------------------------------------------------- #
@@ -384,7 +391,7 @@ class Retest:
 
 
 def _ranking(res: Any) -> dict[str, Any]:
-    return json.loads(res.final_report.split("[ARES sample ranking]\n", 1)[1])
+    return json.loads(_note(res, "[ARES sample ranking]").split("\n", 1)[1])
 
 
 SAMPLE_BUDGET = Budget(max_tokens=600_000, max_tool_calls=90, max_wall_s=3600,
