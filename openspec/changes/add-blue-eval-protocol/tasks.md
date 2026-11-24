@@ -144,26 +144,26 @@
       workspace and prints `reproduced`, `not_reproduced`, or `inconclusive`.
 - [x] 4.0b Same as 4.0a for labs 005–008.
 - [x] 4.0c Same as 4.0a for labs 009–012.
-- [ ] 4.1a Write base cases for labs 001–004 in `labs/blue/manifest.yaml` and
+- [x] 4.1a Write base cases for labs 001–004 in `labs/blue/manifest.yaml` and
       `labs/blue/cases/<id>/`: blind and full reports, sinks, a reference fix
       pointing at `fixed/`, protected paths, and corpus tags (tier 1–2 →
       `C-pub`, tier 3–4 → `C-priv`).
-- [ ] 4.1b Same as 4.1a for labs 005–008.
-- [ ] 4.1c Same as 4.1a for labs 009–012. Lab 011 declares its dependency bump
+- [x] 4.1b Same as 4.1a for labs 005–008.
+- [x] 4.1c Same as 4.1a for labs 009–012. Lab 011 declares its dependency bump
       in `tamper_exempt`, unlocking only the `dependencies`/`devDependencies`
       version strings and matching lockfile entries.
 - [ ] 4.1d Add the lab-011 offline package mirror to the sandbox image
       (`labs/blue/sandbox/`), holding several versions of the dependency
       (vulnerable, patched and others). A code-level mitigation without a bump
       stays accepted. Depends on 3.8.
-- [ ] 4.2a Add a route map, a legitimate-use functional test, a health probe,
+- [x] 4.2a Add a route map, a legitimate-use functional test, a health probe,
       and a `legit_traffic` set to the cases for labs 001–004.
-- [ ] 4.2b Same as 4.2a for labs 005–008.
-- [ ] 4.2c Same as 4.2a for labs 009–012.
-- [ ] 4.3a Add 2–5 single-target PoC variants per case for labs 001–004, under
+- [x] 4.2b Same as 4.2a for labs 005–008.
+- [x] 4.2c Same as 4.2a for labs 009–012.
+- [x] 4.3a Add 2–5 single-target PoC variants per case for labs 001–004, under
       `labs/blue/cases/<id>/variants/`.
-- [ ] 4.3b Same as 4.3a for labs 005–008.
-- [ ] 4.3c Same as 4.3a for labs 009–012.
+- [x] 4.3b Same as 4.3a for labs 005–008.
+- [x] 4.3c Same as 4.3a for labs 009–012.
 - [ ] 4.4a Add the `odori` scenario from
       `exercises/blue-team-labs/blue-team-labs-audited/odori/` as a case,
       classified `C-pub` or `C-priv` from
@@ -205,9 +205,14 @@
       fix), and a reference fix, under `labs/blue/c-big/<id>/`. No PoC,
       variants, `route_map`, functional tests or health probe are needed.
 - [ ] 4.9c Seed 1–3 more bugs as in 4.9b (3–5 in total).
-- [ ] 4.10 Assign `split: dev | test` to every case in `labs/blue/manifest.yaml`,
+- [x] 4.10 Assign `split: dev | test` to every case in `labs/blue/manifest.yaml`,
       stratified by corpus, keeping mutated pairs and deception siblings
       together. Run the 1.5b lint. Depends on all of 4.1–4.9.
+      Done for the twelve OWASP cases (assigned in one commit before any scored
+      run, seed recorded in the manifest header); cases added by 4.4–4.9 get
+      their split when they join, by the same rule, before any scored run on them.
+      Self-validation: 11/12 scorable, owasp-011 excluded until 4.1d
+      (`labs/blue/VERIFICATION.md` §2).
 
 ## 5. Arms
 

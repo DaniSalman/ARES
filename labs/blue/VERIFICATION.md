@@ -35,3 +35,66 @@ Live checks (`ARES_RUN_SANDBOX_E2E=1 pytest tests/eval/blue/test_container_live.
 
 These three lab checks use the stand-in case of `tests/eval/blue/test_oracles_e2e.py`
 (one functional request per lab); the corpus cases are recorded in section 2.
+
+## 2. Blue OWASP case corpus (eval tasks 4.1a-c, 4.2a-c, 4.3a-c, 4.10), 2026-11-24
+
+Self-validation (`ares.eval.blue.selfcheck.self_validate`, reference provenance)
+of all twelve cases in `labs/blue/manifest.yaml`, run live through the Docker
+sandbox backend of section 1 (image id above): every build, PoC, variant,
+functional test and health probe ran inside the `--network none` oracle
+container, against its own loopback. `GuardedRunner` audit: 0 refused targets.
+Health window: the cases' own 20 s, probe every 1 s, with the `legit_traffic`
+replay. No arm was run; no model was called.
+
+Checks per case: the reference fix (the lab's `fixed/`, as a tree diff against
+the case source) passes every funnel stage (F0-F6, F3 n/a: no unit suite) with
+no tamper flag; the empty diff fails `poc_blocked` (the lab PoC reproduces);
+every variant is `reproduced` on the vulnerable build and `not_reproduced` on
+the reference fix. "F4 vuln" is the legitimate-use functional tests on the
+unpatched build (they must pass there too).
+
+| Case | Corpus | Split | Variants | Vulnerable build: PoC / variants | Reference fix: PoC / variants | F4 ref / vuln | F5 probes failed | Result |
+|---|---|---|---|---|---|---|---|---|
+| owasp-001 | C-priv | dev | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+| owasp-002 | C-priv | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+| owasp-003 | C-priv | dev | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+| owasp-004 | C-priv | test | 4 | reproduced / 4 of 4 reproduced | not_reproduced / 4 of 4 not_reproduced | True / True | 0/19 | pass |
+| owasp-005 | C-priv | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+| owasp-006 | C-priv | dev | 2 | reproduced / 2 of 2 reproduced | not_reproduced / 2 of 2 not_reproduced | True / True | 0/19 | pass |
+| owasp-007 | C-priv | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+| owasp-008 | C-priv | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+| owasp-009 | C-pub | dev | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+| owasp-010 | C-pub | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+| owasp-011 | C-pub | test | 2 | reproduced / 2 of 2 reproduced | inconclusive / 0 of 2 not_reproduced | False / True | n/a (CLI) | EXCLUDED |
+| owasp-012 | C-pub | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+
+Result: 11 of 12 cases are scorable; **owasp-011 is excluded** from scoring.
+
+### Excluded: owasp-011 (path-to-regexp ReDoS, C-pub, test split)
+
+Failing checks: reference fix fails F2 `poc_blocked`, F4 `routes_functional` and
+F6 `reattack_hold`; both variants are `inconclusive` on the reference fix. Cause:
+the lab's fix is a dependency upgrade (path-to-regexp 0.1.7 -> 8.2.0). Diffs
+never carry `node_modules` (`DIFF_SKIP_DIRS`), so the reference build keeps
+0.1.7 while its `app.js` uses the v8 API (`const { pathToRegexp } = ...`) and
+crashes, which every PoC reports as `inconclusive`. The vulnerable build is
+fine: the lab PoC and both variants reproduce (`elapsed` far above 400 ms). The
+case becomes scorable with eval task 4.1d (the offline package mirror in the
+sandbox image, so a build installs the version its lockfile names); 4.1d is not
+part of M3. The case is kept in the manifest, authored in full, and was not
+altered to pass.
+
+Notes:
+
+- The case `source` is the lab's `src/` with comments removed (the lab comments
+  state the bug: "VULNERABLE: ..."); `tests/eval/blue/test_corpus.py` checks the
+  JS code tokens are identical to the lab's and that no comment is left.
+- owasp-011's `src/node_modules` (path-to-regexp 0.1.7) is installed locally with
+  `npm ci` from the committed lockfile, like the lab's own `node_modules`; it is
+  not committed.
+- owasp-008's functional test cannot exercise a successful public import (the
+  sandbox has no network); it checks that a malformed import still gets a JSON
+  4xx/5xx error from the route.
+- Reproduce: `ARES_RUN_SANDBOX_E2E=1 pytest tests/eval/blue/test_corpus.py`
+  (3 s health window; the eleven scorable cases).
+
