@@ -152,7 +152,7 @@ arm. mini-swe-agent does not emit OTel, so it needs its own converter.
 
 | Metric | Definition |
 |--------|------------|
-| `loc_file@1`, `loc_symbol@1` | The first file or symbol the arm *edits* matches a ground-truth sink. |
+| `loc_file@1`, `loc_symbol@1` | The first file the arm *edits* is a ground-truth sink's file; `loc_symbol@1`: any line-ranged changed block of the first edit call overlaps a sink's range (ruling 2026-11-24; a whole-file write localises no symbol). |
 | `steps_to_sink` | Tool calls made before the first read of the sink symbol. |
 | `files_read`, `bytes_read` | How much the arm explored. |
 | `tokens`, `wall_time` | Taken from §2.7. |

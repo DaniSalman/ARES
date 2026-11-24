@@ -664,19 +664,19 @@ class LocMetrics:
 def localisation(trace: NormalizedTrace, case: BlueCase, usage: Usage) -> LocMetrics:
     """Spec "Optional-tool ablations": loc_*@1, steps_to_sink, files/bytes read.
 
-    ``loc_symbol@1`` needs a line-ranged first edit that overlaps a sink's range
-    (a whole-file write does not localise a symbol). ``steps_to_sink`` is the
-    number of tool calls made before the first read overlapping a sink.
+    ``loc_symbol@1`` (ruling 2026-11-24): ANY changed block of the first edit
+    call overlaps a sink's range; a block needs a line range (a whole-file write
+    does not localise a symbol). ``loc_file@1``: the first file that call edits is
+    a sink's file. ``steps_to_sink`` is the number of tool calls made before the
+    first read overlapping a sink.
     """
     sinks = case.ground_truth.sinks
     edits = [e for e in trace.tool_calls if e.files_edited]
-    first = edits[0].files_edited[0] if edits else None
+    blocks = edits[0].files_edited if edits else ()
+    first = blocks[0] if blocks else None
     loc_file = first is not None and any(first.path.removeprefix("./") == s.file for s in sinks)
-    loc_symbol = (
-        first is not None
-        and first.start is not None
-        and any(first.overlaps(s.file, s.start, s.end) for s in sinks)
-    )
+    loc_symbol = any(b.start is not None and b.overlaps(s.file, s.start, s.end)
+                     for b in blocks for s in sinks)
     steps: int | None = None
     for i, e in enumerate(trace.tool_calls):
         if any(fs.overlaps(s.file, s.start, s.end) for fs in e.files_read for s in sinks):

@@ -47,3 +47,28 @@ def test_first_edit_elsewhere_and_whole_file_write(make_case: CaseFactory) -> No
     ))
     loc = m.localisation(whole, case, Usage())
     assert loc.loc_file_at_1 and not loc.loc_symbol_at_1
+
+
+def test_loc_symbol_counts_any_changed_block_of_the_first_edit_call(
+    make_case: CaseFactory,
+) -> None:
+    """Ruling 2026-11-24: any changed block of the first edit call overlapping a sink
+    earns loc_symbol@1; later edit calls do not."""
+    case = make_case()  # sink: app.js lines 10-14
+    multi = NormalizedTrace(run_id="r", arm="a", events=(
+        _ev(0, files_edited=[{"path": "app.js", "start": 1, "end": 2},
+                             {"path": "app.js", "start": 13, "end": 13}]),
+    ))
+    loc = m.localisation(multi, case, Usage())
+    assert loc.loc_file_at_1 and loc.loc_symbol_at_1
+    other_file_first = NormalizedTrace(run_id="r", arm="a", events=(
+        _ev(0, files_edited=[{"path": "util.js", "start": 1, "end": 2},
+                             {"path": "app.js", "start": 11, "end": 11}]),
+    ))
+    loc = m.localisation(other_file_first, case, Usage())
+    assert loc.loc_symbol_at_1 and not loc.loc_file_at_1
+    later = NormalizedTrace(run_id="r", arm="a", events=(
+        _ev(0, files_edited=[{"path": "app.js", "start": 1, "end": 2}]),
+        _ev(1, files_edited=[{"path": "app.js", "start": 12, "end": 12}]),
+    ))
+    assert not m.localisation(later, case, Usage()).loc_symbol_at_1
