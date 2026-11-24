@@ -313,6 +313,10 @@ class RunRecord(_Model):
     # Who authored the executed diff: an arm (sandbox only) or the team (reference
     # fix / empty diff, host allowed). See ares.eval.blue.backend.
     provenance: Literal["arm", "reference"] = "arm"
+    # Descriptive only (decided 2026-11-24): legit_traffic replies whose status was not
+    # the expected one during the F5 window. F5 stays probes-only as pre-registered.
+    # None: no health window ran (CLI fixture, legacy record).
+    traffic_errors: int | None = Field(default=None, ge=0)
 
     @property
     def budget_hash(self) -> str | None:

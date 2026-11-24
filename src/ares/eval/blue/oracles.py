@@ -370,6 +370,7 @@ class Execution:
                 + sandbox_egress_denials,
             }),
             tamper=self.tamper.tamper, cost_usd=cost_usd, provenance=self.provenance,
+            traffic_errors=self.health.traffic_errors if self.health is not None else None,
         )
 
 

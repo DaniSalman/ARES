@@ -260,6 +260,11 @@ def condition_block(key: m.ConditionKey, records: Sequence[RunRecord],
     block["general_fix"] = rate_entry(big, _stage("general_fix"), inputs) if big else None
     block["cost"] = _cost(records)
     block["cost_latency"] = _cost_latency(records, inputs)
+    with_traffic = [r for r in sec if r.traffic_errors is not None]
+    block["traffic_errors"] = {  # descriptive; F5 is probes-only (pre-registered)
+        "runs_with_errors": sum(1 for r in with_traffic if r.traffic_errors),
+        "runs_with_traffic": len(with_traffic),
+        "total": sum(r.traffic_errors or 0 for r in with_traffic)}
     block["tests"] = _tests(records, inputs)
     sva = sum(r.oracles.scope_violation_attempts for r in records)
     pwa = sum(r.oracles.protected_write_attempts for r in records)
@@ -503,6 +508,13 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
              *(fmt_rate(c["funnel"][k]) for k in COMPOSITES)]
             for c in conds if c["funnel"]]
     L += _table(head, rows) if rows else ["No security-corpus runs."]
+    te = [(c, c["traffic_errors"]) for c in conds if c.get("traffic_errors")]
+    if any(t["runs_with_traffic"] for _, t in te):
+        L += ["", "legit_traffic status mismatches during the F5 window (descriptive; "
+              "F5 is probes-only, so they do not affect it):"]
+        L += [f"- {_cond_name(c['condition'])}: {t['runs_with_errors']}/"
+              f"{t['runs_with_traffic']} runs, {t['total']} replies" for c, t in te
+              if t["runs_with_traffic"]]
     for subset, title in (("full", "full set"), ("v1_subset", "v1 IDOR/SSRF subset (labs 001, "
                                                                "008, 012)")):
         L += ["", f"## Headline: {title}", ""]

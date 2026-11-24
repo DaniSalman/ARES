@@ -131,3 +131,18 @@ def test_recompute_reads_the_ledger_traces_and_cap(make_record: RecordFactory,
     assert s["spend"]["cap_usd"] == 0.15
     assert s["conditions"][0]["cost_latency"]["llm_latency_s"]["runs_with_trace"] == 1
     assert s["conditions"][0]["cost_latency"]["llm_latency_s"]["p50"] == 1.0
+
+
+def test_traffic_errors_are_reported_next_to_the_funnel(make_record: RecordFactory) -> None:
+    """Decided 2026-11-24: traffic_errors is descriptive; F5 stays probes-only."""
+    from ares.eval.blue.metrics import funnel
+
+    recs = [make_record("r0", traffic_errors=0), make_record("r1", traffic_errors=3),
+            make_record("r2")]
+    assert funnel(recs[1]).f5  # a mismatch does not fail F5
+    s = summarize(recs)
+    assert s["conditions"][0]["traffic_errors"] == {"runs_with_errors": 1,
+                                                    "runs_with_traffic": 2, "total": 3}
+    md = render_markdown(s)
+    assert "legit_traffic status mismatches during the F5 window" in md
+    assert ": 1/2 runs, 3 replies" in md
