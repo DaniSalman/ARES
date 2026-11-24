@@ -40,6 +40,9 @@ class GitHub:
 
     # --- low-level REST / GraphQL ---
     def _req(self, method: str, url: str, body: dict | None = None) -> dict:
+        # The token goes only to the GitHub API (semgrep dynamic-urllib-use, 2026-11-24).
+        if not url.startswith(API + "/"):
+            raise ValueError(f"refusing a request outside {API}/: {url}")
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)  # noqa: S310 - github api https only
         req.add_header("Authorization", f"Bearer {self.token}")
@@ -49,7 +52,8 @@ class GitHub:
             req.add_header("Content-Type", "application/json")
         for attempt in range(4):
             try:
-                with urllib.request.urlopen(req) as resp:  # noqa: S310 (github api only)
+                # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected  # noqa: E501
+                with urllib.request.urlopen(req) as resp:  # noqa: S310 (checked above: github api only)
                     return json.loads(resp.read() or "{}")
             except urllib.error.HTTPError as exc:
                 if exc.code in (403, 429) and attempt < 3:  # rate limit backoff

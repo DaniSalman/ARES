@@ -1,0 +1,13 @@
+# gitleaks configuration (add-agentops-devsecops-deploy 2.4). Default rules, plus
+# one path allowlist: labs/ and exercises/ are intentionally vulnerable trees whose
+# demo credentials (tok_mallory, alice-token, ...) only work against loopback lab
+# apps. Individual false positives elsewhere are listed by fingerprint in
+# .gitleaksignore, never by path, so a real secret added later is still caught.
+title = "ARES"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Intentionally vulnerable lab and exercise trees (loopback demo credentials)"
+paths = ['''^labs/''', '''^exercises/''']
