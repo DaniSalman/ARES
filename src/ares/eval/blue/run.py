@@ -179,6 +179,39 @@ def run_cost(usage: Usage, cfg: RunConfig) -> float:
     return run_price(cfg).cost(usage)
 
 
+# N8: the confirmatory (test-split) budget is pre-registered as the dev screen's.
+DEV_SCREEN_BUDGET_FILE = REPO_ROOT / "configs" / "blue" / "dev-screen" / "budget.yaml"
+
+
+def confirmatory_budget_hash(path: Path = DEV_SCREEN_BUDGET_FILE) -> str:
+    """The budget hash every test-split run must have: the dev-screen budget's."""
+    import yaml
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return budget_hash(Budget.model_validate(data)) or ""
+
+
+def split_problems(cases: Sequence[BlueCase], cfg: RunConfig, bhash: str | None,
+                        descends_from_freeze: Callable[[str], bool] | None) -> list[str]:
+    """Why test-split cases may not run (N7, N8); empty when they may or there are none."""
+    tests = sorted(c.id for c in cases if c.split == "test")
+    if not tests:
+        return []
+    problems = []
+    if cfg.temperature != SHARED_TEMPERATURE:
+        problems.append(f"test-split runs must use the pre-registered shared temperature "
+                        f"{SHARED_TEMPERATURE}, not {cfg.temperature}")
+    if descends_from_freeze is None:
+        problems.append("no --freeze-tag was given")
+    elif not descends_from_freeze(cfg.commit):
+        problems.append(f"commit {cfg.commit} does not descend from the freeze tag")
+    want = confirmatory_budget_hash()
+    if bhash != want:
+        problems.append(f"budget {bhash} is not the pre-registered confirmatory budget "
+                        f"{want} (configs/blue/dev-screen/budget.yaml)")
+    return [f"test-split case(s) {', '.join(tests[:5])}: {p}" for p in problems]
+
+
 def worst_run_cost(cfg: RunConfig) -> float:
     """A conservative cost of one attempt: the whole token budget at the dearer rate."""
     return run_price(cfg).worst_run(cfg.budget.max_tokens)
@@ -342,8 +375,14 @@ def run_eval(
     current: CurrentTask | None = None,
 ) -> dict[str, Path]:
     """Run the evaluation and write the report; see the module docstring."""
-    egress_check()  # raises SandboxEgressError: abort before any scored run
     case_list = list(cases)
+    pre_budget = cfg.budget if "retest" in cfg.tools else \
+        cfg.budget.model_copy(update={"max_retest_calls": 0})
+    problems = split_problems(case_list, cfg, budget_hash(pre_budget),
+                                   descends_from_freeze)
+    if problems:  # N7/N8: before anything starts, self-validation included
+        raise EvalAbortedError("; ".join(problems))
+    egress_check()  # raises SandboxEgressError: abort before any scored run
     scorable, excluded = validate_cases(executor, case_list)
     if cfg.temperature != SHARED_TEMPERATURE and any(c.split == "test" for c in scorable):
         raise EvalAbortedError(f"test-split runs must use the pre-registered shared "

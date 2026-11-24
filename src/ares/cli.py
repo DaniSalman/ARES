@@ -210,8 +210,14 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
               file=sys.stderr)
         return 2
     cases = blue_cases.load_manifest(manifest).cases
-    if args.split:
-        cases = tuple(c for c in cases if c.split == args.split)
+    if not args.split:  # N7: never an implicit "every split" run
+        print("ABORTED: --split dev|test is required for a run", file=sys.stderr)
+        return 2
+    cases = tuple(c for c in cases if c.split == args.split)
+    if any(c.split == "test" for c in cases) and freeze is None:
+        print("ABORTED: test-split cases need --freeze-tag (HEAD must descend from it)",
+              file=sys.stderr)
+        return 2
     try:
         cases = _select_cases(cases, args.cases)
     except ValueError as exc:
@@ -306,7 +312,9 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--retest", action="store_true", help="Turn the retest tool on.")
     eb.add_argument("--code-graph", action="store_true", help="Turn the code_graph tool on.")
     eb.add_argument("--repetitions", type=int, default=3)
-    eb.add_argument("--split", choices=("dev", "test"))
+    eb.add_argument("--split", choices=("dev", "test"),
+                    help="Required for a run (N7): which split to evaluate. A test-split "
+                         "run also needs --freeze-tag, with HEAD descending from it.")
     eb.add_argument("--cases", default=None, metavar="ID[,ID...]",
                     help="Only these case ids (applied after --split).")
     eb.add_argument("--budget", default=None, metavar="YAML",

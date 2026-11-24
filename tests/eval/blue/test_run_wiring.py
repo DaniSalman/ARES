@@ -196,7 +196,14 @@ def test_test_split_refuses_a_non_shared_temperature(
     _run(tmp_path / "dev", make_case("c1"), _cfg(temperature=0.4))  # dev: allowed
     assert records[-1].temperature == 0.4
     (tmp_path / "t").mkdir()
-    _run(tmp_path / "t", make_case("c1", split="test"), _cfg())
+    # a test-split run also needs the freeze tag and the confirmatory budget (N7, N8)
+    import yaml
+
+    from ares.eval.blue.run import DEV_SCREEN_BUDGET_FILE
+
+    screen = Budget.model_validate(yaml.safe_load(DEV_SCREEN_BUDGET_FILE.read_text()))
+    _run(tmp_path / "t", make_case("c1", split="test"), _cfg(budget=screen),
+         descends_from_freeze=lambda _c: True)
     assert records[-1].temperature == SHARED_TEMPERATURE
 
 
@@ -489,8 +496,9 @@ def test_cli_aborts_when_the_sandbox_image_is_missing(
     monkeypatch.setattr(container.DockerSandboxBackend, "start", no_image)
     monkeypatch.setattr(container.DockerSandboxBackend, "stop",
                         lambda self: stopped.append(self.name))
-    assert main(["eval", "blue", "--manifest", str(manifest), "--out", str(tmp_path / "o"),
-                 "--sandbox-image", "ares-blue-sandbox:x", "--commit", "c"]) == 3
+    assert main(["eval", "blue", "--split", "dev", "--manifest", str(manifest), "--out",
+                 str(tmp_path / "o"), "--sandbox-image", "ares-blue-sandbox:x",
+                 "--commit", "c"]) == 3
     assert "lookup failed" in capsys.readouterr().err and len(stopped) == 1
     assert not (tmp_path / "o" / "runs.jsonl").exists()
 

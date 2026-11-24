@@ -87,7 +87,7 @@ def test_cli_run_aborts_without_sandbox(tmp_path: Path, capsys: pytest.CaptureFi
     monkeypatch.setattr("ares.eval.blue.cases.load_manifest",
                         lambda _p: type("M", (), {"cases": (mini_case(),)})())
     monkeypatch.setattr("ares.eval.blue.sandbox.available_runtime", lambda: None)
-    assert main(["eval", "blue", "--manifest", str(manifest), "--out",
+    assert main(["eval", "blue", "--split", "dev", "--manifest", str(manifest), "--out",
                  str(tmp_path / "o")]) == 3
     assert "no container runtime" in capsys.readouterr().err
     assert not (tmp_path / "o").exists()
