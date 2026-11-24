@@ -88,7 +88,14 @@ from ares.eval.blue.protocol import (
     budget_hash,
     read_jsonl,
 )
-from ares.eval.blue.report import RUNS_FILE, ReportInputs, write_report
+from ares.eval.blue.report import (
+    RUNS_FILE,
+    SPEND_LEDGER,
+    ReportInputs,
+    ledger_spend,
+    load_llm_latencies,
+    write_report,
+)
 from ares.eval.blue.sandbox import EgressSelfTest, Sandbox, sandbox_counts
 from ares.eval.blue.selfcheck import validate_cases
 from ares.scope import ScopeError
@@ -172,19 +179,15 @@ def worst_run_cost(cfg: RunConfig) -> float:
     return run_price(cfg).worst_run(cfg.budget.max_tokens)
 
 
-SPEND_LEDGER = "spend.jsonl"
-
-
 def prior_spend(out_dir: Path) -> float:
     """Spend already recorded in ``out_dir``: the attempt ledger, else ``runs.jsonl``.
 
     The ledger has every attempt (failed ones and those of aborted runs included),
     so resuming in the same ``--out`` directory can never reset the cap.
     """
-    ledger = out_dir / SPEND_LEDGER
-    if ledger.is_file():
-        return sum(float(json.loads(ln)["cost_usd"])
-                   for ln in ledger.read_text(encoding="utf-8").splitlines() if ln.strip())
+    spent = ledger_spend(out_dir)
+    if spent is not None:
+        return spent
     runs = out_dir / RUNS_FILE
     if runs.is_file():
         return sum(r.cost_usd + r.attempts_cost_usd for r in read_jsonl(runs))
@@ -438,7 +441,9 @@ def run_eval(
     else:
         records = prior + records
     inputs = ReportInputs(cases={c.id: c for c in case_list}, excluded=excluded,
-                          descends_from_freeze=descends_from_freeze, stopped=stopped)
+                          descends_from_freeze=descends_from_freeze, stopped=stopped,
+                          llm_latencies_s=load_llm_latencies(records, out_dir),
+                          spend_usd=prior_spend(out_dir), spend_cap_usd=cfg.max_spend_usd)
     paths = write_report(out_dir, records, inputs)
     if aborted is not None:
         raise aborted

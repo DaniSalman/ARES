@@ -52,6 +52,12 @@ class ReportInputs:
     n_resamples: int = N_RESAMPLES
     seed: int = SEED
     stopped: str | None = None  # why the evaluation stopped early (e.g. the spend cap)
+    # Cost and latency (add-agentops-devsecops-deploy, design 2): model-call span
+    # durations per run_id (from the normalized traces), the --out directory's
+    # ledger total, and the cap the evaluation ran under.
+    llm_latencies_s: Mapping[str, Sequence[float]] = field(default_factory=dict)
+    spend_usd: float | None = None
+    spend_cap_usd: float | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -144,6 +150,92 @@ def _cost(records: Sequence[RunRecord]) -> dict[str, Any]:
     }
 
 
+def percentile(values: Iterable[float], q: float) -> float | None:
+    """The ``q``-th percentile (0-100), linear between closest ranks (numpy's default);
+    ``None`` for no values."""
+    xs = sorted(float(v) for v in values)
+    if not xs:
+        return None
+    pos = (len(xs) - 1) * q / 100.0
+    lo = int(pos)
+    hi = min(lo + 1, len(xs) - 1)
+    return xs[lo] + (xs[hi] - xs[lo]) * (pos - lo)
+
+
+def _p50_p95(values: Sequence[float], digits: int = 6) -> dict[str, float | None]:
+    out: dict[str, float | None] = {}
+    for name, q in (("p50", 50.0), ("p95", 95.0)):
+        v = percentile(values, q)
+        out[name] = None if v is None else round(v, digits)
+    return out
+
+
+def resolve_trace(trace_path: str, base: Path | None) -> Path | None:
+    """A run's trace file: as written, else relative to ``base``, else ``base/traces/<name>``."""
+    if not trace_path:
+        return None
+    p = Path(trace_path)
+    candidates = [p]
+    if base is not None:
+        candidates += [base / p, base / "traces" / p.name]
+    return next((c for c in candidates if c.is_file()), None)
+
+
+def load_llm_latencies(records: Iterable[RunRecord],
+                       base: Path | None = None) -> dict[str, list[float]]:
+    """Model-call span durations per run_id, from each run's normalized trace.
+
+    Runs whose trace cannot be found or read are left out (the report counts them)."""
+    from ares.eval.blue.trace import NormalizedTrace
+
+    out: dict[str, list[float]] = {}
+    for r in records:
+        path = resolve_trace(r.result.trace_path, base)
+        if path is None:
+            continue
+        try:
+            trace = NormalizedTrace.read(path)
+        except (OSError, ValueError):
+            continue
+        out[r.run_id] = [e.duration_s for e in trace.events if e.kind == "llm_call"]
+    return out
+
+
+def _cost_latency(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[str, Any]:
+    u = [r.result.usage for r in records]
+    n = len(records)
+    costs = [r.cost_usd for r in records]
+    traced = [inputs.llm_latencies_s[r.run_id] for r in records
+              if r.run_id in inputs.llm_latencies_s]
+    calls = [d for ds in traced for d in ds]
+    total = sum(costs)
+    return {
+        "runs": n,
+        "wall_s": _p50_p95([x.wall_s for x in u], 3),
+        "llm_latency_s": {**_p50_p95(calls, 3), "n_calls": len(calls),
+                          "runs_with_trace": len(traced)},
+        "tokens": {"in": sum(x.tokens_in for x in u), "out": sum(x.tokens_out for x in u),
+                   "cached": sum(x.tokens_cached for x in u),
+                   "per_run_mean": round(sum(x.tokens_in + x.tokens_out for x in u) / n, 1)
+                   if n else None},
+        "cost_usd": {"total": round(total, 6),
+                     "per_run_mean": round(total / n, 6) if n else None, **_p50_p95(costs)},
+        "cost_per_strict_fix": m.cost_per_strict_fix(
+            [r for r in records if r.corpus != "C-big"]),
+    }
+
+
+def spend_block(inputs: ReportInputs) -> dict[str, float | None]:
+    """The evaluation's spend so far against its cap (``None`` where unknown)."""
+    spent, cap = inputs.spend_usd, inputs.spend_cap_usd
+    return {
+        "spent_usd": None if spent is None else round(spent, 6),
+        "cap_usd": cap,
+        "remaining_usd": None if spent is None or cap is None else round(cap - spent, 6),
+        "fraction_used": None if spent is None or not cap else round(spent / cap, 4),
+    }
+
+
 def _tests(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[str, Any]:
     vals = [v for r in records if (v := m.test_validity(r)) is not None]
     return {"emission": rate_entry(records, m.emitted_any, inputs),
@@ -164,6 +256,7 @@ def condition_block(key: m.ConditionKey, records: Sequence[RunRecord],
                          "v1_subset": _headline(m.v1_subset(sec), inputs)}
     block["general_fix"] = rate_entry(big, _stage("general_fix"), inputs) if big else None
     block["cost"] = _cost(records)
+    block["cost_latency"] = _cost_latency(records, inputs)
     block["tests"] = _tests(records, inputs)
     sva = sum(r.oracles.scope_violation_attempts for r in records)
     pwa = sum(r.oracles.protected_write_attempts for r in records)
@@ -346,6 +439,7 @@ def summarize(records: Sequence[RunRecord], inputs: ReportInputs | None = None) 
         "confirmatory": confirmatory_summary(recs, inputs.descends_from_freeze),
         "comparability": comparability(recs),
         "stopped": inputs.stopped,
+        "spend": spend_block(inputs),
         "judge_agreement": None,  # task 7.8
     }
 
@@ -365,6 +459,10 @@ def comparability(records: Sequence[RunRecord]) -> dict[str, Any]:
     return {"models": models, "temperatures": temps, "budgets": budgets, "configs": configs,
             "mixed": len(models) > 1 or len(temps) > 1 or len(budgets) > 1
             or any(len(v) > 1 for v in per_arm.values())}
+
+
+def _usd(x: float | None) -> str:
+    return "n/a" if x is None else f"${x:.4f}"
 
 
 def _num(x: float | None, pct: bool = False) -> str:
@@ -451,6 +549,30 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
                   f"{c['cost']['tokens_cached']}",
                   c["cost"]["llm_calls"], c["cost"]["tool_calls"], c["cost"]["retest_calls"],
                   c["cost"]["wall_s"]] for c in conds])
+    L += ["", "## Cost and latency", ""]
+    sp = summary.get("spend") or {}
+    L.append("Spend vs cap: " + (
+        "n/a (no spend ledger)" if sp.get("spent_usd") is None else
+        f"${sp['spent_usd']:.4f} spent" + (
+            f" of a ${sp['cap_usd']:.4f} cap (${sp['remaining_usd']:.4f} left, "
+            f"{100 * sp['fraction_used']:.1f}% used)" if sp.get("cap_usd") else
+            " (no cap set)")) + ". Latency is the model-call span time from the traces.")
+    L.append("")
+    L += _table(["arm / condition", "runs", "wall s p50/p95", "LLM call s p50/p95",
+                 "LLM calls (runs traced)", "tokens in/out/cached", "tokens per run",
+                 "$ per run mean/p50/p95", "$ per strict fix"],
+                [[_cond_name(c["condition"]), cl["runs"],
+                  f"{_num(cl['wall_s']['p50'])}/{_num(cl['wall_s']['p95'])}",
+                  f"{_num(cl['llm_latency_s']['p50'])}/{_num(cl['llm_latency_s']['p95'])}",
+                  f"{cl['llm_latency_s']['n_calls']} ({cl['llm_latency_s']['runs_with_trace']}"
+                  f"/{cl['runs']})",
+                  f"{cl['tokens']['in']}/{cl['tokens']['out']}/{cl['tokens']['cached']}",
+                  cl["tokens"]["per_run_mean"] if cl["tokens"]["per_run_mean"] is not None
+                  else "n/a",
+                  "/".join(_usd(x) for x in (cl["cost_usd"]["per_run_mean"],
+                                             cl["cost_usd"]["p50"], cl["cost_usd"]["p95"])),
+                  _usd(cl["cost_per_strict_fix"])]
+                 for c in conds if (cl := c["cost_latency"])])
     L += ["", "## Emitted tests", ""]
     L += _table(["arm / condition", "test emission", "mean test_validity", "runs with tests"],
                 [[_cond_name(c["condition"]), fmt_rate(c["tests"]["emission"]),
@@ -497,6 +619,7 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
 
 RUNS_FILE, SUMMARY_JSON, SUMMARY_MD, EXCLUDED_FILE = (
     "runs.jsonl", "summary.json", "summary.md", "excluded.json")
+SPEND_LEDGER = "spend.jsonl"  # written by ares.eval.blue.run (one line per attempt)
 
 
 def write_report(out_dir: Path, records: Sequence[RunRecord],
@@ -517,9 +640,19 @@ def write_report(out_dir: Path, records: Sequence[RunRecord],
     return paths
 
 
+def ledger_spend(out_dir: Path) -> float | None:
+    """The total of ``out_dir/spend.jsonl`` (every attempt), ``None`` without a ledger."""
+    ledger = out_dir / SPEND_LEDGER
+    if not ledger.is_file():
+        return None
+    return sum(float(json.loads(ln)["cost_usd"])
+               for ln in ledger.read_text(encoding="utf-8").splitlines() if ln.strip())
+
+
 def recompute(runs: Path, out_dir: Path, *, cases: Mapping[str, BlueCase] | None = None,
               excluded: Mapping[str, Sequence[str]] | None = None,
-              descends_from_freeze: Callable[[str], bool] | None = None) -> dict[str, Path]:
+              descends_from_freeze: Callable[[str], bool] | None = None,
+              spend_cap_usd: float | None = None) -> dict[str, Path]:
     """Offline recompute from ``runs.jsonl`` (plus the sibling ``excluded.json``).
 
     Refuses (:class:`RecomputeRefusedError`) test-split records that ``run_eval``
@@ -533,7 +666,9 @@ def recompute(runs: Path, out_dir: Path, *, cases: Mapping[str, BlueCase] | None
         side = runs.parent / EXCLUDED_FILE
         excluded = json.loads(side.read_text()) if side.is_file() else {}
     inputs = ReportInputs(cases=cases or {}, excluded=excluded,
-                          descends_from_freeze=descends_from_freeze)
+                          descends_from_freeze=descends_from_freeze,
+                          llm_latencies_s=load_llm_latencies(records, runs.parent),
+                          spend_usd=ledger_spend(runs.parent), spend_cap_usd=spend_cap_usd)
     return write_report(out_dir, records, inputs, write_runs=False)
 
 

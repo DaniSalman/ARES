@@ -67,8 +67,9 @@ def _cmd_eval_blue(args: argparse.Namespace) -> int:
             case_map = {c.id: c for c in blue_cases.load_manifest(manifest).cases}
         try:
             paths = report.recompute(Path(args.recompute), out, cases=case_map,
-                                     descends_from_freeze=freeze)
-        except (report.RecomputeRefusedError, MixedConfigError) as exc:
+                                     descends_from_freeze=freeze,
+                                     spend_cap_usd=_max_spend(args.max_spend_usd))
+        except (report.RecomputeRefusedError, MixedConfigError, ValueError) as exc:
             print(f"ares eval blue --recompute: refused: {exc}", file=sys.stderr)
             return 2
         print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
