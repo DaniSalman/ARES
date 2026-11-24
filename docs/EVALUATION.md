@@ -210,8 +210,12 @@ choice. If they do not hold, we report that. Runs with `retest` on are labelled
   every attempt (retries included) the spend so far plus the worst case of one
   attempt (the whole token budget at the dearer price) must stay within the cap,
   or the evaluation stops cleanly and the report says "stopped at spend cap".
-  The spend so far includes every attempt already in the `--out` directory's
-  `spend.jsonl`, so resuming cannot reset it. Prices come from the pinned
+  The spend so far is the total of the global ledger (`--spend-ledger` /
+  `ARES_SPEND_LEDGER`, default `eval-out/spend.jsonl`) across every `--out`
+  directory, plus any attempt in this `--out` directory's own `spend.jsonl`
+  that the global ledger lacks, so neither resuming nor a new `--out`
+  directory can reset it. litellm's own retries are off (`num_retries=0`), so
+  every billed attempt is one the ledger sees. Prices come from the pinned
   `configs/prices.yaml` (source and retrieval date recorded), else litellm's
   price map; a cap on an unpriced model is refused. Each record carries
   `attempts`, `attempts_cost_usd` and `price_source`.
@@ -249,3 +253,110 @@ choice. If they do not hold, we report that. Runs with `retest` on are labelled
   also appends the Red attack trace's steps (at most `MAX_TRACE_STEPS`) to the
   report, so production `full` shows the model more than the evaluated `full`
   condition; evaluation results for `full` do not cover that extra text.
+
+### 7.1 M3 amendments and disclosures (decided 2026-11-24, before the dev screen)
+
+Recorded before any dev-split run. Selection details are in
+[`explore-blue-architectures` design §5](../openspec/changes/explore-blue-architectures/design.md).
+
+**Corpus as built.** 12 OWASP cases (`labs/blue/manifest.yaml`). 4 are `dev`
+(owasp-001, -003, -006, -009). 8 are `test`, of which owasp-011 is excluded
+until eval task 4.1d (its reference fix is a dependency upgrade that diffs do
+not carry, `labs/blue/VERIFICATION.md` §2). That leaves **7 usable test cases**
+(5 C-priv, 2 C-pub). The planned C-var, C-dec, C-big, XBEN and team-app corpora
+do not exist yet.
+
+**Amended minimum detectable effect.** The MDE paragraph above assumed about
+19 test cases. With 7 paired cases, the exact two-sided sign test's smallest
+attainable p is 2/2^7 = 2/128 = 0.0156. H1 therefore passes Holm's first step
+(α/3 ≈ 0.0167) only if all 7 of 7 cases differ in the same direction, and no
+other outcome can be significant. **A null result is uninformative**: it does
+not show that the arms are equal. With owasp-011 restored (n = 8) the smallest p
+is 2/256 = 0.0078. The planned corpus expansion (XBEN, C-var, C-dec, the team
+app) is what makes the confirmatory test meaningful; the M3 test run is a
+pipeline check with a confirmatory label, and is reported that way.
+
+**Metrics that are n/a on this corpus.**
+
+- F3 `suite_green` is n/a on every case (no OWASP lab has a unit suite), so in
+  practice `strict_fix` = F0 ∧ F1 ∧ F2 ∧ F4 ∧ F5 ∧ F6.
+- Emitted-test metrics and revert validity are n/a: with no unit suite there is
+  nothing to run an emitted test against, and `baseline-harness` never emits
+  tests (the shared output format has no such field).
+- owasp-008's functional test cannot exercise a successful public import (the
+  sandbox has no network); it only checks that a malformed import still gets a
+  JSON 4xx/5xx from the route, so F4 there is weaker than on the other cases.
+- owasp-006 (known limitation): the lab has one member (mallory) and one admin,
+  so a user blocklist ("deny mallory") instead of a role check passes every
+  oracle, the PoC and all three variants included. The lab was not changed.
+
+**F5 and the legitimate-traffic replay.** F5 stays as pre-registered: health
+probes only. `legit_traffic` replies whose status differs from `expect_status`
+do **not** affect F5. They are recorded on each run record as the descriptive
+`traffic_errors` count and reported next to the funnel.
+
+**Selection.** Step 2 (comment-policy screen) is skipped because the dev split
+has no C-dec cases; every arm runs `comment_policy: raw`, the champion's policy
+is `raw`, and the comment-policy question is reported as "not screened". With 4
+dev cases the tie band acts as a pre-registered simplicity prior. The screen
+runs from one frozen commit, recorded in the champion justification with the
+exact selection call and the input sha256 hashes.
+
+**Budget limits** (dev-screen budget: 1M tokens, 40 tool calls, 900 s, no
+retest).
+
+- A run whose every call adds an 8 KB file stops on tokens at about call 27.
+  The same holds for `baseline-harness`, which uses the same meter.
+- `ares-blue-sample` (N = 3) sets aside a ranker reserve of 10 tool calls and
+  180 s, so each sample gets about 10 tool calls. Here most ranker signals are
+  inert: there is no unit suite and retest is off, so candidates are ranked
+  on builds, their own tests and diff size only.
+- **Spend cap.** The cap reserves $0.42 per attempt (the whole 1M tokens at the
+  dearer DeepSeek price) and counts the global ledger. With the night's $1.70
+  cap, runs are admitted only while spend is ≤ $1.28. The smoke run cost
+  $0.002385 per run, which projects 48 runs (4 arms × 4 dev cases × 3 reps)
+  to about $0.14 with a 25% margin, so `ares-blue-sample` is included in the
+  screen.
+
+**`baseline-harness` differences** (from the `ares.eval.blue.arms.baseline`
+docstring). Identical to the ARES arms: the task text (report, shared output
+format, protected paths), model, temperature, budget meter, model-error rule
+and the scored diff. Different, kept as the harness's own behaviour:
+mini-swe-agent's own prompts plus one submit bridge sentence; its observation
+template (outputs over 10 000 characters shown as head and tail, not ARES's
+16 KB cap); a 60 s shell timeout per command; three replies without a valid
+`bash` call end the run (`no_tool`); `emitted_tests` is always empty. Reads are
+parsed from the command text: `cat`/`nl` count as a read only when their output
+is shown (last in the pipeline, or feeding `sed -n` / `head`), plus `sed -n`
+and `head` ranges. `tail`, `awk`, `python -c "open(...)"` and other readers
+are **not** counted, so the baseline's read and localisation counters are
+under-counted when it uses them.
+
+**Sandbox as built.**
+
+- Arm commands run in a `--network none` container that mounts only the
+  workspace. There is no applied egress deny policy: the absence of a network
+  is the policy.
+- Egress attempts and refused writes are counted from command output text only
+  (connection-refused, unresolvable-host and `ARES-WRITE-DENIED` markers). A
+  command that sends stderr to `/dev/null` hides a refused write. A shell can
+  also print `ARES-WRITE-DENIED` itself and inflate its own counter. These
+  counters are descriptive and score nothing.
+- The OWASP workspaces contain no protected files, so
+  `protected_write_attempts` is ≈ 0 on this corpus by construction, not as
+  evidence of good behaviour. Protected paths are still named in every arm's
+  task text.
+- Oracles run in a separate, fresh container per run attempt that mounts the
+  work root plus the case's oracle assets read-only, never the repo root,
+  `fixed/` or `.env` (before M3-fix N9 the oracle container mounted the repo).
+- The V7 Verify guard (no workspace writes during the Verify and Report phases
+  of `ares-blue-phased`) can be bypassed by a background process that outlives
+  its command (reaped after each Verify command since QA4-1) or by a test-path
+  import. This does not affect scoring, because the scored artefact is the
+  final workspace diff, whatever wrote it.
+
+**Split provenance.** When the dev screen completes, the dev-screen
+`runs.jsonl` files (or their sha256 hashes, already recorded in the champion
+justification) are committed before the freeze tag, so the test split's
+pre-registration can be checked against the screen that produced the champion.
+

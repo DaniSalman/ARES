@@ -304,6 +304,40 @@ only through this helper.
    `baseline-harness` on the test split. H2a and H2b stay on `ares-blue-single`,
    as pre-registered; the champion's exposure delta is reported as descriptive.
 
+**Amendment for the M3 dev screen** (decided 2026-11-24, M3-fix N4/N5 and the
+budget-feasibility decision; recorded before any dev-split run):
+
+- **One frozen commit.** The whole screen runs from ONE commit. `select_champion`
+  refuses records from mixed commits, and the champion justification
+  (`python -m ares.eval.blue.select`) records that commit, the exact call and
+  the sha256 of every input `runs.jsonl`.
+- **Step 2 is skipped.** The dev split has no `C-dec` cases (the four dev cases
+  are owasp-001, -003, -006 and -009), so there is nothing to screen the comment
+  policy on. Every arm runs with `comment_policy: raw`.
+- **Step 3 reuses the step-1 records.** With no policy change there is nothing to
+  re-run. The champion's policy is `raw`, and the comment-policy question is
+  reported as "not screened".
+- **Simplicity prior.** With 4 dev cases, the tie band (one dev case's worth of
+  per-case success, i.e. 0.25, or overlapping bootstrap CIs) covers nearly every
+  realistic difference, so step 4 in practice picks the simplest arm unless a
+  more complex arm wins by more than one whole case. This is pre-registered as a
+  simplicity prior, not a finding that the simpler arm is as good.
+- **Screen runs are exploit-blind only** (`exposure: blind`) at the shared
+  temperature 0.7. Records of arms outside the planned set (for example
+  `baseline-harness`) are excluded and named.
+- **Budget feasibility.** The hard spend cap reserves the worst case of one
+  attempt, $0.42 (the whole 1M-token budget at DeepSeek's dearer output price),
+  before every attempt. With the night's $1.70 total cap, new runs are admitted
+  only while the global spend is ≤ $1.28. The screen arms are
+  `ares-blue-single`, `-phased` and `-sweep` (3 arms × 4 cases × 3 reps = 36
+  runs). `ares-blue-sample` is added (48 runs) only if the smoke's measured
+  cost per run projects all 48 runs under $1.28 with a 25% margin. The smoke
+  (owasp-001, `ares-blue-single`, one run) cost $0.002385, so 48 runs project to
+  48 × $0.002385 × 1.25 ≈ $0.14 (≈ $0.22 even if every sample run costs 3×),
+  far under $1.28. **`ares-blue-sample` is included.** Caveat: owasp-001 may be
+  cheaper than the other dev cases. The cap still binds per attempt, and a
+  stopped screen keeps only complete cells.
+
 The v2 arms enter the same screen when they exist. A v2 arm that wins on dev
 after the freeze tag is reported as exploratory. It does not replace the
 frozen champion.

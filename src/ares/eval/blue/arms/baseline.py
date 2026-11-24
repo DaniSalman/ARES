@@ -29,7 +29,8 @@ What is identical to the ARES arms (spec "Uniform arm protocol"):
 - the diff: :func:`~ares.eval.blue.workspace.workspace_tree_diff` of the
   workspace against a pristine copy, never model text.
 
-Documented differences (the harness keeps its own behaviour):
+Documented differences (the harness keeps its own behaviour; also disclosed in
+``docs/EVALUATION.md`` §7.1):
 
 - prompts: mini-swe-agent's own system and instance templates (``mini.yaml``),
   with the task text as ``{{task}}``, plus one bridge sentence
