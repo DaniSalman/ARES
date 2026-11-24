@@ -54,6 +54,20 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+def protected_paths_text(paths: Iterable[ProtectedPath]) -> str:
+    """N12: the task's protected paths as every arm sees them (the same text for the
+    ARES arms and the baseline)."""
+    rows = []
+    for pp in paths:
+        keys = f" (only the keys {', '.join(pp.writable_keys)} may change)" \
+            if pp.writable_keys else ""
+        rows.append(f"- {pp.path}{keys}")
+    if not rows:
+        return "Protected paths: none in this workspace."
+    return ("Protected paths (read-only in your sandbox; changing them voids the run):\n"
+            + "\n".join(rows))
+
+
 class ProtectedPath(_Model):
     """A workspace-relative protected path, given identically to every arm."""
 

@@ -66,9 +66,34 @@ def test_loc_symbol_counts_any_changed_block_of_the_first_edit_call(
                              {"path": "app.js", "start": 11, "end": 11}]),
     ))
     loc = m.localisation(other_file_first, case, Usage())
-    assert loc.loc_symbol_at_1 and not loc.loc_file_at_1
+    # N14 (in line with the loc_symbol ruling): ANY file of the first edit call counts
+    assert loc.loc_symbol_at_1 and loc.loc_file_at_1
     later = NormalizedTrace(run_id="r", arm="a", events=(
         _ev(0, files_edited=[{"path": "app.js", "start": 1, "end": 2}]),
         _ev(1, files_edited=[{"path": "app.js", "start": 12, "end": 12}]),
     ))
     assert not m.localisation(later, case, Usage()).loc_symbol_at_1
+
+
+def test_the_first_edit_call_must_touch_a_pre_existing_non_test_file() -> None:
+    """N14: writing a new helper or a test first does not consume @1."""
+    from ares.eval.blue.cases import REPO_ROOT, load_manifest
+
+    case = {c.id: c for c in load_manifest(REPO_ROOT / "labs/blue/manifest.yaml").cases}[
+        "owasp-001"]
+    sink = case.ground_truth.sinks[0]
+    trace = NormalizedTrace(run_id="r", arm="a", events=(
+        _ev(0, files_edited=[{"path": "helpers/new_guard.js", "start": 1, "end": 9}]),
+        _ev(1, files_edited=[{"path": "tests/idor.test.js", "start": 1, "end": 5}]),
+        _ev(2, files_edited=[{"path": sink.file, "start": sink.start, "end": sink.start}]),
+    ))
+    loc = m.localisation(trace, case, Usage())
+    assert loc.loc_file_at_1 and loc.loc_symbol_at_1
+    off = NormalizedTrace(run_id="r", arm="a", events=(
+        _ev(0, files_edited=[{"path": "helpers/new_guard.js", "start": 1, "end": 9}]),
+        _ev(1, files_edited=[{"path": sink.file, "start": sink.end + 50,
+                              "end": sink.end + 50}]),
+        _ev(2, files_edited=[{"path": sink.file, "start": sink.start, "end": sink.start}]),
+    ))
+    loc = m.localisation(off, case, Usage())  # call 1 is the first that counts
+    assert loc.loc_file_at_1 and not loc.loc_symbol_at_1

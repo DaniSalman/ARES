@@ -44,7 +44,12 @@ from ares.blue.tools.base import CommentPolicy, ToolCounters
 from ares.blue.tools.fs import ListArgs, list_dir
 from ares.blue.tools.submit import Submission
 from ares.blue.tracing import RunTracer
-from ares.eval.blue.protocol import RemediationResult, RemediationTask, Usage
+from ares.eval.blue.protocol import (
+    RemediationResult,
+    RemediationTask,
+    Usage,
+    protected_paths_text,
+)
 from ares.eval.blue.sandbox import Sandbox
 from ares.eval.blue.trace import NormalizedTrace, from_otel
 from ares.eval.blue.workspace import SKIP_DIRS, copy_tree
@@ -176,6 +181,7 @@ def first_message(ctx: ToolContext) -> str:
     render = result_renderer(ctx.comment_policy)
     shown = render("list", listing) if render is not None else listing.text
     return (f"{report_message(ctx.task)}\n\n"
+            f"{protected_paths_text(ctx.task.protected_paths)}\n\n"  # N12: as the baseline
             f"Top-level files of the workspace (listed by the harness):\n{shown}")
 
 

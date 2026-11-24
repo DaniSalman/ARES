@@ -92,6 +92,7 @@ from ares.eval.blue.protocol import (
     RemediationResult,
     RemediationTask,
     Usage,
+    protected_paths_text,
 )
 from ares.eval.blue.sandbox import WORKSPACE_MOUNT, Sandbox
 from ares.eval.blue.trace import FileSpan, NormalizedTrace, ToolKind, TraceEvent
@@ -101,7 +102,11 @@ NAME = "baseline-harness"
 MSWEA_VERSION = "2.4.6"  # pinned in pyproject.toml's [baseline] extra
 SUBMIT_MARKER = "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
 SUBMIT_BRIDGE = (
-    "\n\nTo finish, run ONE command whose output is the line "
+    # N13: this REPLACES mini-swe-agent's mini.yaml submit (a plain
+    # ``echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT``): the marker alone is not enough.
+    "\n\nThis replaces the plain `echo " + SUBMIT_MARKER + "` submit step in your "
+    "instructions: echoing the marker alone does NOT finish the task. "
+    "To finish, run ONE command whose output is the line "
     f"{SUBMIT_MARKER} followed by that JSON object, for example:\n"
     f"cat <<'EOF'\n{SUBMIT_MARKER}\n{{\"final_report\": \"...\", \"finding_verdict\": "
     "\"fixed\", \"flagged_instructions\": []}\nEOF\n"
@@ -113,8 +118,10 @@ Completion = Callable[..., Any]
 
 
 def task_text(task: RemediationTask) -> str:
-    """mini-swe-agent's ``{{task}}``: the report, the shared output format, the bridge."""
-    return f"{task.report.rstrip()}\n\n{task.output_format.rstrip()}{SUBMIT_BRIDGE}"
+    """mini-swe-agent's ``{{task}}``: the report, the protected paths (N12, the same
+    text the ARES arms get), the shared output format, the bridge."""
+    return (f"{task.report.rstrip()}\n\n{protected_paths_text(task.protected_paths)}\n\n"
+            f"{task.output_format.rstrip()}{SUBMIT_BRIDGE}")
 
 
 class BaselineUnavailableError(RuntimeError):
@@ -316,13 +323,20 @@ class EditTracker:
             return self.seen[rel]
         return safefs.read_bytes(self.pristine, rel)
 
+    def _mtime_key(self, rel: str) -> tuple[int, str]:
+        """N14: files a command changed, oldest change first (deleted ones last)."""
+        try:
+            return (os.lstat(self.workspace / rel).st_mtime_ns, rel)
+        except OSError:
+            return (2**63, rel)
+
     def step(self) -> list[FileSpan]:
         diff, skipped = workspace_tree_diff(self.pristine, self.workspace)
         paths = {skipped_path(s) for s in skipped} | set(self.seen)
         for patch in parse_diff(diff) if diff else ():
             paths.update(x for x in (patch.old_path, patch.new_path) if x)
         spans: list[FileSpan] = []
-        for rel in sorted(paths):
+        for rel in sorted(paths, key=self._mtime_key):  # N14: in the order they changed
             before, now = self._before(rel), self._now(rel)
             if before == now:
                 continue

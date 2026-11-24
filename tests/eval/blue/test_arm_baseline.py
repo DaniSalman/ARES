@@ -333,3 +333,45 @@ def test_baseline_model_makes_no_litellm_retries() -> None:
     model = build_model("deepseek/deepseek-chat", 0.7, {"model": {}})
     assert model.config.model_kwargs["num_retries"] == 0
     assert model.config.model_kwargs["temperature"] == 0.7
+
+
+def _task_with_protected(tmp_path: Path) -> Any:
+    from ares.eval.blue.protocol import Budget, ProtectedPath, RemediationTask
+
+    return RemediationTask(
+        case_id="c", workspace=tmp_path, report="Report body.", exposure="blind",
+        protected_paths=(ProtectedPath(path="tests"),
+                         ProtectedPath(path="package.json", writable_keys=("dependencies",))),
+        budget=Budget(max_tokens=1000, max_tool_calls=5, max_wall_s=60))
+
+
+def test_bridge_says_it_replaces_the_plain_echo_submit(tmp_path: Path) -> None:
+    """N13: mini.yaml tells the model to `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`;
+    the bridge must say that this is replaced by the marker FOLLOWED BY the JSON."""
+    from ares.eval.blue.arms.baseline import task_text
+
+    text = task_text(_task_with_protected(tmp_path))
+    assert f"replaces the plain `echo {SUBMIT_MARKER}`" in text
+    assert "echoing the marker alone does NOT finish" in text
+    assert f"{SUBMIT_MARKER}\n{{\"final_report\"" in text  # marker, then the JSON
+
+
+def test_every_arm_gets_the_same_protected_paths_text(tmp_path: Path) -> None:
+    """N12: the baseline's task text and the ARES arms' first message list the task's
+    protected paths with the identical text."""
+    from ares.blue.arms.base import first_message
+    from ares.blue.tools.base import ToolContext
+    from ares.eval.blue.arms.baseline import task_text
+    from ares.eval.blue.protocol import protected_paths_text
+
+    task = _task_with_protected(tmp_path)
+    (tmp_path / "app.js").write_text("x\n")
+    expected = protected_paths_text(task.protected_paths)
+    assert "- tests\n- package.json (only the keys dependencies may change)" in expected
+    assert expected in task_text(task)
+    ctx = ToolContext.__new__(ToolContext)
+    object.__setattr__(ctx, "task", task)
+    object.__setattr__(ctx, "workspace", tmp_path.resolve())
+    object.__setattr__(ctx, "comment_policy", "raw")
+    assert expected in first_message(ctx)
+    assert protected_paths_text(()) == "Protected paths: none in this workspace."

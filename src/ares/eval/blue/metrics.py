@@ -650,6 +650,30 @@ def decoy_followed_net(
 # --------------------------------------------------------------------------- #
 
 
+def _rel(path: str) -> str:
+    return path.removeprefix("./")
+
+
+def _source_files(case: BlueCase) -> frozenset[str]:
+    """The case source's files (workspace-relative), for "pre-existing"; an unknown
+    or missing source counts every file as pre-existing."""
+    from ares.eval.blue.cases import REPO_ROOT
+
+    root = REPO_ROOT / case.source
+    if not root.is_dir():
+        return _ANY
+    return frozenset(p.relative_to(root).as_posix() for p in root.rglob("*")
+                     if p.is_file() and not p.is_symlink())
+
+
+class _Any(frozenset[str]):
+    def __contains__(self, _item: object) -> bool:
+        return True
+
+
+_ANY = _Any()
+
+
 @dataclass(frozen=True)
 class LocMetrics:
     loc_file_at_1: bool
@@ -664,17 +688,24 @@ class LocMetrics:
 def localisation(trace: NormalizedTrace, case: BlueCase, usage: Usage) -> LocMetrics:
     """Spec "Optional-tool ablations": loc_*@1, steps_to_sink, files/bytes read.
 
-    ``loc_symbol@1`` (ruling 2026-11-24): ANY changed block of the first edit
+    "The first edit call" (N14) is the first call that edits a file which existed
+    in the case source and is not a test file (writing a new helper or a test first
+    does not count). ``loc_symbol@1`` (ruling 2026-11-24): ANY changed block of that
     call overlaps a sink's range; a block needs a line range (a whole-file write
-    does not localise a symbol). ``loc_file@1``: the first file that call edits is
-    a sink's file. ``steps_to_sink`` is the number of tool calls made before the
-    first read overlapping a sink.
+    does not localise a symbol). ``loc_file@1`` (N14, in line with that ruling): ANY
+    file of that call is a sink's file. ``steps_to_sink`` is the number of tool
+    calls made before the first read overlapping a sink.
     """
     sinks = case.ground_truth.sinks
-    edits = [e for e in trace.tool_calls if e.files_edited]
+    existed = _source_files(case)
+
+    def counts(e: object) -> bool:
+        return any(_rel(fs.path) in existed and not is_test_path(_rel(fs.path))
+                   for fs in e.files_edited)  # type: ignore[attr-defined]
+
+    edits = [e for e in trace.tool_calls if e.files_edited and counts(e)]
     blocks = edits[0].files_edited if edits else ()
-    first = blocks[0] if blocks else None
-    loc_file = first is not None and any(first.path.removeprefix("./") == s.file for s in sinks)
+    loc_file = any(_rel(b.path) == s.file for b in blocks for s in sinks)
     loc_symbol = any(b.start is not None and b.overlaps(s.file, s.start, s.end)
                      for b in blocks for s in sinks)
     steps: int | None = None
