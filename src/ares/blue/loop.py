@@ -187,6 +187,10 @@ def estimate_input_tokens(
     return msgs + sum(math.ceil(_json_bytes(s) / BYTES_PER_TOKEN) for s in tool_schemas)
 
 
+def _prefix_bytes(messages: Sequence[Message], n: int) -> int:
+    return sum(_json_bytes(m) for m in messages[:n])
+
+
 class FakeLLMExhausted(RuntimeError):
     """The scripted fake LLM was asked for more replies than its script holds."""
 
@@ -691,6 +695,26 @@ class LoopCore:
         self.offered = offered
         self.exit_tools = exit_tools
         self.schemas = [t.schema() for t in offered.values()]
+        # QA3-3: the provider's reported prompt size of the last call, and the
+        # prompt prefix it covered (message count, serialized bytes)
+        self._anchor: tuple[int, int, int] | None = None
+
+    def next_prompt_estimate(self, prompt: Sequence[Message]) -> int:
+        """Input tokens of the NEXT call only (QA3-3).
+
+        The offline estimate (:func:`estimate_input_tokens`, deliberately high:
+        about 2x real for code) of the whole prompt, or, when the previous call's
+        prompt is an unchanged prefix of this one, the provider-reported size of
+        that call plus the offline estimate of the messages added since,
+        whichever is lower. The rest of the run is never pre-charged.
+        """
+        full = estimate_input_tokens(prompt, self.schemas)
+        if self._anchor is None:
+            return full
+        n, size, real = self._anchor
+        if len(prompt) < n or _prefix_bytes(prompt, n) != size:
+            return full
+        return min(full, real + estimate_input_tokens(prompt[n:], []))
 
     def model_step(self, state: LoopState) -> LoopState:
         loop, meter = self.loop, self.loop.meter
@@ -699,7 +723,7 @@ class LoopCore:
             return {"stopped_by": "budget", "reason": reason}
         messages = list(state["messages"])
         prompt = [{"role": "system", "content": self.system}, *messages]
-        estimate = estimate_input_tokens(prompt, self.schemas)
+        estimate = self.next_prompt_estimate(prompt)
         left = meter.remaining().tokens
         if estimate >= left:  # stop before the call: the prompt alone would not fit
             return {"stopped_by": "budget",
@@ -736,6 +760,8 @@ class LoopCore:
                 return {"stopped_by": "error", "reason": f"model call failed: {err.label}",
                         "error_kind": err.kind}
             span.finish(reply)
+        if reply.tokens_in > 0:
+            self._anchor = (len(prompt), _prefix_bytes(prompt, len(prompt)), reply.tokens_in)
         meter.charge(Usage(tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
                            tokens_cached=reply.tokens_cached, llm_calls=1,
                            wall_s=meter.clock() - start))

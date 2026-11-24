@@ -160,7 +160,29 @@ def test_every_call_is_capped_at_remaining_minus_estimate() -> None:
 
     loop, llm = _loop([step, step, step, calls("submit")], meter)
     assert loop.run("sys", [], ["echo"]).stopped_by == "submit"
-    assert llm.max_tokens[:3] == expected and all(m and m > 0 for m in llm.max_tokens)
+    # the first call uses the offline estimate; later ones the provider-reported size
+    # of the previous prompt plus the estimate of what was added (QA3-3): never lower
+    assert llm.max_tokens[0] == expected[0]
+    assert all(m is not None and m >= e for m, e in zip(llm.max_tokens[1:3], expected[1:],
+                                                         strict=True))
+    assert all(m and m > 0 for m in llm.max_tokens)
+
+
+def test_the_next_call_estimate_anchors_on_the_reported_prompt_size() -> None:
+    """QA3-3: only the NEXT call is estimated; a provider-reported prompt size replaces
+    the (about 2x high) offline estimate for the prefix it covered."""
+    meter = BudgetMeter(_budget(max_tokens=100_000))
+    seen: list[tuple[int, int]] = []
+
+    def step(messages: Any, schemas: Any) -> LLMReply:
+        seen.append((estimate_input_tokens(messages, schemas), meter.remaining().tokens))
+        return LLMReply(tool_calls=[tool_call("echo", {})], tokens_in=50, tokens_out=10)
+
+    loop, llm = _loop([step, step, calls("submit")], meter)
+    loop.run("sys", [], ["echo"])
+    full_2, left_2 = seen[1]
+    # call 2: 50 reported for the first prompt + the estimate of the 2 added messages
+    assert llm.max_tokens[1] is not None and llm.max_tokens[1] > left_2 - full_2
 
 
 def test_residual_overshoot_is_recorded_on_the_meter_and_its_parents() -> None:

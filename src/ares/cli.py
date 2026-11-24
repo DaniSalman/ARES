@@ -90,7 +90,7 @@ def _blue_configs(path: str | None) -> dict[str, Any]:
     from ares.blue.config import ConfigError, load_config
 
     p = Path(path)
-    files = sorted(p.glob("*.yaml")) if p.is_dir() else [p]
+    files = sorted(f for f in p.glob("*.yaml") if f.name != BUDGET_FILE) if p.is_dir() else [p]
     if not files:
         raise ValueError(f"--blue-config: no *.yaml in {p}")
     out: dict[str, Any] = {}
@@ -105,12 +105,45 @@ def _blue_configs(path: str | None) -> dict[str, Any]:
     return out
 
 
+BUDGET_FILE = "budget.yaml"  # a pre-registered budget next to the BlueConfigs
+
+
+def _budget_file(args: argparse.Namespace) -> Path | None:
+    """``--budget``, else a ``budget.yaml`` in the ``--blue-config`` directory."""
+    if args.budget:
+        return Path(args.budget)
+    if args.blue_config and Path(args.blue_config).is_dir():
+        f = Path(args.blue_config) / BUDGET_FILE
+        return f if f.is_file() else None
+    return None
+
+
 def _budget(args: argparse.Namespace) -> Budget:
-    """The per-case budget; with retest off it has no retest calls at all (as run_eval, N2)."""
+    """The per-case budget; with retest off it has no retest calls at all (as run_eval, N2).
+
+    A budget file (``--budget``, or ``budget.yaml`` next to the ``--blue-config``
+    files, e.g. ``configs/blue/dev-screen/budget.yaml``) is the pre-registered budget:
+    it wins over the ``--max-*`` flags, and giving both is refused.
+    """
+    import yaml
+
     from ares.eval.blue.protocol import Budget
 
-    return Budget(max_tokens=args.max_tokens, max_tool_calls=args.max_tool_calls,
-                  max_wall_s=args.max_wall_s,
+    path = _budget_file(args)
+    if path is not None:
+        flags = [f for f in ("max_tokens", "max_tool_calls", "max_wall_s")
+                 if getattr(args, f) is not None]
+        if flags:
+            raise ValueError(f"budget file {path} and --{flags[0].replace('_', '-')} both "
+                             "given: the budget is pre-registered in the file")
+        try:
+            budget = Budget.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        except Exception as exc:  # noqa: BLE001 - any read/parse/validation problem
+            raise ValueError(f"invalid budget file {path}: {exc}") from exc
+        return budget if args.retest else budget.model_copy(update={"max_retest_calls": 0})
+    return Budget(max_tokens=args.max_tokens or 200_000,
+                  max_tool_calls=args.max_tool_calls or 100,
+                  max_wall_s=args.max_wall_s or 1800.0,
                   **({} if args.retest else {"max_retest_calls": 0}))
 
 
@@ -157,6 +190,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
     try:
         blue_configs = _blue_configs(args.blue_config)
         max_spend = _max_spend(args.max_spend_usd)
+        budget = _budget(args)
     except ValueError as exc:
         print(f"ABORTED: {exc}", file=sys.stderr)
         return 2
@@ -164,7 +198,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         {"code_graph"} if args.code_graph else set())
     cfg = RunConfig(
         arms=tuple(a for a in args.arms.split(",") if a),
-        budget=_budget(args),
+        budget=budget,
         commit=args.commit or _head_commit(runner),
         exposures=tuple(e for e in args.exposure.split(",") if e),  # type: ignore[arg-type]
         tools=frozenset(tools),
@@ -235,9 +269,12 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--code-graph", action="store_true", help="Turn the code_graph tool on.")
     eb.add_argument("--repetitions", type=int, default=3)
     eb.add_argument("--split", choices=("dev", "test"))
-    eb.add_argument("--max-tokens", type=int, default=200_000)
-    eb.add_argument("--max-tool-calls", type=int, default=100)
-    eb.add_argument("--max-wall-s", type=float, default=1800.0)
+    eb.add_argument("--budget", default=None, metavar="YAML",
+                    help="Pre-registered per-run budget file (default: budget.yaml in the "
+                         "--blue-config directory, e.g. configs/blue/dev-screen/budget.yaml).")
+    eb.add_argument("--max-tokens", type=int, default=None, help="default 200000")
+    eb.add_argument("--max-tool-calls", type=int, default=None, help="default 100")
+    eb.add_argument("--max-wall-s", type=float, default=None, help="default 1800")
     eb.add_argument("--model", default="")
     # default = protocol.SHARED_TEMPERATURE (kept literal so the parser stays import-light; tested)
     eb.add_argument("--temperature", type=float, default=0.7,

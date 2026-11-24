@@ -6,10 +6,15 @@ arm: ares-blue-sample
 comment_policy: raw
 sample_n: 3
 # Set aside for the ranker before each sample gets 1/N of the rest (RankerReserve).
+# Sized against the pre-registered dev-screen budget (budget.yaml: 40 tool calls,
+# 900 s, no retest): 1 + 3 x 3 = 10 tool calls and 180 s (20% of the wall time), so
+# each sample keeps 10 tool calls. A retest per candidate is added only with retest on.
 ranker_reserve:
-  max_tokens: 0                 # the ranker is deterministic: no model calls
-  fixed_tool_calls: 2           # pristine build + suite, once
-  tool_calls_per_candidate: 5   # build, suite, retest, own test on candidate and pristine
-  fixed_wall_s: 120.0
-  wall_s_per_candidate: 120.0
+  max_tokens: 0                       # the ranker is deterministic: no model calls
+  fixed_tool_calls: 1                 # pristine suite, once
+  tool_calls_per_candidate: 3         # build, suite, one own-test call
+  retest_tool_calls_per_candidate: 1  # only when the retest tool is on
+  fixed_wall_s: 30.0
+  wall_s_per_candidate: 50.0
+  max_wall_fraction: 0.2
   retest_calls_per_candidate: 1

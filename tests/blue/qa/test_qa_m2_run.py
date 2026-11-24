@@ -434,7 +434,8 @@ def test_test_split_with_a_non_shared_temperature_is_refused_before_any_run(
 # Budget realism: the recommended budget on a growing context
 # --------------------------------------------------------------------------- #
 
-RECOMMENDED = Budget(max_tokens=200_000, max_tool_calls=40, max_wall_s=900,
+# QA3-3 (decided): the pre-registered dev-screen budget (configs/blue/dev-screen/budget.yaml)
+RECOMMENDED = Budget(max_tokens=1_000_000, max_tool_calls=40, max_wall_s=900,
                      max_retest_calls=0)
 CHARS_PER_TOKEN = 3.6  # code / English on a BPE tokenizer (DeepSeek, GPT-4-class)
 LINE = "    value = compute_something(request.args.get('x'), user, session)  # ok\n"
@@ -446,12 +447,15 @@ def _real_tokens(messages: Sequence[Mapping[str, Any]],
     return int((chars + sum(len(json.dumps(s)) for s in schemas)) / CHARS_PER_TOKEN)
 
 
-def _growing_run(tmp: Path, arm_cls: Any, file_bytes: int) -> tuple[RemediationResult,
-                                                                     list[tuple[int, int]]]:
+def _growing_run(tmp: Path, arm_cls: Any, file_bytes: int, *, big_reads: int = 400,
+                 small_bytes: int = 1000) -> tuple[RemediationResult, list[tuple[int, int]]]:
+    """Every call reads a file: the first ``big_reads`` files are ~``file_bytes``,
+    the rest ~``small_bytes`` (a search hit, an edit's context, a test log)."""
     ws = tmp / "ws"
     ws.mkdir(parents=True)
     for i in range(40):
-        (ws / f"mod{i}.py").write_text(f"def f{i}():\n" + LINE * (file_bytes // len(LINE)))
+        size = file_bytes if i < big_reads else small_bytes
+        (ws / f"mod{i}.py").write_text(f"def f{i}():\n" + LINE * (size // len(LINE)))
     seen: list[tuple[int, int]] = []  # (real tokens, offline estimate) of each prompt
 
     def step(messages: Sequence[Mapping[str, Any]],
@@ -475,15 +479,36 @@ def test_control_the_estimate_is_conservative_but_near_2x_for_code(tmp_path: Pat
     assert all(r >= 1.0 for r in ratios) and max(ratios) < 2.2
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-3")
-@pytest.mark.parametrize("arm_cls", [SingleArm, SampleArm])
-def test_recommended_budget_lets_a_realistic_run_use_half_its_tool_calls(
-    tmp_path: Path, arm_cls: Any,
+def test_dev_screen_budget_lets_a_realistic_single_run_use_all_40_tool_calls(
+    tmp_path: Path,
 ) -> None:
-    """Each read adds ~8 KB (~2.2k real tokens). Every call re-sends the context, and
-    the cap is on the SUM of tokens: single stops after ~10 of 40 tool calls with a
-    ~25k-token context, and ~25-40k budget tokens unspendable (estimate ~1.8x real).
-    Sample: the reserve takes 17 of the 40 calls, each sample gets 7."""
-    res, seen = _growing_run(tmp_path, arm_cls, 8000)
-    assert res.usage.tool_calls >= RECOMMENDED.max_tool_calls // 2
-    assert max(real for real, _ in seen) >= 60_000
+    """QA3-3: eight ~8 KB reads, then 32 calls with ~1 KB results (the OWASP lab sources
+    are 1-2 KB): all 40 tool calls, no early token stop. With ten 8 KB reads the
+    cumulative re-sent context passes 1M tokens at call 37."""
+    res, seen = _growing_run(tmp_path, SingleArm, 8000, big_reads=8)
+    assert res.stopped_by == "budget" and "tool-call budget" in res.stop_reason
+    assert res.usage.tool_calls == RECOMMENDED.max_tool_calls == 40
+    assert res.usage.tokens_in + res.usage.tokens_out <= RECOMMENDED.max_tokens
+
+
+def test_dev_screen_budget_an_all_8kb_read_run_spends_its_tokens_not_the_estimate(
+    tmp_path: Path,
+) -> None:
+    """QA3-3, the arithmetic limit: when EVERY call adds an 8 KB read, 40 calls re-send
+    ~1.7M tokens in total, more than max_tokens = 1M (the protocol's cumulative
+    in+out definition), so no estimator can reach call 40. The next-call estimate
+    (anchored on the reported prompt size) lets the run spend >= 90% of the budget
+    instead of stopping at ~half (26 calls with the offline-only estimate)."""
+    res, seen = _growing_run(tmp_path, SingleArm, 8000)
+    assert res.usage.tool_calls >= 27 and max(real for real, _ in seen) >= 60_000
+    spent = res.usage.tokens_in + res.usage.tokens_out
+    assert 0.9 * RECOMMENDED.max_tokens <= spent <= RECOMMENDED.max_tokens
+
+
+def test_dev_screen_budget_gives_each_sample_about_ten_calls(tmp_path: Path) -> None:
+    """QA3-3: the ranker reserve is 1 + 3 x 3 = 10 calls, so each of N=3 samples gets 10."""
+    res, _seen = _growing_run(tmp_path, SampleArm, 8000)
+    assert res.usage.tool_calls == 30
+    ranking = json.loads(next(n for n in res.harness_notes
+                              if n.startswith("[ARES sample ranking]")).split("\n", 1)[1])
+    assert len(ranking["candidates"]) == 3

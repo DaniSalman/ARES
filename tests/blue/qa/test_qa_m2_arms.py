@@ -522,9 +522,10 @@ def test_a_sample_lost_to_an_infrastructure_error_reaches_the_retry_rule(
 
 def test_a_greedy_sample_cannot_eat_the_next_samples_share(tmp_path: Path) -> None:
     task, _ = make_task(tmp_path, budget=SAMPLE_BUDGET)
-    # 90 calls: reserve min(2 + 2*5, 90) = 12 -> 39 per sample. Sample 0 reads forever;
-    # sample 1 still gets its whole share: 38 reads, then its edit is the 39th call.
-    llm = FakeLLM([calls(READ)] * 39 + [calls(READ)] * 38 + [calls(SMALL), _submit()])
+    # 90 calls, no retest: reserve 1 + 2*3 = 7 -> 41 per sample (QA3-3 reserve). Sample 0
+    # reads forever; sample 1 still gets its whole share: 40 reads, then its edit is the
+    # 41st call.
+    llm = FakeLLM([calls(READ)] * 41 + [calls(READ)] * 40 + [calls(SMALL), _submit()])
     res = SampleArm(_deps(llm, tmp_path, sandbox_for=Lab().sandbox_for), n=2).remediate(task)
     ranking = _ranking(res)
     stops = {c["sample"]: c["stopped_by"] for c in ranking["candidates"]}

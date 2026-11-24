@@ -119,9 +119,13 @@ ranker reserve is set aside first and each sample gets 1/N of the remainder
 (`BudgetMeter.split`: atomic, only on an unspent meter, integer shares rounded
 down with the leftover going to the ranker, so the parts sum exactly to the case
 budget). The reserve is Budget-shaped (`RankerReserve` in the arm config), sized
-for the ranker's own work: a pristine build and suite run once, then per
-candidate a build, a suite run, one `retest` and the candidate's own test on the
-candidate and on the pristine build; no model tokens. No part ever silently
+against the pre-registered dev-screen budget (§5: 40 tool calls, 900 s, no
+retest): one pristine suite run, then per candidate a build, a suite run and one
+own-test call, plus one `retest` per candidate only when the retest tool is on;
+no model tokens; the wall-time reserve is at most 20% of the case's wall time.
+For N = 3 that is 1 + 3 × 3 = 10 tool calls and 180 s, so each sample keeps 10
+tool calls. A candidate set with more own tests than the reserve covers runs out
+of reserve during that signal, which is then dropped for every candidate. No part ever silently
 gets zero retests: with any retests in the case budget, the ranker and every
 sample get at least one (the ranker at most `max_retest_calls - N`), or the
 split is refused; with the retest tool off the arm splits a meter with no
@@ -197,6 +201,19 @@ These expectations are **exploratory**. The confirmatory hypotheses live only in
 the eval protocol (H1, H2a, H2b).
 
 ## 5. Selection procedure (dev split only)
+
+**Pre-registered screen budget** (decided 2026-11-24, M2-fix QA3-3;
+`configs/blue/dev-screen/budget.yaml`, used by `ares eval blue --blue-config
+configs/blue/dev-screen`): per run `max_tokens = 1_000_000` (the eval protocol's
+definition: the cumulative input + output tokens of every model call; DeepSeek's
+prefix cache makes the re-sent context cheap), `max_tool_calls = 40`,
+`max_wall_s = 900`, `max_retest_calls = 0`. The same for every arm and config.
+The loop estimates only the next call (the provider-reported size of the
+previous prompt plus an offline estimate of what was added) and clamps the reply
+to what is left; the rest of the run is never pre-charged. Limit: a run in which
+every call adds an 8 KB file re-sends about 1.7M tokens over 40 calls, so it stops
+on tokens at about call 27; with up to eight 8 KB reads and ~1 KB results
+otherwise, all 40 calls fit (tests in `tests/blue/qa/test_qa_m2_run.py`).
 
 1. **Screen.** Run every v1 arm with `comment_policy: raw` under the reference
    condition on all dev cases, with ≥3 repetitions.
