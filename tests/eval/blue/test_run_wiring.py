@@ -607,7 +607,8 @@ def test_an_infra_abort_keeps_only_complete_cells(
     assert sorted((r.arm, r.repetition) for r in kept) == [
         (ScriptArm.name, 0), (OtherArm.name, 0)]
     stopped = json.loads((tmp_path / "out" / "summary.json").read_text())["stopped"]
-    assert stopped.startswith("aborted:") and "1 run(s) of incomplete cells dropped" in stopped
+    assert stopped.startswith("aborted:")
+    assert "1 run(s) of this invocation's incomplete cells dropped" in stopped
 
 
 # ------------------------------------------------------------------ V9 ranker counters

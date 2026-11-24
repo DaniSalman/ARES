@@ -291,7 +291,6 @@ def test_resume_counts_spend_of_a_dropped_incomplete_cell_from_the_ledger(
     assert made["arm-a"].n == 0
 
 
-@pytest.mark.xfail(strict=True, reason="QA4-3")
 def test_an_unexpected_arm_crash_keeps_the_runs_already_scored(
     tmp_path: Path, prices: Path, monkeypatch: pytest.MonkeyPatch, no_selfcheck: None,
 ) -> None:

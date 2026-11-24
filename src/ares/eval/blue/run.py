@@ -373,6 +373,7 @@ def run_eval(
     spent: list[float] = []  # every attempt's cost, failed attempts included
     stopped: str | None = None
     aborted: EvalAbortedError | None = None
+    crash: BaseException | None = None
     scratch = Path(tempfile.mkdtemp(prefix="ares-blue-eval-", dir=executor.cfg.work_root))
 
     def attempt(arm: Any, case: BlueCase, exposure: Exposure, ws: Path) -> RemediationResult:
@@ -449,6 +450,7 @@ def run_eval(
             "price_source": price.source, "budget": budget,
             "ranker_sandbox_write_denials": sum(c.protected_write_attempts for c in ranker),
             "ranker_sandbox_egress_denials": sum(c.scope_violation_attempts for c in ranker)}))
+        _append_record(out_dir, records[-1])  # N10: on disk the moment it is scored
         shutil.rmtree(dest, ignore_errors=True)
 
     try:
@@ -468,15 +470,23 @@ def run_eval(
     except EvalAbortedError as exc:
         aborted = exc
         stopped = f"aborted: {exc}"
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - N10: any crash aborts
+        # An unexpected error (an arm bug, Ctrl-C) takes the abort path too: the
+        # report is written with every run scored so far, then the error is re-raised.
+        crash = exc
+        stopped = f"aborted: unexpected {type(exc).__name__}: {exc}"
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    if stopped is not None:  # keep only complete cells (every arm ran)
-        kept = complete_cells(prior + records, list(identities))
-        dropped = len(prior) + len(records) - len(kept)
+    if stopped is not None:
+        # Keep only complete cells (every arm ran) among THIS invocation's runs (N11):
+        # a prior run is paid for and is never deleted, even if its cell is incomplete.
+        complete = {r.run_id for r in complete_cells(prior + records, list(identities))}
+        new = [r for r in records if r.run_id in complete]
+        dropped = len(records) - len(new)
         if dropped:
-            stopped += (f"; {dropped} run(s) of incomplete cells dropped (a resume in this "
-                        "--out directory re-runs them)")
-        records = kept
+            stopped += (f"; {dropped} run(s) of this invocation's incomplete cells dropped "
+                        "(a resume in this --out directory re-runs them)")
+        records = prior + new
     else:
         records = prior + records
     inputs = ReportInputs(cases={c.id: c for c in case_list}, excluded=excluded,
@@ -486,6 +496,8 @@ def run_eval(
                           if cfg.spend_ledger is not None else prior_spend(out_dir),
                           spend_cap_usd=cfg.max_spend_usd, spend_ledger=cfg.spend_ledger)
     paths = write_report(out_dir, records, inputs)
+    if crash is not None:
+        raise crash
     if aborted is not None:
         raise aborted
     return paths
@@ -498,6 +510,17 @@ def cell_run_id(identity: str, bhash: str | None, case_id: str, exposure: str,
                 rep: int) -> str:
     """``<config identity or arm>|<budget hash>:<case>:<exposure>:<rep>`` (V4)."""
     return f"{identity}|{bhash or 'nobudget'}:{case_id}:{exposure}:{rep}"
+
+
+def _append_record(out_dir: Path, record: RunRecord) -> None:
+    """N10: append one scored record to ``runs.jsonl`` at once, flushed and fsynced,
+    so a crash later in the evaluation never loses a paid run (the final report
+    rewrites the file with the kept set)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with (out_dir / RUNS_FILE).open("a", encoding="utf-8") as fh:
+        fh.write(record.model_dump_json() + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
 
 
 def complete_cells(records: Sequence[RunRecord], arms: Sequence[str]) -> list[RunRecord]:

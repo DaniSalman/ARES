@@ -132,3 +132,82 @@ def test_cli_ledger_default_and_overrides(monkeypatch: pytest.MonkeyPatch,
     args = build_parser().parse_args(["eval", "blue", "--split", "dev",
                                       "--spend-ledger", "x.jsonl"])
     assert args.spend_ledger == "x.jsonl"
+
+
+# --------------------------------------------------------------------------- #
+# N10 / N11: scored runs are never lost
+# --------------------------------------------------------------------------- #
+
+
+class Crasher(Spender):
+    def __init__(self, exc: BaseException, on: int) -> None:
+        super().__init__()
+        self.exc, self.on = exc, on
+
+    def remediate(self, task: RemediationTask) -> RemediationResult:
+        if self.n + 1 == self.on:
+            self.n += 1
+            raise self.exc
+        return super().remediate(task)
+
+
+def _cfg(prices: Path, ledger: Path, arms: tuple[str, ...] = ("ares-blue-stub",),
+         cap: float | None = None) -> RunConfig:
+    return RunConfig(arms=arms, budget=Budget(max_tokens=100_000, max_tool_calls=10,
+                                              max_wall_s=60),
+                     commit="c", repetitions=1, model_name="fake/priced", max_spend_usd=cap,
+                     prices_file=prices, spend_ledger=ledger)
+
+
+def _go(tmp: Path, cfg: RunConfig, cases: Sequence[BlueCase]) -> None:
+    run_eval(cases, cfg, executor=FakeExecutor(tmp),  # type: ignore[arg-type]
+             egress_check=lambda: EgressSelfTest(True, "ok"), out_dir=tmp / "out")
+
+
+def test_a_hard_crash_still_leaves_the_scored_runs_on_disk(
+    tmp_path: Path, prices: Path, make_case: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """N10: a BaseException that skips every handler (SystemExit here, a SIGKILL in
+    life) cannot lose run 1: its record was appended the moment it was scored."""
+    arm = Crasher(SystemExit(9), on=2)
+    monkeypatch.setattr(run_mod, "get_arm", lambda _n, _c: arm)
+    monkeypatch.setattr(run_mod, "validate_cases", lambda _ex, cs: (list(cs), {}))
+    with pytest.raises(SystemExit):
+        _go(tmp_path, _cfg(prices, tmp_path / "g.jsonl"), [make_case("c1"), make_case("c2")])
+    lines = (tmp_path / "out" / "runs.jsonl").read_text().splitlines()
+    assert len(lines) == 1 and json.loads(lines[0])["case_id"] == "c1"
+
+
+def test_an_unexpected_error_writes_the_report_then_re_raises(
+    tmp_path: Path, prices: Path, make_case: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    arm = Crasher(KeyError("bug"), on=2)
+    monkeypatch.setattr(run_mod, "get_arm", lambda _n, _c: arm)
+    monkeypatch.setattr(run_mod, "validate_cases", lambda _ex, cs: (list(cs), {}))
+    with pytest.raises(KeyError):
+        _go(tmp_path, _cfg(prices, tmp_path / "g.jsonl"), [make_case("c1"), make_case("c2")])
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert summary["n_runs"] == 1 and "unexpected KeyError" in summary["stopped"]
+
+
+def test_a_stop_never_deletes_a_prior_paid_run(
+    tmp_path: Path, prices: Path, make_case: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """N11: invocation 1 runs arm-a; invocation 2 adds arm-b and stops at the cap
+    before b runs. a's run (paid, prior) stays although its cell is incomplete."""
+    made: dict[str, Spender] = {}
+
+    def get(name: str, _ctx: Any) -> Spender:
+        made[name] = Spender()
+        made[name].name = name
+        return made[name]
+
+    monkeypatch.setattr(run_mod, "get_arm", get)
+    monkeypatch.setattr(run_mod, "validate_cases", lambda _ex, cs: (list(cs), {}))
+    ledger = tmp_path / "g.jsonl"
+    _go(tmp_path, _cfg(prices, ledger, ("arm-a",), cap=0.55), [make_case("c1")])
+    assert made["arm-a"].n == 1
+    _go(tmp_path, _cfg(prices, ledger, ("arm-a", "arm-b"), cap=0.55), [make_case("c1")])
+    assert made["arm-a"].n == 0 and made["arm-b"].n == 0  # 0.20 + 0.40 > 0.55
+    lines = (tmp_path / "out" / "runs.jsonl").read_text().splitlines()
+    assert [json.loads(ln)["arm"] for ln in lines] == ["arm-a"]
