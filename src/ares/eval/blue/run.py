@@ -5,11 +5,22 @@ self-validation", "Uniform arm protocol"):
 
 1. the sandbox egress self-test; a failure aborts before any scored run;
 2. oracle self-validation; failing cases are excluded and listed;
-3. for every arm, scorable case, exposure and repetition: a fresh workspace
-   (refused if it leaks an answer), the identical ``RemediationTask``, the arm's
-   ``RemediationResult``, then every oracle through the executor with
-   ``provenance="arm"`` (so the executor must have a sandbox backend);
+3. for every scorable case, exposure and repetition, then every arm (the arm is
+   the innermost loop, M2-fix V4, so a stop leaves the arms with the same cells):
+   a fresh workspace (refused if it leaks an answer), the identical
+   ``RemediationTask``, the arm's ``RemediationResult``, then every oracle
+   through the executor with ``provenance="arm"`` (so the executor must have a
+   sandbox backend);
 4. the JSONL run records and the JSON/Markdown summary (:mod:`report`).
+
+Run ids are ``<config identity or arm>|<budget hash>:<case>:<exposure>:<rep>``
+(:func:`cell_run_id`) and every record carries its ``config`` and ``budget``.
+Resuming: the runs already in ``--out``'s ``runs.jsonl`` are kept and their run
+ids are skipped, so a resume appends until the screen is complete; prior runs
+under another config or budget for an arm, or another model or temperature, are
+refused (one ``--out`` directory per configuration). A stop (spend cap, or an
+:class:`EvalAbortedError`, which is re-raised after the report is written) keeps
+only complete cells: a (case, exposure, repetition) with a run of every arm.
 
 A run the executor does not score (scope refusal or an infrastructure error)
 aborts the evaluation rather than silently dropping data.
@@ -49,6 +60,7 @@ Per-run evaluator rules (the same for every arm, baseline included):
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 import time
@@ -73,6 +85,7 @@ from ares.eval.blue.protocol import (
     RemediationTask,
     RunRecord,
     Usage,
+    budget_hash,
     read_jsonl,
 )
 from ares.eval.blue.report import RUNS_FILE, ReportInputs, write_report
@@ -308,9 +321,15 @@ def run_eval(
     arms = [get_arm(name, context) for name in cfg.arms]
     budget = cfg.budget if "retest" in cfg.tools else \
         cfg.budget.model_copy(update={"max_retest_calls": 0})
+    bhash = budget_hash(budget)
+    identities = {arm.name: config_identity(arm.name, context.settings) for arm in arms}
+    prior = _prior_records(out_dir, cfg, context.model_name,
+                           {a: (a, identities[a] or "", bhash or "") for a in identities})
+    done = {r.run_id for r in prior}
     records: list[RunRecord] = []
     spent: list[float] = []  # every attempt's cost, failed attempts included
     stopped: str | None = None
+    aborted: EvalAbortedError | None = None
     scratch = Path(tempfile.mkdtemp(prefix="ares-blue-eval-", dir=executor.cfg.work_root))
 
     def attempt(arm: Any, case: BlueCase, exposure: Exposure, ws: Path) -> RemediationResult:
@@ -331,74 +350,130 @@ def run_eval(
         spent.append(run_cost(result.usage, cfg))
         return result
 
+    def one_run(arm: Any, case: BlueCase, exposure: Exposure, rep: int, run_id: str) -> None:
+        dest = scratch / _SAFE.sub("_", run_id)
+        costs: list[float] = []  # this run's attempts
+        for retry in range(len(RETRY_BACKOFF_S) + 1):
+            # QA3-2/V3: the hard cap is checked before EVERY attempt (retries
+            # included) against the worst case of one attempt.
+            nonlocal stopped
+            total = baseline + sum(spent)
+            if cfg.max_spend_usd is not None and total + worst > cfg.max_spend_usd:
+                stopped = (f"stopped at spend cap: ${total:.4f} spent, next attempt "
+                           f"estimated at worst ${worst:.4f}, cap ${cfg.max_spend_usd:.4f} "
+                           f"(before {run_id}, attempt {retry + 1})")
+                raise _SpendCapReached
+            ws = executor.workspace(case, dest / f"try{retry}")
+            result = attempt(arm, case, exposure, ws)
+            costs.append(spent[-1])
+            _ledger(out_dir, run_id, retry + 1, spent[-1], result.stopped_by, price.source)
+            if config_failure(result):
+                raise EvalAbortedError(
+                    f"{run_id}: configuration error ({result.stop_reason}): check the "
+                    "model name, credentials and provider settings; aborting rather than "
+                    "scoring a failed fix")
+            if not infra_failure(result):
+                break
+            shutil.rmtree(ws, ignore_errors=True)
+            if retry == len(RETRY_BACKOFF_S):
+                raise EvalAbortedError(
+                    f"{run_id}: the model call kept failing ({result.stop_reason}) after "
+                    f"{retry} retries; aborting rather than scoring a failed fix")
+            sleep(RETRY_BACKOFF_S[retry])
+        if context.sandbox_for is not None and not boxes:
+            raise EvalAbortedError(
+                f"{run_id}: the arm never started a sandbox through sandbox_for, so its "
+                "shell was not confined or observed")
+        counts = [sandbox_counts(box.inner, box.outputs) for box in boxes]
+        ex = executor.execute(case, result, provenance="arm")
+        if not ex.scored:
+            raise EvalAbortedError(f"{run_id}: {ex.status}: {ex.reason}")
+        records.append(ex.to_record(
+            case, result, run_id=run_id, arm=arm.name, repetition=rep, commit=cfg.commit,
+            exposure=exposure, tools=cfg.tools, model_name=context.model_name,
+            temperature=cfg.temperature, cost_usd=costs[-1], config=identities[arm.name],
+            sandbox_write_denials=sum(c.protected_write_attempts for c in counts),
+            sandbox_egress_denials=sum(c.scope_violation_attempts for c in counts),
+        ).model_copy(update={"attempts": len(costs), "attempts_cost_usd": sum(costs[:-1]),
+                             "price_source": price.source, "budget": budget}))
+        shutil.rmtree(dest, ignore_errors=True)
+
     try:
-        for arm in arms:
-            for case in scorable:
-                exposures: Sequence[Exposure] = ("n/a",) if case.corpus == "C-big" \
-                    else cfg.exposures
-                for exposure in exposures:
-                    for rep in range(cfg.repetitions):
-                        run_id = f"{arm.name}:{case.id}:{exposure}:{rep}"
-                        dest = scratch / run_id.replace(":", "_")
-                        costs: list[float] = []  # this run's attempts
-                        for retry in range(len(RETRY_BACKOFF_S) + 1):
-                            # QA3-2/V3: the hard cap is checked before EVERY attempt
-                            # (retries included) against the worst case of one attempt.
-                            total = baseline + sum(spent)
-                            if cfg.max_spend_usd is not None and \
-                                    total + worst > cfg.max_spend_usd:
-                                stopped = (f"stopped at spend cap: ${total:.4f} spent, next "
-                                           f"attempt estimated at worst ${worst:.4f}, cap "
-                                           f"${cfg.max_spend_usd:.4f} (before {run_id}, "
-                                           f"attempt {retry + 1})")
-                                raise _SpendCapReached
-                            ws = executor.workspace(case, dest / f"try{retry}")
-                            result = attempt(arm, case, exposure, ws)
-                            costs.append(spent[-1])
-                            _ledger(out_dir, run_id, retry + 1, spent[-1], result.stopped_by,
-                                    price.source)
-                            if config_failure(result):
-                                raise EvalAbortedError(
-                                    f"{run_id}: configuration error ({result.stop_reason}): "
-                                    "check the model name, credentials and provider settings; "
-                                    "aborting rather than scoring a failed fix")
-                            if not infra_failure(result):
-                                break
-                            shutil.rmtree(ws, ignore_errors=True)
-                            if retry == len(RETRY_BACKOFF_S):
-                                raise EvalAbortedError(
-                                    f"{run_id}: the model call kept failing "
-                                    f"({result.stop_reason}) after {retry} retries; aborting "
-                                    "rather than scoring a failed fix")
-                            sleep(RETRY_BACKOFF_S[retry])
-                        if context.sandbox_for is not None and not boxes:
-                            raise EvalAbortedError(
-                                f"{run_id}: the arm never started a sandbox through "
-                                "sandbox_for, so its shell was not confined or observed")
-                        counts = [sandbox_counts(box.inner, box.outputs) for box in boxes]
-                        ex = executor.execute(case, result, provenance="arm")
-                        if not ex.scored:
-                            raise EvalAbortedError(f"{run_id}: {ex.status}: {ex.reason}")
-                        records.append(ex.to_record(
-                            case, result, run_id=run_id, arm=arm.name, repetition=rep,
-                            commit=cfg.commit, exposure=exposure, tools=cfg.tools,
-                            model_name=context.model_name, temperature=cfg.temperature,
-                            cost_usd=costs[-1],
-                            config=config_identity(arm.name, context.settings),
-                            sandbox_write_denials=sum(c.protected_write_attempts
-                                                      for c in counts),
-                            sandbox_egress_denials=sum(c.scope_violation_attempts
-                                                       for c in counts)).model_copy(update={
-                                "attempts": len(costs), "attempts_cost_usd": sum(costs[:-1]),
-                                "price_source": price.source}))
-                        shutil.rmtree(dest, ignore_errors=True)
+        # V4: arm innermost, so a stop leaves every arm with the same cells.
+        for case in scorable:
+            exposures: Sequence[Exposure] = ("n/a",) if case.corpus == "C-big" \
+                else cfg.exposures
+            for exposure in exposures:
+                for rep in range(cfg.repetitions):
+                    for arm in arms:
+                        run_id = cell_run_id(identities[arm.name] or arm.name, bhash,
+                                             case.id, exposure, rep)
+                        if run_id not in done:  # resume: a run already in --out
+                            one_run(arm, case, exposure, rep, run_id)
     except _SpendCapReached:
         pass
+    except EvalAbortedError as exc:
+        aborted = exc
+        stopped = f"aborted: {exc}"
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+    if stopped is not None:  # keep only complete cells (every arm ran)
+        kept = complete_cells(prior + records, list(identities))
+        dropped = len(prior) + len(records) - len(kept)
+        if dropped:
+            stopped += (f"; {dropped} run(s) of incomplete cells dropped (a resume in this "
+                        "--out directory re-runs them)")
+        records = kept
+    else:
+        records = prior + records
     inputs = ReportInputs(cases={c.id: c for c in case_list}, excluded=excluded,
                           descends_from_freeze=descends_from_freeze, stopped=stopped)
-    return write_report(out_dir, records, inputs)
+    paths = write_report(out_dir, records, inputs)
+    if aborted is not None:
+        raise aborted
+    return paths
+
+
+_SAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def cell_run_id(identity: str, bhash: str | None, case_id: str, exposure: str,
+                rep: int) -> str:
+    """``<config identity or arm>|<budget hash>:<case>:<exposure>:<rep>`` (V4)."""
+    return f"{identity}|{bhash or 'nobudget'}:{case_id}:{exposure}:{rep}"
+
+
+def complete_cells(records: Sequence[RunRecord], arms: Sequence[str]) -> list[RunRecord]:
+    """The records whose (case, exposure, repetition) cell has a run of every arm."""
+    by_cell: dict[tuple[str, str, int], set[str]] = {}
+    for r in records:
+        by_cell.setdefault((r.case_id, r.exposure, r.repetition), set()).add(r.arm)
+    need = set(arms)
+    return [r for r in records if need <= by_cell[(r.case_id, r.exposure, r.repetition)]]
+
+
+def _prior_records(out_dir: Path, cfg: RunConfig, model_name: str,
+                   planned: dict[str, tuple[str, str, str]]) -> list[RunRecord]:
+    """Runs already in ``out_dir`` (resume, V4), refused if they would not pool with
+    this invocation's: another config or budget for an arm, model or temperature."""
+    path = out_dir / RUNS_FILE
+    if not path.is_file():
+        return []
+    prior = list(read_jsonl(path))
+    for r in prior:
+        want = planned.get(r.arm)
+        if want is not None and r.config_key != want:
+            raise EvalAbortedError(
+                f"{out_dir} already holds {r.arm} runs under config {r.config or '(none)'} "
+                f"budget {r.budget_hash or '(unrecorded)'}; this invocation uses config "
+                f"{want[1] or '(none)'} budget {want[2]}. Use a fresh --out directory per "
+                "configuration")
+        if r.model_name != model_name or r.temperature != cfg.temperature:
+            raise EvalAbortedError(
+                f"{out_dir} already holds runs at model {r.model_name!r}, temperature "
+                f"{r.temperature}; this invocation uses {model_name!r} at "
+                f"{cfg.temperature}. Use a fresh --out directory")
+    return prior
 
 
 class _SpendCapReached(Exception):

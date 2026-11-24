@@ -145,7 +145,8 @@ def test_pre_freeze_flagged_and_excluded(make_record: RecordFactory) -> None:
 
 @pytest.mark.parametrize(
     "other",
-    [{"arm": "other"}, {"exposure": "full"}, {"comments": "A"}, {"split": "test"}],
+    [{"arm": "other"}, {"exposure": "full"}, {"comments": "A"}, {"split": "test"},
+     {"config": "ares-blue-single/raw@00000000"}],
 )
 def test_aggregates_refuse_mixed_conditions_and_splits(
     make_record: RecordFactory, other: dict[str, str]

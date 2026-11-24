@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,7 @@ from ares.eval.blue.protocol import (
     RemediationTask,
     RunRecord,
     Usage,
+    read_jsonl,
 )
 from ares.eval.blue.report import summarize
 from ares.eval.blue.run import EvalAbortedError, RunConfig, run_eval
@@ -297,8 +298,12 @@ def test_spend_cap_counts_spend_already_in_the_out_directory(
     assert [e["cost_usd"] for e in ledger] == [10.0, 10.0]
     assert run_mod.prior_spend(tmp_path / "out") == 20.0
     records.clear()
-    paths = _run(tmp_path, make_case("c1"), cfg)  # 20 already spent: 20+20 <= 45, 30+20 > 45
-    assert len(records) == 1
+    # Resume with two more repetitions: reps 0-1 are already in --out (skipped);
+    # 20 already spent: rep 2 runs (20+20 <= 45), rep 3 does not (30+20 > 45).
+    paths = _run(tmp_path, make_case("c1"), replace(cfg, repetitions=4))
+    assert len(script["arm"].tasks) == 1  # only rep 2 ran
+    assert [r.repetition for r in records] == [0, 1, 2]  # the prior 2 plus the new one
+    assert len(list(read_jsonl(paths["runs"]))) == 3
     assert "spend cap" in json.loads(paths["summary_json"].read_text())["stopped"]
 
 
@@ -484,3 +489,118 @@ def test_cli_aborts_when_the_sandbox_image_is_missing(
                  "--sandbox-image", "ares-blue-sandbox:x", "--commit", "c"]) == 3
     assert "lookup failed" in capsys.readouterr().err and len(stopped) == 1
     assert not (tmp_path / "o" / "runs.jsonl").exists()
+
+
+# ------------------------------------------------------------------ V4 selection integrity
+
+
+class OtherArm(ScriptArm):
+    name = "test-script-b"
+
+
+@pytest.fixture
+def two_arms(script: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Two scripted arms; ``fail_b`` makes the second one fail with an infra error."""
+    holder: dict[str, Any] = {"order": [], "fail_b": None}
+
+    def tracking(cls: type[ScriptArm]) -> Any:
+        def factory(ctx: ArmContext) -> ScriptArm:
+            arm = cls(ctx, [RemediationResult(diff="")])
+            real = arm.remediate
+
+            def remediate(task: RemediationTask) -> RemediationResult:
+                holder["order"].append((task.case_id, cls.name))
+                res = real(task)
+                fail = holder["fail_b"]
+                if cls is OtherArm and fail is not None and fail(len(holder["order"])):
+                    return _err("RateLimitError")
+                return res
+
+            arm.remediate = remediate  # type: ignore[method-assign]
+            return arm
+        return factory
+
+    arms.register(ScriptArm.name, tracking(ScriptArm), replace=True)
+    arms.register(OtherArm.name, tracking(OtherArm), replace=True)
+    try:
+        yield holder
+    finally:
+        arms._REGISTRY.pop(OtherArm.name, None)
+
+
+def _two(tmp: Path, cases: list[Any], cfg: RunConfig, **kw: Any) -> dict[str, Path]:
+    return run_eval(cases, cfg, executor=FakeExecutor(tmp),  # type: ignore[arg-type]
+                    egress_check=lambda: OK, out_dir=tmp / "out", sleep=lambda _s: None,
+                    **kw)
+
+
+def test_the_arm_is_the_innermost_loop(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], two_arms: dict[str, Any],
+) -> None:
+    cfg = _cfg(arms=(ScriptArm.name, OtherArm.name), repetitions=2)
+    _two(tmp_path, [make_case("c1"), make_case("c2")], cfg)
+    a, b = ScriptArm.name, OtherArm.name
+    assert two_arms["order"] == [("c1", a), ("c1", b), ("c1", a), ("c1", b),
+                                 ("c2", a), ("c2", b), ("c2", a), ("c2", b)]
+
+
+def test_run_ids_and_records_carry_the_config_and_the_budget(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    from ares.eval.blue.protocol import budget_hash
+
+    _run(tmp_path, make_case("c1"), _cfg())
+    rec = records[0]
+    budget = BUDGET.model_copy(update={"max_retest_calls": 0})  # retest is off
+    assert rec.budget == budget and rec.budget_hash == budget_hash(budget)
+    assert rec.run_id == f"{ScriptArm.name}|{budget_hash(budget)}:c1:blind:0"
+
+
+def test_run_id_of_a_real_arm_is_config_qualified() -> None:
+    ident = config_identity("ares-blue-single", {})
+    rid = run_mod.cell_run_id(ident or "", "abcd1234", "c1", "blind", 2)
+    assert rid == f"{ident}|abcd1234:c1:blind:2" and "ares-blue-single/raw@" in rid
+
+
+def test_resume_refuses_another_budget_in_the_same_out_directory(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    _run(tmp_path, make_case("c1"), _cfg())
+    other = Budget(max_tokens=100_000, max_tool_calls=20, max_wall_s=600)
+    with pytest.raises(EvalAbortedError, match="fresh --out"):
+        _run(tmp_path, make_case("c1"), _cfg(budget=other))
+
+
+def test_resume_refuses_another_model_in_the_same_out_directory(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    _run(tmp_path, make_case("c1"), _cfg(model_name="m1"))
+    with pytest.raises(EvalAbortedError, match="fresh --out"):
+        _run(tmp_path, make_case("c1"), _cfg(model_name="m2"))
+
+
+def test_resume_appends_until_the_screen_is_complete(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    _run(tmp_path, make_case("c1"), _cfg(repetitions=2))
+    first = len(script["arm"].tasks)
+    paths = _run(tmp_path, make_case("c1"), _cfg(repetitions=3))
+    assert first == 2 and len(script["arm"].tasks) == 1  # only rep 2
+    ids = [r.run_id for r in read_jsonl(paths["runs"])]
+    assert len(ids) == len(set(ids)) == 3
+
+
+def test_an_infra_abort_keeps_only_complete_cells(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], two_arms: dict[str, Any],
+) -> None:
+    """Arm b keeps failing in cell (c1, blind, 1): arm a's run of that cell is dropped,
+    cell 0 (both arms ran) is kept, the report says why, and the abort is raised."""
+    two_arms["fail_b"] = lambda n: n >= 4  # calls 1-2: cell 0; 3: a in cell 1; 4+: b
+    cfg = _cfg(arms=(ScriptArm.name, OtherArm.name), repetitions=2)
+    with pytest.raises(EvalAbortedError, match="kept failing"):
+        _two(tmp_path, [make_case("c1")], cfg)
+    kept = list(read_jsonl(tmp_path / "out" / "runs.jsonl"))
+    assert sorted((r.arm, r.repetition) for r in kept) == [
+        (ScriptArm.name, 0), (OtherArm.name, 0)]
+    stopped = json.loads((tmp_path / "out" / "summary.json").read_text())["stopped"]
+    assert stopped.startswith("aborted:") and "1 run(s) of incomplete cells dropped" in stopped

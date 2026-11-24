@@ -215,6 +215,22 @@ every call adds an 8 KB file re-sends about 1.7M tokens over 40 calls, so it sto
 on tokens at about call 27; with up to eight 8 KB reads and ~1 KB results
 otherwise, all 40 calls fit (tests in `tests/blue/qa/test_qa_m2_run.py`).
 
+**Coverage rule** (decided 2026-11-24, M2-fix V4; enforced by
+`ares.eval.blue.select.select_champion`). A configuration is its arm, comment
+policy and config hash (`RunRecord.config`) under one budget hash
+(`RunRecord.budget`); run ids, aggregation conditions, `comparability.mixed`
+and the confirmatory filter all carry both, and a report refuses one arm label
+that spans more than one configuration (each configuration is evaluated into its
+own `--out` directory). `run_eval` loops case → exposure → repetition → arm, so
+a stop leaves every arm with the same cells, and a stopped invocation (spend
+cap or infrastructure abort) keeps only complete cells. A resume in the same
+`--out` directory appends config-qualified runs until the screen is complete.
+The selection refuses an incomplete or unbalanced screen: every compared
+configuration must have exactly the same (case, exposure, repetition) cells
+(one run each), all planned dev cases, at least 3 repetitions, and the same
+code commit, model, temperature and budget. Steps 1-4 compare configurations
+only through this helper.
+
 1. **Screen.** Run every v1 arm with `comment_policy: raw` under the reference
    condition on all dev cases, with ≥3 repetitions.
 2. **Comment policy.** Run the leading two arms × {raw, spotlight,
@@ -231,7 +247,9 @@ otherwise, all 40 calls fit (tests in `tests/blue/qa/test_qa_m2_run.py`).
    sample may be absent), then the lower cost per strict fix.
 5. **Freeze.** Write the champion arm and policy to `configs/blue/ares-blue.yaml`
    and commit it **before** the eval protocol's freeze tag, which is set before
-   the first `test`-split run.
+   the first `test`-split run. The arm registry registers `ares-blue` from that
+   file (only when it exists), running the frozen config under the name
+   `ares-blue` = `confirmatory.CHAMPION`.
 6. **Confirmatory use.** H1 compares `ares-blue` (the champion) against
    `baseline-harness` on the test split. H2a and H2b stay on `ares-blue-single`,
    as pre-registered; the champion's exposure delta is reported as descriptive.

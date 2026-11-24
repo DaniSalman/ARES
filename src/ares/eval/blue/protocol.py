@@ -7,6 +7,7 @@ Spec: "Uniform arm protocol", "Single-target three-state PoC", "Cost accounting"
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
@@ -73,6 +74,13 @@ class Budget(_Model):
     max_tool_calls: int = Field(gt=0)
     max_wall_s: float = Field(gt=0)
     max_retest_calls: int = Field(default=5, ge=0)
+
+
+def budget_hash(budget: Budget | None) -> str | None:
+    """An 8-hex hash of a run's budget (V4): runs under different budgets never pool."""
+    if budget is None:
+        return None
+    return hashlib.sha256(budget.model_dump_json().encode()).hexdigest()[:8]
 
 
 class Usage(_Model):
@@ -269,6 +277,9 @@ class RunRecord(_Model):
     # The arm configuration identity (arm/comment_policy@hash of the BlueConfig), so
     # re-screens of one arm under different policies can be told apart.
     config: str | None = None
+    # V4: the budget the arm was given (after the evaluator's adjustments, e.g. no
+    # retests with retest off). None: a record written before the field existed.
+    budget: Budget | None = None
     judge_model_name: str | None = None
     result: RemediationResult
     oracles: OracleOutcomes
@@ -284,6 +295,16 @@ class RunRecord(_Model):
     # Who authored the executed diff: an arm (sandbox only) or the team (reference
     # fix / empty diff, host allowed). See ares.eval.blue.backend.
     provenance: Literal["arm", "reference"] = "arm"
+
+    @property
+    def budget_hash(self) -> str | None:
+        return budget_hash(self.budget)
+
+    @property
+    def config_key(self) -> tuple[str, str, str]:
+        """(arm, config identity, budget hash): one configuration under one budget.
+        ``""`` stands for an unrecorded config or budget (legacy records, stub arms)."""
+        return (self.arm, self.config or "", self.budget_hash or "")
 
     @property
     def condition_label(self) -> str:

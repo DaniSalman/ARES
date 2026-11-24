@@ -22,6 +22,10 @@ A real arm is built from the context's model and temperature and from its
 :func:`config_identity` names the configuration a run used (arm, comment
 policy and a short hash of the whole ``BlueConfig``), so re-screens of one arm
 under different policies can be told apart in the run records.
+
+The frozen champion ``ares-blue`` (``confirmatory.CHAMPION``) is registered from
+``configs/blue/ares-blue.yaml`` only when that file exists; it runs the frozen
+config's arm under the name ``ares-blue`` (M2-fix V4).
 """
 
 from __future__ import annotations
@@ -32,13 +36,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ares.eval.blue.protocol import SHARED_TEMPERATURE, BlueSystem
+from ares.eval.blue.protocol import (
+    SHARED_TEMPERATURE,
+    BlueSystem,
+    RemediationResult,
+    RemediationTask,
+)
 from ares.eval.blue.sandbox import Sandbox
 
 if TYPE_CHECKING:
     from ares.blue.config import BlueConfig
 
 REAL_ARMS = ("ares-blue-single", "ares-blue-phased", "ares-blue-sweep", "ares-blue-sample")
+# The frozen champion (explore design §5 step 5): registered from this file, and only
+# when it exists (it is written by task 6.3 before the eval freeze tag).
+CHAMPION_NAME = "ares-blue"
+CHAMPION_FILE = Path(__file__).resolve().parents[5] / "configs" / "blue" / "ares-blue.yaml"
+_CHAMPION: dict[str, BlueConfig] = {}
 
 
 @dataclass(frozen=True)
@@ -101,22 +115,40 @@ def blue_config(name: str, settings: dict[str, Any]) -> BlueConfig:
     return config
 
 
+def _digest(config: BlueConfig) -> str:
+    return hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:8]
+
+
 def config_identity(name: str, settings: dict[str, Any]) -> str | None:
-    """``<arm>/<comment_policy>@<8-hex hash of the BlueConfig>`` for a real arm, else None."""
+    """``<arm>/<comment_policy>@<8-hex hash of the BlueConfig>`` for a real arm,
+    ``ares-blue=<that of the frozen config>`` for the champion, else None."""
+    if name == CHAMPION_NAME and name in _CHAMPION:
+        c = _CHAMPION[name]
+        return f"{CHAMPION_NAME}={c.arm}/{c.comment_policy}@{_digest(c)}"
     if name not in REAL_ARMS:
         return None
     config = blue_config(name, settings)
-    digest = hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:8]
-    return f"{name}/{config.comment_policy}@{digest}"
+    return f"{name}/{config.comment_policy}@{_digest(config)}"
 
 
-def _real_arm(name: str) -> ArmFactory:
+@dataclass
+class _Named:
+    """An arm reported under another name (the champion runs as ``ares-blue``)."""
+
+    name: str
+    inner: BlueSystem
+
+    def remediate(self, task: RemediationTask) -> RemediationResult:
+        return self.inner.remediate(task)
+
+
+def _real_arm(name: str, fixed: BlueConfig | None = None) -> ArmFactory:
     def factory(ctx: ArmContext) -> BlueSystem:
         from ares.blue.arms import ArmDeps, build_arm
         from ares.blue.loop import LLMBackend
 
         settings = ctx.settings
-        config = blue_config(name, settings)
+        config = fixed if fixed is not None else blue_config(name, settings)
         make = settings.get("llm_factory")
 
         def llm_factory() -> LLMBackend:
@@ -131,9 +163,22 @@ def _real_arm(name: str) -> ArmFactory:
         deps = ArmDeps(llm_factory=llm_factory, sandbox_for=ctx.sandbox_for,
                        retest_for=settings.get("retest_for"),
                        trace_dir=Path(trace_dir) if trace_dir is not None else None)
-        return build_arm(config, deps, git_runner=settings.get("git_runner"))
+        arm = build_arm(config, deps, git_runner=settings.get("git_runner"))
+        return arm if fixed is None else _Named(name, arm)
 
     return factory
+
+
+def register_champion(path: Path = CHAMPION_FILE) -> bool:
+    """Register ``ares-blue`` from the frozen champion config, if ``path`` exists."""
+    if not path.is_file():
+        return False
+    from ares.blue.config import load_config
+
+    config = load_config(path)
+    _CHAMPION[CHAMPION_NAME] = config
+    register(CHAMPION_NAME, _real_arm(CHAMPION_NAME, config), replace=True)
+    return True
 
 
 def _register_builtin() -> None:
@@ -142,6 +187,7 @@ def _register_builtin() -> None:
     register(NAME, lambda ctx: AresBlueSingleStub(sandbox_for=ctx.sandbox_for))
     for name in REAL_ARMS:
         register(name, _real_arm(name))
+    register_champion()
 
 
 _register_builtin()

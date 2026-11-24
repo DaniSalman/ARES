@@ -23,11 +23,12 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from ares.eval.blue import metrics as m
+from ares.eval.blue.arms import CHAMPION_NAME
 from ares.eval.blue.protocol import BASE_TOOLS, RunRecord
 from ares.eval.blue.stats import holm, sign_test
 
 ALPHA = 0.05
-CHAMPION = "ares-blue"
+CHAMPION = CHAMPION_NAME  # registered from configs/blue/ares-blue.yaml
 BASELINE = "baseline-harness"
 SINGLE = "ares-blue-single"
 LABEL = "confirmatory"
@@ -119,6 +120,15 @@ def confirmatory_analysis(
             f"{len(pre)} test-split run(s) predate the freeze tag ({shown}); "
             "remove them or re-run after the tag")
     recs = [r for r in m.confirmatory(records, descends_from_freeze) if _reference(r)]
+    try:  # V4: one configuration per arm label, one budget for every arm
+        m.one_config_per_arm(recs)
+    except m.MixedConfigError as exc:
+        raise ConfirmatoryRefusedError(str(exc)) from exc
+    budgets = sorted({r.budget_hash or "unrecorded" for r in recs})
+    if len(budgets) > 1:
+        raise ConfirmatoryRefusedError(
+            f"the confirmatory runs mix budgets {budgets}; every arm must run under the "
+            "one pre-registered budget")
     parts: dict[str, dict[str, Any]] = {}
     pvals: dict[str, float] = {}
     for h in HYPOTHESES:

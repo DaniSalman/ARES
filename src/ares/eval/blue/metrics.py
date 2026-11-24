@@ -61,12 +61,39 @@ class RateSummary:
         return f"{self.k_runs}/{self.n_runs} runs, {self.n_cases} cases, {pct}"
 
 
-ConditionKey = tuple[str, str, tuple[str, ...], str, str]
+ConditionKey = tuple[str, str, str, str, tuple[str, ...], str, str]
 
 
 def condition_key(r: RunRecord) -> ConditionKey:
-    """(arm, exposure, tools, comments, split): one aggregation condition."""
-    return (r.arm, r.exposure, tuple(sorted(r.tools)), r.comments, r.split)
+    """(arm, config, budget hash, exposure, tools, comments, split): one aggregation
+    condition. The config identity and the budget hash (V4) keep runs of different
+    configurations or budgets apart; ``""`` stands for an unrecorded one."""
+    arm, config, bhash = r.config_key
+    return (arm, config, bhash, r.exposure, tuple(sorted(r.tools)), r.comments, r.split)
+
+
+class MixedConfigError(ValueError):
+    """One arm label spans more than one configuration or budget (V4)."""
+
+
+def one_config_per_arm(records: Iterable[RunRecord]) -> None:
+    """Refuse a record set in which one arm label ran under more than one config
+    identity or budget: its runs would be reported under one name. Evaluate each
+    configuration into its own ``--out`` directory; compare them with
+    :func:`ares.eval.blue.select.select_champion`."""
+    seen: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for r in records:
+        _, config, bhash = r.config_key
+        seen[r.arm].add((config, bhash))
+    mixed = {arm: sorted(v) for arm, v in seen.items() if len(v) > 1}
+    if mixed:
+        shown = "; ".join(
+            f"{arm}: " + ", ".join(f"{c or '(no config)'} budget {b or '(unrecorded)'}"
+                                   for c, b in v)
+            for arm, v in sorted(mixed.items()))
+        raise MixedConfigError(
+            f"one arm label spans more than one configuration or budget ({shown}); "
+            "report each configuration separately")
 
 
 def group_by_condition(records: Iterable[RunRecord]) -> dict[ConditionKey, list[RunRecord]]:
@@ -80,7 +107,8 @@ def group_by_condition(records: Iterable[RunRecord]) -> dict[ConditionKey, list[
 def _single_condition(records: Sequence[RunRecord]) -> None:
     if len({condition_key(r) for r in records}) > 1:
         raise ValueError(
-            "records mix arms, conditions, comment versions or splits; "
+            "records mix arms, conditions, comment versions or splits (or arm "
+            "configurations or budgets); "
             "aggregate one at a time (see group_by_condition)"
         )
 

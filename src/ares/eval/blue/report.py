@@ -91,15 +91,19 @@ def _ratio(a: Mapping[str, Any], b: Mapping[str, Any]) -> float | None:
 
 
 def _cond(key: m.ConditionKey) -> dict[str, Any]:
-    arm, exposure, tools, comments, split = key
-    return {"arm": arm, "exposure": exposure, "tools": list(tools), "comments": comments,
+    arm, config, bhash, exposure, tools, comments, split = key
+    return {"arm": arm, "config": config or None, "budget_hash": bhash or None,
+            "exposure": exposure, "tools": list(tools), "comments": comments,
             "split": split,
             "label": "oracle-feedback" if "retest" in tools else "exploit-blind"}
 
 
 def _cond_name(c: Mapping[str, Any]) -> str:
     extra = sorted(set(c["tools"]) - {"read", "search", "edit", "shell", "run_tests"})
-    parts = [c["arm"], c["exposure"], c["comments"], c["split"], *extra]
+    arm = c["arm"]
+    if c.get("config") or c.get("budget_hash"):
+        arm += f" ({c.get('config') or 'no config'}, budget {c.get('budget_hash') or 'n/a'})"
+    parts = [arm, c["exposure"], c["comments"], c["split"], *extra]
     name = " / ".join(parts)
     return f"{name} [{c['label']}]" if c["label"] == "oracle-feedback" else name
 
@@ -316,6 +320,7 @@ def summarize(records: Sequence[RunRecord], inputs: ReportInputs | None = None) 
     """The JSON summary (6.1a): deterministic for given records and inputs."""
     inputs = inputs or ReportInputs()
     recs = sorted(records, key=lambda r: r.run_id)
+    m.one_config_per_arm(recs)  # V4: raises MixedConfigError
     groups = m.group_by_condition(recs)
     pre_freeze = (m.pre_freeze_runs(recs, inputs.descends_from_freeze)
                   if inputs.descends_from_freeze else None)
@@ -346,14 +351,20 @@ def summarize(records: Sequence[RunRecord], inputs: ReportInputs | None = None) 
 
 
 def comparability(records: Sequence[RunRecord]) -> dict[str, Any]:
-    """Models, temperatures and configs in the records; ``mixed`` if a comparison mixes
-    models or temperatures (the arms are then not comparable as pre-registered)."""
+    """Models, temperatures, budgets and configs in the records; ``mixed`` if a
+    comparison mixes models, temperatures or budgets, or one arm label spans more
+    than one configuration (the arms are then not comparable as pre-registered)."""
     models = sorted({r.model_name for r in records})
     temps = sorted({"unrecorded" if r.temperature is None else str(r.temperature)
                     for r in records})
+    budgets = sorted({r.budget_hash or "unrecorded" for r in records})
     configs = sorted({r.config for r in records if r.config})
-    return {"models": models, "temperatures": temps, "configs": configs,
-            "mixed": len(models) > 1 or len(temps) > 1}
+    per_arm: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
+    for r in records:
+        per_arm[r.arm].add(r.config_key)
+    return {"models": models, "temperatures": temps, "budgets": budgets, "configs": configs,
+            "mixed": len(models) > 1 or len(temps) > 1 or len(budgets) > 1
+            or any(len(v) > 1 for v in per_arm.values())}
 
 
 def _num(x: float | None, pct: bool = False) -> str:
@@ -377,9 +388,9 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
               "the stop.", ""]
     comp = summary.get("comparability") or {}
     if comp.get("mixed"):
-        L += [f"**WARNING: this comparison mixes models {comp['models']} or temperatures "
-              f"{comp['temperatures']}; arms are comparable only at one model and one "
-              "temperature.**", ""]
+        L += [f"**WARNING: this comparison mixes models {comp['models']}, temperatures "
+              f"{comp['temperatures']} or budgets {comp.get('budgets', [])}; arms are "
+              "comparable only at one model, one temperature and one budget.**", ""]
     L.append(f"{summary['n_runs']} runs over {summary['n_cases']} cases. Rates: k/n runs, "
              "cases, mean of per-case means, 95% case-level cluster-bootstrap interval "
              f"({summary['bootstrap']['n_resamples']} resamples, seed "
