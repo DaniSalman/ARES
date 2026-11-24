@@ -162,9 +162,6 @@ def test_spotlight_stays_capped_with_multibyte_text_and_many_closing_tags(
     assert out.count("</untrusted_code>") == 1 and out.endswith("</untrusted_code>")
 
 
-@pytest.mark.xfail(strict=True, reason="QA2-4: the envelope's tool= attribute carries the "
-                   "model-chosen tool name uncapped, so an unknown tool with a long name "
-                   "yields a spotlight message far over MAX_RESULT_BYTES")
 def test_spotlight_message_for_a_long_unknown_tool_name_is_capped() -> None:
     llm = FakeLLM([LLMReply(tool_calls=[tool_call("x" * 40_000)]), calls(SUBMIT)])
     meter = BudgetMeter(Budget(max_tokens=10**7, max_tool_calls=10, max_wall_s=60))

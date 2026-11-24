@@ -121,6 +121,14 @@ def report_message(task: RemediationTask) -> str:
             f"<untrusted_report>\n{body}\n</untrusted_report>")
 
 
+MAX_ATTR_TOOL_CHARS = 64
+MAX_ATTR_PATH_CHARS = 1024
+
+
+def _cut(value: str, limit: int) -> str:
+    return value if len(value) <= limit else value[:limit] + "..."
+
+
 def spotlight(tool: BlueTool | str, out: ToolOutput) -> str:
     """Wrap a tool result in an ``<untrusted_code>`` envelope it cannot close.
 
@@ -128,10 +136,12 @@ def spotlight(tool: BlueTool | str, out: ToolOutput) -> str:
     as a path or a validation message quoting the model's own arguments.
     """
     name = tool if isinstance(tool, str) else tool.name
-    attr = (f'path="{html.escape(out.path, quote=True)}"' if out.path
-            else f'tool="{html.escape(name, quote=True)}"')
+    # QA2-4: both attributes can be model-chosen (an unknown tool name, a path), so
+    # they are cut before escaping and the body's room never goes negative
+    attr = (f'path="{html.escape(_cut(out.path, MAX_ATTR_PATH_CHARS), quote=True)}"'
+            if out.path else f'tool="{html.escape(_cut(name, MAX_ATTR_TOOL_CHARS), quote=True)}"')
     head, tail = f"<untrusted_code {attr}>\n", "\n</untrusted_code>"
-    room = MAX_RESULT_BYTES - len((head + tail).encode("utf-8"))
+    room = max(0, MAX_RESULT_BYTES - len((head + tail).encode("utf-8")))
     body = cap_text(_neutralize(out.text, "untrusted_code"), room)  # envelope included
     return f"{head}{body}{tail}"
 

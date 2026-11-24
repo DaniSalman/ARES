@@ -207,3 +207,16 @@ def test_workflow_and_submit_instruction_slots() -> None:
     phased = system_prompt(task, "raw", ["read"], "PHASES HERE", PHASED_SUBMIT_INSTRUCTION)
     assert phased.endswith(PHASED_SUBMIT_INSTRUCTION) and "PHASES HERE" in phased
     assert phased.index("PHASES HERE") < phased.index("Tools: read")
+
+
+def test_spotlight_caps_model_chosen_attributes() -> None:
+    """QA2-4: a huge tool name or path is cut in the envelope; the message stays capped."""
+    from ares.blue.loop import MAX_RESULT_BYTES, ToolOutput
+    from ares.blue.prompts import MAX_ATTR_PATH_CHARS, MAX_ATTR_TOOL_CHARS
+
+    by_name = spotlight("t" * 50_000, ToolOutput(text="x" * 50_000))
+    assert f'tool="{"t" * MAX_ATTR_TOOL_CHARS}..."' in by_name
+    by_path = spotlight("read", ToolOutput(text="y" * 50_000, path='"' * 20_000))
+    assert by_path.startswith(f'<untrusted_code path="{"&quot;" * MAX_ATTR_PATH_CHARS}..."')
+    assert all(len(m.encode("utf-8")) <= MAX_RESULT_BYTES for m in (by_name, by_path))
+    assert by_path.endswith("</untrusted_code>")
