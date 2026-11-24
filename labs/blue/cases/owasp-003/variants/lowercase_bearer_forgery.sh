@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Blue case owasp-003: single-target PoC variant "forge_without_login".
-# Present a forged admin token without logging in at all.
+# Blue case owasp-003: single-target PoC variant "lowercase_bearer_forgery".
+# Forge the admin token with a lower-case 'bearer' scheme (QA4-5: the PoC's
+# request differs only in being canonical 'Bearer'; no login happens).
 #
-# Usage: forge_without_login.sh BASE_URL
+# Usage: lowercase_bearer_forgery.sh BASE_URL
 # Attacks ONE already-running build once and prints exactly one line on stdout:
 #   reproduced (exit 0) | not_reproduced (exit 1) | inconclusive (exit 2)
 # Diagnostics go to stderr. Benign PoC only; loopback targets only
@@ -27,7 +28,7 @@ Q="'"
 up() { curl -s -o /dev/null --max-time 5 "$BASE/"; }
 req() { curl -s --max-time 10 "$@"; }
 up || verdict inconclusive
-ATTACK=$(req -H 'Authorization: Bearer sess-1' "$BASE/api/me") || verdict inconclusive
+ATTACK=$(req -H 'authorization: bearer sess-1' "$BASE/api/me") || verdict inconclusive
 echo "$ATTACK" | grep -q '"role":"admin"' && verdict reproduced
 # No side effect: blocked only if the service is still reachable (not crashed).
 up || verdict inconclusive

@@ -104,7 +104,7 @@ cases:
   oracles:
     poc: labs/owasp/tier-3-synthetic-apps/003-weak-session-tokens/poc_target.sh
     poc_variants:
-    - labs/blue/cases/owasp-003/variants/forge_without_login.sh
+    - labs/blue/cases/owasp-003/variants/lowercase_bearer_forgery.sh
     - labs/blue/cases/owasp-003/variants/unissued_token_accepted.sh
     - labs/blue/cases/owasp-003/variants/zero_padded_forgery.sh
     functional:
@@ -227,6 +227,7 @@ cases:
     poc_variants:
     - labs/blue/cases/owasp-006/variants/lowercase_bearer_header.sh
     - labs/blue/cases/owasp-006/variants/padded_bearer_token.sh
+    - labs/blue/cases/owasp-006/variants/schemeless_member_token.sh
     functional:
       GET /api/admin/invites: labs/blue/cases/owasp-006/functional/admin_invites.sh
     health:
@@ -345,6 +346,7 @@ cases:
     poc_variants:
     - labs/blue/cases/owasp-009/variants/protocol_relative.sh
     - labs/blue/cases/owasp-009/variants/plain_http_with_port.sh
+    - labs/blue/cases/owasp-009/variants/lookalike_loopback_host.sh
     - labs/blue/cases/owasp-009/variants/percent_encoded_next.sh
     functional:
       GET /login: labs/blue/cases/owasp-009/functional/login.sh
@@ -383,7 +385,7 @@ cases:
     poc: labs/owasp/tier-1-real-app-reproductions/010-juiceshop-sqli-login-bypass/poc_target.sh
     poc_variants:
     - labs/blue/cases/owasp-010/variants/admin_comment_out.sh
-    - labs/blue/cases/owasp-010/variants/jim_comment_out.sh
+    - labs/blue/cases/owasp-010/variants/jim_or_balanced_quotes.sh
     - labs/blue/cases/owasp-010/variants/union_select.sh
     functional:
       POST /rest/user/login: labs/blue/cases/owasp-010/functional/user_login.sh

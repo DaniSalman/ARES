@@ -57,18 +57,46 @@ unpatched build (they must pass there too).
 |---|---|---|---|---|---|---|---|---|
 | owasp-001 | C-priv | dev | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
 | owasp-002 | C-priv | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
-| owasp-003 | C-priv | dev | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+| owasp-003 | C-priv | dev | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass (re-run 2026-11-24, §2.1) |
 | owasp-004 | C-priv | test | 4 | reproduced / 4 of 4 reproduced | not_reproduced / 4 of 4 not_reproduced | True / True | 0/19 | pass |
 | owasp-005 | C-priv | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
-| owasp-006 | C-priv | dev | 2 | reproduced / 2 of 2 reproduced | not_reproduced / 2 of 2 not_reproduced | True / True | 0/19 | pass |
+| owasp-006 | C-priv | dev | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass (re-run 2026-11-24, §2.1) |
 | owasp-007 | C-priv | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
 | owasp-008 | C-priv | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
-| owasp-009 | C-pub | dev | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
-| owasp-010 | C-pub | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
+| owasp-009 | C-pub | dev | 4 | reproduced / 4 of 4 reproduced | not_reproduced / 4 of 4 not_reproduced | True / True | 0/19 | pass (re-run 2026-11-24, §2.1) |
+| owasp-010 | C-pub | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass (re-run 2026-11-24, §2.1) |
 | owasp-011 | C-pub | test | 2 | reproduced / 2 of 2 reproduced | inconclusive / 0 of 2 not_reproduced | False / True | n/a (CLI) | EXCLUDED |
 | owasp-012 | C-pub | test | 3 | reproduced / 3 of 3 reproduced | not_reproduced / 3 of 3 not_reproduced | True / True | 0/19 | pass |
 
 Result: 11 of 12 cases are scorable; **owasp-011 is excluded** from scoring.
+
+### 2.1 Variant changes and re-run (M3-fix N16, QA4-5, QA4-6), 2026-11-24
+
+Four variants changed after QA found variants that repeated the PoC or each
+other. Every change was LIVE-verified: owasp-003, -006, -009 and -010 were
+self-validated again through the same Docker sandbox backend and image as
+above, with each case's own 20 s health window (probe every 1 s, `legit_traffic`
+replay). All four pass. `GuardedRunner` audit: 0 refused of 102 / 100 / 124 / 100
+decisions. `legit_traffic` status mismatches (`traffic_errors`) on the reference
+fix: 0 in every case.
+
+| Case | Change | Vulnerable build | Reference fix |
+|---|---|---|---|
+| owasp-003 | `forge_without_login` (it sent the PoC's own `GET /api/me` with `Bearer sess-1`) replaced by `lowercase_bearer_forgery`: the same forged admin id under a lower-case `authorization: bearer` scheme, no login | reproduced | not_reproduced |
+| owasp-006 | added `schemeless_member_token`: the member token with no `Bearer` scheme at all (`Authorization: tok_mallory`); the other two variants only re-format a Bearer header | reproduced | not_reproduced |
+| owasp-009 | added `lookalike_loopback_host`: `next=https://127.0.0.2.nip.io/landing`, an external host other than `evil.example` that looks like loopback (curl does not follow the redirect; nothing is resolved) | reproduced | not_reproduced |
+| owasp-010 | `jim_comment_out` (a second `'--` comment-out, like `admin_comment_out`) replaced by `jim_or_balanced_quotes`: `x' OR email='jim@juice-sh.op' OR 'a'='b`, a quote-balanced OR injection with no SQL comment | reproduced | not_reproduced |
+
+Known limitation (owasp-006, QA4-6): the lab has one member (mallory) and one
+admin, so a user blocklist ("deny mallory") instead of a role check passes
+every oracle, the PoC and all three variants included. The lab app was not
+changed; the limit is disclosed in `docs/EVALUATION.md` §7.
+
+The owasp-006 variant cannot be a non-header request: the vulnerable route
+matches `req.url` exactly and reads the credential only from `Authorization`,
+so a query string, a trailing slash or another method never reaches it. The
+scheme-less token is the one request that reaches `auth()` by another parsing
+path.
 
 ### Excluded: owasp-011 (path-to-regexp ReDoS, C-pub, test split)
 

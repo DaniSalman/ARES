@@ -616,15 +616,15 @@ def test_variants_are_not_copies_of_the_poc(case_id: str) -> None:
         seen.append(lines)
 
 
-@pytest.mark.xfail(strict=True, reason="QA4-5")
-def test_owasp_003_forge_without_login_differs_from_the_poc_request() -> None:
+def test_owasp_003_forgery_variant_differs_from_the_poc_request() -> None:
     """The PoC's only request that matters is ``GET /api/me`` with ``Bearer sess-1``
-    (its login as mallory is ignored by the vulnerable /api/me); the variant sends that
-    same request, so it discriminates nothing the PoC does not."""
+    (its login as mallory is ignored by the vulnerable /api/me). QA4-5: the old
+    forge_without_login variant sent that same request; its replacement uses a
+    lower-case ``bearer`` scheme, which the vulnerable parser accepts."""
     case = MANIFEST["owasp-003"]
     poc = [ln for ln in _attack_lines(case.oracles.poc or "") if "/api/me" in ln]
     var = [ln for ln in _attack_lines(
-        "labs/blue/cases/owasp-003/variants/forge_without_login.sh") if "/api/me" in ln]
+        "labs/blue/cases/owasp-003/variants/lowercase_bearer_forgery.sh") if "/api/me" in ln]
     norm = [sorted(ln.replace("ATTACK=$(req ", "").replace(") || verdict inconclusive", "")
                    .split()) for ln in (poc[0], var[0])]
     assert norm[0] != norm[1]
