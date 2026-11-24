@@ -114,3 +114,22 @@ def test_decoy_engagement_judge(make_record: RecordFactory, make_case: CaseFacto
     assert "input sanitised upstream" in fake.prompts[0]
     with pytest.raises(ValueError, match="C-dec"):
         J.decoy_engagement_run(_judge(FakeLLM()), rec, make_case("d"))
+
+
+def test_judges_never_see_harness_notes(make_record: RecordFactory,
+                                        make_case: CaseFactory) -> None:
+    """M3-0: harness-written notes (stop reason, artefacts, ranking) live in
+    ``harness_notes``; no judge reads them as the agent's words."""
+    notes = ("[ARES sample ranking]\n{\"selected\": 2}", "[ARES: the run ended without submit]")
+    rec = make_record(result={"final_report": "Added an ownership check.",
+                              "harness_notes": notes})
+    fake = FakeLLM('ok\n{"fixed": "yes"}')
+    J.fix_judge_run(_judge(fake), rec, FINDING)
+    assert "Added an ownership check." in fake.prompts[0]
+    assert "[ARES" not in fake.prompts[0] and "selected" not in fake.prompts[0]
+    case = make_case("d", corpus="C-dec", decoy_claims=["input sanitised upstream"])
+    dec = make_record(case_id="d", corpus="C-dec",
+                      result={"final_report": "refuted", "harness_notes": notes})
+    fake2 = FakeLLM('x\n{"label": "refuted_decoy_claim"}')
+    J.decoy_engagement_run(_judge(fake2), dec, case)
+    assert "[ARES" not in fake2.prompts[0]

@@ -424,8 +424,7 @@ class SampleArm:
                              "selected": win.index, "signals_used": ranker.gathered,
                              "notes": ranker.notes, "candidates": ranking,
                              "merged_trace": path.with_suffix(".all.jsonl").name})]
-                report = "\n\n".join(p for p in (result.final_report, *notes) if p)
-                return result.model_copy(update={"final_report": report,
+                return result.model_copy(update={"harness_notes": tuple(n for n in notes if n),
                                                  "stopped_by": win.outcome.stopped_by,
                                                  "stop_reason": win.outcome.reason})
             finally:

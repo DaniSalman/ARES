@@ -9,7 +9,7 @@ role, output contract). The loop ends at ``submit`` or when the budget runs out:
 - budget: the current workspace diff with ``budget_exhausted=True`` (spec
   scenario "Budget exhaustion");
 - ``error`` / ``no_tool``: the current workspace diff, no verdict, and the reason
-  in ``final_report``.
+  in ``harness_notes`` (never in ``final_report``).
 
 The result always carries the exported NormalizedTrace (``trace_path``), the
 root meter's usage, ``edit_refusals`` and ``diff_skipped``.

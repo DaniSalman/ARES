@@ -76,7 +76,9 @@ def test_untriaged_hit_blocks_the_sweep_exit(tmp_path: Path,
     assert res.finding_verdict == "fixed"
     triage = json.loads(spy.tool_attrs("finish_sweep")[-1]["ares.triage"])
     assert [(t["line"], t["verdict"]) for t in triage] == [(2, "same-bug"), (16, "safe")]
-    assert "[ARES sweep triage]" in res.final_report and '"safe"' in res.final_report
+    notes = "\n".join(res.harness_notes)
+    assert "[ARES sweep triage]" in notes and '"safe"' in notes
+    assert "[ARES" not in res.final_report  # M3-0: never in the agent's words
 
 
 def test_hits_come_from_the_harness_not_the_model(tmp_path: Path) -> None:

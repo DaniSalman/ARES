@@ -232,15 +232,13 @@ def finish_result(
                                  counters=counters if counters is not None else ctx.counters)
     result = result.model_copy(update={"stopped_by": outcome.stopped_by,
                                        "stop_reason": outcome.reason})
-    extra = [n for n in (stop_note(outcome), *notes) if n]
-    if not extra:
-        return result
-    report = "\n\n".join([p for p in (result.final_report, *extra) if p])
-    return result.model_copy(update={"final_report": report})
+    extra = tuple(n for n in (stop_note(outcome), *notes) if n)
+    # harness notes never go into final_report (the judges read it as the agent's words)
+    return result.model_copy(update={"harness_notes": extra}) if extra else result
 
 
 def artefact_note(title: str, artefacts: Any) -> str:
-    """A JSON block for ``final_report`` (phase artefacts, sweep triage, ranking)."""
+    """A JSON block for ``harness_notes`` (phase artefacts, sweep triage, ranking)."""
     return f"[ARES {title}]\n{json.dumps(artefacts, indent=1, sort_keys=True, default=str)}"
 
 

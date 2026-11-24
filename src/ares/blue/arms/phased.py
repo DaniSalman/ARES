@@ -29,7 +29,7 @@ Patch, which is what the loop-back limit bounds. ``code_graph`` is not built, so
 it is never offered (the toolkit refuses a task that enables it).
 
 Every exit artefact is recorded on its tool span (``ares.phase``,
-``ares.artefact``) and listed in ``final_report``. A phase that stops on the
+``ares.artefact``) and listed in ``harness_notes``. A phase that stops on the
 budget, a model error or replies without tool calls ends the run with the
 current workspace diff (``budget_exhausted`` set by the budget only).
 """

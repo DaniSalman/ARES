@@ -71,7 +71,7 @@ def test_phase_gating_localize_offers_no_edit_and_needs_a_valid_hypothesis(
     assert results[5].startswith("localize artefact recorded")
     assert offered(llm.calls[6][1]) == {"read", "search", "finish_root_cause"}
     assert (task.workspace / "app.py").read_text() == (original / "app.py").read_text()
-    assert res.diff == "" and res.finding_verdict is None and "no_tool" in res.final_report
+    assert res.diff == "" and res.finding_verdict is None and "no_tool" in res.harness_notes[0]
 
 
 def test_happy_path_records_every_artefact(tmp_path: Path,
@@ -81,8 +81,9 @@ def test_happy_path_records_every_artefact(tmp_path: Path,
     llm = FakeLLM(list(HAPPY))
     res = _arm(llm, tmp_path).remediate(task)
     assert res.finding_verdict == "fixed" and res.diff == tree_diff(original, task.workspace)
-    assert "[ARES phase artefacts]" in res.final_report
-    report = json.loads(res.final_report.split("[ARES phase artefacts]\n", 1)[1])
+    assert "[ARES" not in res.final_report  # M3-0: harness notes are kept apart
+    note = next(n for n in res.harness_notes if n.startswith("[ARES phase artefacts]"))
+    report = json.loads(note.split("[ARES phase artefacts]\n", 1)[1])
     assert [a["phase"] for a in report] == ["localize", "root_cause", "patch", "verify"]
     assert report[0]["artefact"]["sink_hypotheses"] == [SINK]
     assert report[1]["artefact"]["invariant"] == "only the owner reads a doc"

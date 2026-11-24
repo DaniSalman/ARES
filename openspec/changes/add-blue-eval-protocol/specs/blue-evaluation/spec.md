@@ -86,8 +86,10 @@ return a `RemediationResult` (diff, emitted tests, final report, a structured
 writes to locked (read-only) protected paths that the arm's own edit tools
 refused, never counting shell writes; `key_refusals`: changes to a key-exempt
 file outside its unlocked keys that the edit tools refused, reported but not a
-protected write attempt; and `diff_skipped`: changed binary files the text diff could not
-carry, reported rather than dropped). All arms in one comparison SHALL
+protected write attempt; `diff_skipped`: changed binary files the text diff could not
+carry, reported rather than dropped; and `harness_notes`: notes the harness wrote, such
+as why a run ended without submit, phase artefacts or a ranking, kept out of
+`final_report` so no judge reads them as the agent's own words). All arms in one comparison SHALL
 receive the same model, the same sampling temperature, the same base tool surface (read/search files, edit
 files, a sandboxed shell, and a test runner), the same optional tools for the
 condition, the same total budget per case, and the identical output-format

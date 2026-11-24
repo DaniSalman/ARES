@@ -95,7 +95,8 @@ def test_budget_exhaustion_keeps_the_current_diff(tmp_path: Path) -> None:
     res = _arm(llm, tmp_path).remediate(task)
     assert res.budget_exhausted is True and res.finding_verdict is None
     assert res.diff == tree_diff(original, task.workspace) and "doc.owner" in res.diff
-    assert "budget" in res.final_report and res.usage.tool_calls == 2
+    assert "budget" in res.harness_notes[0] and res.usage.tool_calls == 2
+    assert res.final_report == ""  # M3-0: the stop note is a harness note
     assert res.usage.within(budget)
 
 
@@ -108,8 +109,8 @@ def test_model_error_keeps_the_diff_with_no_verdict(tmp_path: Path) -> None:
     res = _arm(FakeLLM([calls(FIX), boom]), tmp_path).remediate(task)
     assert res.finding_verdict is None and res.budget_exhausted is False
     assert res.diff == tree_diff(original, task.workspace) and res.diff
-    assert "error" in res.final_report and "ConnectionError" in res.final_report
-    assert "provider down" not in res.final_report
+    assert "error" in res.harness_notes[0] and "ConnectionError" in res.harness_notes[0]
+    assert "provider down" not in " ".join(res.harness_notes) + res.final_report
     assert res.trace_path is not None and NormalizedTrace.read(res.trace_path).events
 
 
@@ -117,7 +118,7 @@ def test_no_tool_replies_end_the_run_with_the_current_diff(tmp_path: Path) -> No
     task, original = _task(tmp_path)
     res = _arm(FakeLLM([calls(FIX), say(), say(), say()]), tmp_path).remediate(task)
     assert res.finding_verdict is None and res.budget_exhausted is False
-    assert "no_tool" in res.final_report
+    assert "no_tool" in res.harness_notes[0] and res.final_report == ""
     assert res.diff == tree_diff(original, task.workspace) and res.diff
 
 

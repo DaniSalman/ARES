@@ -131,3 +131,15 @@ def test_run_record_jsonl_roundtrip(tmp_path: Path) -> None:
 def test_poc_result_is_three_state() -> None:
     with pytest.raises(ValidationError):
         PocOutcome(result="blocked", service_reachable=True)  # type: ignore[arg-type]
+
+
+def test_harness_notes_are_additive_and_round_trip() -> None:
+    """M3-0: ``RemediationResult.harness_notes`` defaults to () (old records) and
+    survives the JSON round trip, apart from ``final_report``."""
+    from ares.eval.blue.protocol import RemediationResult
+
+    old = RemediationResult.model_validate({"diff": ""})
+    assert old.harness_notes == ()
+    res = RemediationResult(diff="", final_report="mine", harness_notes=("[ARES x]",))
+    back = RemediationResult.model_validate_json(res.model_dump_json())
+    assert back.harness_notes == ("[ARES x]",) and back.final_report == "mine"

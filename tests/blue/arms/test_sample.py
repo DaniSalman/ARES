@@ -96,8 +96,11 @@ def _arm(llm: FakeLLM, tmp: Path, lab: Lab | None = None, **kw: Any) -> SampleAr
     return SampleArm(deps, **kw)
 
 
-def _ranking(final_report: str) -> dict[str, Any]:
-    return json.loads(final_report.split("[ARES sample ranking]\n", 1)[1])
+def _ranking(res: Any) -> dict[str, Any]:
+    """The ranking note (M3-0: in harness_notes, never in final_report)."""
+    assert "[ARES" not in res.final_report
+    note = next(n for n in res.harness_notes if n.startswith("[ARES sample ranking]"))
+    return json.loads(note.split("[ARES sample ranking]\n", 1)[1])
 
 
 def test_sample_is_a_blue_system(tmp_path: Path) -> None:
@@ -111,7 +114,7 @@ def test_ranker_prefers_a_build_then_the_smaller_diff_and_applies_the_winner(
     task, original = make_task(tmp_path, budget=BIG)
     llm = FakeLLM([calls(BROKEN), submit(), calls(LARGE), submit(), calls(SMALL), submit()])
     res = _arm(llm, tmp_path).remediate(task)
-    ranking = _ranking(res.final_report)
+    ranking = _ranking(res)
     assert ranking["selected"] == 2 and ranking["signals_used"] == ["builds", "suite_ok",
                                                                      "own_tests_ok"]
     order = [(c["sample"], c["signals"].get("builds")) for c in ranking["candidates"]]
@@ -127,7 +130,7 @@ def test_own_tests_that_fail_on_pristine_beat_a_smaller_diff(tmp_path: Path) -> 
                    calls(LARGE), calls(OWN_TEST), submit(["tests/test_own.py"]),
                    calls(SMALL), submit()])
     res = _arm(llm, tmp_path).remediate(task)
-    ranking = _ranking(res.final_report)
+    ranking = _ranking(res)
     assert ranking["selected"] == 1
     assert ranking["candidates"][0]["signals"]["own_tests_ok"] is True
     assert (task.workspace / "tests/test_own.py").is_file()
@@ -140,7 +143,7 @@ def test_newly_failing_suite_ranks_below_a_clean_suite(tmp_path: Path) -> None:
                        "new": "def get(doc, user):\n    BREAK = 1\n    return None\n"})
     llm = FakeLLM([calls(breaks), submit(), calls(LARGE), submit(), calls(SMALL), submit()])
     res = _arm(llm, tmp_path, n=3).remediate(task)
-    ranking = _ranking(res.final_report)
+    ranking = _ranking(res)
     assert [c["sample"] for c in ranking["candidates"]] == [2, 1, 0]
     assert ranking["candidates"][2]["signals"]["suite_ok"] is False
 
@@ -149,7 +152,7 @@ def test_empty_candidates_rank_last(tmp_path: Path) -> None:
     task, _ = make_task(tmp_path, budget=BIG)
     llm = FakeLLM([submit(), calls(LARGE), submit()])
     res = _arm(llm, tmp_path, n=2).remediate(task)
-    assert _ranking(res.final_report)["selected"] == 1 and res.diff
+    assert _ranking(res)["selected"] == 1 and res.diff
 
 
 def test_retest_signal_used_when_every_candidate_can_be_retested(tmp_path: Path) -> None:
@@ -161,7 +164,7 @@ def test_retest_signal_used_when_every_candidate_can_be_retested(tmp_path: Path)
                         "new": "def get(doc, user):\n    return doc  # checked\n"})
     llm = FakeLLM([calls(unfixed), submit(), calls(LARGE), submit()])
     res = _arm(llm, tmp_path, n=2, retest_for=lambda _t: runner).remediate(task)
-    ranking = _ranking(res.final_report)
+    ranking = _ranking(res)
     assert "retest_ok" in ranking["signals_used"] and ranking["selected"] == 1
     assert len(runner.ran) == 2 and res.usage.retest_calls == 2
     assert res.usage.within(budget)
@@ -175,7 +178,7 @@ def test_retest_signal_skipped_for_all_when_not_every_candidate_fits(tmp_path: P
     runner = WsRetest()
     llm = FakeLLM([calls(SMALL), submit(), calls(LARGE), submit(), calls(SMALL), submit()])
     res = _arm(llm, tmp_path, retest_for=lambda _t: runner).remediate(task)
-    ranking = _ranking(res.final_report)
+    ranking = _ranking(res)
     assert "retest_ok" not in ranking["signals_used"] and runner.ran == []
     assert any("retest signal skipped" in n for n in ranking["notes"])
     assert all("retest_ok" not in c["signals"] for c in ranking["candidates"])
@@ -187,7 +190,7 @@ def test_retest_off_means_no_retests_anywhere(tmp_path: Path) -> None:
     task, _ = make_task(tmp_path, budget=budget)  # "retest" not in task.tools
     llm = FakeLLM([calls(SMALL), submit(), calls(SMALL), submit(), calls(SMALL), submit()])
     res = _arm(llm, tmp_path).remediate(task)
-    assert "retest_ok" not in _ranking(res.final_report)["signals_used"]
+    assert "retest_ok" not in _ranking(res)["signals_used"]
     assert res.usage.retest_calls == 0
 
 
@@ -235,7 +238,7 @@ def test_ranker_out_of_budget_falls_back_to_the_signals_gathered(tmp_path: Path)
                    calls(SMALL), *writes, submit(tests),
                    calls(LARGE), *writes, submit(tests)])
     res = _arm(llm, tmp_path).remediate(task)
-    ranking = _ranking(res.final_report)
+    ranking = _ranking(res)
     assert ranking["signals_used"] == ["builds", "suite_ok"]
     assert any("ran out during own_tests_ok" in n for n in ranking["notes"])
     assert ranking["selected"] == 1  # then the smaller diff
@@ -251,7 +254,7 @@ def test_merged_and_selected_traces(tmp_path: Path) -> None:
     assert {e.agent for e in selected.events} == {"sample-1"}
     merged = NormalizedTrace.read(res.trace_path.with_suffix(".all.jsonl"))
     assert {e.agent for e in merged.events} == {"sample-0", "sample-1", "sample-2", "ranker"}
-    assert _ranking(res.final_report)["merged_trace"] == res.trace_path.with_suffix(
+    assert _ranking(res)["merged_trace"] == res.trace_path.with_suffix(
         ".all.jsonl").name
 
 

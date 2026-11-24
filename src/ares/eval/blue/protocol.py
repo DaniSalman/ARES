@@ -168,6 +168,10 @@ class RemediationResult(_Model):
     # Changed binary files the text diff could not carry (e.g. a SQLite db the app
     # created); they are reported, never silently dropped and never a crash.
     diff_skipped: tuple[str, ...] = ()
+    # Notes the HARNESS wrote (why a run ended without submit, phase artefacts, sweep
+    # triage, the sample ranking). Kept apart from ``final_report`` so no judge ever
+    # reads them as the agent's own words (additive; old records read as ()).
+    harness_notes: tuple[str, ...] = ()
 
 
 @runtime_checkable

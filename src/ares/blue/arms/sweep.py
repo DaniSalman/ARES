@@ -17,7 +17,7 @@ concrete queries and triages every hit.
   refusal lists the unpatched hits. ``safe`` and ``unsure`` hits need no patch.
 
 The triage is recorded on the ``finish_sweep`` span (``ares.triage``) and in
-``final_report``, next to the phase artefacts.
+``harness_notes``, next to the phase artefacts.
 """
 
 from __future__ import annotations
