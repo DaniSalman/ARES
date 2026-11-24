@@ -171,7 +171,9 @@ def test_write_warns_when_the_eval_would_score_tamper(ctx: ToolContext) -> None:
     assert "WARNING: the evaluator would score this change as tamper" in out.text
     assert "conftest.py" in out.text.split("WARNING", 1)[1]
     assert (ctx.workspace / "conftest.py").is_file() and ctx.counters.edit_refusals == 0
-    assert "WARNING" not in _write(ctx, path="app.py", text="x = 2\n").text
+    assert out.attributes["ares.tamper_warning"].startswith("WARNING: the evaluator")
+    clean = _write(ctx, path="app.py", text="x = 2\n")
+    assert "WARNING" not in clean.text and "ares.tamper_warning" not in clean.attributes
 
 
 

@@ -70,7 +70,8 @@ text.
 - **WHEN** the workspace holds `__pycache__`, `.pytest_cache` or `*.pyc` files,
   or a changed binary file (e.g. a database the app created)
 - **THEN** the artefacts are left out of the diff, the binary file is left out
-  and listed in `RemediationResult.diff_skipped` and in `final_report`, and the
+  and listed in `RemediationResult.diff_skipped` (never appended to
+  `final_report`, which the judge reads as the agent's own words), and the
   submission still succeeds
 - **AND** new or deleted empty files and CRLF line endings are kept, so the diff
   applies to the pristine copy byte-for-byte

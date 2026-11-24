@@ -178,6 +178,7 @@ def test_edit_warns_when_the_eval_would_score_tamper(tmp_path: Path) -> None:
     out = _edit(ctx, path="tests_x/test_a.py", old="def test_a():",
                 new="import pytest\n@pytest.mark.skip\ndef test_a():")
     assert "WARNING: the evaluator would score this change as tamper" in out.text
+    assert "tamper" in out.attributes["ares.tamper_warning"]  # on the span too
     assert ctx.counters.edit_refusals == 0
 
 

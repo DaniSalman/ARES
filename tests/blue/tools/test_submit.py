@@ -283,6 +283,19 @@ def test_submit_works_after_a_python_test_run(tmp_path: Path) -> None:
     assert "__pycache__" not in diff and ".pytest_cache" not in diff
 
 
+def test_a_pyc_outside_pycache_is_left_out(tmp_path: Path) -> None:
+    """QA round-3 nit: `*.pyc` is an artefact wherever it is (python2-style or
+    PYTHONDONTWRITEBYTECODE-off layouts put it next to the source)."""
+    ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
+    _qa(ctx, "edit", path="app.py", old="x = 1", new="x = 2")
+    (ctx.workspace / "app.pyc").write_bytes(b"\x03\xf3\r\n\x00\x00\x00\x00")
+    (ctx.workspace / "pkg").mkdir()
+    (ctx.workspace / "pkg" / "mod.pyc").write_bytes(b"\xcb\r\r\n\x00")
+    sub = _qa(ctx, "submit", **QA_ARGS).data
+    assert "+x = 2" in sub.diff and ".pyc" not in sub.diff
+    assert sub.diff_skipped == ()  # left out as an artefact, not reported as a binary change
+
+
 def test_budget_result_survives_a_binary_file_in_the_workspace(tmp_path: Path) -> None:
     """QA-l: a changed binary file is left out and reported, never a crash."""
     ctx = make_ctx(tmp_path, {"app.py": "x = 1\n"})
@@ -291,7 +304,7 @@ def test_budget_result_survives_a_binary_file_in_the_workspace(tmp_path: Path) -
     result = remediation_result(ctx, None, usage=ctx.meter.usage, counters=ctx.counters,
                                 budget_exhausted=True)
     assert result.budget_exhausted and "+x = 2" in result.diff and "users.db" not in result.diff
-    assert result.diff_skipped == ("users.db",) and "users.db" in result.final_report
+    assert result.diff_skipped == ("users.db",) and result.final_report == ""
 
 
 def test_submit_reports_a_skipped_binary_file(tmp_path: Path) -> None:
@@ -300,10 +313,10 @@ def test_submit_reports_a_skipped_binary_file(tmp_path: Path) -> None:
     out = _qa(ctx, "submit", **QA_ARGS)
     assert "1 binary file(s) left out of the diff: data.db" in out.text
     assert out.data.diff == "" and out.data.diff_skipped == ("data.db",)
-    assert out.data.final_report.startswith("r\n\n[ARES: binary") and "data.db" in \
-        out.data.final_report
+    # QA round-3 nit: the note is in diff_skipped only; final_report is the agent's words
+    assert out.data.final_report == "r"
     result = remediation_result(ctx, out.data, usage=ctx.meter.usage, counters=ctx.counters)
-    assert result.diff_skipped == ("data.db",) and result.final_report.count("[ARES:") == 1
+    assert result.diff_skipped == ("data.db",) and result.final_report == "r"
 
 
 def test_emitted_test_that_is_a_directory_says_so(tmp_path: Path) -> None:

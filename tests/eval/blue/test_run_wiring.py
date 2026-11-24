@@ -382,3 +382,13 @@ def test_cli_blue_config_loads_a_file_or_a_directory(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="two configs"):
         _blue_configs(str(d))
     assert _blue_configs(None) == {}
+
+
+def test_cli_budget_has_no_retests_when_retest_is_off() -> None:
+    """QA round-3 nit (= N2 at the CLI): retest off -> max_retest_calls = 0."""
+    from ares.cli import _budget, build_parser
+
+    off = _budget(build_parser().parse_args(["eval", "blue"]))
+    on = _budget(build_parser().parse_args(["eval", "blue", "--retest"]))
+    assert off.max_retest_calls == 0 and on.max_retest_calls == Budget.model_fields[
+        "max_retest_calls"].default

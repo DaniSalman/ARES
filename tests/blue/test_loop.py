@@ -666,3 +666,14 @@ def test_on_tool_output_sees_every_successful_output_with_its_data() -> None:
                     on_tool_output=lambda name, out: seen.append((name, out.data)))
     assert loop.run("sys", [], ["hits", "boom"]).stopped_by == "submit"
     assert seen == [("hits", ({"path": "a", "line": 1},)), ("submit", {"text": ""})]
+
+
+def test_split_refuses_a_ranker_reserve_it_cannot_run_on() -> None:
+    """QA round-3 nit: a ranker that runs builds/tests needs tool calls and wall time."""
+    with pytest.raises(ValueError, match="no tool calls or no wall time"):
+        BudgetMeter(_budget()).split(_cap(0, 0, 30.0), 3, ranker_runs=True)
+    with pytest.raises(ValueError, match="no tool calls or no wall time"):
+        BudgetMeter(_budget()).split(_cap(0, 10, 0.0), 3, ranker_runs=True)
+    ranker, _ = BudgetMeter(_budget()).split(_cap(0, 10, 30.0), 3, ranker_runs=True)
+    assert ranker.budget.max_tool_calls >= 10
+    BudgetMeter(_budget()).split(_cap(0, 0, 0.0), 3)  # without ranker_runs: allowed

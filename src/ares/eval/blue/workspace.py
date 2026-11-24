@@ -236,9 +236,11 @@ def apply_diff(runner: GuardedRunner, build_dir: Path, diff: str) -> bool:
         for p in (fp.old_path, fp.new_path):
             if p and (".git" in Path(p).parts or Path(p).is_absolute() or ".." in Path(p).parts):
                 return False
-    with tempfile.NamedTemporaryFile("w", suffix=".diff", delete=False,
-                                     encoding="utf-8") as fh:
-        fh.write(diff if diff.endswith("\n") else diff + "\n")
+    # bytes, not text mode: no newline translation, so a CRLF diff reaches git
+    # apply unchanged on every platform (a text-mode write on Windows would turn
+    # every "\n" into "\r\n" and "\r\n" into "\r\r\n")
+    with tempfile.NamedTemporaryFile("wb", suffix=".diff", delete=False) as fh:
+        fh.write((diff if diff.endswith("\n") else diff + "\n").encode("utf-8"))
         patch = Path(fh.name)
     try:
         # Hunks without context lines (common in hand-written diffs) are applied

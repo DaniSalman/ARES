@@ -155,3 +155,29 @@ def test_unidiff_zero_only_for_zero_context_hunks(
     ws = copy_tree(repo / "case/src", tmp_path / "b")
     apply_diff(runner, ws, shifted)
     assert not any("--unidiff-zero" in c for c in calls)
+
+
+def test_apply_diff_keeps_crlf_bytes(
+    tmp_path: Path, runner: GuardedRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """QA round-3 nit: the patch file is written as bytes (no newline translation),
+    so a CRLF diff reaches git apply byte-for-byte on every platform."""
+    import tempfile
+
+    import ares.eval.blue.workspace as wsmod
+
+    modes: list[str] = []
+    real = tempfile.NamedTemporaryFile
+
+    def spy(mode: str = "w+b", *a: object, **kw: object) -> object:
+        modes.append(mode)
+        return real(mode, *a, **kw)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(wsmod.tempfile, "NamedTemporaryFile", spy)
+    tree = tmp_path / "crlf"
+    tree.mkdir()
+    (tree / "a.txt").write_bytes(b"x\r\ny\r\n")
+    diff = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n x\r\n-y\r\n+z\r\n"
+    assert apply_diff(runner, tree, diff)
+    assert (tree / "a.txt").read_bytes() == b"x\r\nz\r\n"
+    assert modes == ["wb"]

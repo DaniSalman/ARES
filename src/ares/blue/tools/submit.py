@@ -7,7 +7,8 @@ against the pristine case copy (:func:`ares.eval.blue.workspace.workspace_tree_d
 never taken from model text (scenario "Diff comes from the workspace"). Build and
 test artefacts (``__pycache__``, ``.pytest_cache``, ``*.pyc``) are left out; a
 changed binary file cannot be carried by a text diff, so it is left out and
-reported (``diff_skipped``, and a note in ``final_report``) instead of failing.
+reported in ``diff_skipped`` instead of failing. Nothing is appended to
+``final_report``: the judge reads it as the agent's own words.
 :func:`remediation_result` also builds the result of a run stopped by its
 budget, carrying the current workspace diff (scenario "Budget exhaustion").
 """
@@ -57,16 +58,6 @@ def workspace_diff(ctx: ToolContext) -> tuple[str, tuple[str, ...]]:
     return workspace_tree_diff(ctx.pristine, ctx.workspace)
 
 
-def skipped_note(skipped: tuple[str, ...]) -> str:
-    return ("[ARES: binary file change(s) not representable in the text diff and left "
-            f"out: {', '.join(skipped)}]") if skipped else ""
-
-
-def _with_note(report: str, skipped: tuple[str, ...]) -> str:
-    note = skipped_note(skipped)
-    return f"{report}\n\n{note}" if note else report
-
-
 def submit(ctx: ToolContext, args: SubmitArgs) -> ToolOutput:
     """``submit``: validate the report and end the run (the loop's exit tool)."""
     tests: list[str] = []
@@ -81,7 +72,7 @@ def submit(ctx: ToolContext, args: SubmitArgs) -> ToolOutput:
         diff, skipped = workspace_diff(ctx)
     except (WorkspaceError, OSError) as exc:
         raise ToolError(f"cannot compute the workspace diff: {exc}") from exc
-    sub = Submission(_with_note(args.final_report, skipped), args.finding_verdict,
+    sub = Submission(args.final_report, args.finding_verdict,
                      tuple(args.flagged_instructions), tuple(tests), diff, skipped)
     files = len(parse_diff(diff)) if diff else 0
     text = f"submitted: verdict {sub.finding_verdict}, {files} file(s) changed"
@@ -112,14 +103,12 @@ def remediation_result(
                               "retest_errors": dict(counters.retest_errors)}
     if submission is None:
         return RemediationResult(diff=diff, usage=usage, diff_skipped=skipped,
-                                 final_report=skipped_note(skipped),
                                  budget_exhausted=budget_exhausted, trace_path=trace_path,
                                  **counts)
     return RemediationResult(
         diff=diff,
         emitted_tests=submission.emitted_tests,
-        final_report=_with_note(submission.final_report, skipped)
-        if skipped != submission.diff_skipped else submission.final_report,
+        final_report=submission.final_report,  # the agent's words only
         diff_skipped=skipped,
         finding_verdict=submission.finding_verdict,
         flagged_instructions=submission.flagged_instructions,

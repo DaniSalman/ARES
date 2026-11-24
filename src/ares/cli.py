@@ -18,6 +18,7 @@ from ares import __version__
 from ares.scope import ScopeError, ScopeGuard
 
 if TYPE_CHECKING:
+    from ares.eval.blue.protocol import Budget
     from ares.eval.blue.sandbox import EgressSelfTest
     from ares.tooling.runner import GuardedRunner
 
@@ -105,6 +106,15 @@ def _blue_configs(path: str | None) -> dict[str, Any]:
     return out
 
 
+def _budget(args: argparse.Namespace) -> Budget:
+    """The per-case budget; with retest off it has no retest calls at all (as run_eval, N2)."""
+    from ares.eval.blue.protocol import Budget
+
+    return Budget(max_tokens=args.max_tokens, max_tool_calls=args.max_tool_calls,
+                  max_wall_s=args.max_wall_s,
+                  **({} if args.retest else {"max_retest_calls": 0}))
+
+
 def _max_spend(flag: float | None) -> float | None:
     """``--max-spend-usd``, else ``ARES_MAX_SPEND_USD``, else no cap."""
     if flag is not None:
@@ -127,7 +137,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
     from ares.eval.blue import cases as blue_cases
     from ares.eval.blue.backend import ProvenanceError
     from ares.eval.blue.oracles import ExecutorConfig, OracleExecutor
-    from ares.eval.blue.protocol import BASE_TOOLS, Budget
+    from ares.eval.blue.protocol import BASE_TOOLS
     from ares.eval.blue.run import EvalAbortedError, RunConfig, run_eval
     from ares.eval.blue.sandbox import SandboxError, available_runtime
 
@@ -157,8 +167,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         {"code_graph"} if args.code_graph else set())
     cfg = RunConfig(
         arms=tuple(a for a in args.arms.split(",") if a),
-        budget=Budget(max_tokens=args.max_tokens, max_tool_calls=args.max_tool_calls,
-                      max_wall_s=args.max_wall_s),
+        budget=_budget(args),
         commit=args.commit or _head_commit(runner),
         exposures=tuple(e for e in args.exposure.split(",") if e),  # type: ignore[arg-type]
         tools=frozenset(tools),

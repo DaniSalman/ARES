@@ -196,9 +196,10 @@ def test_samples_share_one_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     splits: list[Any] = []
     real = BudgetMeter.split
 
-    def spy(self: BudgetMeter, reserve: Any, n: int) -> Any:
+    def spy(self: BudgetMeter, reserve: Any, n: int, **kw: Any) -> Any:
         assert self.usage == Usage()  # nothing was spent before the split
-        out = real(self, reserve, n)
+        assert kw == {"ranker_runs": True}  # the ranker's reserve must be usable
+        out = real(self, reserve, n, **kw)
         splits.append((self, reserve, out))
         return out
 
@@ -313,3 +314,14 @@ def test_the_ranker_runs_only_build_suite_retest_and_own_tests(tmp_path: Path) -
     assert any("py_compile app.py" in c for c in ranker_cmds)
     own = [c for c in ranker_cmds if "pytest" in c and "test_own.py" in c]
     assert len(own) == 2  # on the candidate and on the pristine code
+
+
+def test_a_ranker_reserve_without_tool_calls_or_wall_time_is_refused(tmp_path: Path) -> None:
+    """QA round-3 nit: the ranker builds and tests, so split refuses a reserve it
+    could not run on (here: no wall time), before any sample spends anything."""
+    task, _ = make_task(tmp_path)
+    llm = FakeLLM([])
+    arm = _arm(llm, tmp_path, reserve=RankerReserve(fixed_wall_s=0.0, wall_s_per_candidate=0.0))
+    with pytest.raises(ValueError, match="no tool calls or no wall time"):
+        arm.remediate(task)
+    assert llm.calls == []

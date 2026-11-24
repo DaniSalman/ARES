@@ -229,7 +229,7 @@ def test_deleting_a_pristine_binary_is_reported_and_the_rest_applies(tmp_path: P
     _tool(ctx, "edit", path="app.py", old="x = 1", new="x = 2")
     sub = _tool(ctx, "submit", final_report="r", finding_verdict="fixed").data
     assert sub.diff_skipped == ("users.db",)
-    assert "users.db" in sub.final_report
+    assert "users.db" not in sub.final_report  # coordinator nit: diff_skipped only
     assert "b/pkg/__init__.py" in sub.diff and "users.db" not in sub.diff
     build = copy_tree(ctx.pristine, tmp_path / "build")
     runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))

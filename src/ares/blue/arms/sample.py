@@ -388,7 +388,8 @@ class SampleArm:
         budget = task.budget if "retest" in task.tools else \
             task.budget.model_copy(update={"max_retest_calls": 0})
         root = BudgetMeter(budget, clock=deps.clock)
-        ranker_meter, sample_meters = root.split(self.reserve.allowance(budget, n), n)
+        ranker_meter, sample_meters = root.split(self.reserve.allowance(budget, n), n,
+                                                 ranker_runs=True)
         tracer = RunTracer()
         retest = retest_runner(task, deps)
         llm = deps.llm_factory()

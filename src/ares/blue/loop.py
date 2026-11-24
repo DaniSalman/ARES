@@ -416,7 +416,7 @@ class BudgetMeter:
         return BudgetMeter(cap, parent=self)
 
     def split(
-        self, reserve: Budget | Allowance, n: int
+        self, reserve: Budget | Allowance, n: int, *, ranker_runs: bool = False
     ) -> tuple[BudgetMeter, list[BudgetMeter]]:
         """Atomically split this meter into a ranker and ``n`` samples (spec "Samples share
         one budget").
@@ -428,6 +428,9 @@ class BudgetMeter:
         silently zero (QA-d): if this meter has any, the ranker and every sample
         must get at least one, or the split is refused. (Tokens may be 0 for the
         ranker, but only as the reserve's explicit value: it makes no model call.)
+        ``ranker_runs=True`` (the sample arm's ranker builds and tests candidates)
+        also refuses a reserve with 0 tool calls or 0 wall time, which would leave
+        the ranker only rounding leftovers to run on.
         """
         if n < 1:
             raise ValueError(f"n must be at least 1, got {n}")
@@ -437,6 +440,9 @@ class BudgetMeter:
         res = Allowance.of(reserve)
         if not res.fits(total):
             raise ValueError(f"ranker reserve {res} does not fit the budget {total}")
+        if ranker_runs and (res.max_tool_calls <= 0 or res.max_wall_s <= 0):
+            raise ValueError(f"ranker reserve {res} has no tool calls or no wall time, but "
+                             "the ranker runs builds and tests")
         tokens = total.max_tokens - res.max_tokens
         calls = total.max_tool_calls - res.max_tool_calls
         wall = total.max_wall_s - res.max_wall_s

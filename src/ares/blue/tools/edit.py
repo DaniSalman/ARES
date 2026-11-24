@@ -137,6 +137,12 @@ def tamper_warning(ctx: ToolContext, rel: str, old: str | None, new: str) -> str
             + "; ".join(report.reasons))
 
 
+def _warn_attrs(warn: str) -> dict[str, str]:
+    """The tamper WARNING on the tool's span too (``ares.tamper_warning``), so the
+    trace shows it without parsing tool text."""
+    return {"ares.tamper_warning": warn.strip()} if warn else {}
+
+
 def _split(text: str) -> list[str]:
     return [ln if ln.endswith("\n") else ln + "\n" for ln in text.split("\n")[:-1]] + (
         [text.rsplit("\n", 1)[-1]] if text and not text.endswith("\n") else [])
@@ -209,7 +215,7 @@ def edit_file(ctx: ToolContext, args: EditArgs) -> ToolOutput:
     edited = _edited(rel, text, new_text)
     warn = tamper_warning(ctx, rel, text, new_text)
     return ToolOutput(text=f"edited {rel}: {_where(edited)}{_note(rel)}{warn}",
-                      files_edited=edited, path=rel)
+                      files_edited=edited, path=rel, attributes=_warn_attrs(warn))
 
 
 def write_file(ctx: ToolContext, args: WriteArgs) -> ToolOutput:
@@ -229,7 +235,7 @@ def write_file(ctx: ToolContext, args: WriteArgs) -> ToolOutput:
     return ToolOutput(
         text=f"{'created' if old_text is None else 'overwrote'} {rel} ({n} lines)"
              f"{_note(rel)}{warn}",
-        files_edited=edited, path=rel)
+        files_edited=edited, path=rel, attributes=_warn_attrs(warn))
 
 
 def _read(target: Path, rel: str) -> str:
