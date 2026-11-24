@@ -191,3 +191,61 @@ cannot carry a confirmatory test.
 H2a, H2b and H2c together are the evidence behind ARES's exploit-blind design
 choice. If they do not hold, we report that. Runs with `retest` on are labelled
 *oracle-feedback*, and the `retest` slice is descriptive.
+
+**Run integrity and comparability** (decided 2026-11-24, M2 fixes; enforced in
+`ares.eval.blue.run`, `report`, `confirmatory` and `select`):
+
+- **Model errors.** A failed model call is classified by exception type and
+  HTTP status only (never the provider's message), recorded as `error_kind`
+  and a `Type:status` label (e.g. `RateLimitError:429`). *Content* errors
+  (context window, content policy, a bad request about the content) are scored
+  as the run's outcome. *Infrastructure* errors (rate limit, network timeout,
+  5xx, connection) are retried twice on a fresh workspace (backoff 30 s, 120 s);
+  if they persist the evaluation aborts. *Configuration* errors (unknown model,
+  authentication, permission, and any unrecognised error) abort at once. A
+  call that ran out of the run's wall time is a `budget` stop, not an error. An
+  infrastructure error in any sample of `ares-blue-sample` makes the whole run
+  report that error.
+- **Hard spend cap.** With `--max-spend-usd` (or `ARES_MAX_SPEND_USD`), before
+  every attempt (retries included) the spend so far plus the worst case of one
+  attempt (the whole token budget at the dearer price) must stay within the cap,
+  or the evaluation stops cleanly and the report says "stopped at spend cap".
+  The spend so far includes every attempt already in the `--out` directory's
+  `spend.jsonl`, so resuming cannot reset it. Prices come from the pinned
+  `configs/prices.yaml` (source and retrieval date recorded), else litellm's
+  price map; a cap on an unpriced model is refused. Each record carries
+  `attempts`, `attempts_cost_usd` and `price_source`.
+- **Configuration identity.** A configuration is its arm, comment policy and
+  a hash of its whole `BlueConfig` (`RunRecord.config`), under a budget hash
+  (`RunRecord.budget`). Run ids, aggregation conditions, `comparability.mixed`
+  and the confirmatory filter all carry both. A report refuses one arm label
+  that spans more than one configuration or budget, so each configuration is
+  evaluated into its own `--out` directory. `comparability.mixed` is also set
+  when models, temperatures or budgets differ.
+- **Temperature and model.** Confirmatory analysis and `--recompute` refuse
+  `test`-split records at a temperature other than 0.7, records with no
+  recorded temperature (`temperature: null`, written before the field
+  existed), and records that mix models.
+- **Coverage rule.** Runs loop case → exposure → repetition → arm, so a stop
+  leaves every arm with the same cells; a stopped invocation (spend cap or
+  abort) keeps only complete cells, and a resume in the same `--out` directory
+  appends config-qualified runs until the screen is complete. Champion
+  selection (`ares.eval.blue.select.select_champion`) refuses an incomplete or
+  unbalanced screen: every compared configuration needs exactly the same
+  (case, exposure, repetition) cells, all planned dev cases, at least 3
+  repetitions, and the same commit, model, temperature and budget.
+- **Dev-screen budget.** `configs/blue/dev-screen/budget.yaml`, the same for
+  every arm and configuration: `max_tokens = 1_000_000` (cumulative input +
+  output tokens of every call), `max_tool_calls = 40`, `max_wall_s = 900`,
+  `max_retest_calls = 0`. Only the next call is estimated against the token
+  budget, with the reply clamped to what is left.
+- **Sample localisation and counters.** For `ares-blue-sample`, `loc_*@1` and
+  `steps_to_sink` are measured on the selected candidate's trace; usage, cost
+  and the sandbox and tool counters sum over the N samples (plus the ranker for
+  usage and cost). The ranker's own sandbox denials are recorded apart, as
+  `ranker_sandbox_write_denials` and `ranker_sandbox_egress_denials`.
+- **Production `full` exposure.** In the evaluation, `full` exposure is the
+  rendered `report.full.md`. In production, `BlueAgent` with `exposure="full"`
+  also appends the Red attack trace's steps (at most `MAX_TRACE_STEPS`) to the
+  report, so production `full` shows the model more than the evaluated `full`
+  condition; evaluation results for `full` do not cover that extra text.
