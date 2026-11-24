@@ -92,6 +92,9 @@ class FakeExecutor:
     def __init__(self, root: Path) -> None:
         self.cfg = _Cfg(root, root)
 
+    def prepare(self, case: Any) -> None:  # M3-fix N9: fresh oracle container per attempt
+        pass
+
     def workspace(self, case: Any, dest: Path) -> Path:
         dest.mkdir(parents=True)
         (dest / "app.py").write_text(APP)

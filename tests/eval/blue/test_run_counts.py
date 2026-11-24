@@ -199,3 +199,17 @@ def test_every_run_record_carries_the_runs_temperature(
     legacy = records[0].model_dump(mode="json")
     del legacy["temperature"]
     assert RunRecord.model_validate(legacy).temperature is None  # N6: unknown, not 0.7
+
+
+def test_a_fresh_oracle_environment_is_prepared_before_every_run(
+    tmp_path: Path, make_case: Any, records: list[RunRecord]
+) -> None:
+    """N9: run_eval asks the executor for a fresh oracle container per run attempt."""
+    arms.register(CountingArm.name, CountingArm, replace=True)
+    cfg = RunConfig(arms=(CountingArm.name,), budget=BUDGET, commit="c0ffee", repetitions=2,
+                    model_name="m/one")
+    ex = FakeExecutor(tmp_path)
+    run_eval([make_case("c1"), make_case("c2")], cfg, executor=ex,  # type: ignore[arg-type]
+             egress_check=lambda: EgressSelfTest(True, "ok"), out_dir=tmp_path / "out",
+             arm_context=ArmContext(sandbox_for=lambda _ws: LogSandbox()))
+    assert ex.prepared == ["c1", "c1", "c2", "c2"] and len(records) == 4
