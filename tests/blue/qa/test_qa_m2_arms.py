@@ -497,10 +497,12 @@ def test_one_sample_model_error_does_not_stop_the_others(tmp_path: Path) -> None
     ranking = _ranking(res)
     stops = {c["sample"]: c["stopped_by"] for c in ranking["candidates"]}
     assert stops == {0: "submit", 1: "error", 2: "submit"}
-    assert res.stopped_by == "submit" and "doc.owner" in res.diff
+    assert "doc.owner" in res.diff  # the other samples still ran and were ranked
+    # V5/QA3-6: the lost sample's infra error is the run's stop, so it is retried
+    assert res.stopped_by == "error" and res.error_kind == "infra"
+    assert res.stop_reason == "model call failed: RateLimitError (sample 1)"
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-6")
 def test_a_sample_lost_to_an_infrastructure_error_reaches_the_retry_rule(
     tmp_path: Path,
 ) -> None:

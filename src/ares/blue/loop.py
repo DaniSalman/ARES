@@ -53,6 +53,8 @@ from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ares.blue.errors import classify as classify_model_error
+from ares.blue.errors import is_timeout
 from ares.blue.graph import drive
 from ares.eval.blue.protocol import Budget, Usage
 from ares.eval.blue.trace import ToolKind
@@ -127,6 +129,9 @@ class LLMBackend(Protocol):
 
 
 DEFAULT_MAX_OUTPUT_TOKENS = 4096  # for a backend that does not state its output maximum
+# Per-call timeout cap: a call that hits it with wall time to spare is a provider
+# hang (infra, retried); a call bounded by the wall time left is a budget stop.
+MODEL_CALL_TIMEOUT_S = 300.0
 MIN_OUTPUT_TOKENS = 256  # a reply cap below this cannot hold a useful tool call: stop
 
 
@@ -642,6 +647,8 @@ class LoopOutcome:
     exit_tool: str | None = None
     exit_data: Any = None
     reason: str = ""
+    # for stopped_by "error": content / infra / config (ares.blue.errors)
+    error_kind: str | None = None
 
 
 class LoopState(TypedDict, total=False):
@@ -655,6 +662,7 @@ class LoopState(TypedDict, total=False):
     exit_args: dict[str, Any] | None
     exit_data: Any
     reason: str
+    error_kind: str
 
 
 # Renders every tool message the model sees: (tool or tool name, output) -> text.
@@ -706,18 +714,27 @@ class LoopCore:
                     "reason": f"token budget exhausted: only {cap} tokens are left for the "
                               f"reply (minimum {MIN_OUTPUT_TOKENS})"}
         start = meter.clock()
+        wall_left = meter.remaining().wall_s
+        call_timeout = min(wall_left, MODEL_CALL_TIMEOUT_S)
         with loop.tracer.llm_call(agent=loop.agent, model=loop.llm.model_name) as span:
             try:
                 reply = loop.llm.complete(prompt, self.schemas, max_tokens=cap,
-                                          timeout=meter.remaining().wall_s)
+                                          timeout=call_timeout)
             except FakeLLMExhausted:
                 raise  # a test-script bug, never a run outcome
             except Exception as exc:  # noqa: BLE001 - a failed model call ends the run
-                kind = type(exc).__name__
-                span.finish(LLMReply(), kind)
+                err = classify_model_error(exc)
+                span.finish(LLMReply(), err.type_name)
                 meter.charge(Usage(llm_calls=1, wall_s=meter.clock() - start))
-                # only the type: provider messages can echo the prompt or credentials
-                return {"stopped_by": "error", "reason": f"model call failed: {kind}"}
+                # V2/QA3-7: the wall budget, not the provider, ended this call
+                if meter.remaining().wall_s <= 0 or (
+                        is_timeout(exc) and call_timeout >= wall_left):
+                    return {"stopped_by": "budget",
+                            "reason": f"wall-clock budget exhausted during a model call "
+                                      f"({err.label})"}
+                # only type and status: provider messages can echo the prompt or credentials
+                return {"stopped_by": "error", "reason": f"model call failed: {err.label}",
+                        "error_kind": err.kind}
             span.finish(reply)
         meter.charge(Usage(tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
                            tokens_cached=reply.tokens_cached, llm_calls=1,
@@ -986,4 +1003,5 @@ class BlueLoop:
             exit_tool=state.get("exit_tool"),
             exit_data=state.get("exit_data"),
             reason=state.get("reason", ""),
+            error_kind=state.get("error_kind"),
         )

@@ -231,7 +231,8 @@ def finish_result(
     result = result_from_outcome(ctx, outcome, usage=usage, trace_path=trace_path,
                                  counters=counters if counters is not None else ctx.counters)
     result = result.model_copy(update={"stopped_by": outcome.stopped_by,
-                                       "stop_reason": outcome.reason})
+                                       "stop_reason": outcome.reason,
+                                       "error_kind": outcome.error_kind})
     extra = tuple(n for n in (stop_note(outcome), *notes) if n)
     # harness notes never go into final_report (the judges read it as the agent's words)
     return result.model_copy(update={"harness_notes": extra}) if extra else result

@@ -23,11 +23,15 @@ Per-run evaluator rules (the same for every arm, baseline included):
   ``sandbox_for``, a run that never started a sandbox through it aborts the
   evaluation;
 - with ``retest`` off, the task's budget has no retests;
-- a run that stopped on a model error with an INFRASTRUCTURE cause (rate limit,
-  5xx, timeout, connection, auth) is retried up to twice (backoff 30 s, 120 s) on
-  a fresh workspace; if it still fails the evaluation aborts rather than
-  scoring a failed fix. Model content errors (e.g. a 400 for context length)
-  are scored, with ``stopped_by`` recorded;
+- a run that stopped on a model error is classified by exception type and HTTP
+  status (:mod:`ares.blue.errors`, recorded as ``error_kind`` and the
+  ``Type:status`` label in ``stop_reason``): an INFRASTRUCTURE error (rate limit,
+  network timeout, 5xx, connection) is retried up to twice (backoff 30 s, 120 s)
+  on a fresh workspace, and if it still fails the evaluation aborts; a
+  CONFIGURATION error (not found / unknown model, auth, permission, and any
+  unrecognised error) aborts at once; only CONTENT errors (context window,
+  content policy, a bad request about the content) are scored. A call that ran
+  out of wall time is a ``budget`` stop, not an error;
 - a test-split run must use the pre-registered shared temperature;
 - the spend cap (``RunConfig.max_spend_usd``, the CLI's ``--max-spend-usd`` or
   ``ARES_MAX_SPEND_USD``): before each run, if the spend so far (every record's
@@ -38,7 +42,6 @@ Per-run evaluator rules (the same for every arm, baseline included):
 
 from __future__ import annotations
 
-import re
 import shutil
 import tempfile
 import time
@@ -47,6 +50,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ares.blue.errors import kind_from_reason
 from ares.eval.blue.arms import ArmContext, config_identity, get_arm
 from ares.eval.blue.cases import REPO_ROOT, BlueCase
 from ares.eval.blue.metrics import PriceTable, cost_of
@@ -106,14 +110,28 @@ class RunConfig:
 
 
 RETRY_BACKOFF_S = (30.0, 120.0)  # infrastructure model errors: retried twice
-_INFRA_ERROR_RE = re.compile(
-    r"RateLimit|Timeout|ServiceUnavailable|InternalServer|BadGateway|GatewayTimeout|"
-    r"APIConnection|Connection|Authentication|PermissionDenied|\b5\d\d\b", re.IGNORECASE)
+
+
+def error_kind(result: RemediationResult) -> str | None:
+    """``content`` / ``infra`` / ``config`` for a run that stopped on a model error.
+
+    The arm's own classification (``error_kind``, by exception type and status code:
+    :mod:`ares.blue.errors`), else the label recorded in ``stop_reason``. An error
+    that cannot be classified is a configuration error: never scored.
+    """
+    if result.stopped_by != "error":
+        return None
+    return result.error_kind or kind_from_reason(result.stop_reason) or "config"
 
 
 def infra_failure(result: RemediationResult) -> bool:
     """True if the run stopped on a model error with an infrastructure cause."""
-    return result.stopped_by == "error" and bool(_INFRA_ERROR_RE.search(result.stop_reason))
+    return error_kind(result) == "infra"
+
+
+def config_failure(result: RemediationResult) -> bool:
+    """True if the run stopped on a configuration error (abort at once)."""
+    return error_kind(result) == "config"
 
 
 def run_cost(usage: Usage, cfg: RunConfig) -> float:
@@ -288,6 +306,11 @@ def run_eval(
                         for retry in range(len(RETRY_BACKOFF_S) + 1):
                             ws = executor.workspace(case, dest / f"try{retry}")
                             result = attempt(arm, case, exposure, ws)
+                            if config_failure(result):
+                                raise EvalAbortedError(
+                                    f"{run_id}: configuration error ({result.stop_reason}): "
+                                    "check the model name, credentials and provider settings; "
+                                    "aborting rather than scoring a failed fix")
                             if not infra_failure(result):
                                 break
                             shutil.rmtree(ws, ignore_errors=True)

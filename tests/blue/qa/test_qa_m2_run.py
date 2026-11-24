@@ -278,7 +278,6 @@ def test_a_model_content_error_is_scored_not_retried(tmp_path: Path,
     assert records[0].result.stop_reason == "model call failed: ContextWindowExceededError"
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-8")
 @pytest.mark.parametrize("error", [NotFoundError, APIError])
 def test_a_configuration_error_on_every_run_is_not_scored_as_failed_fixes(
     tmp_path: Path, records: list[RunRecord], error: type[Exception],
@@ -309,7 +308,6 @@ class SlowLLM:
         return calls(("read", {"path": "app.py"}))
 
 
-@pytest.mark.xfail(strict=True, reason="QA3-7")
 def test_a_timeout_because_the_wall_budget_ran_out_is_a_budget_stop(
     tmp_path: Path, records: list[RunRecord],
 ) -> None:

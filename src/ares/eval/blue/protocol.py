@@ -165,6 +165,11 @@ class RemediationResult(_Model):
     # an infrastructure cause and scores a model content error.
     stopped_by: str | None = None
     stop_reason: str = ""
+    # For stopped_by "error": "content" (scored), "infra" (retried, then the evaluation
+    # aborts) or "config" (the evaluation aborts at once); see ares.blue.errors.
+    # The label (exception type and HTTP status, e.g. RateLimitError:429) is in
+    # stop_reason. None: legacy record or not an error.
+    error_kind: Literal["content", "infra", "config"] | None = None
     # Changed binary files the text diff could not carry (e.g. a SQLite db the app
     # created); they are reported, never silently dropped and never a crash.
     diff_skipped: tuple[str, ...] = ()

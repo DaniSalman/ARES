@@ -424,9 +424,18 @@ class SampleArm:
                              "selected": win.index, "signals_used": ranker.gathered,
                              "notes": ranker.notes, "candidates": ranking,
                              "merged_trace": path.with_suffix(".all.jsonl").name})]
+                stop = {"stopped_by": win.outcome.stopped_by, "stop_reason": win.outcome.reason,
+                        "error_kind": win.outcome.error_kind}
+                # V5/QA3-6: a sample lost to an infrastructure or configuration error
+                # makes the whole run that error, so the evaluator retries (or aborts)
+                # instead of scoring a best-of-(N-1) run as best-of-N.
+                lost = next((c for c in cands if c.outcome.stopped_by == "error"
+                             and c.outcome.error_kind in ("infra", "config")), None)
+                if lost is not None:
+                    stop = {"stopped_by": "error", "error_kind": lost.outcome.error_kind,
+                            "stop_reason": f"{lost.outcome.reason} (sample {lost.index})"}
                 return result.model_copy(update={"harness_notes": tuple(n for n in notes if n),
-                                                 "stopped_by": win.outcome.stopped_by,
-                                                 "stop_reason": win.outcome.reason})
+                                                 **stop})
             finally:
                 tracer.shutdown()
 
