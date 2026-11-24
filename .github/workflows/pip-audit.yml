@@ -1,0 +1,40 @@
+name: pip-audit
+
+# Known-vulnerability audit of the exact resolved dependency set (every extra
+# except dev tooling), from a clean virtualenv.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "19 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    name: pip-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Resolve the dependency set
+        run: |
+          python -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" install ".[baseline,observability]"
+          "$RUNNER_TEMP/env/bin/pip" freeze --exclude-editable | grep -v '^ares[=@ ]' > "$RUNNER_TEMP/requirements.txt"
+
+      - name: Audit
+        run: |
+          python -m pip install pip-audit==2.10.1
+          pip-audit --strict --progress-spinner off --no-deps --disable-pip \
+            -r "$RUNNER_TEMP/requirements.txt"
