@@ -30,6 +30,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The baseline-harness arm (eval design 8 decision 1): mini-swe-agent, pinned.
+baseline = [
+    "mini-swe-agent==2.4.6",
+]
 dev = [
     "pytest>=8.2",
     "pytest-cov>=5.0",

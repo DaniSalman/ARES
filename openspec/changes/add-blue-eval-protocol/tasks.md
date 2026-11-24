@@ -216,11 +216,13 @@
 
 ## 5. Arms
 
-- [ ] 5.1a Install the `baseline-harness` (mini-swe-agent, per design.md §8
+- [x] 5.1a Install the `baseline-harness` (mini-swe-agent, per design.md §8
       decision 1) as a pinned optional dependency in `pyproject.toml`, with its
       agent loop on the host and its shell in the 3.8 sandbox. Files:
       `src/ares/eval/blue/arms/baseline.py`.
-- [ ] 5.1b Add the baseline adapter's `RemediationResult` mapping, usage
+      Done: `mini-swe-agent==2.4.6` (the `[baseline]` extra); live wiring check
+      in `labs/blue/VERIFICATION.md` §3 (scripted model, no model calls).
+- [x] 5.1b Add the baseline adapter's `RemediationResult` mapping, usage
       capture, and trajectory → normalized trace converter (1.6 schema). Tests
       in `tests/eval/blue/test_arm_baseline.py`.
 - [x] 5.2 Add the arm registry (`src/ares/eval/blue/arms/__init__.py`) and a

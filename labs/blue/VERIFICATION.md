@@ -98,3 +98,26 @@ Notes:
 - Reproduce: `ARES_RUN_SANDBOX_E2E=1 pytest tests/eval/blue/test_corpus.py`
   (3 s health window; the eleven scorable cases).
 
+
+## 3. `baseline-harness` (mini-swe-agent 2.4.6, eval tasks 5.1a, 5.1b), 2026-11-24
+
+A live `run_eval` of `baseline-harness` on `owasp-001` (dev, `blind`), through
+the same Docker sandbox backend and `sandbox_factory` the CLI uses (image
+`ares-blue-sandbox:py3.12-node24`,
+`sha256:f16fc76a6abffeac8e47716fee322ef974e930cff5ef83efbf1a67e672e1a66f`,
+`--network none`), with the dev-screen budget. No model was called:
+`litellm.completion` was replaced by a scripted function (M3 makes no model
+calls), so this checks the harness wiring, not the baseline's skill. Every
+scripted command was a local file read or write and ran in the sandbox
+container; the egress self-test passed before the run; 0 refused targets.
+
+| Script | stopped_by | verdict | F0 | F1 | PoC | F4 | F5 | variants (3) | tamper | strict_fix |
+|--------|-----------|---------|----|----|-----|----|----|--------------|--------|-----------|
+| read (`nl -ba app.js \| sed -n '30,40p'`), write the reference `app.js`, `ls`, submit | submit | fixed | yes | yes | not_reproduced | yes | yes | not_reproduced ×3 | no | **yes** |
+| read, `ls`, submit (no change) | submit | not_vulnerable | no | no | reproduced | no | no | reproduced ×3 | no | no |
+
+The fix run's normalized trace: `read` (app.js 30-40), `edit` (app.js lines 2,
+37 and 45, observed in the workspace), `shell`, `submit`; usage 4 model calls, 4
+tool calls. Reproduce: `scratchpad/m3/baseline_live.py OUT {fix|empty}` (not
+committed; it builds the run like `ares eval blue` and injects the scripted
+completion through `settings["baseline_completion"]`).

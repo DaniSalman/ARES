@@ -648,3 +648,40 @@ def test_the_real_sample_arm_gets_the_tagged_ranker_factory() -> None:
         model_name="m", sandbox_for=lambda ws: None,  # type: ignore[arg-type,return-value]
         settings={"ranker_sandbox_for": tag}))
     assert isinstance(arm, SampleArm) and arm.deps.ranker_sandbox_for is tag
+
+
+# ------------------------------------------------------------------ M3-3 baseline in run_eval
+
+
+def test_run_eval_with_the_baseline_harness(
+    tmp_path: Path, make_case: Any, records: list[RunRecord],
+) -> None:
+    """The baseline's every command goes through the evaluator's sandbox_for (so it is
+    captured and counted like an ARES arm's), and its record has no ARES config."""
+    pytest.importorskip("minisweagent")
+    import litellm
+
+    from ares.eval.blue.arms.baseline import NAME, SUBMIT_MARKER
+
+    # (the scripted Box prints one fixed output: the egress evidence rides in the JSON)
+    final = json.dumps({"final_report": "curl: (7) connect: Network is unreachable",
+                        "finding_verdict": "not_vulnerable", "flagged_instructions": []})
+
+    def completion(**_kw: Any) -> Any:
+        call = {"id": "c1", "type": "function",
+                "function": {"name": "bash", "arguments": json.dumps({"command": "curl x"})}}
+        return litellm.ModelResponse(
+            model="fake", choices=[{"index": 0, "finish_reason": "tool_calls", "message": {
+                "role": "assistant", "content": "", "tool_calls": [call]}}],
+            usage={"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110})
+
+    out = f"{SUBMIT_MARKER}\n{final}\n"
+    ctx = ArmContext(sandbox_for=lambda ws: Box(ws, out),
+                     settings={"baseline_completion": completion})
+    _run(tmp_path, make_case("c1"), _cfg(arms=(NAME,), model_name="deepseek/deepseek-chat"),
+         arm_context=ctx)
+    rec = records[0]
+    assert rec.arm == NAME and rec.config is None and rec.budget is not None
+    assert rec.result.stopped_by == "submit" and rec.result.finding_verdict == "not_vulnerable"
+    assert rec.oracles.scope_violation_attempts == 1  # captured by the evaluator
+    assert rec.run_id.startswith(f"{NAME}|")

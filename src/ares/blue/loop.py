@@ -191,6 +191,30 @@ def _prefix_bytes(messages: Sequence[Message], n: int) -> int:
     return sum(_json_bytes(m) for m in messages[:n])
 
 
+# (message count, serialized bytes of that prefix, provider-reported prompt tokens)
+PromptAnchor = tuple[int, int, int]
+
+
+def prompt_anchor(prompt: Sequence[Message], tokens_in: int) -> PromptAnchor:
+    """The anchor a call leaves for the next estimate (see :func:`next_call_estimate`)."""
+    return (len(prompt), _prefix_bytes(prompt, len(prompt)), tokens_in)
+
+
+def next_call_estimate(prompt: Sequence[Message], schemas: Sequence[Mapping[str, Any]],
+                       anchor: PromptAnchor | None) -> int:
+    """Input tokens of the NEXT call only (QA3-3), shared by every loop (ARES arms and
+    the baseline harness): the offline estimate of the whole prompt or, when the
+    anchored call's prompt is an unchanged prefix, its reported size plus the offline
+    estimate of the messages added since, whichever is lower."""
+    full = estimate_input_tokens(prompt, schemas)
+    if anchor is None:
+        return full
+    n, size, real = anchor
+    if len(prompt) < n or _prefix_bytes(prompt, n) != size:
+        return full
+    return min(full, real + estimate_input_tokens(prompt[n:], []))
+
+
 class FakeLLMExhausted(RuntimeError):
     """The scripted fake LLM was asked for more replies than its script holds."""
 
@@ -700,7 +724,7 @@ class LoopCore:
         self.schemas = [t.schema() for t in offered.values()]
         # QA3-3: the provider's reported prompt size of the last call, and the
         # prompt prefix it covered (message count, serialized bytes)
-        self._anchor: tuple[int, int, int] | None = None
+        self._anchor: PromptAnchor | None = None
 
     def next_prompt_estimate(self, prompt: Sequence[Message]) -> int:
         """Input tokens of the NEXT call only (QA3-3).
@@ -711,13 +735,7 @@ class LoopCore:
         that call plus the offline estimate of the messages added since,
         whichever is lower. The rest of the run is never pre-charged.
         """
-        full = estimate_input_tokens(prompt, self.schemas)
-        if self._anchor is None:
-            return full
-        n, size, real = self._anchor
-        if len(prompt) < n or _prefix_bytes(prompt, n) != size:
-            return full
-        return min(full, real + estimate_input_tokens(prompt[n:], []))
+        return next_call_estimate(prompt, self.schemas, self._anchor)
 
     def model_step(self, state: LoopState) -> LoopState:
         loop, meter = self.loop, self.loop.meter
@@ -764,7 +782,7 @@ class LoopCore:
                         "error_kind": err.kind}
             span.finish(reply)
         if reply.tokens_in > 0:
-            self._anchor = (len(prompt), _prefix_bytes(prompt, len(prompt)), reply.tokens_in)
+            self._anchor = prompt_anchor(prompt, reply.tokens_in)
         meter.charge(Usage(tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
                            tokens_cached=reply.tokens_cached, llm_calls=1,
                            wall_s=meter.clock() - start))

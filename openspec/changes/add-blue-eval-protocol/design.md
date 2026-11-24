@@ -522,7 +522,12 @@ re-running anything.
 1. **Baseline harness.** *mini-swe-agent*, at a pinned version, inside the
    allowlist sandbox. Its agent loop runs on the host and its shell runs in the
    sandbox. A headless general-purpose coding agent is an optional second
-   baseline.
+   baseline. Implemented (2026-11-24) with `mini-swe-agent==2.4.6` (the
+   `[baseline]` extra): same report, output format, model, temperature and
+   budget (shared meter, next-call estimate and reply clamp), one attempt per
+   model call (the evaluator's retry rule only); it keeps its own prompts,
+   observation template and submit command. The differences are listed in
+   `src/ares/eval/blue/arms/baseline.py`.
 2. **`C-big` v2.** Team-seeded bugs in additional pinned OSS repos, plus a small
    SWE-bench-Verified slice used only as an external anchor and tagged
    contaminated. (For `C-big` lite, the Juice Shop tag and the 3–5 seeded bugs

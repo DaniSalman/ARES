@@ -6,7 +6,8 @@ sandbox and settings for every arm in a comparison; spec "Uniform arm
 protocol"). Registered here: the real ARES arms ``ares-blue-single``,
 ``ares-blue-phased``, ``ares-blue-sweep`` and ``ares-blue-sample``
 (``explore-blue-architectures`` task 5.2) and the model-free stub
-``ares-blue-stub``; the baseline is registered by task 5.1a.
+``ares-blue-stub``, and the baseline ``baseline-harness`` (mini-swe-agent, task
+5.1a; ``settings["baseline_completion"]`` replaces ``litellm.completion`` in tests).
 
 A real arm is built from the context's model and temperature and from its
 ``settings``:
@@ -182,10 +183,21 @@ def register_champion(path: Path = CHAMPION_FILE) -> bool:
     return True
 
 
+def _baseline(ctx: ArmContext) -> BlueSystem:
+    from ares.eval.blue.arms.baseline import BaselineHarness
+
+    trace_dir = ctx.settings.get("trace_dir")
+    return BaselineHarness(ctx.model_name, ctx.temperature, ctx.sandbox_for,
+                           completion=ctx.settings.get("baseline_completion"),
+                           trace_dir=Path(trace_dir) if trace_dir is not None else None)
+
+
 def _register_builtin() -> None:
     from ares.eval.blue.arms.ares_single import NAME, AresBlueSingleStub
+    from ares.eval.blue.arms.baseline import NAME as BASELINE
 
     register(NAME, lambda ctx: AresBlueSingleStub(sandbox_for=ctx.sandbox_for))
+    register(BASELINE, _baseline)  # mini-swe-agent (the [baseline] extra), imported lazily
     for name in REAL_ARMS:
         register(name, _real_arm(name))
     register_champion()
