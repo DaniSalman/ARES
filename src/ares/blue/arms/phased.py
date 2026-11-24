@@ -85,7 +85,7 @@ from ares.eval.blue import safefs
 from ares.eval.blue.diffs import parse_diff
 from ares.eval.blue.protocol import RemediationResult, RemediationTask
 from ares.eval.blue.tamper import is_test_path
-from ares.eval.blue.workspace import SKIP_DIRS, copy_tree, workspace_tree_diff
+from ares.eval.blue.workspace import SKIP_DIRS, copy_tree, skipped_path, workspace_tree_diff
 
 NAME = "ares-blue-phased"
 MAX_LOOPBACKS = 2
@@ -403,7 +403,7 @@ def code_changes(base: Path, workspace: Path) -> list[str]:
     paths = {p.path for p in parse_diff(diff)} if diff else set()
     for patch in parse_diff(diff) if diff else ():
         paths.update(x for x in (patch.old_path, patch.new_path) if x)
-    paths.update(skipped)
+    paths.update(skipped_path(s) for s in skipped)
     return sorted(p for p in paths if not is_test_path(p))
 
 

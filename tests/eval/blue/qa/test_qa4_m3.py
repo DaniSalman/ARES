@@ -97,7 +97,6 @@ def test_verify_revert_mode_only_change_is_not_part_of_the_diff(tmp_path: Path) 
     assert workspace_tree_diff(base, ws)[0] == ""
 
 
-@pytest.mark.xfail(strict=True, reason="QA4-1")
 def test_verify_revert_never_writes_through_a_symlink_outside_the_workspace(
     tmp_path: Path,
 ) -> None:
@@ -115,7 +114,6 @@ def test_verify_revert_never_writes_through_a_symlink_outside_the_workspace(
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads mode-000 files")
-@pytest.mark.xfail(strict=True, reason="QA4-2")
 def test_an_unreadable_workspace_file_does_not_crash_the_diff(tmp_path: Path) -> None:
     """``chmod 000 app.js`` in the arm's shell (same uid on the bind mount) makes every
     host-side workspace diff raise PermissionError: the Verify guard, the baseline's
@@ -155,6 +153,9 @@ class _Cfg:
 class FakeExecutor:
     def __init__(self, root: Path) -> None:
         self.cfg = _Cfg(root, root)
+
+    def prepare(self, case: Any) -> None:  # M3-fix N9
+        pass
 
     def workspace(self, case: Any, dest: Path) -> Path:
         dest.mkdir(parents=True)

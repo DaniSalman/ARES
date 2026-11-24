@@ -330,8 +330,16 @@ def _tree_diff(
     for rel in sorted(olds | news):
         # N1: read without following links (the arm may swap a file for a symlink
         # between the walk and the read); a file that is no longer regular is absent.
-        a = safefs.read_bytes(old, rel) if rel in olds else None
-        b = safefs.read_bytes(new, rel) if rel in news else None
+        try:
+            a = safefs.read_bytes(old, rel) if rel in olds else None
+            b = safefs.read_bytes(new, rel) if rel in news else None
+        except OSError:
+            # QA4-2: e.g. ``chmod 000`` from the arm's shell. Like a binary change,
+            # it cannot be represented: skip it (with its reason) instead of crashing.
+            if not skip_binary:
+                raise
+            binary.append(f"{rel}{UNREADABLE}")
+            continue
         if a is None and b is None or a is not None and b is not None and a == b:
             continue
         try:
@@ -361,10 +369,20 @@ ARTIFACT_DIRS = frozenset({"__pycache__", ".pytest_cache"})
 ARTIFACT_SUFFIXES = (".pyc", ".pyo")
 
 
+UNREADABLE = " (unreadable)"  # suffix of a skipped entry the harness could not read
+
+
+def skipped_path(entry: str) -> str:
+    """The workspace path of a ``diff_skipped`` entry (its reason suffix removed)."""
+    return entry.removesuffix(UNREADABLE)
+
+
 def workspace_tree_diff(pristine: Path, workspace: Path) -> tuple[str, tuple[str, ...]]:
     """An arm's submitted diff: :func:`tree_diff` without build/test artefacts
     (``__pycache__``, ``.pytest_cache``, ``*.pyc``) and with changed binary files
-    left out instead of raising. Returns ``(diff, skipped_binary_paths)``."""
+    left out instead of raising. Returns ``(diff, skipped)``: each skipped entry is
+    a path (a binary change) or ``"<path> (unreadable)"`` (QA4-2: a file the harness
+    may not read, e.g. after ``chmod 000``); :func:`skipped_path` strips the reason."""
     return _tree_diff(pristine, workspace, skip_dirs=DIFF_SKIP_DIRS | ARTIFACT_DIRS,
                       skip_suffixes=ARTIFACT_SUFFIXES, skip_binary=True)
 

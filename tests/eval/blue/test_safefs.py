@@ -136,3 +136,27 @@ def test_write_creates_parents_and_keeps_the_mode(tmp_path: Path) -> None:
     (tmp_path / "copy").mkdir()
     assert safefs.copy_file(tmp_path, tmp_path / "copy", "a/b/run.sh")
     assert safefs.file_mode(tmp_path / "copy", "a/b/run.sh") == 0o755
+
+
+def test_an_unreadable_file_is_skipped_with_its_reason(trees) -> None:
+    """QA4-2: chmod 000 from the arm's shell is skipped like a binary change, with the
+    reason, by the final diff, the Verify guard and the baseline's EditTracker."""
+    from ares.blue.arms.phased import code_changes
+
+    if os.geteuid() == 0:
+        pytest.skip("root reads anything")
+    base, ws, _outside = trees
+    (ws / "app.js").write_bytes(b"changed\n")
+    (ws / "src").mkdir()
+    (ws / "src" / "lib.js").write_bytes(b"lib\n")
+    (ws / "app.js").chmod(0)
+    try:
+        diff, skipped = workspace_tree_diff(base, ws)
+        assert skipped == ("app.js (unreadable)",) and "app.js" not in diff
+        assert code_changes(base, ws) == ["app.js"]
+        EditTracker(base, ws).step()  # no crash
+        assert restore(base, ws, ["app.js"]) == []
+    finally:
+        if (ws / "app.js").exists():
+            (ws / "app.js").chmod(0o644)
+    assert (ws / "app.js").read_bytes() == b"original\n"

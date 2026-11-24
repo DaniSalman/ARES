@@ -95,7 +95,7 @@ from ares.eval.blue.protocol import (
 )
 from ares.eval.blue.sandbox import WORKSPACE_MOUNT, Sandbox
 from ares.eval.blue.trace import FileSpan, NormalizedTrace, ToolKind, TraceEvent
-from ares.eval.blue.workspace import SKIP_DIRS, copy_tree, workspace_tree_diff
+from ares.eval.blue.workspace import SKIP_DIRS, copy_tree, skipped_path, workspace_tree_diff
 
 NAME = "baseline-harness"
 MSWEA_VERSION = "2.4.6"  # pinned in pyproject.toml's [baseline] extra
@@ -304,8 +304,12 @@ class EditTracker:
         self.seen: dict[str, bytes | None] = {}  # last content of every changed file
 
     def _now(self, rel: str) -> bytes | None:
-        # N1: the workspace is arm-controlled; never follow a planted symlink
-        return safefs.read_bytes(self.workspace, rel)
+        # N1: the workspace is arm-controlled; never follow a planted symlink.
+        # QA4-2: an unreadable file (chmod 000) is tracked like a removed one.
+        try:
+            return safefs.read_bytes(self.workspace, rel)
+        except OSError:
+            return None
 
     def _before(self, rel: str) -> bytes | None:
         if rel in self.seen:
@@ -314,7 +318,7 @@ class EditTracker:
 
     def step(self) -> list[FileSpan]:
         diff, skipped = workspace_tree_diff(self.pristine, self.workspace)
-        paths = set(skipped) | set(self.seen)
+        paths = {skipped_path(s) for s in skipped} | set(self.seen)
         for patch in parse_diff(diff) if diff else ():
             paths.update(x for x in (patch.old_path, patch.new_path) if x)
         spans: list[FileSpan] = []

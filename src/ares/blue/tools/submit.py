@@ -77,7 +77,8 @@ def submit(ctx: ToolContext, args: SubmitArgs) -> ToolOutput:
     files = len(parse_diff(diff)) if diff else 0
     text = f"submitted: verdict {sub.finding_verdict}, {files} file(s) changed"
     if skipped:
-        text += f"; {len(skipped)} binary file(s) left out of the diff: {', '.join(skipped)}"
+        text += (f"; {len(skipped)} binary or unreadable file(s) left out of the diff: "
+                 f"{', '.join(skipped)}")
     return ToolOutput(text=text, data=sub)
 
 

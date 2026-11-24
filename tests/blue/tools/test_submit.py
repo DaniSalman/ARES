@@ -126,12 +126,23 @@ def test_emitted_tests_are_normalised(ctx: ToolContext) -> None:
     assert out.data.emitted_tests == ("tests/test_app.py",)
 
 
-def test_failed_submit_keeps_the_run_going(ctx: ToolContext) -> None:
-    blob = ctx.workspace / "app.py"
-    blob.chmod(0)  # the diff cannot read it
+def test_failed_submit_keeps_the_run_going(ctx: ToolContext,
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    # (An unreadable file no longer fails the diff, QA4-2: it is skipped with its
+    # reason. The diff is made to fail once by a patched workspace_tree_diff.)
+    import ares.blue.tools.submit as submit_mod
+
+    real = submit_mod.workspace_tree_diff
+    fail = [True]
+
+    def flaky(*a: Any) -> Any:
+        if fail and fail.pop():
+            raise OSError("disk went away")
+        return real(*a)
+
+    monkeypatch.setattr(submit_mod, "workspace_tree_diff", flaky)
 
     def remove_blob_then_submit(*_a: Any) -> Any:
-        blob.chmod(0o644)
         return calls(("submit", _submit_args()))
 
     out = _loop(ctx, [calls(("submit", _submit_args())), remove_blob_then_submit]).run(
@@ -311,7 +322,7 @@ def test_submit_reports_a_skipped_binary_file(tmp_path: Path) -> None:
     ctx = make_ctx(tmp_path, {"app.py": "x = 1\n", "data.db": b"SQLite format 3\x00\x01"})
     (ctx.workspace / "data.db").write_bytes(b"SQLite format 3\x00\x02")
     out = _qa(ctx, "submit", **QA_ARGS)
-    assert "1 binary file(s) left out of the diff: data.db" in out.text
+    assert "1 binary or unreadable file(s) left out of the diff: data.db" in out.text
     assert out.data.diff == "" and out.data.diff_skipped == ("data.db",)
     # QA round-3 nit: the note is in diff_skipped only; final_report is the agent's words
     assert out.data.final_report == "r"
