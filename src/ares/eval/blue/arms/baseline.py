@@ -274,16 +274,22 @@ def _pipeline_reads(cmds: list[list[str]], workspace: Path | None) -> list[FileS
         return []
     name, args = os.path.basename(cmds[0][0]), cmds[0][1:]
     if name in ("cat", "nl"):
+        # QA4-4: cat/nl is a read only when the model sees its output: it is last in
+        # the pipeline, or it feeds ``sed -n`` / ``head`` (a range). ``cat f | grep x``
+        # shows only grep's hits, which are not reads by the stated convention.
         files = _operands(args)[1]
         rng: tuple[int, int] | None = None
-        if len(cmds) > 1 and len(files) == 1:  # cat f | sed -n 'A,Bp' / | head -n N
+        if len(cmds) > 1:
             nxt, nargs = os.path.basename(cmds[1][0]), cmds[1][1:]
-            if nxt == "sed":
+            if nxt == "sed" and "-n" in nargs:
                 got = _sed_range(nargs)
-                rng = got[0] if got is not None and not got[1] else None
+                rng = got[0] if got is not None and not got[1] and len(files) == 1 \
+                    else None
             elif nxt == "head":
                 h_rng, h_files = _head_range(nargs)
-                rng = h_rng if not h_files else None
+                rng = h_rng if not h_files and len(files) == 1 else None
+            else:
+                return []
         return _spans(files, rng, workspace)
     if name == "sed":
         got = _sed_range(args)

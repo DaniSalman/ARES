@@ -375,3 +375,18 @@ def test_every_arm_gets_the_same_protected_paths_text(tmp_path: Path) -> None:
     object.__setattr__(ctx, "comment_policy", "raw")
     assert expected in first_message(ctx)
     assert protected_paths_text(()) == "Protected paths: none in this workspace."
+
+
+@pytest.mark.parametrize(("command", "read"), [
+    ("cat app.py", True),
+    ("cat app.py | grep owner", False),
+    ("nl app.py | wc -l", False),
+    ("cat app.py | sed -n '2,3p'", True),
+    ("cat app.py | head -n 2", True),
+    ("cat app.py | sed s/a/b/", False),
+])
+def test_cat_counts_only_when_its_output_is_shown(tmp_path: Path, command: str,
+                                                 read: bool) -> None:
+    """QA4-4: cat/nl is a read when last in the pipeline or feeding sed -n / head."""
+    (tmp_path / "app.py").write_text("a\nb\nc\nd\n")
+    assert bool(command_reads(command, tmp_path)) is read

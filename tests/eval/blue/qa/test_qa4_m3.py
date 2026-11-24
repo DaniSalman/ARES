@@ -542,7 +542,6 @@ def test_baseline_read_conventions(tmp_path: Path, command: str,
     assert command_reads(command, tmp_path) == reads
 
 
-@pytest.mark.xfail(strict=True, reason="QA4-4")
 def test_cat_piped_into_grep_is_a_search_not_a_whole_file_read(tmp_path: Path) -> None:
     """The model sees only grep's hits: under the stated convention (a hit is not a
     read) ``cat f | grep x`` must not be a whole-file read of f."""
