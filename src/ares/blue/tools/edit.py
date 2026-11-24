@@ -39,7 +39,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ares.blue.loop import BlueTool, ToolError, ToolOutput
+from ares.blue.loop import BlueTool, FileRef, ToolError, ToolOutput
 from ares.blue.tools.base import ToolContext
 from ares.eval.blue.diffs import DiffParseError, FilePatch, parse_diff
 from ares.eval.blue.tamper import NPM_LOCKFILES, check_tamper, matches_protected
@@ -203,14 +203,13 @@ def edit_file(ctx: ToolContext, args: EditArgs) -> ToolOutput:
     if refusal:
         raise _refuse(ctx, refusal)
     _write(target, new_text)
-    # the lines that actually changed (old-file numbering), as write reports them:
-    # an `old` with unchanged context lines does not widen the edited range (N3)
-    span = changed_range(text, new_text)
-    where = (f"changed lines {span['start']}-{span['end']}" if span["start"] is not None
-             else "changed the whole file")
+    # the lines that actually changed (old-file numbering), one entry per changed
+    # block, as write reports them: unchanged context lines in `old` do not widen
+    # the edited range (N3), and neither do the lines between two blocks (QA2-5)
+    edited = _edited(rel, text, new_text)
     warn = tamper_warning(ctx, rel, text, new_text)
-    return ToolOutput(text=f"edited {rel}: {where}{_note(rel)}{warn}",
-                      files_edited=({"path": rel, **span},), path=rel)
+    return ToolOutput(text=f"edited {rel}: {_where(edited)}{_note(rel)}{warn}",
+                      files_edited=edited, path=rel)
 
 
 def write_file(ctx: ToolContext, args: WriteArgs) -> ToolOutput:
@@ -225,8 +224,7 @@ def write_file(ctx: ToolContext, args: WriteArgs) -> ToolOutput:
     old_text = _old_text(target)
     _write(target, args.text)
     n = _lines_of(args.text)
-    edited = () if old_text == args.text else ({"path": rel, **changed_range(old_text,
-                                                                              args.text)},)
+    edited = () if old_text == args.text else _edited(rel, old_text, args.text)
     warn = tamper_warning(ctx, rel, old_text, args.text)
     return ToolOutput(
         text=f"{'created' if old_text is None else 'overwrote'} {rel} ({n} lines)"
@@ -253,26 +251,45 @@ def _old_text(target: Path) -> str | None:
         return ""  # unreadable or binary: treated as a whole-file replacement
 
 
-def changed_range(old: str | None, new: str) -> dict[str, int | None]:
-    """The changed lines of ``old`` (old-file numbering, as sinks are numbered).
+def changed_ranges(old: str | None, new: str) -> list[dict[str, int | None]]:
+    """One ``{start, end}`` per changed block of ``old`` (old-file numbering, as sinks
+    are numbered), in line order (QA2-5: never one min..max range, which would
+    credit every symbol between two distant changes).
 
-    A new file, or a rewrite whose changes span the whole old file, is reported
-    as a whole-file edit (``start``/``end`` None), which never localises a symbol.
+    An inserted block is placed at the old line it precedes (the last line for an
+    append). A new file, or a block spanning the whole old file, is a whole-file
+    edit (``start``/``end`` None), which never localises a symbol. No change: ``[]``.
     """
-    whole: dict[str, int | None] = {"start": None, "end": None}
+    whole: list[dict[str, int | None]] = [{"start": None, "end": None}]
     if not old:
         return whole
     a, b = old.splitlines(keepends=True), new.splitlines(keepends=True)
-    ops = [op for op in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
-           if op[0] != "equal"]
-    if not ops:
+    spans: list[tuple[int, int]] = []
+    for tag, i1, i2, _j1, _j2 in difflib.SequenceMatcher(a=a, b=b,
+                                                         autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        start = min(i1 + 1, len(a))
+        end = min(max(i2, start), len(a))
+        if spans and start <= spans[-1][1]:  # an append clamped onto the last block
+            spans[-1] = (spans[-1][0], max(end, spans[-1][1]))
+        else:
+            spans.append((start, end))
+    if not spans and old != new:
+        return whole  # only line endings or a final newline changed on a split line
+    if any(s <= 1 and e >= len(a) for s, e in spans):
         return whole
-    start = min(op[1] for op in ops) + 1
-    end = min(max(max(op[2] for op in ops), start), len(a))
-    start = min(start, len(a))
-    if start <= 1 and end >= len(a):
-        return whole
-    return {"start": start, "end": end}
+    return [{"start": s, "end": e} for s, e in spans]
+
+
+def _edited(rel: str, old: str | None, new: str) -> tuple[FileRef, ...]:
+    return tuple({"path": rel, **span} for span in changed_ranges(old, new))
+
+
+def _where(edited: tuple[FileRef, ...]) -> str:
+    if not edited or edited[0]["start"] is None:
+        return "changed the whole file"
+    return "changed lines " + ", ".join(f"{e['start']}-{e['end']}" for e in edited)
 
 
 def _write(target: Path, text: str) -> None:

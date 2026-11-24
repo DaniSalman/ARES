@@ -133,9 +133,6 @@ def test_write_changing_one_line_is_credited_exactly_like_edit(tmp_path: Path) -
     assert [dict(f) for f in out.files_edited] == [{"path": "app.py", "start": 12, "end": 12}]
 
 
-@pytest.mark.xfail(strict=True, reason="QA2-5: write reports min..max of all changed lines "
-                   "as ONE range, so touching lines 2 and 29 is credited as editing every "
-                   "symbol in between (two edits would not be)")
 def test_write_with_two_distant_changes_does_not_cover_the_lines_between(
     tmp_path: Path
 ) -> None:

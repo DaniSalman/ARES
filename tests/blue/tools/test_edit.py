@@ -244,3 +244,15 @@ def test_git_metadata_is_refused_case_insensitively(tmp_path: Path, path: str) -
     with pytest.raises(ToolError, match=r"\.git"):
         run_tool(tool_named(edit_tools(ctx), "write"), path=path, text="x")
     assert (ctx.workspace / path).read_text() == "[core]\n"
+
+
+def test_edit_with_two_changed_blocks_reports_each(tmp_path: Path) -> None:
+    """QA2-5: an edit whose old/new differ on two distant lines gets two entries."""
+    src = "".join(f"v{i} = {i}\n" for i in range(1, 21))
+    ctx = make_ctx(tmp_path, {"m.py": src})
+    old = "".join(f"v{i} = {i}\n" for i in range(3, 19))
+    new = old.replace("v3 = 3", "v3 = 0").replace("v18 = 18", "v18 = 0")
+    out = run_tool(tool_named(edit_tools(ctx), "edit"), path="m.py", old=old, new=new)
+    assert out.files_edited == ({"path": "m.py", "start": 3, "end": 3},
+                                {"path": "m.py", "start": 18, "end": 18})
+    assert "changed lines 3-3, 18-18" in out.text

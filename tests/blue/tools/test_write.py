@@ -66,7 +66,8 @@ def test_overwrite_reports_the_changed_line_range(ctx: ToolContext) -> None:
     _write(ctx, path="mod.py", text=old)
     new = old.replace("line 4\n", "LINE 4\n").replace("line 6\n", "LINE 6\nextra\n")
     out = _write(ctx, path="mod.py", text=new)
-    assert out.files_edited == ({"path": "mod.py", "start": 4, "end": 6},)
+    assert out.files_edited == ({"path": "mod.py", "start": 4, "end": 4},  # QA2-5: one
+                                {"path": "mod.py", "start": 6, "end": 6})  # per block
     inserted = _write(ctx, path="mod.py", text=new + "tail\n")
     assert inserted.files_edited == ({"path": "mod.py", "start": 11, "end": 11},)
     assert _write(ctx, path="mod.py", text=new + "tail\n").files_edited == ()  # no change
