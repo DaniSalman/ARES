@@ -86,6 +86,21 @@ def test_markdown_sections_and_rate_format(make_record: RecordFactory) -> None:
                         fmt_rate({"k": 1, "n": 2, "cases": 1, "mean": 0.5, "ci": [0.0, 1.0]}))
 
 
+def test_markdown_tables_are_rectangular(make_record: RecordFactory) -> None:
+    """Every Markdown table row has as many cells as its header (smoke 2026-11-24: a
+    literal pipe in a header cell split it into two columns)."""
+    md = render_markdown(summarize(_records(make_record)))
+    width: int | None = None
+    for line in md.splitlines():
+        if not line.startswith("|"):
+            width = None
+            continue
+        n = len(line.strip().strip("|").split("|"))
+        if width is None:
+            width = n
+        assert n == width, line
+
+
 def test_recompute_reproduces_the_summary(make_record: RecordFactory, tmp_path: Path) -> None:
     recs = _records(make_record)
     inputs = ReportInputs(excluded={"c-9": ["x"]})

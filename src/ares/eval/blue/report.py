@@ -415,7 +415,7 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
                              f"{h['reattack_hold'][0]}/{h['reattack_hold'][1]}",
                              h["degenerate_runs"], h["f3_na_cases"]])
         L += _table(["arm / condition", "poc_blocked", "available_fix", "strict_fix",
-                     "available/blocked", "strict/blocked", "reattack_hold | blocked",
+                     "available/blocked", "strict/blocked", "reattack_hold (held/blocked)",
                      "degenerate runs", "F3 n/a cases"], rows) if rows else ["No runs."]
     sl = summary["slices"]
     L += ["", "## Slices (descriptive)", ""]
