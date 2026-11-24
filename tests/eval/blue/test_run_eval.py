@@ -122,3 +122,25 @@ def test_cli_commit_defaults_to_head() -> None:
                           text=True, check=True).stdout.strip()
     runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
     assert _head_commit(runner) == head
+
+
+def test_cli_cases_filter_selects_and_refuses_unknown_ids() -> None:
+    from ares.cli import _select_cases, build_parser
+    from ares.eval.blue.cases import load_manifest
+
+    cases = tuple(c for c in load_manifest().cases if c.split == "dev")
+    assert [c.id for c in _select_cases(cases, "owasp-001")] == ["owasp-001"]
+    assert _select_cases(cases, None) == cases
+    with pytest.raises(ValueError, match="owasp-002"):
+        _select_cases(cases, "owasp-001,owasp-002")  # a test case is not in --split dev
+    args = build_parser().parse_args(["eval", "blue", "--cases", "owasp-001,owasp-003"])
+    assert args.cases == "owasp-001,owasp-003"
+
+
+def test_cli_model_defaults_to_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ares.cli import _model_name
+
+    monkeypatch.setenv("ARES_MODEL_NAME", "deepseek/deepseek-chat")
+    assert _model_name("") == "deepseek/deepseek-chat" and _model_name("x/y") == "x/y"
+    monkeypatch.delenv("ARES_MODEL_NAME")
+    assert _model_name("") == ""

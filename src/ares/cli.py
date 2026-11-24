@@ -152,6 +152,23 @@ def _budget(args: argparse.Namespace) -> Budget:
                   **({} if args.retest else {"max_retest_calls": 0}))
 
 
+def _select_cases(cases: tuple[Any, ...], spec: str | None) -> tuple[Any, ...]:
+    """``--cases a,b``: only those case ids (after ``--split``); an unknown id is refused."""
+    if not spec:
+        return cases
+    wanted = [c.strip() for c in spec.split(",") if c.strip()]
+    known = {c.id for c in cases}
+    missing = [c for c in wanted if c not in known]
+    if missing:
+        raise ValueError(f"--cases: not in the manifest (after --split): {', '.join(missing)}")
+    return tuple(c for c in cases if c.id in set(wanted))
+
+
+def _model_name(flag: str) -> str:
+    """``--model``, else ``ARES_MODEL_NAME``, else empty."""
+    return flag or os.environ.get("ARES_MODEL_NAME", "").strip()
+
+
 def _max_spend(flag: float | None) -> float | None:
     """``--max-spend-usd``, else ``ARES_MAX_SPEND_USD``, else no cap."""
     if flag is not None:
@@ -185,6 +202,11 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
     cases = blue_cases.load_manifest(manifest).cases
     if args.split:
         cases = tuple(c for c in cases if c.split == args.split)
+    try:
+        cases = _select_cases(cases, args.cases)
+    except ValueError as exc:
+        print(f"ABORTED: {exc}", file=sys.stderr)
+        return 2
 
     runtime = available_runtime()
     if runtime != "docker":
@@ -208,7 +230,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         exposures=tuple(e for e in args.exposure.split(",") if e),  # type: ignore[arg-type]
         tools=frozenset(tools),
         repetitions=args.repetitions,
-        model_name=args.model,
+        model_name=_model_name(args.model),
         temperature=args.temperature,
         max_spend_usd=max_spend,
     )
@@ -274,13 +296,15 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--code-graph", action="store_true", help="Turn the code_graph tool on.")
     eb.add_argument("--repetitions", type=int, default=3)
     eb.add_argument("--split", choices=("dev", "test"))
+    eb.add_argument("--cases", default=None, metavar="ID[,ID...]",
+                    help="Only these case ids (applied after --split).")
     eb.add_argument("--budget", default=None, metavar="YAML",
                     help="Pre-registered per-run budget file (default: budget.yaml in the "
                          "--blue-config directory, e.g. configs/blue/dev-screen/budget.yaml).")
     eb.add_argument("--max-tokens", type=int, default=None, help="default 200000")
     eb.add_argument("--max-tool-calls", type=int, default=None, help="default 100")
     eb.add_argument("--max-wall-s", type=float, default=None, help="default 1800")
-    eb.add_argument("--model", default="")
+    eb.add_argument("--model", default="", help="Model name (default: $ARES_MODEL_NAME).")
     # default = protocol.SHARED_TEMPERATURE (kept literal so the parser stays import-light; tested)
     eb.add_argument("--temperature", type=float, default=0.7,
                     help="Sampling temperature shared by every arm (pre-registered 0.7).")
