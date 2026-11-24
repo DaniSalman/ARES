@@ -36,6 +36,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
@@ -281,21 +282,46 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
     comment is dropped; files without a comment tokenizer are searched as on
     disk (``ares.strip_unsupported``), and files that cannot be stripped are
     skipped.
+
+    Time (QA2-3): the whole search runs inside the wall time left. Reading files
+    and stripping them check that deadline in their loops, keeping
+    ``min(MATCH_RESERVE_S, wall left / 4)`` back for matching (files not reached
+    are reported, ``ares.search_partial``), and each matcher child is killed at
+    ``min(SEARCH_TIMEOUT_S, wall left)``. Under ``view="stripped"`` the raw text
+    is matched first (in the child) and only the files with a raw hit are
+    stripped and matched again, so tokenizing a large repo never runs for files
+    that cannot hit. Stripping only blanks comment text, so a stripped hit is
+    a raw hit unless the pattern matches across the removed comment (e.g. a
+    ``$`` after a trailing comment); such a hit is missed, and ``view=raw``
+    finds it.
     """
     try:
         re.compile(args.pattern)
     except re.error as exc:
         raise ToolError(f"bad regular expression: {exc}") from exc
+    wall_left = ctx.meter.remaining().wall_s
+    if wall_left <= 0:
+        raise ToolError("wall-time budget exhausted; nothing ran")
+    deadline = time.monotonic() + wall_left
+    # time kept back for the matcher child(ren): reading stops at 2x, stripping at 1x
+    reserve = min(MATCH_RESERVE_S, wall_left / 4)
+
+    def left() -> float:
+        return deadline - time.monotonic()
+
     stripped = args.view == "stripped"
     hits: list[tuple[str, int, str, bool]] = []
-    skipped = strip_failed = over_total = 0
+    skipped = strip_failed = over_total = out_of_time = 0
     total = 0
     unsupported: list[str] = []
-    files: list[tuple[str, str]] = []
+    raw: list[tuple[str, str]] = []
     for f in _walk_files(ctx.workspace, ctx.workspace):
         rel = f.relative_to(ctx.workspace).as_posix()
         if args.glob and not (fnmatch.fnmatch(rel, args.glob)
                               or fnmatch.fnmatch(f.name, args.glob)):
+            continue
+        if left() <= 2 * reserve:
+            out_of_time += 1
             continue
         if f.stat().st_size > MAX_SEARCH_FILE_BYTES:
             skipped += 1
@@ -307,22 +333,40 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
             over_total += 1
             continue
         total += len(data)
-        text = data.decode("utf-8", errors="replace")
-        if stripped and strippable(rel):
-            try:
-                text = strip_comments(rel, text)
-            except TokenizeError:
-                strip_failed += 1
-                continue
-        files.append((rel, text))
-    limit = min(SEARCH_TIMEOUT_S, ctx.meter.remaining().wall_s)
-    if limit <= 0:
-        raise ToolError("wall-time budget exhausted; nothing ran")
-    try:
-        matched, capped = _match_in_child(args.pattern, [t for _, t in files], limit)
-    except subprocess.TimeoutExpired:
+        raw.append((rel, data.decode("utf-8", errors="replace")))
+
+    def timed_out() -> ToolOutput:
         return ToolOutput(text=SEARCH_TIMED_OUT, attributes={"ares.view": args.view,
                                                              "ares.search_timeout": True})
+
+    files = raw
+    if stripped:
+        to_strip = [i for i, (rel, _) in enumerate(raw) if strippable(rel)]
+        try:
+            prefilter, _ = _match_in_child(args.pattern, [raw[i][1] for i in to_strip],
+                                           min(SEARCH_TIMEOUT_S, left()), first_only=True)
+        except subprocess.TimeoutExpired:
+            return timed_out()
+        candidates = {to_strip[fi] for fi, _ in prefilter}
+        files = []
+        for i, (rel, text) in enumerate(raw):
+            if not strippable(rel):
+                files.append((rel, text))  # searched as on disk (strip_unsupported)
+                continue
+            if i not in candidates:
+                continue  # no raw hit: no stripped hit
+            if left() <= reserve:
+                out_of_time += 1
+                continue
+            try:
+                files.append((rel, strip_comments(rel, text)))
+            except TokenizeError:
+                strip_failed += 1
+    try:
+        matched, capped = _match_in_child(args.pattern, [t for _, t in files],
+                                          min(SEARCH_TIMEOUT_S, left()))
+    except subprocess.TimeoutExpired:
+        return timed_out()
     by_file: dict[int, list[int]] = {}
     for fi, i in matched:
         by_file.setdefault(fi, []).append(i)
@@ -350,6 +394,8 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
     if strip_failed:
         head += f" [{strip_failed} file(s) could not be stripped and were not searched; " \
                 "use view=raw]"
+    if out_of_time:
+        head += f" [{out_of_time} file(s) not searched: the wall-time budget ran out]"
     if unsupported:
         head += f" [{UNSUPPORTED_NOTE}: {', '.join(unsupported)}]"
     if ctx.comment_policy == "stripped-first":
@@ -368,6 +414,8 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
         attrs["ares.strip_unsupported"] = True
     if strip_failed:
         attrs["ares.strip_failed"] = True
+    if out_of_time:
+        attrs["ares.search_partial"] = True
     return ToolOutput(
         text="\n".join([head, *rows]),
         bytes_read=sum(len(t.encode("utf-8")) for _, _, t, _ in hits),
@@ -377,6 +425,7 @@ def search_files(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
 
 
 SEARCH_TIMEOUT_S = 10.0
+MATCH_RESERVE_S = 1.0  # at most this much wall time is kept back for the matcher
 SEARCH_TIMED_OUT = "search timed out (pattern too expensive)"
 
 # Runs in a fresh, isolated interpreter (-I -S: no site, no user path, no ares):
@@ -385,7 +434,7 @@ SEARCH_TIMED_OUT = "search timed out (pattern too expensive)"
 _MATCHER = """
 import json, re, sys
 d = json.load(sys.stdin)
-rx, cap, scan = re.compile(d["pattern"]), d["cap"], d["scan"]
+rx, cap, scan, first = re.compile(d["pattern"]), d["cap"], d["scan"], d["first_only"]
 out, capped = [], False
 for fi, text in enumerate(d["files"]):
     lines = text.split("\\n")
@@ -395,6 +444,9 @@ for fi, text in enumerate(d["files"]):
         if line.endswith("\\r"):
             line = line[:-1]  # CRLF: `$` matches at the line end
         if rx.search(line[:scan]):
+            if first:  # which files hit at all: one hit per file, no cap
+                out.append([fi, i])
+                break
             if len(out) == cap:
                 capped = True
                 break
@@ -405,13 +457,16 @@ json.dump({"hits": out, "capped": capped}, sys.stdout)
 """
 
 
-def _match_in_child(pattern: str, texts: list[str], timeout: float) -> tuple[
-        list[tuple[int, int]], bool]:
-    """``([(file index, line number)], capped)``; raises ``TimeoutExpired`` past ``timeout``."""
+def _match_in_child(pattern: str, texts: list[str], timeout: float, *,
+                    first_only: bool = False) -> tuple[list[tuple[int, int]], bool]:
+    """``([(file index, line number)], capped)``; raises ``TimeoutExpired`` past ``timeout``
+    (also when no time is left). ``first_only``: the first hit of every file, uncapped."""
     if not texts:
         return [], False
+    if timeout <= 0:
+        raise subprocess.TimeoutExpired("search", 0)
     payload = json.dumps({"pattern": pattern, "files": texts, "cap": MAX_SEARCH_HITS,
-                          "scan": MAX_SCAN_LINE_CHARS})
+                          "scan": MAX_SCAN_LINE_CHARS, "first_only": first_only})
     res = subprocess.run([sys.executable, "-I", "-S", "-c", _MATCHER],  # noqa: S603
                          input=payload, capture_output=True, text=True, encoding="utf-8",
                          timeout=timeout, check=False)

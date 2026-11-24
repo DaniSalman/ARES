@@ -229,3 +229,53 @@ def test_search_caps_the_total_bytes_sent_to_the_matcher(
     assert out.text.startswith("2 hit(s)")
     assert "1 file(s) not searched: the search total" in out.text
     assert fs.MAX_SEARCH_TOTAL_BYTES == 25 and 64 * 1024 * 1024 > 25
+
+
+def test_stripped_search_strips_only_files_with_a_raw_hit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """QA2-3: raw text is matched first (in the child); only raw-hit files are stripped."""
+    import ares.blue.tools.fs as fs
+
+    stripped_paths: list[str] = []
+    real = fs.strip_comments
+
+    def spy(path: str, text: str) -> str:
+        stripped_paths.append(path)
+        return real(path, text)
+
+    monkeypatch.setattr(fs, "strip_comments", spy)
+    files = {f"m{i}.py": f"x{i} = {i}\n" for i in range(30)}
+    files["c.py"] = "y = 1  # needle in a comment\n"
+    files["n.py"] = "needle = 2\n"
+    ctx = make_ctx(tmp_path, files, policy="stripped-first")
+    out = _search(ctx, pattern="needle")
+    assert out.text.splitlines() == ["1 hit(s) (view=stripped)", "n.py:1: needle = 2"]
+    assert sorted(stripped_paths) == ["c.py", "n.py"]  # the 30 others never tokenized
+
+
+def test_search_reports_files_it_had_no_wall_time_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """QA2-3: the strip loop checks the wall deadline; skipped files are reported."""
+    import time as _time
+
+    import ares.blue.tools.fs as fs
+
+    real = fs.strip_comments
+
+    def slow(path: str, text: str) -> str:
+        _time.sleep(0.2)
+        return real(path, text)
+
+    monkeypatch.setattr(fs, "strip_comments", slow)
+    from ares.eval.blue.protocol import Budget
+
+    ctx = make_ctx(tmp_path, {f"m{i}.py": "needle = 1\n" for i in range(20)},
+                   policy="stripped-first",
+                   budget=Budget(max_tokens=1000, max_tool_calls=10, max_wall_s=1.0))
+    start = _time.monotonic()
+    out = _search(ctx, pattern="needle")
+    assert _time.monotonic() - start < 2.0
+    assert "not searched: the wall-time budget ran out" in out.text
+    assert out.attributes["ares.search_partial"] is True

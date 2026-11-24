@@ -192,9 +192,6 @@ def test_trailing_json_with_braces_inside_strings_and_prose_before() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.xfail(strict=True, reason="QA2-3: under view=stripped, every file is tokenized "
-                   "in-process BEFORE the child's min(10 s, wall left) limit applies, so a "
-                   "large repo overruns the wall budget (measured: 5000 x 20 kB files, 74 s)")
 def test_stripped_search_respects_the_wall_time_left(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
