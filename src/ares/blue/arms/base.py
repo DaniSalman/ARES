@@ -202,11 +202,14 @@ def export_trace(path: Path, tracers: Iterable[RunTracer], run_id: str,
     ``agents`` keeps only the spans of those agent labels (e.g. the selected sample).
     """
     keep = set(agents) if agents is not None else None
+    tracers = list(tracers)
     spans: list[dict[str, Any]] = [
         s for t in tracers for s in t.span_dicts()
         if keep is None or str(s["attributes"].get("ares.agent", "main")) in keep]
     trace = from_otel(spans, run_id=run_id, arm=arm)
     trace.write(path)
+    for t in tracers:  # opted-in OTLP export: the run's spans are out before it returns
+        t.flush()
     return trace
 
 

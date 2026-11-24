@@ -17,14 +17,20 @@ one span carrying exactly the attributes
   ``ares.view`` for ``read``).
 
 Latency is the span timing. Tool *results* are never recorded, so file contents
-and retest internals stay out of the trace. Extra span processors (e.g. a later
-OTLP exporter for Langfuse/Jaeger) can be attached through
-``extra_processors``; none is added here.
+and retest internals stay out of the trace. Tool *arguments* are recorded (an
+``edit``'s strings are lab code).
+
+Optional OTLP export (add-agentops-devsecops-deploy, design 1): spans leave the
+process only when an endpoint is set (``ARES_OTLP_ENDPOINT``, else
+``OTEL_EXPORTER_OTLP_ENDPOINT``) AND ``ARES_ALLOW_TRACE_EXPORT=1``; see
+:func:`export_processors_from_env` and ``docs/observability.md``. The default
+is no export.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -41,6 +47,50 @@ from ares.blue.loop import LLMReply, ToolOutput
 from ares.eval.blue.trace import NormalizedTrace, from_otel
 
 TRACER_NAME = "ares.blue"
+ENDPOINT_VARS = ("ARES_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT")
+CONSENT_VAR = "ARES_ALLOW_TRACE_EXPORT"
+TRACES_PATH = "/v1/traces"
+
+
+class TraceExportUnavailable(RuntimeError):  # noqa: N818 - a refusal, named for what it means
+    """Trace export was requested but the ``[observability]`` extra is not installed."""
+
+
+def export_endpoint(env: Mapping[str, str] | None = None) -> str | None:
+    """The OTLP/HTTP traces URL if export is enabled, else ``None``.
+
+    Enabled only with an endpoint AND ``ARES_ALLOW_TRACE_EXPORT=1``; an endpoint
+    without a path gets ``/v1/traces`` (the OTel convention for the base variable).
+    """
+    env = os.environ if env is None else env
+    endpoint = next((v.strip() for k in ENDPOINT_VARS if (v := env.get(k, "")).strip()), "")
+    if not endpoint or env.get(CONSENT_VAR, "").strip() != "1":
+        return None
+    endpoint = endpoint.rstrip("/")
+    return endpoint if endpoint.endswith(TRACES_PATH) else endpoint + TRACES_PATH
+
+
+def export_processors_from_env(env: Mapping[str, str] | None = None) -> tuple[SpanProcessor, ...]:
+    """The extra span processors the environment asks for: ``()`` by default.
+
+    When enabled (:func:`export_endpoint`): one ``BatchSpanProcessor`` over an
+    OTLP/HTTP exporter. Headers (e.g. Langfuse auth) come from the standard
+    ``OTEL_EXPORTER_OTLP_HEADERS``, which the exporter reads itself; ARES never
+    reads or logs them. Raises :class:`TraceExportUnavailable` when export is
+    enabled but the exporter package is missing.
+    """
+    url = export_endpoint(env)
+    if url is None:
+        return ()
+    try:
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    except ImportError as exc:
+        raise TraceExportUnavailable(
+            f"{CONSENT_VAR}=1 and an OTLP endpoint are set, but the exporter is not "
+            "installed: pip install -e '.[observability]' (or unset the variables)") from exc
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    return (BatchSpanProcessor(OTLPSpanExporter(endpoint=url)),)
 
 
 def make_provider(
@@ -103,9 +153,13 @@ class RunTracer:
     def __init__(
         self,
         *,
-        extra_processors: Sequence[SpanProcessor] = (),
+        extra_processors: Sequence[SpanProcessor] | None = None,
         clock_ns: Callable[[], int] = time.time_ns,
     ) -> None:
+        # None: whatever the environment opted into (nothing by default); a sequence
+        # (even ``()``) overrides the environment.
+        if extra_processors is None:
+            extra_processors = export_processors_from_env()
         self.provider, self.exporter = make_provider(extra_processors)
         self._tracer = self.provider.get_tracer(TRACER_NAME)
         self._clock_ns = clock_ns
@@ -162,6 +216,10 @@ class RunTracer:
         trace = self.normalized(run_id, arm)
         trace.write(path)
         return trace
+
+    def flush(self, timeout_ms: int = 10_000) -> bool:
+        """Push buffered spans to any opted-in exporter (a no-op without one)."""
+        return self.provider.force_flush(timeout_ms)
 
     def shutdown(self) -> None:
         self.provider.shutdown()
