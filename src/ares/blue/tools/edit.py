@@ -41,6 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ares.blue.loop import BlueTool, FileRef, ToolError, ToolOutput
 from ares.blue.tools.base import ToolContext
+from ares.eval.blue import safefs
 from ares.eval.blue.diffs import DiffParseError, FilePatch, parse_diff
 from ares.eval.blue.tamper import NPM_LOCKFILES, check_tamper, matches_protected
 from ares.eval.blue.workspace import DIFF_SKIP_DIRS, read_text_files
@@ -112,8 +113,8 @@ def _modified_sibling_locks(ctx: ToolContext, rel: str) -> list[str]:
         lock = posixpath.join(posixpath.dirname(rel), name)
         if not any(matches_protected(lock, pp.path) for pp in ctx.task.protected_paths):
             continue
-        now, then = ctx.workspace / lock, ctx.pristine / lock
-        if now.is_file() and (not then.is_file() or now.read_bytes() != then.read_bytes()):
+        now = safefs.read_bytes(ctx.workspace, lock)  # N1: no symlink followed
+        if now is not None and now != safefs.read_bytes(ctx.pristine, lock):
             out.append(lock)
     return out
 

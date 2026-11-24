@@ -89,6 +89,7 @@ from ares.blue.tools.exec import suite_command
 from ares.blue.tools.retest import FATAL
 from ares.blue.tools.submit import Submission, workspace_diff
 from ares.blue.tracing import RunTracer
+from ares.eval.blue import safefs
 from ares.eval.blue.diffs import DiffParseError, parse_diff
 from ares.eval.blue.oracles import parse_failures
 from ares.eval.blue.protocol import RemediationResult, RemediationTask, Usage
@@ -373,13 +374,12 @@ def _test_cmd(rel: str) -> str:
 
 def apply_files(source: Path, dest: Path, diff: str) -> None:
     """Make every file ``diff`` touches in ``dest`` equal to ``source`` (or delete it)."""
+    # N1: both trees are arm-written; read and write without following symlinks.
     for patch in parse_diff(diff) if diff else ():
         if patch.old_path and patch.old_path != patch.new_path:
-            (dest / patch.old_path).unlink(missing_ok=True)
+            safefs.remove(dest, patch.old_path)
         if patch.new_path:
-            target = dest / patch.new_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source / patch.new_path, target)
+            safefs.copy_file(source, dest, patch.new_path)
 
 
 class SampleArm:

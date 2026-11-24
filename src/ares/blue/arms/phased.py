@@ -48,7 +48,6 @@ current workspace diff (``budget_exhausted`` set by the budget only).
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -82,6 +81,7 @@ from ares.blue.loop import (
 from ares.blue.prompts import PHASED_SUBMIT_INSTRUCTION, system_prompt
 from ares.blue.tools.base import ToolContext
 from ares.blue.tools.submit import workspace_diff
+from ares.eval.blue import safefs
 from ares.eval.blue.diffs import parse_diff
 from ares.eval.blue.protocol import RemediationResult, RemediationTask
 from ares.eval.blue.tamper import is_test_path
@@ -411,13 +411,10 @@ def restore(base: Path, workspace: Path, rels: list[str]) -> list[str]:
     """Put ``rels`` back as they are in ``base`` (delete those ``base`` lacks)."""
     failed = []
     for rel in rels:
-        src, dst = base / rel, workspace / rel
         try:
-            if src.is_file():
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
-            elif dst.is_file() or dst.is_symlink():
-                dst.unlink()
+            # N1: lstat-checked, O_NOFOLLOW, parents walked without following links,
+            # so a symlink the arm planted is replaced, never written through.
+            safefs.copy_file(base, workspace, rel)
         except OSError:
             failed.append(rel)
     return failed

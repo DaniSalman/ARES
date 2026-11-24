@@ -84,6 +84,7 @@ from ares.blue.loop import (
     trailing_json_object,
 )
 from ares.blue.tools.exec import SHELL_DEFAULT_TIMEOUT_S
+from ares.eval.blue import safefs
 from ares.eval.blue.diffs import parse_diff
 from ares.eval.blue.protocol import (
     FINDING_VERDICTS,
@@ -303,14 +304,13 @@ class EditTracker:
         self.seen: dict[str, bytes | None] = {}  # last content of every changed file
 
     def _now(self, rel: str) -> bytes | None:
-        p = self.workspace / rel
-        return p.read_bytes() if p.is_file() else None
+        # N1: the workspace is arm-controlled; never follow a planted symlink
+        return safefs.read_bytes(self.workspace, rel)
 
     def _before(self, rel: str) -> bytes | None:
         if rel in self.seen:
             return self.seen[rel]
-        p = self.pristine / rel
-        return p.read_bytes() if p.is_file() else None
+        return safefs.read_bytes(self.pristine, rel)
 
     def step(self) -> list[FileSpan]:
         diff, skipped = workspace_tree_diff(self.pristine, self.workspace)

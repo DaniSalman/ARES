@@ -23,6 +23,7 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from ares.eval.blue import safefs
 from ares.eval.blue.cases import REPO_ROOT, BlueCase
 from ares.eval.blue.diffs import DiffParseError, FilePatch, parse_diff
 from ares.tooling.runner import GuardedRunner
@@ -270,12 +271,11 @@ class BinaryChangeError(WorkspaceError):
 _LINE = re.compile(r"[^\n]*\n|[^\n]+\Z")
 
 
-def _lines(path: Path | None, rel: str) -> list[str]:
-    """``path``'s lines, each with its own ending kept byte-for-byte (``\r\n`` stays
+def _lines(data: bytes | None, rel: str) -> list[str]:
+    """``data``'s lines, each with its own ending kept byte-for-byte (``\r\n`` stays
     ``\r\n``; only ``\n`` splits, so a form feed or a lone ``\r`` never does)."""
-    if path is None:
+    if data is None:
         return []
-    data = path.read_bytes()
     try:
         if b"\0" in data:  # git's own test for a binary file
             raise UnicodeDecodeError("utf-8", data, data.index(b"\0"), data.index(b"\0") + 1,
@@ -286,8 +286,8 @@ def _lines(path: Path | None, rel: str) -> list[str]:
     return _LINE.findall(text)
 
 
-def _mode(path: Path) -> str:
-    return "100755" if path.stat().st_mode & 0o111 else "100644"
+def _mode(root: Path, rel: str) -> str:
+    return "100755" if (safefs.file_mode(root, rel) or 0) & 0o111 else "100644"
 
 
 def _no_eol(lines: Iterable[str]) -> Iterator[str]:
@@ -298,14 +298,14 @@ def _no_eol(lines: Iterable[str]) -> Iterator[str]:
             yield ln + "\n\\ No newline at end of file\n"
 
 
-def _file_diff(rel: str, a: Path | None, b: Path | None) -> str:
+def _file_diff(rel: str, a: bytes | None, b: bytes | None, old: Path, new: Path) -> str:
     """One file's git-style patch (``diff --git`` header on every file, so new and
     deleted EMPTY files are representable and every chunk parses unambiguously)."""
     head = f"diff --git a/{rel} b/{rel}\n"
     if a is None and b is not None:
-        head += f"new file mode {_mode(b)}\n"
+        head += f"new file mode {_mode(new, rel)}\n"
     elif b is None and a is not None:
-        head += f"deleted file mode {_mode(a)}\n"
+        head += f"deleted file mode {_mode(old, rel)}\n"
     body = list(difflib.unified_diff(
         _lines(a, rel), _lines(b, rel),
         fromfile=f"a/{rel}" if a else "/dev/null",
@@ -328,12 +328,14 @@ def _tree_diff(
     chunks: list[str] = []
     binary: list[str] = []
     for rel in sorted(olds | news):
-        a = old / rel if rel in olds else None
-        b = new / rel if rel in news else None
-        if a is not None and b is not None and a.read_bytes() == b.read_bytes():
+        # N1: read without following links (the arm may swap a file for a symlink
+        # between the walk and the read); a file that is no longer regular is absent.
+        a = safefs.read_bytes(old, rel) if rel in olds else None
+        b = safefs.read_bytes(new, rel) if rel in news else None
+        if a is None and b is None or a is not None and b is not None and a == b:
             continue
         try:
-            chunks.append(_file_diff(rel, a, b))
+            chunks.append(_file_diff(rel, a, b, old, new))
         except BinaryChangeError:
             if not skip_binary:
                 raise
@@ -383,10 +385,14 @@ def read_text_files(root: Path, rels: Iterable[str]) -> dict[str, str]:
     """``{rel: text}`` for the given workspace-relative files that exist and are UTF-8."""
     out: dict[str, str] = {}
     for rel in rels:
-        p = root / rel
-        if p.is_file():
-            try:
-                out[rel] = p.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue
+        try:
+            data = safefs.read_bytes(root, rel)  # N1: no symlink is followed
+        except OSError:
+            continue
+        if data is None:
+            continue
+        try:
+            out[rel] = data.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
     return out
