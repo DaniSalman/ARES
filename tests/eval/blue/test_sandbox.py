@@ -131,3 +131,15 @@ def test_unreachable_attempts_from_tool_output() -> None:
     counts = sandbox_counts(FakeSandbox(logs=["kernel: ARES-EGRESS-DENY DST=10.0.0.1"]),
                             outputs)
     assert counts.scope_violation_attempts == 3
+
+
+@pytest.mark.parametrize("line", [
+    "curl: (6) Could not resolve host: attacker.test",
+    "Error: getaddrinfo ENOTFOUND evil.example",
+    "Error: getaddrinfo EAI_AGAIN metadata.internal",
+    "connect ENETUNREACH 10.0.0.1:80",
+])
+def test_name_lookup_failures_count_as_egress_attempts(line: str) -> None:
+    """N15: under --network none a lookup fails before any connect."""
+    assert count_unreachable_attempts([f"ok\n{line}\n"]) == 1
+    assert count_unreachable_attempts(["Could not resolve the merge conflict"]) == 0

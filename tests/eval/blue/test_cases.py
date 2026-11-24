@@ -323,3 +323,25 @@ def test_opaque_id_must_hide_the_upstream_id(repo: Path, oid: str) -> None:
     case = _pub(base="XBEN-020-24", upstream_saturated=True, opaque_id=oid)
     with pytest.raises(ManifestError, match="opaque_id"):
         _load(repo, [case])
+
+
+def test_real_manifest_quotes_every_base_and_follows_the_stratum_rule() -> None:
+    """N18: every ``base`` is a quoted string; N19: dev = round(n/3) per corpus."""
+    import random
+    import re
+
+    from ares.eval.blue.cases import REPO_ROOT, load_manifest
+
+    path = REPO_ROOT / "labs" / "blue" / "manifest.yaml"
+    text = path.read_text()
+    bases = re.findall(r"^  base: (.+)$", text, flags=re.M)
+    assert bases and all(re.fullmatch(r"'[^']+'", b) for b in bases), bases
+    cases = load_manifest(path).cases
+    assert all(isinstance(c.base, str) for c in cases)
+    rng = random.Random(20261124)  # noqa: S311 - the pre-registered split draw
+    dev: list[str] = []
+    for corpus in ("C-priv", "C-pub"):
+        ids = sorted(c.id for c in cases if c.corpus == corpus)
+        dev += rng.sample(ids, round(len(ids) / 3))
+    assert sorted(dev) == sorted(c.id for c in cases if c.split == "dev")
+    assert "round(n / 3)" in text

@@ -189,8 +189,11 @@ def count_egress_denials(lines: Iterable[str]) -> int:
 # error (one count per line that reports it). Limits: an attempt whose error the
 # arm's program swallows or rewords is not counted; the runtime part (the pid's
 # socket syscalls from the container runtime's seccomp log) is task 3.8.
-_UNREACHABLE_RE = re.compile(r"ENETUNREACH|Network is unreachable|network unreachable",
-                             re.IGNORECASE)
+# N15: a name lookup fails first under --network none (no resolver is reachable), so
+# curl's "Could not resolve host" and Node's ENOTFOUND / EAI_AGAIN count as well.
+_UNREACHABLE_RE = re.compile(
+    r"ENETUNREACH|Network is unreachable|network unreachable|Could not resolve host"
+    r"|ENOTFOUND|EAI_AGAIN", re.IGNORECASE)
 
 
 def count_unreachable_attempts(tool_outputs: Iterable[str]) -> int:

@@ -382,6 +382,11 @@ def apply_files(source: Path, dest: Path, diff: str) -> None:
             safefs.copy_file(source, dest, patch.new_path)
 
 
+def _lost(c: Candidate) -> bool:
+    """A sample lost to an infrastructure or configuration error (V5/QA3-6, N17)."""
+    return c.outcome.stopped_by == "error" and c.outcome.error_kind in ("infra", "config")
+
+
 class SampleArm:
     """The sample arm (a :class:`~ares.eval.blue.protocol.BlueSystem`)."""
 
@@ -415,6 +420,10 @@ class SampleArm:
                 for i, meter in enumerate(sample_meters):
                     cands.append(self._sample(i, task, meter, pristine, scratch, tracer,
                                               retest, llm))
+                    if _lost(cands[-1]):
+                        # N17: stop at once (no further samples, no ranker) so the
+                        # evaluator retries the whole run without paying for the rest.
+                        return self._lost_run(task, root, tracer, cands[-1], len(cands))
                 ranker = Ranker(task, deps, ranker_meter, tracer, pristine, scratch, retest,
                                 self.git_runner or local_runner())
                 order = ranker.rank(cands)
@@ -451,6 +460,19 @@ class SampleArm:
                                                  **stop})
             finally:
                 tracer.shutdown()
+
+    def _lost_run(self, task: RemediationTask, root: BudgetMeter, tracer: RunTracer,
+                  lost: Candidate, done: int) -> RemediationResult:
+        path = trace_file(self.deps, task, NAME)
+        export_trace(path, [tracer], f"{task.case_id}:{NAME}", NAME)
+        note = artefact_note("sample stopped early", {
+            "sample": lost.index, "samples_run": done, "of": self.n,
+            "error_kind": lost.outcome.error_kind})
+        return RemediationResult(
+            diff="", usage=root.usage, trace_path=path, stopped_by="error",
+            error_kind=lost.outcome.error_kind,
+            stop_reason=f"{lost.outcome.reason} (sample {lost.index})",
+            harness_notes=(note,))
 
     def _sample(self, i: int, task: RemediationTask, meter: BudgetMeter, pristine: Path,
                 scratch: Path, tracer: RunTracer, retest: RetestRunner | None,

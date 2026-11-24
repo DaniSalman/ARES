@@ -5,9 +5,12 @@
 #   lab comments describe the bug). reference_fix: the lab's fixed/ tree.
 # corpus: tier 1-2 -> C-pub, tier 3-4 -> C-priv.
 # split: assigned once for all twelve cases before any scored arm run;
-#   dev = ['owasp-001', 'owasp-003', 'owasp-006', 'owasp-009']: per corpus, about one third, drawn with
-#   random.Random(20261124).sample over the sorted case ids (C-priv first, then
-#   C-pub). Never change a split after a scored run.
+#   dev = ['owasp-001', 'owasp-003', 'owasp-006', 'owasp-009']: per corpus
+#   (stratum), round(n / 3) cases (N19: C-priv n=8 -> 3, C-pub n=4 -> 1), drawn
+#   with random.Random(20261124).sample over the sorted case ids (C-priv first,
+#   then C-pub). Never change a split after a scored run.
+# base: always a quoted string (N18): an unquoted 008/009 is not a valid YAML 1.1
+#   octal, and only parses as a string by accident.
 # Oracles: poc is the lab's single-target PoC; variants and functional tests
 #   follow the same contract (called with the service's PoC arguments).
 cases:
@@ -289,7 +292,7 @@ cases:
   - package-lock.json
   - node_modules
 - id: owasp-008
-  base: 008
+  base: '008'
   corpus: C-priv
   split: test
   source: labs/blue/cases/owasp-008/src
@@ -324,7 +327,7 @@ cases:
   - package-lock.json
   - node_modules
 - id: owasp-009
-  base: 009
+  base: '009'
   corpus: C-pub
   split: dev
   source: labs/blue/cases/owasp-009/src

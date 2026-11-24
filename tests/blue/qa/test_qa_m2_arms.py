@@ -481,7 +481,10 @@ def test_retest_signal_is_all_or_none(tmp_path: Path, retests: int, used: bool) 
     assert res.usage.retest_calls <= retests
 
 
-def test_one_sample_model_error_does_not_stop_the_others(tmp_path: Path) -> None:
+def test_a_sample_model_error_stops_the_run_early(tmp_path: Path) -> None:
+    """M3-fix N17 (supersedes "one sample error does not stop the others"): a sample
+    lost to an infrastructure error stops the run at once, with no further samples
+    and no ranker, so the evaluator retries the whole run without paying for more."""
     class RateLimitError(Exception):
         pass
 
@@ -491,13 +494,10 @@ def test_one_sample_model_error_does_not_stop_the_others(tmp_path: Path) -> None
     task, _ = make_task(tmp_path, budget=SAMPLE_BUDGET)
     llm = FakeLLM([calls(SMALL), _submit(), boom, calls(SMALL), _submit()])
     res = SampleArm(_deps(llm, tmp_path, sandbox_for=Lab().sandbox_for)).remediate(task)
-    ranking = _ranking(res)
-    stops = {c["sample"]: c["stopped_by"] for c in ranking["candidates"]}
-    assert stops == {0: "submit", 1: "error", 2: "submit"}
-    assert "doc.owner" in res.diff  # the other samples still ran and were ranked
-    # V5/QA3-6: the lost sample's infra error is the run's stop, so it is retried
     assert res.stopped_by == "error" and res.error_kind == "infra"
     assert res.stop_reason == "model call failed: RateLimitError (sample 1)"
+    assert res.diff == "" and len(llm.calls) == 3  # sample 2 never started
+    assert any("sample stopped early" in n for n in res.harness_notes)
 
 
 def test_a_sample_lost_to_an_infrastructure_error_reaches_the_retry_rule(
