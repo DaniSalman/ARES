@@ -3,8 +3,10 @@
 Spec "Statistical reporting" and ``docs/EVALUATION.md`` §7. Only ``test``-split
 runs recorded from a commit that descends from the freeze tag are used. The
 analysis refuses to run (:class:`ConfirmatoryRefusedError`) when no freeze tag is
-given or when any ``test``-split run predates the tag, because a confirmatory
-claim is not valid for such a set.
+given, when any ``test``-split run predates the tag, when a run's temperature is
+not the pre-registered shared one or is unrecorded, when the runs mix models
+(M2-fix V12), or when one arm label spans configurations or the arms ran under
+different budgets (V4), because a confirmatory claim is not valid for such a set.
 
 Each hypothesis is a paired, case-level comparison: per-case means over
 repetitions on the cases both sides share, an exact two-sided sign test on the
@@ -120,6 +122,9 @@ def confirmatory_analysis(
             f"{len(pre)} test-split run(s) predate the freeze tag ({shown}); "
             "remove them or re-run after the tag")
     recs = [r for r in m.confirmatory(records, descends_from_freeze) if _reference(r)]
+    problems = m.comparability_problems(recs)  # V12: temperature 0.7, one model
+    if problems:
+        raise ConfirmatoryRefusedError("; ".join(problems))
     try:  # V4: one configuration per arm label, one budget for every arm
         m.one_config_per_arm(recs)
     except m.MixedConfigError as exc:

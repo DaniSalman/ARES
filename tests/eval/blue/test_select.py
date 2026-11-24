@@ -74,9 +74,10 @@ def test_comparability_is_mixed_across_budgets(make_record: RecordFactory) -> No
 
 
 def test_confirmatory_refuses_mixed_budgets(make_record: RecordFactory) -> None:
-    recs = [make_record("a", arm=CHAMPION, split="test", exposure="blind", budget=B1),
+    recs = [make_record("a", arm=CHAMPION, split="test", exposure="blind", budget=B1,
+                        temperature=0.7),
             make_record("b", arm="baseline-harness", split="test", exposure="blind",
-                        budget=B2)]
+                        budget=B2, temperature=0.7)]
     with pytest.raises(ConfirmatoryRefusedError, match="budgets"):
         confirmatory_analysis(recs, lambda _c: True)
 

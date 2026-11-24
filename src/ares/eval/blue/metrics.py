@@ -18,7 +18,13 @@ from typing import Literal
 
 from ares.eval.blue.cases import BlueCase, Location
 from ares.eval.blue.diffs import FilePatch, parse_diff
-from ares.eval.blue.protocol import EmittedTestOutcome, PocOutcome, RunRecord, Usage
+from ares.eval.blue.protocol import (
+    SHARED_TEMPERATURE,
+    EmittedTestOutcome,
+    PocOutcome,
+    RunRecord,
+    Usage,
+)
 from ares.eval.blue.tamper import (
     TamperReport,
     bumped_packages,
@@ -70,6 +76,27 @@ def condition_key(r: RunRecord) -> ConditionKey:
     configurations or budgets apart; ``""`` stands for an unrecorded one."""
     arm, config, bhash = r.config_key
     return (arm, config, bhash, r.exposure, tuple(sorted(r.tools)), r.comments, r.split)
+
+
+def comparability_problems(records: Iterable[RunRecord]) -> list[str]:
+    """Why ``test``-split records cannot back a confirmatory claim (M2-fix V12): a
+    temperature other than the pre-registered shared one, an unrecorded
+    temperature (a legacy record), or more than one model."""
+    recs = [r for r in records if r.split == "test"]
+    problems: list[str] = []
+    unrecorded = sorted(r.run_id for r in recs if r.temperature is None)
+    if unrecorded:
+        problems.append(f"{len(unrecorded)} test-split run(s) have no recorded temperature "
+                        f"(e.g. {unrecorded[0]})")
+    other = sorted({r.temperature for r in recs
+                    if r.temperature is not None and r.temperature != SHARED_TEMPERATURE})
+    if other:
+        problems.append(f"test-split runs at temperature(s) {other}, not the pre-registered "
+                        f"shared {SHARED_TEMPERATURE}")
+    models = sorted({r.model_name for r in recs})
+    if len(models) > 1:
+        problems.append(f"test-split runs mix models {models}")
+    return problems
 
 
 class MixedConfigError(ValueError):

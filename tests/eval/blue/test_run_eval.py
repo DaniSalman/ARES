@@ -102,6 +102,17 @@ def test_cli_recompute(tmp_path: Path, make_record, capsys) -> None:  # type: ig
     assert (tmp_path / "re" / "summary.json").read_text() == first["summary_json"].read_text()
 
 
+def test_cli_recompute_refuses_an_unshared_temperature(  # type: ignore[no-untyped-def]
+    tmp_path: Path, make_record, capsys,
+) -> None:
+    from ares.eval.blue.report import write_report
+
+    first = write_report(tmp_path / "run", [make_record("r1", split="test", temperature=0.3)])
+    assert main(["eval", "blue", "--recompute", str(first["runs"]), "--manifest",
+                 str(tmp_path / "absent.yaml"), "--out", str(tmp_path / "re")]) == 2
+    assert "refused" in capsys.readouterr().err and not (tmp_path / "re").exists()
+
+
 def test_cli_commit_defaults_to_head() -> None:
     import subprocess
 

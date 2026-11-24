@@ -520,10 +520,22 @@ def write_report(out_dir: Path, records: Sequence[RunRecord],
 def recompute(runs: Path, out_dir: Path, *, cases: Mapping[str, BlueCase] | None = None,
               excluded: Mapping[str, Sequence[str]] | None = None,
               descends_from_freeze: Callable[[str], bool] | None = None) -> dict[str, Path]:
-    """Offline recompute from ``runs.jsonl`` (plus the sibling ``excluded.json``)."""
+    """Offline recompute from ``runs.jsonl`` (plus the sibling ``excluded.json``).
+
+    Refuses (:class:`RecomputeRefusedError`) test-split records that ``run_eval``
+    would not have produced: a temperature other than the shared one, an
+    unrecorded temperature, or mixed models (M2-fix V12)."""
+    records = list(read_jsonl(runs))
+    problems = m.comparability_problems(records)
+    if problems:
+        raise RecomputeRefusedError(f"{runs}: " + "; ".join(problems))
     if excluded is None:
         side = runs.parent / EXCLUDED_FILE
         excluded = json.loads(side.read_text()) if side.is_file() else {}
     inputs = ReportInputs(cases=cases or {}, excluded=excluded,
                           descends_from_freeze=descends_from_freeze)
-    return write_report(out_dir, list(read_jsonl(runs)), inputs, write_runs=False)
+    return write_report(out_dir, records, inputs, write_runs=False)
+
+
+class RecomputeRefusedError(ValueError):
+    """``--recompute`` was given records a confirmatory report cannot use."""

@@ -24,7 +24,8 @@ def _runs(make_record: RecordFactory, **common: object) -> list[RunRecord]:
     recs: list[RunRecord] = []
     for c in CASES:
         for rep in range(3):
-            kw = {"case_id": c, "split": "test", "commit": "new", "repetition": rep, **common}
+            kw = {"case_id": c, "split": "test", "commit": "new", "repetition": rep,
+                  "temperature": 0.7, **common}
             recs += [
                 make_record(f"champ-{c}-{rep}", arm="ares-blue", **kw),
                 make_record(f"base-{c}-{rep}", arm="baseline-harness",
@@ -103,3 +104,18 @@ def test_report_block(make_record: RecordFactory) -> None:
     refused = summarize(recs, ReportInputs(n_resamples=50))
     assert refused["confirmatory"]["status"] == "refused"
     assert "Refused: no freeze tag" in render_markdown(refused)
+
+
+@pytest.mark.parametrize("update, match", [
+    ({"temperature": None}, "no recorded temperature"),
+    ({"temperature": 0.2}, "not the pre-registered shared 0.7"),
+    ({"model_name": "other-model"}, "mix models"),
+])
+def test_refuses_unshared_temperature_or_mixed_models(
+    make_record: RecordFactory, update: dict[str, object], match: str,
+) -> None:
+    """M2-fix V12: one run at another temperature, unrecorded, or another model."""
+    recs = _runs(make_record)
+    recs[0] = recs[0].model_copy(update=update)
+    with pytest.raises(ConfirmatoryRefusedError, match=match):
+        confirmatory_analysis(recs, after_tag)

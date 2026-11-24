@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
+import pytest
 from conftest import CaseFactory, RecordFactory, reproduced
 
 from ares.eval.blue.protocol import BASE_TOOLS, RemediationResult, RunRecord, Usage, read_jsonl
 from ares.eval.blue.report import (
+    RecomputeRefusedError,
     ReportInputs,
     fmt_rate,
     recompute,
@@ -35,7 +38,7 @@ def _records(make_record: RecordFactory) -> list[RunRecord]:
         make_record("big-0", case_id="big", corpus="C-big",
                     oracles={"hidden_test_pass": True}),
         make_record("b-001-0", arm="arm-y", case_id="c-001", base="001", split="test",
-                    commit="old"),
+                    commit="old", temperature=0.7),
     ]
 
 
@@ -92,6 +95,23 @@ def test_recompute_reproduces_the_summary(make_record: RecordFactory, tmp_path: 
     assert again["summary_json"].read_text() == paths["summary_json"].read_text()
     assert again["summary_md"].read_text() == paths["summary_md"].read_text()
     assert json.loads(again["summary_json"].read_text())["excluded_cases"] == {"c-9": ["x"]}
+
+
+@pytest.mark.parametrize("update, match", [
+    ({"temperature": None}, "no recorded temperature"),
+    ({"temperature": 1.0}, "not the pre-registered shared"),
+    ({"model_name": "other"}, "mix models"),
+])
+def test_recompute_refuses_unshared_temperatures_and_mixed_models(
+    make_record: RecordFactory, tmp_path: Path, update: dict[str, Any], match: str,
+) -> None:
+    """M2-fix V12: test-split records run_eval would not have produced."""
+    recs = _records(make_record) + [
+        make_record("b-002-0", arm="arm-y", case_id="c-002", base="002", split="test",
+                    **{"temperature": 0.7, **update})]
+    paths = write_report(tmp_path / "run", recs, ReportInputs())
+    with pytest.raises(RecomputeRefusedError, match=match):
+        recompute(paths["runs"], tmp_path / "re")
 
 
 def test_no_patch_run(make_record: RecordFactory, tmp_path: Path) -> None:

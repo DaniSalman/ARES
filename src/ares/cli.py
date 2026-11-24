@@ -50,6 +50,7 @@ def _cmd_eval_blue(args: argparse.Namespace) -> int:
     """``ares eval blue``: run the Blue evaluation, or ``--recompute`` a report offline."""
     from ares.eval.blue import cases as blue_cases
     from ares.eval.blue import report
+    from ares.eval.blue.metrics import MixedConfigError
     from ares.tooling.runner import GuardedRunner
 
     out = Path(args.out)
@@ -64,8 +65,12 @@ def _cmd_eval_blue(args: argparse.Namespace) -> int:
         case_map = {}
         if manifest.is_file():
             case_map = {c.id: c for c in blue_cases.load_manifest(manifest).cases}
-        paths = report.recompute(Path(args.recompute), out, cases=case_map,
-                                 descends_from_freeze=freeze)
+        try:
+            paths = report.recompute(Path(args.recompute), out, cases=case_map,
+                                     descends_from_freeze=freeze)
+        except (report.RecomputeRefusedError, MixedConfigError) as exc:
+            print(f"ares eval blue --recompute: refused: {exc}", file=sys.stderr)
+            return 2
         print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
         return 0
     return _run_blue(args, manifest, out, runner, freeze)
