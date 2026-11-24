@@ -51,6 +51,7 @@ from typing import Any, Literal
 
 import yaml
 
+from ares.eval.blue import safefs
 from ares.eval.blue.backend import (
     ExecutionBackend,
     HostBackend,
@@ -81,6 +82,7 @@ from ares.eval.blue.services import (
     PortBusyError,
     RunningService,
     ServiceSpec,
+    lab_dir,
     lab_for_case,
     lab_service,
     probe_statuses,
@@ -389,13 +391,8 @@ def lab_service_factory(
 def _overlay(base: Path, patched: Path, rels: Iterable[str], dest: Path) -> Path:
     """``base`` with the files ``rels`` taken from ``patched`` (deleted there -> deleted)."""
     copy_tree(base, dest)
-    for rel in rels:
-        src, dst = patched / rel, dest / rel
-        if src.is_file():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-        elif dst.exists():
-            dst.unlink()
+    for rel in rels:  # N1: the patched build came from an arm's diff (may hold links)
+        safefs.copy_file(patched, dest, rel)
     return dest
 
 
@@ -415,6 +412,7 @@ class OracleExecutor:
         self.cfg = config or ExecutorConfig()
         self.service_for = service_for or lab_service_factory(repo_root=self.cfg.repo_root)
         self._baseline: dict[str, frozenset[str]] = {}
+        self._prepared: str | None = None  # the case the backend was last prepared for
 
     @property
     def runner(self) -> GuardedRunner:
@@ -425,6 +423,31 @@ class OracleExecutor:
     def _path(self, rel: str) -> Path:
         p = Path(rel)
         return p if p.is_absolute() else self.cfg.repo_root / p
+
+    def oracle_assets(self, case: BlueCase) -> list[Path]:
+        """N9: the repo files this case's oracles read inside the oracle container."""
+        o = case.oracles
+        rels = [o.poc, *o.poc_variants, *(s.poc for s in case.variant_sites),
+                *o.functional.values(), o.legit_traffic, o.hidden_test]
+        paths = [self._path(r) for r in rels if r]
+        lab = lab_for_case(case)
+        if lab is not None:
+            root = lab_dir(lab, self.cfg.repo_root)
+            if (root / "node_modules").is_dir():
+                paths.append(root / "node_modules")
+            if lab.secondary_service is not None:
+                paths.append(root / lab.secondary_service.file)
+        return paths
+
+    def prepare(self, case: BlueCase) -> None:
+        """A fresh execution environment for one run of ``case`` (N9; a no-op on
+        the host backend): only the case's oracle assets are visible."""
+        self.backend.prepare(self.oracle_assets(case))
+        self._prepared = case.id
+
+    def _ensure(self, case: BlueCase) -> None:
+        if self._prepared != case.id:
+            self.prepare(case)
 
     def _spec(self, case: BlueCase, build: Path, state: Path) -> ServiceSpec:
         if case.corpus == "C-big":
@@ -473,6 +496,7 @@ class OracleExecutor:
         service start-up wait and the PoC timeout; it never raises them.
         """
         require_backend(provenance, self.backend)
+        self._ensure(case)
         path = self._path(script)
         poc_t, ready_t = self.cfg.poc_timeout_s, self.cfg.ready_timeout_s
         if timeout is not None:
@@ -574,8 +598,10 @@ class OracleExecutor:
         """``C-big``: the hidden test, copied into the build, passes."""
         hidden = self._path(case.oracles.hidden_test or "")
         rel = f".ares_hidden/{hidden.name}"
-        (build / ".ares_hidden").mkdir(exist_ok=True)
-        shutil.copy2(hidden, build / rel)
+        # N1: the build is arm-patched; a planted .ares_hidden link is replaced, not
+        # written through.
+        safefs.remove(build, ".ares_hidden")
+        safefs.write_bytes(build, rel, hidden.read_bytes())
         spec = self._spec(case, build, scratch)
         try:
             return self._run_test(build, rel, spec) == "pass"
@@ -620,6 +646,7 @@ class OracleExecutor:
         require_backend(provenance, self.backend)
         if reference_fix and provenance != "reference":
             raise ValueError("reference_fix=True requires provenance='reference'")
+        self._ensure(case)
         scratch = Path(tempfile.mkdtemp(prefix=f"ares-blue-{case.id}-", dir=self.cfg.work_root))
         audit_start = len(self.runner.audit_log)
         diff = result.diff

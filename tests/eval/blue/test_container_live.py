@@ -120,3 +120,36 @@ def test_reference_fix_passes_f1_to_f5_through_the_sandbox_backend(
     f = funnel(rec)
     assert (f.f0, f.f1, f.f2, f.f4, f.f5) == (True, True, True, True, True), f
     assert all(d.allowed for d in backend.runner.audit_log)  # only loopback targets
+
+
+def test_arm_derived_code_cannot_read_the_repo_env_or_other_fixes(
+    host: GuardedRunner, backend: DockerSandboxBackend, tmp_path: Path
+) -> None:
+    """N9: the per-run oracle container sees only the case's oracle assets, and the
+    arm sandbox only its workspace; .env, fixed/ trees and other cases are absent."""
+    from ares.eval.blue.cases import REPO_ROOT, load_manifest
+
+    cases = {c.id: c for c in load_manifest(REPO_ROOT / "labs/blue/manifest.yaml").cases}
+    executor = OracleExecutor(backend.runner, ExecutorConfig(work_root=tmp_path),
+                              backend=backend)
+    executor.prepare(cases["owasp-001"])
+    forbidden = [REPO_ROOT / ".env", REPO_ROOT / "pyproject.toml",
+                 REPO_ROOT / "labs/owasp/tier-4-endpoint-stubs/001-broken-access-control-idor"
+                 / "fixed", REPO_ROOT / "labs/blue/cases/owasp-003/variants",
+                 REPO_ROOT / "labs/blue/cases/owasp-001/fixed", Path("/repo/.env")]
+    own = REPO_ROOT / cases["owasp-001"].oracles.poc
+    script = "; ".join(f"test -e '{p}' && echo LEAK:{p}" for p in forbidden)
+    res = backend.runner.run(["sh", "-c", f"{script}; test -r '{own}' && echo OWN_OK"],
+                             target="127.0.0.1", timeout=30)
+    assert "LEAK" not in res.stdout, res.stdout
+    assert "OWN_OK" in res.stdout, res.stdout + res.stderr
+
+    box = DockerSandbox(host, SandboxSpec(image=DEFAULT_IMAGE, workspace=_ws(tmp_path),
+                                          protected=(), user=host_user())).start()
+    try:
+        out = box.exec(["bash", "-lc", script + "; env | grep -c -i -E 'api_key|secret' "
+                        "|| true"], timeout=30)
+        assert "LEAK" not in out.stdout, out.stdout
+        assert out.stdout.strip().splitlines()[-1] == "0"  # no key in the arm's env
+    finally:
+        box.stop()

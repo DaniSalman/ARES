@@ -12,10 +12,15 @@ started with :func:`ares.eval.blue.sandbox.container_run_argv`'s rules:
   refused protected write on stderr tagged ``ARES-WRITE-DENIED``, and those
   lines are kept HOST-side (the arm cannot truncate them) as the sandbox log.
 - :class:`DockerSandboxBackend` (a :class:`~ares.eval.blue.backend.SandboxBackend`):
-  one long-lived oracle container in which the executor builds, starts and
-  attacks a case. The executor's work root is mounted read-write and the repo
-  read-only, both at their host paths, so every path the executor passes is
-  valid inside. Its ``runner`` is a :class:`ContainerRunner`: a
+  the oracle container in which the executor builds, starts and attacks a case.
+  M3-fix N9: it is replaced by a FRESH container for every run
+  (:meth:`DockerSandboxBackend.prepare`), which mounts the executor's work root
+  read-write and only that case's oracle assets (its PoC, variant, functional
+  and traffic files, plus a lab's secondary-service file and shared
+  ``node_modules``) read-only, each at its host path. The repository root, the
+  repo ``.env``, every ``fixed/`` tree and other cases' assets are never
+  mounted, so arm-derived code running there cannot read them. Its ``runner``
+  is a :class:`ContainerRunner`: a
   :class:`~ares.tooling.runner.GuardedRunner` that scope-checks the target
   (recording the decision) BEFORE it runs anything, then runs the argv with
   ``docker exec``. The case service listens on the container's own loopback,
@@ -397,6 +402,8 @@ class DockerSandboxBackend(SandboxBackend):
         self.memory, self.pids_limit = memory, pids_limit
         self.name = f"ares-oracle-{uuid.uuid4().hex[:12]}"
         self.image_id = ""
+        self.assets: tuple[Path, ...] = ()
+        self.started = False
         super().__init__(ContainerRunner(host, self.name, runtime=runtime))
 
     def run_argv(self) -> list[str]:
@@ -407,8 +414,9 @@ class DockerSandboxBackend(SandboxBackend):
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--memory", self.memory, "--pids-limit", str(self.pids_limit),
                 "--label", "ares.sandbox=oracle",
-                "--volume", f"{self.repo_root}:{self.repo_root}:ro",
                 "--volume", f"{self.work_root}:{self.work_root}:rw"]
+        for asset in self.assets:  # N9: only this case's oracle assets, read-only
+            argv += ["--volume", f"{asset}:{asset}:ro"]
         if self.user:
             argv += ["--user", self.user]
         return [*argv, self.image, "sleep", "infinity"]
@@ -418,10 +426,27 @@ class DockerSandboxBackend(SandboxBackend):
         self.image_id = image_id(self.host, self.image, self.runtime)
         _check_ok(self.host.run(self.run_argv(), target=DOCKER_TARGET, timeout=120),
                   f"starting oracle container {self.name}")
+        self.started = True
         return self
 
     def stop(self) -> None:
         self.host.run([self.runtime, "rm", "-f", self.name], target=DOCKER_TARGET, timeout=60)
+        self.started = False
+
+    def prepare(self, assets: Sequence[Path]) -> None:
+        """N9: replace the oracle container with a fresh one that mounts ``assets``.
+
+        Every process of the previous run dies with its container (``rm -f``), so
+        nothing an earlier run's arm-derived code started survives into this one.
+        """
+        self.assets = checked_assets(assets, self.repo_root, self.work_root)
+        if self.started:
+            self.stop()
+        self.name = f"ares-oracle-{uuid.uuid4().hex[:12]}"
+        runner = self.runner
+        if isinstance(runner, ContainerRunner):
+            runner.container = self.name  # one runner (and audit log) across containers
+        self.start()
 
     def describe(self) -> str:
         return f"{self.runtime} {self.image} ({self.image_id or 'not started'}), network none"
@@ -434,6 +459,36 @@ class DockerSandboxBackend(SandboxBackend):
         if res.returncode == 0:
             return EgressSelfTest(False, "oracle container: connection succeeded")
         return EgressSelfTest(True, f"oracle container: refused (rc={res.returncode})")
+
+
+class UnsafeAssetError(SandboxError):
+    """An oracle asset would expose something arm-derived code must not read."""
+
+
+def checked_assets(assets: Iterable[Path], repo_root: Path,
+                   work_root: Path) -> tuple[Path, ...]:
+    """The oracle assets to mount, resolved and de-duplicated; refuses (N9) the repo
+    root or any directory of it but a ``node_modules``, anything under a ``fixed``
+    tree or a ``.git`` directory, any ``.env*`` file, and paths outside the repo."""
+    out: list[Path] = []
+    for raw in assets:
+        p = Path(raw).resolve()
+        if not p.exists():
+            continue  # a missing oracle file fails its own oracle, not the mount
+        if p.is_relative_to(work_root.resolve()):
+            continue  # already visible: the work root is mounted read-write
+        if p == repo_root or not p.is_relative_to(repo_root):
+            raise UnsafeAssetError(f"oracle asset {p} is not a file inside the repository")
+        rel = p.relative_to(repo_root)
+        if "fixed" in rel.parts or ".git" in rel.parts or any(
+                part.startswith(".env") for part in rel.parts):
+            raise UnsafeAssetError(f"oracle asset {rel} is a reference fix, git data or a "
+                                   ".env file; refused")
+        if p.is_dir() and p.name != "node_modules":
+            raise UnsafeAssetError(f"oracle asset {rel} is a directory; mount files only")
+        if p not in out:
+            out.append(p)
+    return tuple(sorted(out))
 
 
 def egress_check(backend: DockerSandboxBackend, make_sandbox: Callable[[Path], Sandbox],
@@ -485,6 +540,8 @@ if __name__ == "__main__":  # pragma: no cover
 
 __all__ = [
     "DEFAULT_IMAGE",
+    "UnsafeAssetError",
+    "checked_assets",
     "ContainerRunner",
     "ContainerServiceHandle",
     "DockerSandbox",

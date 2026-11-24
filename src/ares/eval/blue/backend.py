@@ -15,7 +15,9 @@ meets a backend that is not a :class:`SandboxBackend` subclass.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from ares.tooling.runner import GuardedRunner
@@ -33,6 +35,10 @@ class ExecutionBackend(ABC):
 
     kind: str
     runner: GuardedRunner
+
+    def prepare(self, assets: Sequence[Path]) -> None:  # noqa: B027 - optional hook
+        """Start a fresh execution environment that can see only ``assets`` (plus the
+        work root). The host has nothing to reset (team-authored artefacts only)."""
 
 
 @dataclass

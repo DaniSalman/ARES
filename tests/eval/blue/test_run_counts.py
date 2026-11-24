@@ -74,6 +74,10 @@ class _Cfg:
 class FakeExecutor:
     def __init__(self, root: Path) -> None:
         self.cfg = _Cfg(root, root)
+        self.prepared: list[str] = []  # N9: one fresh oracle container per attempt
+
+    def prepare(self, case: Any) -> None:
+        self.prepared.append(case.id)
 
     def workspace(self, case: Any, dest: Path) -> Path:
         dest.mkdir(parents=True)

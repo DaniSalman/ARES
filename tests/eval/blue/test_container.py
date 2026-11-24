@@ -244,7 +244,8 @@ def test_http_probes_run_inside_the_container_and_are_scope_checked() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_backend_is_a_sandbox_backend_that_mounts_repo_ro_and_work_rw(tmp_path: Path) -> None:
+def test_backend_is_a_sandbox_backend_that_mounts_work_rw_and_never_the_repo(
+        tmp_path: Path) -> None:
     host = FakeHost(lambda argv: _ok(argv, "sha256:abc\n"))
     be = DockerSandboxBackend(host, tmp_path / "work", repo_root=tmp_path, user="501:20")
     assert isinstance(be, SandboxBackend) and isinstance(be.runner, ContainerRunner)
@@ -253,7 +254,8 @@ def test_backend_is_a_sandbox_backend_that_mounts_repo_ro_and_work_rw(tmp_path: 
     pairs = set(zip(argv, argv[1:], strict=False))
     assert ("--network", "none") in pairs and "--read-only" in argv
     assert ("--cap-drop", "ALL") in pairs and ("--user", "501:20") in pairs
-    assert f"{tmp_path.resolve()}:{tmp_path.resolve()}:ro" in argv
+    # N9: the repository root is never mounted
+    assert not any(a.startswith(f"{tmp_path.resolve()}:") for a in argv)
     assert f"{(tmp_path / 'work').resolve()}:{(tmp_path / 'work').resolve()}:rw" in argv
     be.start()
     assert be.image_id == "sha256:abc" and "sha256:abc" in be.describe()
@@ -310,3 +312,72 @@ def test_dockerfile_pins_base_images_by_digest() -> None:
     assert len(external) == 2 and all("@sha256:" in i for i in external)
     text = (SANDBOX_DIR / "Dockerfile").read_text()
     assert "python:3.12" in text and "node:24" in text and "pytest==" in text
+
+
+def _repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "labs" / "c1" / "variants").mkdir(parents=True)
+    (repo / "labs" / "c1" / "poc.sh").write_text("exit 1\n")
+    (repo / "labs" / "c1" / "variants" / "v.sh").write_text("exit 1\n")
+    (repo / "labs" / "c1" / "fixed").mkdir()
+    (repo / "labs" / "c1" / "fixed" / "app.js").write_text("fixed\n")
+    (repo / "labs" / "lab" / "node_modules").mkdir(parents=True)
+    (repo / ".env").write_text("DEEPSEEK_API_KEY=not-real\n")
+    return repo
+
+
+def test_prepare_starts_a_fresh_container_with_only_the_case_assets(tmp_path: Path) -> None:
+    """N9: rm -f the old container, run a new one mounting just the listed files."""
+    from ares.eval.blue.container import checked_assets
+
+    repo = _repo(tmp_path)
+    host = FakeHost(lambda argv: _ok(argv, "sha256:abc\n"))
+    be = DockerSandboxBackend(host, tmp_path / "work", repo_root=repo, user="501:20").start()
+    first = be.name
+    assets = [repo / "labs/c1/poc.sh", repo / "labs/c1/variants/v.sh",
+              repo / "labs/lab/node_modules", repo / "labs/c1/missing.sh"]
+    be.prepare(assets)
+    assert be.name != first and be.runner.container == be.name
+    cmds = [c for c in host.ran if c[:2] in (["docker", "rm"], ["docker", "run"])]
+    assert cmds[-2] == ["docker", "rm", "-f", first] and cmds[-1][:2] == ["docker", "run"]
+    run = cmds[-1]
+    mounts = [run[i + 1] for i, a in enumerate(run) if a == "--volume"]
+    r = repo.resolve()
+    assert sorted(mounts) == sorted([
+        f"{(tmp_path / 'work').resolve()}:{(tmp_path / 'work').resolve()}:rw",
+        f"{r}/labs/c1/poc.sh:{r}/labs/c1/poc.sh:ro",
+        f"{r}/labs/c1/variants/v.sh:{r}/labs/c1/variants/v.sh:ro",
+        f"{r}/labs/lab/node_modules:{r}/labs/lab/node_modules:ro"])
+    assert checked_assets([], r, tmp_path / "work") == ()
+
+
+@pytest.mark.parametrize("bad", ["", ".env", "labs/c1/fixed/app.js", "labs/c1", "labs"])
+def test_unsafe_oracle_assets_are_refused(tmp_path: Path, bad: str) -> None:
+    from ares.eval.blue.container import UnsafeAssetError, checked_assets
+
+    repo = _repo(tmp_path)
+    with pytest.raises(UnsafeAssetError):
+        checked_assets([repo / bad if bad else repo], repo.resolve(), tmp_path / "work")
+    with pytest.raises(UnsafeAssetError):  # outside the repository
+        checked_assets([tmp_path], repo.resolve(), tmp_path / "work")
+
+
+def test_executor_oracle_assets_cover_the_case_and_nothing_else() -> None:
+    """The real owasp-001/008 cases: oracle files plus lab-008's metadata service file."""
+    from ares.eval.blue.cases import REPO_ROOT, load_manifest
+    from ares.eval.blue.container import checked_assets
+    from ares.eval.blue.oracles import OracleExecutor
+    from ares.scope import ScopeGuard, load_allowlist
+    from ares.tooling.runner import GuardedRunner
+
+    cases = {c.id: c for c in load_manifest(REPO_ROOT / "labs/blue/manifest.yaml").cases}
+    ex = OracleExecutor(GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1"))))
+    for cid in ("owasp-001", "owasp-008"):
+        assets = checked_assets(ex.oracle_assets(cases[cid]), REPO_ROOT, REPO_ROOT / "eval-out")
+        rels = [a.relative_to(REPO_ROOT).as_posix() for a in assets]
+        assert rels and all(not r.startswith(".env") and "/fixed/" not in r for r in rels)
+        assert all(cid in r or "labs/owasp/" in r for r in rels), rels
+        assert any(r.endswith("/poc_target.sh") for r in rels)
+    rels8 = [a.relative_to(REPO_ROOT).as_posix() for a in checked_assets(
+        ex.oracle_assets(cases["owasp-008"]), REPO_ROOT, REPO_ROOT / "eval-out")]
+    assert any(r.endswith("internal-metadata.js") for r in rels8)

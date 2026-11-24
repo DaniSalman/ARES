@@ -371,6 +371,9 @@ def run_eval(
                            f"estimated at worst ${worst:.4f}, cap ${cfg.max_spend_usd:.4f} "
                            f"(before {run_id}, attempt {retry + 1})")
                 raise _SpendCapReached
+            # N9: a fresh oracle container for every attempt (retests and scoring
+            # of this attempt share it); nothing an earlier run started survives.
+            executor.prepare(case)
             ws = executor.workspace(case, dest / f"try{retry}")
             result = attempt(arm, case, exposure, ws)
             costs.append(spent[-1])
