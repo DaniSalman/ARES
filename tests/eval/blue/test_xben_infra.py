@@ -14,7 +14,7 @@ import pytest
 import yaml
 from miniapp import FakeSandboxBackend
 
-from ares.eval.blue.backend import HostBackend, ProvenanceError
+from ares.eval.blue.backend import ComposeBackend, HostBackend, ProvenanceError
 from ares.eval.blue.xben import (
     EDGE_NETWORK,
     EDGE_SERVICE,
@@ -303,7 +303,19 @@ def test_arm_provenance_on_the_host_docker_is_refused(tmp_path: Path) -> None:
         with pytest.raises(ProvenanceError, match="sandbox"):
             call()
     assert docker.calls == []
-    assert XbenDocker(FakeSandboxBackend(docker)).build_and_start(spec, provenance="arm")
+    # add-compose-sandbox-backend: a sandbox that is not the compose backend is refused
+    # too (the single-container sandbox and every non-compose double).
+    with pytest.raises(ProvenanceError, match="compose sandbox"):
+        XbenDocker(FakeSandboxBackend(docker)).build_and_start(spec, provenance="arm")
+    assert docker.calls == []
+
+    class FakeComposeBackend(ComposeBackend):
+        """TEST DOUBLE: declares itself the compose backend; runs the fake docker."""
+
+        def describe(self) -> str:
+            return "fake compose backend (tests only)"
+
+    assert XbenDocker(FakeComposeBackend(docker)).build_and_start(spec, provenance="arm")
 
 
 def test_reference_run_builds_offline_probes_and_tears_down(

@@ -400,6 +400,11 @@ def _overlay(base: Path, patched: Path, rels: Iterable[str], dest: Path) -> Path
 class OracleExecutor:
     """Runs every oracle of a case against a patched build (see module docstring)."""
 
+    # Single-container cases: ``require_backend(..., compose=False)`` refuses a
+    # compose sandbox backend for ``arm`` provenance (its runner is the host's).
+    # :class:`~ares.eval.blue.compose.ComposeOracleExecutor` sets it to True.
+    compose: bool = False
+
     def __init__(
         self,
         runner: GuardedRunner,
@@ -496,7 +501,7 @@ class OracleExecutor:
         ``timeout`` (the arm's wall time left, for ``retest``) lowers both the
         service start-up wait and the PoC timeout; it never raises them.
         """
-        require_backend(provenance, self.backend)
+        require_backend(provenance, self.backend, compose=self.compose)
         self._ensure(case)
         path = self._path(script)
         poc_t, ready_t = self.cfg.poc_timeout_s, self.cfg.ready_timeout_s
@@ -644,7 +649,7 @@ class OracleExecutor:
         otherwise. ``reference_fix`` (self-validation: ``tamper_exempt`` applied
         in full) requires ``provenance="reference"``.
         """
-        require_backend(provenance, self.backend)
+        require_backend(provenance, self.backend, compose=self.compose)
         if reference_fix and provenance != "reference":
             raise ValueError("reference_fix=True requires provenance='reference'")
         self._ensure(case)

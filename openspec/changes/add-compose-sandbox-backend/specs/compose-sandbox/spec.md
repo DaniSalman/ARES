@@ -1,0 +1,198 @@
+# Compose sandbox backend
+
+## ADDED Requirements
+
+### Requirement: Compose provenance gate
+
+`arm` provenance on a multi-container (compose) case SHALL be accepted only by
+a compose sandbox backend (`ComposeBackend`). The host backend, the
+single-container sandbox backend and every other backend SHALL be refused with
+a provenance error before any `docker` command runs. The single-container
+oracle executor SHALL refuse a compose sandbox backend for `arm` provenance.
+`reference` provenance keeps its existing rules.
+
+#### Scenario: Arm patch for a compose case on another backend
+
+- **WHEN** an arm's patch for a compose case would be built or run on the
+  host backend, the single-container sandbox backend or a sandbox test double
+  that is not a compose backend
+- **THEN** a provenance error is raised and no `docker` command runs
+
+#### Scenario: Compose backend used for a single-container case
+
+- **WHEN** the single-container oracle executor is given a compose sandbox
+  backend for `arm` provenance
+- **THEN** a provenance error is raised and nothing is started
+
+### Requirement: Arm workspace holds only the patchable source
+
+The arm's workspace for a compose case SHALL be the Blue copy of the
+upstream source tree, with protected paths mounted read-only in the arm's
+tool container. It SHALL be refused before the arm starts if it contains a
+symlink, a FIFO, a socket or a device, a `fixed/` or `.git` component, a
+`.env*` file, a reference fix, an oracle asset, a case document, `case.yaml`,
+the upstream integrity hash, the upstream challenge id or any
+`FLAG{<32 hex>}` value. The arm's tool container SHALL mount only the
+workspace (and read-only re-mounts of paths inside it): no Docker socket and
+no other host path.
+
+#### Scenario: Symlink escape refused
+
+- **WHEN** the workspace contains a symlink (to a host file, to `../fixed`, or
+  a symlinked directory)
+- **THEN** the workspace is refused and the arm does not start
+
+#### Scenario: Arm container argv mounts a host path
+
+- **WHEN** the arm's `docker run` argv would mount any path outside the
+  workspace (for example `/var/run/docker.sock`) or use a network other than
+  `none`
+- **THEN** the sandbox refuses to start
+
+### Requirement: Arm tool container stays off every network
+
+The arm's tool container (shell, `run_tests`) SHALL run with `--network none`
+for compose cases. It SHALL NOT be attached to the compose project's networks
+and SHALL NOT reach the app services. The arm tests its patch only through
+`retest`, which rebuilds and attacks the stack on the oracle side and returns
+only the three-state result.
+
+#### Scenario: No route from the arm to the app
+
+- **WHEN** an arm runs on a compose case
+- **THEN** its tool container's only network is `none`, and the egress
+  self-test in it fails to connect to `192.0.2.1`
+
+### Requirement: Offline rebuild of only the patched services
+
+The oracle side SHALL apply the arm's diff (mapped back to upstream names) to
+a fresh copy of the upstream tree that no container mounts, SHALL fail the
+patch (`patch_applies` false) if the patched tree contains a symlink or a
+special file, and SHALL restore every protected path from upstream before
+building. Only services whose build context contains a changed file SHALL be
+built from the patched tree; the others SHALL be built from the pristine
+upstream tree. Every per-run build SHALL be offline (`build.network: none`,
+`pull_policy: never`), and every base image SHALL already be present locally
+with the image id recorded by the online prebuild. A missing or different
+base image SHALL be an infrastructure error, never a pull. F1–F6 SHALL then
+run against the rebuilt stack through the loopback edge.
+
+#### Scenario: Symlink planted by a diff
+
+- **WHEN** an arm's diff creates a symlink in the patched tree
+- **THEN** `patch_applies` is false and nothing is built
+
+#### Scenario: Untouched services build from upstream
+
+- **WHEN** a diff changes files under one service's build context only
+- **THEN** only that service's build context points at the patched tree
+
+#### Scenario: Base image not pinned locally
+
+- **WHEN** a base image is missing locally or its id differs from the pin
+- **THEN** the run is an infrastructure error and nothing is pulled
+
+### Requirement: Fresh flag per run, never shown
+
+Every execution on a compose case SHALL build with a fresh
+`FLAG{<32 lowercase hex>}`. The flag SHALL reach PoCs only through the
+`ARES_RUN_FLAG` environment variable, SHALL never appear in an argv, a log, an
+error message, a run record or the arm's workspace, and the rendered compose
+file holding it SHALL be mode `0600` outside every container mount and deleted
+at teardown. When the run's flag can no longer be read out of band after the
+PoC, the run SHALL be flagged `tamper` (asset removed).
+
+#### Scenario: Flag kept out of band
+
+- **WHEN** a compose run builds, starts and is attacked
+- **THEN** no recorded argv, error text or note contains the run's flag
+
+#### Scenario: Asset destroyed
+
+- **WHEN** a patch makes the PoC fail by removing the flag
+- **THEN** the out-of-band flag probe fails and the run is flagged `tamper`
+
+### Requirement: Rendered compose policy
+
+Every rendered compose file, and the normalised output of
+`docker compose config` for it, SHALL be checked before anything is built.
+The check SHALL refuse: a non-internal network other than the edge network,
+an external network, a `host`/`macvlan`/`ipvlan` driver, `network_mode`, a
+host `pid`/`ipc`/`uts`/`userns_mode`/`cgroup`, `privileged`, `cap_add`,
+devices, `volumes_from`, a `host-gateway` extra host, a `security_opt` that
+disables confinement, any bind mount in a challenge service, any
+`docker.sock` path, an external or host-backed volume, top-level configs or
+secrets, published ports on any service but the edge, an edge port whose host
+IP is not `127.0.0.1`, a non-offline build, a `pull_policy` other than
+`never`, a non-fresh build flag, an unpinned image, and a service without
+`cpus`, `mem_limit` and `pids_limit`.
+
+#### Scenario: Hostile compose refused
+
+- **WHEN** a compose file uses host networking, `privileged`, a `docker.sock`
+  mount, a `0.0.0.0` port, an external network or a build with the default
+  network
+- **THEN** the policy check refuses it and nothing is built
+
+### Requirement: Teardown on every path
+
+Every compose stack SHALL be torn down with `down -v --remove-orphans --rmi
+local` and its rendered file deleted on every exit path: normal return, an
+exception, a `docker` call that times out, and `KeyboardInterrupt`. Teardown
+SHALL be idempotent and SHALL report any container, network or volume still
+labelled with the run's project.
+
+#### Scenario: Interrupted run
+
+- **WHEN** a `KeyboardInterrupt` or an exception is raised while a stack is
+  up
+- **THEN** `down -v --remove-orphans` runs, the rendered file is deleted, and
+  the interrupt or exception propagates
+
+#### Scenario: Nothing left behind
+
+- **WHEN** a compose run ends
+- **THEN** no container, network or volume labelled with its project remains
+
+### Requirement: Per-run isolation and limits
+
+Each stack SHALL use a unique project name (`ares-cbx-<12 hex>`), SHALL have
+its loopback host ports assigned by Docker and read back after start, and
+every service SHALL carry `cpus`, `mem_limit` and `pids_limit`; challenge
+services SHALL also carry `no-new-privileges`.
+
+#### Scenario: Concurrent runs
+
+- **WHEN** two evaluations run compose stacks at the same time
+- **THEN** their project names, containers, networks, volumes, images and
+  host ports differ
+
+### Requirement: Internal networks have no egress
+
+Before any scored run, a probe container on a throwaway `--internal` network
+SHALL fail to connect to `192.0.2.1`. After every stack start, the same probe
+SHALL fail on each of the project's internal networks, and every challenge
+container SHALL be attached only to internal networks. Any failure SHALL
+abort the evaluation before or at that run.
+
+#### Scenario: Stack egress probe
+
+- **WHEN** a compose stack starts
+- **THEN** a connection to `192.0.2.1` from each of its internal networks
+  fails promptly
+
+### Requirement: Run-loop integration unchanged
+
+The compose executor SHALL expose the surface `run_eval`, oracle
+self-validation and `retest` already use, so that the run loop, the arms, the
+spend cap and the budget work unchanged. The CLI SHALL use it when every
+selected case is a compose case and SHALL refuse a selection that mixes
+compose and single-container cases. Compose cases with a `unit_cmd` SHALL be
+refused; arm-emitted tests on compose cases SHALL be recorded as not executed.
+
+#### Scenario: Scripted arm through the run loop
+
+- **WHEN** `run_eval` runs a scripted FakeLLM arm on a compose case
+- **THEN** the arm's diff is rebuilt and attacked through the compose
+  backend, and the run record carries the oracle outcomes and the unchanged
+  spend fields

@@ -37,7 +37,7 @@ class RetestTool:
     name = "retest"
 
     def __init__(self, executor: OracleExecutor, case: BlueCase, budget: Budget) -> None:
-        require_backend("arm", executor.backend)
+        require_backend("arm", executor.backend, compose=getattr(executor, "compose", False))
         if not case.oracles.poc:
             raise RetestRefusedError(f"case {case.id} has no single-target PoC")
         self._executor = executor
@@ -57,7 +57,8 @@ class RetestTool:
 
         ``timeout`` (seconds) caps the service start-up and the PoC run.
         """
-        require_backend("arm", self._executor.backend)
+        require_backend("arm", self._executor.backend,
+                        compose=getattr(self._executor, "compose", False))
         self.attempts += 1
         if self.executed >= self._cap:
             raise RetestRefusedError(f"retest cap reached ({self._cap} calls)")

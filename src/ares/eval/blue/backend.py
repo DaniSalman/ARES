@@ -66,12 +66,48 @@ class SandboxBackend(ExecutionBackend):
         """A one-line description recorded with the run (runtime, image)."""
 
 
-def require_backend(provenance: Provenance, backend: ExecutionBackend) -> None:
-    """Raise :class:`ProvenanceError` unless ``backend`` may run ``provenance`` code."""
+class ComposeBackend(SandboxBackend):
+    """Marker base of the multi-container (compose) sandbox backend.
+
+    Change ``add-compose-sandbox-backend``: ``arm`` provenance on a compose case
+    is accepted ONLY by a subclass of this class
+    (:class:`~ares.eval.blue.compose.ComposeSandboxBackend`). Its ``runner`` is the
+    host runner (restricted to the container runtime, ``git apply`` and the
+    case's team-authored oracles), because arm-derived code runs inside the
+    compose stack, not in the runner; so the single-container executor must
+    never be given one for ``arm`` provenance.
+    """
+
+    kind = "compose-sandbox"
+
+
+def require_backend(provenance: Provenance, backend: ExecutionBackend, *,
+                    compose: bool = False) -> None:
+    """Raise :class:`ProvenanceError` unless ``backend`` may run ``provenance`` code.
+
+    ``compose`` says whether the caller runs a multi-container (compose) case:
+
+    - ``arm`` on a compose case needs a :class:`ComposeBackend`; every other
+      backend (host, single-container sandbox, test doubles) is refused;
+    - ``arm`` on a single-container case needs a :class:`SandboxBackend` that is
+      NOT a :class:`ComposeBackend` (whose runner is the host's).
+    """
     if provenance not in PROVENANCES:
         raise ValueError(f"unknown provenance {provenance!r}")
-    if provenance == "arm" and not isinstance(backend, SandboxBackend):
+    if provenance != "arm":
+        return
+    if compose:
+        if not isinstance(backend, ComposeBackend):
+            raise ProvenanceError(
+                "arm-derived code of a compose case may run only on the compose sandbox "
+                f"backend, not {backend.kind!r} (nothing was started)")
+        return
+    if not isinstance(backend, SandboxBackend):
         raise ProvenanceError(
             f"arm-derived code may run only on a sandbox backend, not {backend.kind!r} "
             "(nothing was started)"
         )
+    if isinstance(backend, ComposeBackend):
+        raise ProvenanceError(
+            "the compose sandbox backend runs only compose cases; a single-container "
+            "case's arm-derived code would run on its host runner (nothing was started)")
