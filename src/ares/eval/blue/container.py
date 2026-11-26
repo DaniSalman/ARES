@@ -417,6 +417,7 @@ class DockerSandboxBackend(SandboxBackend):
         self.image_id = ""
         self.assets: tuple[Path, ...] = ()
         self.started = False
+        self.claimed = False
         super().__init__(ContainerRunner(host, self.name, runtime=runtime))
 
     def run_argv(self) -> list[str]:
@@ -435,8 +436,11 @@ class DockerSandboxBackend(SandboxBackend):
         return [*argv, self.image, "sleep", "infinity"]
 
     def start(self) -> DockerSandboxBackend:
-        check_work_root(self.repo_root, self.work_root)  # QA5-4: before any mount
-        self.work_root.mkdir(parents=True, exist_ok=True)
+        if self.claimed:  # a restart (prepare): arm-derived code may touch the marker
+            check_not_repo(self.repo_root, self.work_root)
+        else:  # QA5-4 / QA6-3: before any mount
+            claim_work_root(self.repo_root, self.work_root)
+            self.claimed = True
         self.image_id = image_id(self.host, self.image, self.runtime)
         _check_ok(self.host.run(self.run_argv(), target=DOCKER_TARGET, timeout=120),
                   f"starting oracle container {self.name}")
@@ -479,7 +483,10 @@ class UnsafeAssetError(SandboxError):
     """An oracle asset would expose something arm-derived code must not read."""
 
 
-def check_work_root(repo_root: Path, work_root: Path) -> None:
+WORK_ROOT_MARKER = ".ares-work-root"
+
+
+def check_not_repo(repo_root: Path, work_root: Path) -> None:
     """QA5-4: the work root is mounted read-write into the oracle container, so it may
     be neither the repository nor a directory that contains it (that would expose
     ``.env``, ``fixed/`` and ``.git`` to arm-derived code)."""
@@ -490,13 +497,41 @@ def check_work_root(repo_root: Path, work_root: Path) -> None:
                                "eval-out/...)")
 
 
+def check_work_root(repo_root: Path, work_root: Path) -> None:
+    """QA5-4 + QA6-3: not the repository or a parent of it, and new, empty, or created
+    by ARES (it carries :data:`WORK_ROOT_MARKER`). Any other existing directory may
+    hold the user's files (``--out ~`` makes ``~/work``), which a read-write mount
+    would hand to arm-derived code."""
+    check_not_repo(repo_root, work_root)
+    wr = work_root.resolve()
+    if wr.exists() and not wr.is_dir():
+        raise UnsafeAssetError(f"work root {wr} exists and is not a directory")
+    if wr.is_dir() and any(wr.iterdir()) and not (wr / WORK_ROOT_MARKER).is_file():
+        raise UnsafeAssetError(
+            f"work root {wr} is a non-empty directory ARES did not create (no "
+            f"{WORK_ROOT_MARKER}); it would be mounted read-write into the oracle "
+            "container. Use a new --out directory, or empty this one.")
+
+
+def claim_work_root(repo_root: Path, work_root: Path) -> Path:
+    """:func:`check_work_root`, then create the work root and mark it ARES-created."""
+    check_work_root(repo_root, work_root)
+    wr = work_root.resolve()
+    wr.mkdir(parents=True, exist_ok=True)
+    marker = wr / WORK_ROOT_MARKER
+    if not marker.is_file():
+        marker.write_text("created by ares eval blue: the oracle container's read-write "
+                          "work root; safe to delete when no evaluation runs\n")
+    return wr
+
+
 def checked_assets(assets: Iterable[Path], repo_root: Path,
                    work_root: Path) -> tuple[Path, ...]:
     """The oracle assets to mount, resolved and de-duplicated; refuses (N9) the repo
     root or any directory of it but a ``node_modules``, anything under a ``fixed``
     tree or a ``.git`` directory, any ``.env*`` file, and paths outside the repo.
     Refuses a work root that is or contains the repository (QA5-4)."""
-    check_work_root(repo_root, work_root)
+    check_not_repo(repo_root, work_root)
     out: list[Path] = []
     for raw in assets:
         p = Path(raw).resolve()

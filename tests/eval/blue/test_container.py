@@ -400,3 +400,56 @@ def test_backend_refuses_a_work_root_that_is_or_contains_the_repo(tmp_path: Path
     with pytest.raises(UnsafeAssetError):
         backend.start()
     assert host.ran == []  # refused before any docker call
+
+
+def test_the_work_root_must_be_new_empty_or_ares_created(tmp_path: Path) -> None:
+    """QA6-3: an existing, non-empty directory ARES did not create (e.g. ``--out ~``
+    makes ``~/work``) is never mounted read-write into the oracle container."""
+    from ares.eval.blue.container import (
+        WORK_ROOT_MARKER,
+        UnsafeAssetError,
+        check_work_root,
+        claim_work_root,
+    )
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    check_work_root(repo, tmp_path / "new")  # does not exist yet: fine
+    (tmp_path / "empty").mkdir()
+    check_work_root(repo, tmp_path / "empty")
+    users = tmp_path / "users"
+    users.mkdir()
+    (users / "thesis.tex").write_text("mine")
+    with pytest.raises(UnsafeAssetError, match="did not create"):
+        check_work_root(repo, users)
+    (tmp_path / "afile").write_text("x")
+    with pytest.raises(UnsafeAssetError, match="not a directory"):
+        check_work_root(repo, tmp_path / "afile")
+    wr = claim_work_root(repo, tmp_path / "new")
+    assert (wr / WORK_ROOT_MARKER).is_file()
+    (wr / "run-1").mkdir()
+    check_work_root(repo, wr)  # non-empty, but ARES-created
+
+
+def test_the_backend_claims_its_work_root_once(tmp_path: Path) -> None:
+    from ares.eval.blue.container import WORK_ROOT_MARKER, DockerSandboxBackend, UnsafeAssetError
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    users = tmp_path / "users"
+    users.mkdir()
+    (users / "notes.txt").write_text("mine")
+    host = FakeHost()
+    with pytest.raises(UnsafeAssetError):
+        DockerSandboxBackend(host, users, repo_root=repo, user="").start()
+    assert host.ran == []  # refused before any docker call
+
+    work = tmp_path / "out" / "work"
+    backend = DockerSandboxBackend(host, work, repo_root=repo, user="")
+    backend.start()
+    assert (work / WORK_ROOT_MARKER).is_file()
+    # arm-derived code in the oracle container can touch the marker; a restart of
+    # this backend (prepare) is not refused for it, only the repo check applies
+    (work / WORK_ROOT_MARKER).unlink()
+    (work / "leftover").write_text("x")
+    backend.start()
