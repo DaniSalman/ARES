@@ -233,19 +233,42 @@ def _require_spend_cap(model: str, budget: Budget, cap: float | None,
 
 
 _ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_INLINE_COMMENT = re.compile(r"\s+#.*$")
+
+
+def _env_value(raw: str) -> str:
+    """The value of one ``KEY=VALUE`` line (``raw`` is everything after the ``=``).
+
+    A quoted value keeps its content (a closing quote followed by an optional
+    `` # comment`` ends it); an unquoted value loses an inline `` # comment`` (QA7-2,
+    as dotenv and compose do), so a commented API key or cap line is not silently a
+    different value."""
+    value = raw.strip()
+    if value[:1] in ("'", '"'):
+        q = value[0]
+        end = value.find(q, 1)
+        rest = value[end + 1:]
+        if end > 0 and (not rest.strip() or rest[:1].isspace() and rest.lstrip()[:1] == "#"):
+            return value[1:end]
+        if len(value) >= 2 and value[-1] == q:
+            return value[1:-1]
+    return _INLINE_COMMENT.sub("", raw).strip()
 
 
 def load_env_file(path: Path) -> list[str]:
     """``--env-file``: read ``KEY=VALUE`` lines into the environment of THIS process
     only, never through a shell (no expansion, no command substitution). A variable
     already set wins. Comments, blank lines and an ``export`` prefix are allowed;
-    one pair of matching quotes is stripped. Returns the keys set (values are never
-    printed or logged). The offline guards of :mod:`ares` are re-applied afterwards,
-    so a file cannot switch LangSmith tracing on."""
+    one pair of matching quotes is stripped, and an inline `` # comment`` after an
+    unquoted value is dropped. The file is read as UTF-8 and tolerates a BOM (QA7-3).
+    The WHOLE file is parsed and every line validated before any variable is set, so
+    a malformed line partway through leaves the environment untouched (fail closed).
+    Returns the keys set (values are never printed or logged). The offline guards of
+    :mod:`ares` are re-applied afterwards, so a file cannot switch LangSmith tracing on."""
     import ares
 
-    keys: list[str] = []
-    for i, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    pairs: list[tuple[str, str]] = []
+    for i, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -255,9 +278,9 @@ def load_env_file(path: Path) -> list[str]:
         key = key.strip()
         if not sep or not _ENV_KEY.fullmatch(key):
             raise ValueError(f"{path}:{i}: not a KEY=VALUE line")  # the line is not echoed
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
+        pairs.append((key, _env_value(value)))
+    keys: list[str] = []
+    for key, value in pairs:
         if key not in os.environ:
             os.environ[key] = value
             keys.append(key)
