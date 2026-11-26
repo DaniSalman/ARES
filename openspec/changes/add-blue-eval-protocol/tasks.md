@@ -172,18 +172,24 @@
       `labs/blue/cases/<id>/variants/`.
 - [x] 4.3b Same as 4.3a for labs 005–008.
 - [x] 4.3c Same as 4.3a for labs 009–012.
-- [ ] 4.4a Add the `odori` scenario from
+- [x] 4.4a Add the `odori` scenario from
       `exercises/blue-team-labs/blue-team-labs-audited/odori/` as a case,
       classified `C-pub` or `C-priv` from
       `blue-team-labs-audited/SOURCE_PROVENANCE.json`. Include a single-target three-state PoC, 2–5
       variants, and, as applicable, `route_map`, functional tests and
       `legit_traffic`. `hardening/` (sshd/ps1 config audits, not code patches)
       is excluded.
-- [ ] 4.4b Same as 4.4a for `twomillion/`.
-- [ ] 4.4c Same as 4.4a for `cap/`.
-- [ ] 4.4d Same as 4.4a for `makesense/`.
-- [ ] 4.4e Same as 4.4a for `garfield/`.
-- [ ] 4.4f Same as 4.4a for `doubletake/`.
+- [x] 4.4b Same as 4.4a for `twomillion/`.
+- [x] 4.4c Same as 4.4a for `cap/`.
+- [x] 4.4d Same as 4.4a for `makesense/`.
+- [x] 4.4e Same as 4.4a for `garfield/`.
+- [x] 4.4f Same as 4.4a for `doubletake/`.
+      Done 2026-11-26 for odori (unit case), twomillion, cap, makesense and
+      doubletake: `labs/htb/` (generated trees: `build_cases.py`), C-priv with
+      `pattern_public: true`, split by the seeded rule in `labs/htb/SPLIT_RULE.md`,
+      live self-validation 3/3 each (`labs/blue/VERIFICATION.md` §4). `garfield`
+      excluded as unsound (reference fix removes a feature; replication fix is
+      policy data).
 - [ ] 4.5a Write one new small team-written `C-priv` app: skeleton and 4 to 6
       routes, under `labs/blue/apps/<name>/`.
 - [ ] 4.5b Add the app's unit suite (`labs/blue/apps/<name>/tests/`).

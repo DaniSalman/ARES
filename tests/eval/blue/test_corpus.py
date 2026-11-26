@@ -24,7 +24,11 @@ from ares.eval.blue.workspace import case_source, copy_tree, reference_diff, wor
 from ares.eval.labs import load_manifest as load_labs
 from ares.findings import Finding, Verdict
 
-MANIFEST = load_manifest()
+# The OWASP-lab cases (tasks 4.1-4.3); other corpora have their own test modules
+# (e.g. test_htb_cases.py).
+_ALL = load_manifest()
+MANIFEST = _ALL.model_copy(update={"cases": tuple(c for c in _ALL.cases
+                                                  if c.id.startswith("owasp-"))})
 CASES = {c.id: c for c in MANIFEST.cases}
 LABS = {lab.id: lab for lab in load_labs().labs}
 IDS = sorted(CASES)

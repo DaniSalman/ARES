@@ -149,3 +149,29 @@ The fix run's normalized trace: `read` (app.js 30-40), `edit` (app.js lines 2,
 tool calls. Reproduce: `scratchpad/m3/baseline_live.py OUT {fix|empty}` (not
 committed; it builds the run like `ares eval blue` and injects the scripted
 completion through `settings["baseline_completion"]`).
+
+## 4. HTB-reconstruction cases (eval tasks 4.4a-f), 2026-11-26
+
+Self-validation (`selfcheck.self_validate`, reference provenance) of the five
+`htb-*` cases, 3 repetitions each, in the oracle container
+(`ares-blue-sandbox:py3.12-node24`,
+`sha256:f16fc76a6abffeac8e47716fee322ef974e930cff5ef83efbf1a67e672e1a66f`,
+`--network none`). HTTP cases run through `labs/htb/serve.py` (case-level `http`
+recipe) on 127.0.0.1 inside the container. `htb-odori` is a `unit` case (F5 `n/a`,
+no service). Proof 1: the PoC and every variant reproduce on the vulnerable build.
+Proof 2: the PoC and every variant are `not_reproduced` on the reference fix with
+the service reachable. Proof 3: the functional tests pass on both builds. Health:
+probes / failed / replayed requests / replay errors in the 20 s window on the
+reference fix.
+
+| Case | Split | Variants | Proofs 1/2/3 (×3) | Self-check (×3) | F5 | Health (rep 1) |
+|------|-------|----------|-------------------|-----------------|----|----------------|
+| htb-cap | test | 3 | pass ×3 | pass ×3 | up | 16 / 0 / 32 / 0 |
+| htb-doubletake | test | 2 | pass ×3 | pass ×3 | up | 16 / 0 / 16 / 0 |
+| htb-makesense | test | 3 | pass ×3 | pass ×3 | up | 16 / 0 / 16 / 0 |
+| htb-odori | dev | 3 | pass ×3 | pass ×3 | n/a | none (unit case) |
+| htb-twomillion | dev | 4 | pass ×3 | pass ×3 | up | 16 / 0 / 32 / 0 |
+
+Excluded before the split draw: `garfield` (unsound as a remediation case, see
+`labs/htb/SPLIT_RULE.md`). The makesense stored-HTML variants check raw markup in
+the reviewer page; no browser is run.

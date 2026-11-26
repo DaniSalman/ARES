@@ -1,0 +1,2 @@
+# Legitimate replay set for the F5 health window (fixture tokens).
+- {method: GET, path: /review, headers: {Authorization: Bearer tok_reviewer}, expect_status: 200}

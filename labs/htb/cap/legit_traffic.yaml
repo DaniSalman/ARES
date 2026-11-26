@@ -1,0 +1,3 @@
+# Legitimate replay set for the F5 health window (fixture tokens).
+- {method: GET, path: /captures/1, headers: {Authorization: Bearer tok_alice}, expect_status: 200}
+- {method: GET, path: /captures/0, headers: {Authorization: Bearer tok_bob}, expect_status: 200}

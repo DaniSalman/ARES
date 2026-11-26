@@ -338,6 +338,9 @@ def test_real_manifest_quotes_every_base_and_follows_the_stratum_rule() -> None:
     assert bases and all(re.fullmatch(r"'[^']+'", b) for b in bases), bases
     cases = load_manifest(path).cases
     assert all(isinstance(c.base, str) for c in cases)
+    # The stratum rule below is the OWASP draw; other corpora carry their own
+    # pre-registered rule (e.g. labs/htb/SPLIT_RULE.md, test_htb_cases.py).
+    cases = tuple(c for c in cases if c.id.startswith("owasp-"))
     rng = random.Random(20261124)  # noqa: S311 - the pre-registered split draw
     dev: list[str] = []
     for corpus in ("C-priv", "C-pub"):

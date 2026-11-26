@@ -431,3 +431,44 @@ record; the default `--commit` now records such a tree as `<sha>+dirty`.
 justification) are committed before the freeze tag, so the test split's
 pre-registration can be checked against the screen that produced the champion.
 
+
+### 7.2 HTB-reconstruction corpus (added 2026-11-26, after the dev screen, before the freeze tag)
+
+Five cases from `exercises/blue-team-labs/blue-team-labs-audited/` join the
+manifest (tasks 4.4a-f): `htb-cap` (IDOR), `htb-twomillion` (mass assignment +
+command injection), `htb-makesense` (executable exports + stored HTML),
+`htb-doubletake` (auth error sentinel + helper from tenant storage) and
+`htb-odori` (attacker-writable bytecode; a `unit` case, F5 `n/a`). `garfield` is
+excluded as unsound (its reference fix removes a feature and its replication fix is
+policy data) and `hardening/` as configuration audits; see
+`labs/htb/SPLIT_RULE.md`.
+
+- **Corpus:** `C-priv`. The provenance file lists only the user-supplied writeup
+  PDFs and the code is a reconstruction, not public source. Contamination note:
+  `pattern_public: true`, since public HTB writeups describe the patterns. No HTB
+  release date appears in the provenance or report files.
+- **Split:** the seeded rule in `labs/htb/SPLIT_RULE.md`, committed before the
+  draw (`random.Random(20261126)`, round(5/3) = 2 to `dev`): dev = `htb-odori`,
+  `htb-twomillion`; test = `htb-cap`, `htb-doubletake`, `htb-makesense`. The OWASP
+  split is unchanged.
+- **Self-validation:** all five pass 3 of 3 repetitions in the oracle container
+  (`--network none`). The PoC and every variant reproduce on the vulnerable build
+  and are `not_reproduced` on the reference fix, and the functional tests pass on
+  both builds (`labs/blue/VERIFICATION.md`).
+- **Disclosure:** the champion (`ares-blue-single`) was chosen on the four OWASP
+  dev cases only. The HTB dev cases were not part of the screen, and the champion
+  is not re-selected.
+- **Power:** the security test set grows from 7 scorable OWASP cases to 10
+  (owasp-011 stays excluded until task 4.1d). With 10 paired cases, the exact
+  two-sided sign test needs at least 9 of 10 cases in one direction at α = 0.05,
+  and all 10 at Holm's first step (α/3). 80% power needs about 92% (α = 0.05) or
+  98% (α/3) of cases to favour one arm. H1, H2a and H2b can therefore detect only
+  near-universal effects, and smaller effects are reported descriptively.
+
+**Answering model (2026-11-26).** Run records now carry `response_models` and
+`system_fingerprints`, the model the provider says answered each call. DeepSeek's
+docs list `deepseek-chat` as retired, but the alias still answers. One minimal
+ledgered probe ($0.000003, 9 tokens) of `deepseek/deepseek-chat` returned
+`response.model = "deepseek-flash"`. The dev-screen records predate the field, so
+the model behind them is not recorded. The requested model name is unchanged, to
+keep the comparison with the screen fair.
