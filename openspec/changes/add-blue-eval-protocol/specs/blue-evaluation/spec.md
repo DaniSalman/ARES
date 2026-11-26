@@ -640,6 +640,42 @@ Pre-registration amendment (2026-11-26, before the freeze tag):
 - **WHEN** a confirmatory `test` run has no recorded `exposure_tier`
 - **THEN** the confirmatory analysis is refused with a reason naming the case
 
+### Requirement: Held-out new cases and private registration
+
+Every unseen case added after the champion was frozen on the OWASP dev screen
+SHALL be `test`, with no draw. A private case SHALL enter the repository only as
+an entry in `labs/blue/private_cases.yaml`: an opaque id (matching the opaque-id
+pattern), corpus, split and tier, and nothing that identifies it. A private
+manifest outside the repository SHALL be checked against that registry, and every
+case in it SHALL be registered with the same corpus, split and tier. The split
+lint SHALL count `dev` cases across the public and private manifests together.
+When the confirmatory analysis is given the case registry, it SHALL refuse a
+`test` run whose case is not pre-registered, or whose recorded split or tier
+differs from the registry.
+
+The report SHALL also give a pre-registered sensitivity analysis next to the main
+H1: H1 recomputed on the OWASP `C-priv` test cases only, labelled as outside the
+Holm family. An arm's task SHALL name a case by its `opaque_id` when the case has
+one.
+
+#### Scenario: Sensitivity H1
+
+- **WHEN** the confirmatory analysis runs on unseen `test` records that include
+  HTB cases
+- **THEN** the sensitivity H1 uses only the OWASP `C-priv` test cases, and the
+  main H1 uses every unseen case
+
+#### Scenario: Unregistered private case
+
+- **WHEN** a private manifest holds a case whose id is not in the registry
+- **THEN** loading it fails, naming the id
+
+#### Scenario: Confirmatory run on an unregistered case
+
+- **WHEN** the confirmatory analysis is given the registry and a `test` run on a
+  case that is not in it
+- **THEN** the analysis is refused
+
 ### Requirement: Integrity and tamper guard
 
 `protected_paths` SHALL cover the PoC and its variants, oracles, existing tests,

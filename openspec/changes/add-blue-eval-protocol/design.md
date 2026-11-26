@@ -546,3 +546,12 @@ re-running anything.
      - the interval comes from a tier-stratified case-level bootstrap.
    - The weights are `EXPOSURE_WEIGHTS`. Their sha256 is recorded in
      `docs/EVALUATION.md` §7.3.
+6. **Held-out new cases (amendment 2026-11-26, before the freeze tag).**
+   - Every unseen case added after the OWASP dev screen is `test`, with no draw:
+     the HTB, private and CVE cases.
+   - The team commits not to tune the agent or the analysis after seeing their
+     results.
+   - Private cases are registered by opaque id only
+     (`labs/blue/private_cases.yaml`), and the confirmatory analysis checks runs
+     against the registry.
+   - See `docs/EVALUATION.md` §7.4.

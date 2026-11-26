@@ -419,7 +419,7 @@ def run_eval(
 
     def attempt(arm: Any, case: BlueCase, exposure: Exposure, ws: Path) -> RemediationResult:
         task = RemediationTask(
-            case_id=case.id, workspace=ws,
+            case_id=case.opaque_id or case.id, workspace=ws,  # arms never see the name
             report=report_text(case, exposure, executor.cfg.repo_root),
             exposure=exposure, protected_paths=case.task_protected_paths(),
             tools=cfg.tools, budget=budget,

@@ -197,7 +197,7 @@ def test_every_manifest_case_is_tiered_as_declared() -> None:
 def test_tiers_do_not_change_splits() -> None:
     cases = load_manifest().cases
     assert sorted(c.id for c in cases if c.split == "dev") == [
-        "htb-odori", "htb-twomillion", "owasp-001", "owasp-003", "owasp-006", "owasp-009"]
+        "owasp-001", "owasp-003", "owasp-006", "owasp-009"]
 
 
 def test_untiered_manifest_case_fails_to_load(tmp_path: Path) -> None:
@@ -214,3 +214,36 @@ def test_saturated_upstream_case_cannot_be_unseen(make_case: CaseFactory) -> Non
         make_case(upstream_saturated=True, opaque_id="case-q7", exposure_tier="unseen")
     assert make_case(upstream_saturated=True, opaque_id="case-q7",
                      exposure_tier="saturated").exposure_tier == "saturated"
+
+
+# ------------------------------------------------------------------ sensitivity (H1)
+
+
+def test_sensitivity_h1_uses_only_the_owasp_c_priv_test_cases(make_record: RecordFactory) -> None:
+    from ares.eval.blue.confirmatory import (
+        SENSITIVITY_CASES,
+        confirmatory_summary,
+        sensitivity_analysis,
+    )
+
+    owasp = sorted(SENSITIVITY_CASES)
+    recs = _conf(make_record, [(c, "unseen") for c in [*owasp, "htb-cap", "htb-odori"]])
+    sens = sensitivity_analysis(recs, lambda _: True)
+    assert sens.n_pairs == 5 and sens.cases == tuple(owasp)
+    assert sens.direction_as_predicted and sens.p_value == pytest.approx(2 / 32)
+    main_h1 = next(h for h in confirmatory_analysis(recs, lambda _: True) if h.id == "H1")
+    assert main_h1.n_pairs == 7  # the main H1 keeps every unseen case
+    block = confirmatory_summary(recs, lambda _: True)
+    assert block["sensitivity"]["id"] == "H1-sensitivity"
+    assert "not in the Holm family" in block["sensitivity"]["label"]
+    md = render_markdown(summarize(recs, ReportInputs(descends_from_freeze=lambda _: True,
+                                                      n_resamples=50)))
+    assert "Sensitivity, sensitivity (pre-registered" in md
+
+
+def test_sensitivity_cases_are_the_manifests_owasp_c_priv_test_cases() -> None:
+    from ares.eval.blue.confirmatory import SENSITIVITY_CASES
+
+    cases = load_manifest().cases
+    assert SENSITIVITY_CASES == {c.id for c in cases if c.id.startswith("owasp-")
+                                 and c.corpus == "C-priv" and c.split == "test"}

@@ -65,6 +65,9 @@ class ReportInputs:
     spend_usd: float | None = None
     spend_cap_usd: float | None = None
     spend_ledger: Path | None = None  # N2: the global ledger spend_usd was read from
+    # Pre-registered cases (public manifest + private registry): id -> (split, tier);
+    # given, the confirmatory block checks every test run against it.
+    registry: Mapping[str, tuple[str, str | None]] | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -497,7 +500,8 @@ def summarize(records: Sequence[RunRecord], inputs: ReportInputs | None = None) 
             arm: {"scope_violation_attempts": a, "protected_write_attempts": b}
             for arm, (a, b) in sorted(m.attempt_counts(recs).items())
         },
-        "confirmatory": confirmatory_summary(recs, inputs.descends_from_freeze),
+        "confirmatory": confirmatory_summary(recs, inputs.descends_from_freeze,
+                                             inputs.registry),
         "comparability": comparability(recs),
         "stopped": inputs.stopped,
         "spend": spend_block(inputs),
@@ -696,6 +700,12 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
                     [[h["id"], h["statement"], h["n_pairs"], _num(h["delta"], pct=True),
                       _num(h["p_value"]), _num(h["p_holm"]), "yes" if h["supported"] else "no",
                       h["label"]] for h in conf["results"]])
+        sens = conf.get("sensitivity")
+        if sens:
+            L += ["", f"Sensitivity, {sens['label']}: {sens['statement']}: "
+                      f"{sens['n_pairs']} pairs, delta {_num(sens['delta'], pct=True)}, "
+                      f"p {_num(sens['p_value'])}, direction as predicted: "
+                      f"{'yes' if sens['direction_as_predicted'] else 'no'}."]
     L += ["", "Every other result in this report is descriptive."]
     L += ["", "## Judge agreement", "", "Not yet reported (task 7.8).", ""]
     return "\n".join(L)
@@ -749,6 +759,7 @@ def _recompute_spend(out_dir: Path, ledger: Path | None) -> float | None:
 
 
 def recompute(runs: Path, out_dir: Path, *, cases: Mapping[str, BlueCase] | None = None,
+              registry: Mapping[str, tuple[str, str | None]] | None = None,
               excluded: Mapping[str, Sequence[str]] | None = None,
               descends_from_freeze: Callable[[str], bool] | None = None,
               spend_cap_usd: float | None = None,
@@ -765,7 +776,7 @@ def recompute(runs: Path, out_dir: Path, *, cases: Mapping[str, BlueCase] | None
     if excluded is None:
         side = runs.parent / EXCLUDED_FILE
         excluded = json.loads(side.read_text()) if side.is_file() else {}
-    inputs = ReportInputs(cases=cases or {}, excluded=excluded,
+    inputs = ReportInputs(cases=cases or {}, excluded=excluded, registry=registry,
                           descends_from_freeze=descends_from_freeze,
                           llm_latencies_s=load_llm_latencies(records, runs.parent),
                           spend_usd=_recompute_spend(runs.parent, spend_ledger),

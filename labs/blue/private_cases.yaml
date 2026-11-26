@@ -1,0 +1,7 @@
+# Private held-out cases, registered by opaque id only (pre-registration amendment
+# 2026-11-26, docs/EVALUATION.md §7.4). The cases' code, oracles, paths and results
+# live outside this repository; nothing here identifies them. The analysis checks
+# every confirmatory run against this list (ares.eval.blue.cases.case_registry).
+cases:
+  - {id: pc-92be31fa, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-50031068, corpus: C-priv, split: test, exposure_tier: unseen}

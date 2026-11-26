@@ -167,6 +167,17 @@ def test_a_run_that_never_starts_the_sandbox_aborts(
              arm_context=ArmContext(sandbox_for=lambda ws: Box(ws)))
 
 
+def test_the_arm_sees_only_the_opaque_id(
+    tmp_path: Path, make_case: Any, records: list[RunRecord], script: dict[str, Any],
+) -> None:
+    """Blind exposure: a case with an opaque_id is named only by it in the arm task;
+    the run record keeps the manifest id."""
+    script["shell"] = False
+    _run(tmp_path, make_case("named-box", opaque_id="hc-abcdefab"), _cfg())
+    assert script["arm"].tasks[0].case_id == "hc-abcdefab"
+    assert records[0].case_id == "named-box"
+
+
 # ------------------------------------------------------------------ N2 / N5 / N6
 
 

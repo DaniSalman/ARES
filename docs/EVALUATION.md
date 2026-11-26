@@ -447,7 +447,7 @@ policy data) and `hardening/` as configuration audits; see
   PDFs and the code is a reconstruction, not public source. Contamination note:
   `pattern_public: true`, since public HTB writeups describe the patterns. No HTB
   release date appears in the provenance or report files.
-- **Split:** the seeded rule in `labs/htb/SPLIT_RULE.md`, committed before the
+- **Split** (superseded by §7.4: every HTB case is `test`): the seeded rule in `labs/htb/SPLIT_RULE.md`, committed before the
   draw (`random.Random(20261126)`, round(5/3) = 2 to `dev`): dev = `htb-odori`,
   `htb-twomillion`; test = `htb-cap`, `htb-doubletake`, `htb-makesense`. The OWASP
   split is unchanged.
@@ -458,7 +458,9 @@ policy data) and `hardening/` as configuration audits; see
 - **Disclosure:** the champion (`ares-blue-single`) was chosen on the four OWASP
   dev cases only. The HTB dev cases were not part of the screen, and the champion
   is not re-selected.
-- **Power:** the security test set grows from 7 scorable OWASP cases to 10
+- **Power** (superseded by §7.3 and §7.4: the confirmatory set is the unseen
+  `test` cases only; owasp-010 and -012 form a descriptive saturated slice, and 011
+  stays excluded): the security test set grows from 7 scorable OWASP cases to 10
   (owasp-011 stays excluded until task 4.1d). With 10 paired cases, the exact
   two-sided sign test needs at least 9 of 10 cases in one direction at α = 0.05,
   and all 10 at Holm's first step (α/3). 80% power needs about 92% (α = 0.05) or
@@ -509,8 +511,8 @@ are XBEN and OWASP `C-pub` 009–012. A case with `upstream_saturated: true` mus
 `saturated`, and a manifest case without a tier fails to load. The tier changes
 neither a case's split nor its content.
 
-- **Confirmatory set.** H1, H2a and H2b use only post-freeze `test` runs on
-  `unseen` cases. If any such run lacks a recorded tier, the analysis is refused.
+- **Confirmatory set** (its case list is superseded by §7.4). H1, H2a and H2b use
+  only post-freeze `test` runs on `unseen` cases. If any such run lacks a recorded tier, the analysis is refused.
   With the current manifest, the set is 8 cases: owasp-002, -004, -005, -007 and
   -008, plus htb-cap, htb-doubletake and htb-makesense. With 8 pairs, the exact
   two-sided sign test is significant only when all 8 cases point the same way
@@ -532,3 +534,58 @@ neither a case's split nor its content.
     Serialised as sorted, compact JSON, it has
     sha256 `77be75f6de121091b15876067e6f0a58b5f6cb6fdde771f89b3c06ab0f4ed326`.
     A test checks this hash against the constant.
+
+### 7.4 New unseen cases are held-out test cases (amendment 2026-11-26, before the freeze tag)
+
+The champion (`ares-blue-single`) was chosen and frozen on the four OWASP `dev`
+cases (§7.1). Every unseen case added after that screen is untouched by tuning, so
+it is held out. Such a case is assigned to `test` directly, with no random draw.
+This covers the HTB reconstructions, the private real-world cases and the
+post-cutoff CVE cases. It supersedes the HTB draw in §7.2 and
+`labs/htb/SPLIT_RULE.md`, which put `htb-odori` and `htb-twomillion` in `dev`.
+No arm had run on an HTB case when the split changed. The OWASP split stays frozen.
+
+- **Commitment.** After any result on these cases is seen, the team will not
+  change the agent, its prompts, tools, budgets or configuration, the champion
+  choice, or the analysis. A change after that point makes later runs
+  exploratory, and the report says so.
+- **Private cases.** Each private real-world case is committed only as an opaque
+  id with its corpus, split and tier, in `labs/blue/private_cases.yaml`.
+  - Its manifest, code, oracles, run records and traces stay outside the
+    repository.
+  - The analysis reads the public manifest and the private manifest together
+    (`ares eval blue --recompute ... --private-manifest`).
+  - The confirmatory analysis refuses any test run whose case is not
+    pre-registered, or whose recorded split or tier differs from the registry
+    (`cases.case_registry`).
+  - This document reports confirmatory results for these cases only as
+    aggregates, for example "k/n cases, mean, p". It never reports a per-case
+    row, name or detail.
+- **Confirmatory set now.** There are 12 unseen `test` cases:
+  - OWASP owasp-002, -004, -005, -007 and -008;
+  - all five HTB cases;
+  - two private cases.
+
+  More private and CVE cases join as they pass self-validation, and before the
+  freeze tag. With 12 pairs, the exact two-sided sign test needs 11 of 12 cases
+  in one direction at Holm's first step α/3 (10/12 gives p = 0.039, 11/12 gives
+  p = 0.0063).
+- **Sensitivity analysis.** This analysis is pre-registered and is not part of the
+  Holm family.
+  - H1 is recomputed on the strictest unseen subset: the OWASP `C-priv` test
+    cases owasp-002, -004, -005, -007 and -008 (`SENSITIVITY_CASES`). Public HTB
+    writeups describe the HTB patterns; these cases have no such writeups.
+  - It is reported next to the main H1, with its pairs, delta, sign-test p and
+    whether the direction matches the prediction.
+  - With 5 pairs, the smallest possible two-sided p is 0.0625, so it can confirm
+    only the direction, never significance.
+- **Re-checking the champion.** The dev split must stay exactly the four screened
+  OWASP cases. `configs/blue/champion-justification.json` records the screened
+  case list (`planned_cases`) and the manifest's sha256. A re-check uses that
+  recorded list
+  (`python -m ares.eval.blue.select ... --planned-cases owasp-001,owasp-003,owasp-006,owasp-009`),
+  so cases added to the manifest later cannot change it.
+- **Opaque ids.** Every HTB case has an `opaque_id`. An arm's task names a case
+  only by its opaque id, so the box name never reaches the model.
+- **Scope.** Nothing in this amendment runs a test-split case or draws the freeze
+  tag. Both still need the user's explicit approval.

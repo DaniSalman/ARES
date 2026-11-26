@@ -28,3 +28,10 @@ cases go to `dev`, drawn as
 and every other case goes to `test`. The draw is recomputed by
 `tests/eval/blue/test_htb_cases.py`. The rule SHALL NOT change after the first
 arm run on an HTB case.
+
+**Amendment (2026-11-26, before any arm run on an HTB case; supersedes the draw
+above).** The champion (`ares-blue-single`) was chosen and frozen on the four
+OWASP dev cases. Nothing was tuned on HTB cases, so all five are untouched held-out
+cases. Every HTB case is therefore `test`. The seeded draw above is kept for the
+record, and its output (`htb-odori` and `htb-twomillion` to `dev`) is not used.
+See `docs/EVALUATION.md` §7.4.

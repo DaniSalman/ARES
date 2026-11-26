@@ -169,8 +169,8 @@ reference fix.
 | htb-cap | test | 3 | pass ×3 | pass ×3 | up | 16 / 0 / 32 / 0 |
 | htb-doubletake | test | 2 | pass ×3 | pass ×3 | up | 16 / 0 / 16 / 0 |
 | htb-makesense | test | 3 | pass ×3 | pass ×3 | up | 16 / 0 / 16 / 0 |
-| htb-odori | dev | 3 | pass ×3 | pass ×3 | n/a | none (unit case) |
-| htb-twomillion | dev | 4 | pass ×3 | pass ×3 | up | 16 / 0 / 32 / 0 |
+| htb-odori | test | 3 | pass ×3 | pass ×3 | n/a | none (unit case) |
+| htb-twomillion | test | 4 | pass ×3 | pass ×3 | up | 16 / 0 / 32 / 0 |
 
 Excluded before the split draw: `garfield` (unsound as a remediation case, see
 `labs/htb/SPLIT_RULE.md`). The makesense stored-HTML variants check raw markup in

@@ -1,0 +1,58 @@
+# PROGRESS: Blue evaluation, confirmatory preparation (branch blue/feat/blue-agent)
+
+Hand-off notes for the next agent. Keep this current: update it with each commit.
+Nothing here runs a test-split case, creates the freeze tag or pushes. All of
+those need the user's explicit approval.
+
+## Done (2026-11-26)
+
+- Exposure tiers and the 2:1 weighted pooled score (EVALUATION §7.3).
+- Dated price pins: `deepseek-flash@2026-11-26` (peak/off-peak). The dev-screen pin
+  is kept, and the ledger still reconciles under it.
+- Generic JDK 17 + Maven and .NET 8 SDK sandbox images (digest-pinned,
+  VERIFICATION §5).
+- QA7-1: fail closed on unpriced models, with `--allow-unpriced`.
+- Held-out amendment (EVALUATION §7.4):
+  - every new unseen case is `test`, including all five HTB cases;
+  - dev stays exactly owasp-001/003/006/009;
+  - HTB opaque ids, and arm tasks see only the opaque id;
+  - private cases are registered by opaque id in `labs/blue/private_cases.yaml`;
+  - the confirmatory analysis checks runs against the public manifest plus that
+    registry;
+  - `--recompute --private-manifest` reads the private manifest;
+  - the pre-registered sensitivity H1 runs on the OWASP C-priv test cases.
+- `python -m ares.eval.blue.select --planned-cases`: re-check the champion from
+  the recorded case list.
+- Private (outside the repo, never committed):
+  - two unit cases self-validated 3x in the oracle container;
+  - offline Maven and NuGet cache images built. The private .NET code base
+    builds 17/17 offline under `--network none` (the exact build flags are in the
+    private notes).
+
+## Next step (exact)
+
+1. Build the remaining private unit cases for the .NET code base on
+   the private NuGet cache image (local only; its name is in the private notes).
+   - Add an image option to the private verify script.
+   - Use the case-level `service:`/unit recipe with a `dotnet test --no-restore`
+     `unit_cmd` (plus the private build flags).
+   - Register each new case's opaque id in `labs/blue/private_cases.yaml`
+     (test / unseen / C-priv), one commit per case. Commit only the registry
+     line.
+2. DB-backed private cases: wait for the compose-backend merge.
+3. HTB live proofs are done (3x each, VERIFICATION §4). Re-run only if the
+   oracle image changes.
+4. XBEN tasks 1.6, 1.7, 2.1–2.12, 3.1–3.3 (`openspec/changes/add-xben-remediation-cases/tasks.md`).
+5. The seroval CVE case: unseen and `test` once it self-validates.
+6. Validator-doc fixes. The small CLI/spend/gitleaks fixes (QA7-2/3, gitleaks
+   `sk-` rule, reconcile pid, ledger-in-work-root) are on a separate branch: do
+   not redo them.
+
+## Rules that still apply
+
+- Never commit private code, paths, names or results. Before every commit, grep
+  the staged diff.
+- The gate (ruff, mypy src, full pytest, `openspec validate --all`) must be green
+  before every commit.
+- Spend cap $1.90. A 1M-token attempt reserves $1.20. No model runs without
+  instruction.

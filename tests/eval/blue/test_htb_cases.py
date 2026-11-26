@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import random
 import re
 import subprocess
 import sys
@@ -52,12 +51,14 @@ def test_case_set_and_corpus(cases) -> None:  # type: ignore[no-untyped-def]
                for i, c in cases.items() if i != "htb-odori")
 
 
-def test_split_recomputes_from_the_rule(cases) -> None:  # type: ignore[no-untyped-def]
+def test_every_htb_case_is_held_out_test(cases) -> None:  # type: ignore[no-untyped-def]
+    # Amendment 2026-11-26 (SPLIT_RULE.md, EVALUATION §7.4): the champion is frozen on
+    # the OWASP dev screen, so every new unseen case is test; the old draw is unused.
     rule = (HTB / "SPLIT_RULE.md").read_text(encoding="utf-8")
-    assert f"random.Random({SEED}).sample(sorted(case_ids), k)" in rule
-    dev = set(random.Random(SEED).sample(sorted(IDS), round(len(IDS) / 3)))  # noqa: S311
-    assert {i for i, c in cases.items() if c.split == "dev"} == dev
-    assert {i for i, c in cases.items() if c.split == "test"} == set(IDS) - dev
+    assert f"random.Random({SEED}).sample(sorted(case_ids), k)" in rule  # kept for the record
+    assert "supersedes the draw" in rule
+    assert {i for i, c in cases.items() if c.split == "test"} == set(IDS)
+    assert all(c.exposure_tier == "unseen" for c in cases.values())
 
 
 def test_owasp_split_unchanged() -> None:
@@ -127,3 +128,17 @@ def test_cap_self_validates_on_the_host(cases, tmp_path: Path) -> None:  # type:
     assert check.passed, check.failures
     assert check.reference is not None and check.reference.outcomes.service_up is True
     assert check.empty is not None and check.empty.outcomes.routes_functional is True
+
+
+def test_every_htb_case_has_an_opaque_id_that_hides_the_box(cases) -> None:  # type: ignore[no-untyped-def]
+    oids = {c.opaque_id for c in cases.values()}
+    assert None not in oids and len(oids) == len(IDS)
+    for cid, c in cases.items():
+        assert c.opaque_id is not None and cid.split("-", 1)[1] not in c.opaque_id
+        for rel in (c.report.blind, c.report.full):
+            assert rel is not None
+            box = re.compile(rf"\b{cid.split('-', 1)[1]}\b", re.IGNORECASE)
+            assert not box.search((REPO / rel).read_text(encoding="utf-8")), (cid, rel)
+        for path in (REPO / c.source).rglob("*"):
+            if path.is_file():
+                assert not box.search(path.read_text(encoding="utf-8")), path

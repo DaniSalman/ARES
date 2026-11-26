@@ -15,6 +15,7 @@ code" and the same-split rule).
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -34,6 +35,9 @@ from ares.eval.blue.protocol import (
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_MANIFEST = REPO_ROOT / "labs" / "blue" / "manifest.yaml"
+# Committed: ONLY the opaque id, corpus, split and tier of each private case. The
+# private manifest (code, oracles, paths) lives outside the repository.
+PRIVATE_REGISTRY = REPO_ROOT / "labs" / "blue" / "private_cases.yaml"
 MIN_VARIANT_SITES = 3
 # An opaque id is what a Blue arm sees instead of an upstream challenge id.
 OPAQUE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,39}$")
@@ -368,9 +372,14 @@ def validate_deception(manifest: BlueManifest, repo_root: Path) -> list[str]:
 
 
 def load_manifest(
-    path: str | Path = DEFAULT_MANIFEST, *, repo_root: str | Path = REPO_ROOT
+    path: str | Path = DEFAULT_MANIFEST, *, repo_root: str | Path = REPO_ROOT,
+    companion: Sequence[BlueCase] = (),
 ) -> BlueManifest:
-    """Load, validate and lint the Blue case manifest; raise ``ManifestError``."""
+    """Load, validate and lint the Blue case manifest; raise ``ManifestError``.
+
+    ``companion`` cases (the public manifest, when loading a private one) take part
+    in the split lint only, so held-out private cases may all be ``test``.
+    """
     root = Path(repo_root)
     try:
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
@@ -384,7 +393,92 @@ def load_manifest(
                 if c.exposure_tier is None]
     problems += validate_paths(manifest, root)
     problems += validate_deception(manifest, root)
-    problems += lint_split(manifest.cases)
+    own = {c.id for c in manifest.cases}
+    clash = sorted(own & {c.id for c in companion})
+    problems += [f"{i}: case id also in the companion manifest" for i in clash]
+    problems += [p for p in lint_split((*companion, *manifest.cases))
+                 if not any(p.startswith(f"{c.id}:") for c in companion)]
     if problems:
         raise ManifestError("manifest rejected:\n" + "\n".join(problems))
     return manifest
+
+
+class RegisteredCase(_M):
+    """A private case as the repository knows it: opaque id, corpus, split, tier."""
+
+    id: str
+    corpus: Corpus
+    split: Split
+    exposure_tier: ExposureTier
+
+    @model_validator(mode="after")
+    def _opaque(self) -> RegisteredCase:
+        if not OPAQUE_ID_RE.match(self.id):
+            raise ValueError(f"private case id {self.id!r} must match {OPAQUE_ID_RE.pattern}")
+        return self
+
+
+class PrivateRegistry(_M):
+    cases: tuple[RegisteredCase, ...] = ()
+
+    @model_validator(mode="after")
+    def _unique(self) -> PrivateRegistry:
+        ids = [c.id for c in self.cases]
+        dupes = sorted({i for i in ids if ids.count(i) > 1})
+        if dupes:
+            raise ValueError(f"duplicate private case ids: {dupes}")
+        return self
+
+
+def load_private_registry(path: str | Path = PRIVATE_REGISTRY) -> PrivateRegistry:
+    """The committed registry of private cases (absent file: none)."""
+    p = Path(path)
+    if not p.is_file():
+        return PrivateRegistry()
+    try:
+        return PrivateRegistry.model_validate(yaml.safe_load(p.read_text(encoding="utf-8"))
+                                              or {})
+    except (OSError, yaml.YAMLError, ValidationError) as exc:
+        raise ManifestError(f"invalid private case registry {p}:\n{exc}") from exc
+
+
+def load_private_manifest(
+    path: str | Path, *, repo_root: str | Path, registry: PrivateRegistry | None = None,
+    public: Sequence[BlueCase] | None = None,
+) -> BlueManifest:
+    """Load a private manifest (outside the repo) and check it against the committed
+    registry: every case id is registered (an opaque id) with the same corpus, split
+    and tier, so what the analysis is told matches what was pre-registered."""
+    reg = registry if registry is not None else load_private_registry()
+    pub = tuple(public) if public is not None else load_manifest().cases
+    manifest = load_manifest(path, repo_root=repo_root, companion=pub)
+    known = {c.id: c for c in reg.cases}
+    problems = []
+    for c in manifest.cases:
+        r = known.get(c.id)
+        if r is None:
+            problems.append(f"{c.id}: not in the private case registry")
+            continue
+        for field in ("corpus", "split", "exposure_tier"):
+            if getattr(c, field) != getattr(r, field):
+                problems.append(f"{c.id}: {field} {getattr(c, field)} differs from the "
+                                f"registry ({getattr(r, field)})")
+    if problems:
+        raise ManifestError("private manifest rejected:\n" + "\n".join(problems))
+    return manifest
+
+
+CaseRegistry = dict[str, tuple[str, str | None]]  # case id -> (split, exposure_tier)
+
+
+def case_registry(public: Sequence[BlueCase] | None = None,
+                  registry: PrivateRegistry | None = None) -> CaseRegistry:
+    """Every pre-registered case (public manifest + private registry): id -> (split, tier)."""
+    pub = tuple(public) if public is not None else load_manifest().cases
+    reg = registry if registry is not None else load_private_registry()
+    out: CaseRegistry = {c.id: (c.split, c.exposure_tier) for c in pub}
+    for r in reg.cases:
+        if r.id in out:
+            raise ManifestError(f"{r.id}: private case id collides with a public case")
+        out[r.id] = (r.split, r.exposure_tier)
+    return out

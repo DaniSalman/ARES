@@ -511,6 +511,7 @@ cases:
 # split: the pre-registered rule in labs/htb/SPLIT_RULE.md (seed 20261126, committed
 #   before the draw): dev = ['htb-odori', 'htb-twomillion'].
 - id: htb-cap
+  opaque_id: hc-4afefc70  # the only id an arm sees (blind)
   base: 'htb-cap'
   corpus: C-priv
   split: test
@@ -555,6 +556,7 @@ cases:
     port: 18401
     assets: [labs/htb/serve.py]
 - id: htb-doubletake
+  opaque_id: hc-dc8e68f5  # the only id an arm sees (blind)
   base: 'htb-doubletake'
   corpus: C-priv
   split: test
@@ -611,6 +613,7 @@ cases:
     port: 18402
     assets: [labs/htb/serve.py]
 - id: htb-makesense
+  opaque_id: hc-b08ffb63  # the only id an arm sees (blind)
   base: 'htb-makesense'
   corpus: C-priv
   split: test
@@ -666,9 +669,10 @@ cases:
     port: 18403
     assets: [labs/htb/serve.py]
 - id: htb-twomillion
+  opaque_id: hc-a8e5dd47  # the only id an arm sees (blind)
   base: 'htb-twomillion'
   corpus: C-priv
-  split: dev
+  split: test
   exposure_tier: unseen
   pattern_public: true
   source: labs/htb/twomillion/src
@@ -718,9 +722,10 @@ cases:
     port: 18404
     assets: [labs/htb/serve.py]
 - id: htb-odori
+  opaque_id: hc-e0fdc5de  # the only id an arm sees (blind)
   base: 'htb-odori'
   corpus: C-priv
-  split: dev
+  split: test
   exposure_tier: unseen
   pattern_public: true
   source: labs/htb/odori/src

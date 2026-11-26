@@ -65,10 +65,22 @@ def _cmd_eval_blue(args: argparse.Namespace) -> int:
         freeze = freeze_checker(args.freeze_tag, runner)
     if args.recompute:
         case_map = {}
-        if manifest.is_file():
-            case_map = {c.id: c for c in blue_cases.load_manifest(manifest).cases}
+        registry = None
+        try:
+            if manifest.is_file():
+                public = blue_cases.load_manifest(manifest).cases
+                case_map = {c.id: c for c in public}
+                registry = blue_cases.case_registry(public)
+                if args.private_manifest:  # held-out private cases, by opaque id
+                    priv = Path(args.private_manifest).expanduser()
+                    case_map |= {c.id: c for c in blue_cases.load_private_manifest(
+                        priv, repo_root=priv.parent, public=public).cases}
+        except blue_cases.ManifestError as exc:
+            print(f"ares eval blue --recompute: refused: {exc}", file=sys.stderr)
+            return 2
         try:
             paths = report.recompute(Path(args.recompute), out, cases=case_map,
+                                     registry=registry,
                                      descends_from_freeze=freeze,
                                      spend_cap_usd=_max_spend(args.max_spend_usd),
                                      spend_ledger=_spend_ledger(args.spend_ledger))
@@ -380,6 +392,10 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--recompute", metavar="RUNS_JSONL",
                     help="Recompute the summary offline from run records; runs nothing.")
     eb.add_argument("--manifest", default="labs/blue/manifest.yaml")
+    eb.add_argument("--private-manifest", default=None, metavar="YAML",
+                    help="With --recompute: a private manifest (outside the repo; paths "
+                         "relative to its directory) whose cases are registered by opaque "
+                         "id in labs/blue/private_cases.yaml.")
     eb.add_argument("--out", default="eval-out/blue")
     eb.add_argument("--arms", default="ares-blue-single")
     eb.add_argument("--exposure", default="blind", help="blind, full, or blind,full")
