@@ -919,6 +919,12 @@ recorded run SHALL be re-priced only by its recorded `price_source`. When a pin
 has peak and off-peak rates, run costs and the spend-cap worst case SHALL use the
 peak (dearest) rates, and the off-peak rates SHALL be kept for reporting.
 
+#### Scenario: Unpriced paid model
+
+- **WHEN** `ares eval blue` is given a model with no price (for example an
+  OpenAI-compatible route to a paid API) and no `--allow-unpriced`
+- **THEN** the run is refused before any case runs, cap or no cap
+
 #### Scenario: A price change does not re-price history
 
 - **WHEN** a new pin is added for the model that answers a requested name
@@ -938,6 +944,12 @@ flag `--max-spend-usd` or `ARES_MAX_SPEND_USD`):
 - The cap SHALL be a finite, positive amount; any other value SHALL be refused.
 - The CLI SHALL refuse a run on a priced model when no cap is set (fail closed).
   A cap on an unpriced model SHALL be refused.
+- The CLI SHALL refuse a model with no price (no pin, not in litellm's map),
+  unless it is free or local (no model, `ollama/`, the test fakes) or
+  `--allow-unpriced` is given. With `--allow-unpriced`, a cap SHALL still be
+  required, and the run SHALL be estimated at the dearest pinned price (source
+  `estimated:<pin>`). Model names SHALL be looked up without surrounding
+  whitespace and case.
 - Before EVERY attempt, retries included, the evaluator SHALL check the spend so
   far plus that attempt's worst case against the cap. The worst case is the
   whole token budget at the dearer of the input and output prices. If the

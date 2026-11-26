@@ -140,6 +140,7 @@ class RunConfig:
     price: PriceTable | None = None  # explicit table; else configs/prices.yaml, else litellm
     max_spend_usd: float | None = None  # hard cap on the evaluation's model spend
     prices_file: Path | None = PRICES_FILE
+    allow_unpriced: bool = False  # QA7-1: estimate an unpriced model at the dearest pin
     # N2: the GLOBAL spend ledger every invocation reads and appends (the CLI's
     # --spend-ledger / ARES_SPEND_LEDGER, default eval-out/spend.jsonl). The cap
     # applies to its total, across --out directories. None: this --out only.
@@ -173,7 +174,8 @@ def config_failure(result: RemediationResult) -> bool:
 
 def run_price(cfg: RunConfig) -> ResolvedPrice:
     """How this evaluation's runs are priced (:mod:`ares.eval.blue.prices`)."""
-    return resolve_price(cfg.model_name, cfg.price, cfg.prices_file)
+    return resolve_price(cfg.model_name, cfg.price, cfg.prices_file,
+                         allow_unpriced=cfg.allow_unpriced)
 
 
 def run_cost(usage: Usage, cfg: RunConfig) -> float:

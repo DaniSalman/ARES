@@ -42,10 +42,7 @@ def test_the_screen_model_and_its_alias_need_a_cap(model: str) -> None:
     _require_spend_cap(model, BUDGET, 1.0)  # with a cap: fine
 
 
-@pytest.mark.xfail(strict=True, reason="QA7-1: an unpriced model name that still bills "
-                   "(a provider alias, an api_base override, a new model id) needs no "
-                   "cap, and run_eval refuses a cap on it: such a run is uncapped and "
-                   "ledgered at $0")
+# QA7-1 (fixed): an unpriced model name that still bills is refused.
 @pytest.mark.parametrize("model", [
     "openai/deepseek-chat",           # OpenAI-compatible route to the same paid API
     "deepseek/deepseek-chat-v9",      # a model id newer than the pinned price map

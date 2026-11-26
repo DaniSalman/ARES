@@ -184,19 +184,57 @@ def _resolved(pin: Pin) -> ResolvedPrice:
                          (lambda u: cost_of(u, off)) if off is not None else None)
 
 
+# QA7-1: model names that cost nothing (local servers and the test fakes). Any other
+# name without a price is refused by the CLI unless --allow-unpriced is given.
+FREE_MODEL_PREFIXES = ("ollama/", "ollama_chat/", "fake/")
+
+
+def normalize_model(model: str) -> str:
+    """The lookup key for a model name: surrounding whitespace and case removed."""
+    return model.strip().lower()
+
+
+def is_free_model(model: str) -> bool:
+    """No model at all, or a local/fake model that cannot bill (QA7-1 allowlist)."""
+    key = normalize_model(model)
+    return not key or key.startswith(FREE_MODEL_PREFIXES)
+
+
+def dearest_pin(path: Path = PRICES_FILE) -> Pin:
+    """The pin with the highest per-token rate: the estimate for an allowed unpriced
+    model (QA7-1), so its spend-cap reservation is at least any known model's."""
+    pins = load_pins(path)
+    if not pins:
+        raise PriceError(f"{path}: no pinned prices to estimate an unpriced model from")
+    return max(pins.values(), key=lambda p: (max(p.table.input_per_mtok,
+                                                 p.table.output_per_mtok), p.label))
+
+
 def resolve_price(model: str, explicit: PriceTable | None = None,
-                  path: Path | None = PRICES_FILE) -> ResolvedPrice:
-    """How runs of ``model`` are priced (see the module docstring)."""
+                  path: Path | None = PRICES_FILE, *,
+                  allow_unpriced: bool = False) -> ResolvedPrice:
+    """How runs of ``model`` are priced (see the module docstring).
+
+    With ``allow_unpriced`` (``--allow-unpriced``), a non-free model that would be
+    ``unpriced`` is estimated at :func:`dearest_pin` (source ``estimated:<label>``),
+    so a cap on it still binds.
+    """
     if explicit is not None:
         return ResolvedPrice("config", lambda u: cost_of(u, explicit))
-    if not model:
+    key = normalize_model(model)
+    if not key:
         return ResolvedPrice(UNPRICED, lambda _u: 0.0)
     routes = _routes(path, load_pins(path)) if path is not None and path.is_file() else {}
-    if model in routes:
-        return _resolved(routes[model])
+    routes = {normalize_model(k): v for k, v in routes.items()}
+    if key in routes:
+        return _resolved(routes[key])
     from ares.blue.llm_litellm import cost_usd
 
-    if cost_usd(model, 1_000_000, 0) > 0 or cost_usd(model, 0, 1_000_000) > 0:
-        return ResolvedPrice("litellm", lambda u: cost_usd(model, u.tokens_in, u.tokens_out,
+    if cost_usd(key, 1_000_000, 0) > 0 or cost_usd(key, 0, 1_000_000) > 0:
+        return ResolvedPrice("litellm", lambda u: cost_usd(key, u.tokens_in, u.tokens_out,
                                                           u.tokens_cached))
+    if allow_unpriced and not is_free_model(key) and path is not None and path.is_file():
+        pin = dearest_pin(path)
+        table = pin.table
+        return ResolvedPrice(f"estimated:{pin.label}", lambda u: cost_of(u, table))
     return ResolvedPrice(UNPRICED, lambda _u: 0.0)

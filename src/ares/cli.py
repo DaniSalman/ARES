@@ -176,8 +176,8 @@ def _select_cases(cases: tuple[Any, ...], spec: str | None) -> tuple[Any, ...]:
 
 
 def _model_name(flag: str) -> str:
-    """``--model``, else ``ARES_MODEL_NAME``, else empty."""
-    return flag or os.environ.get("ARES_MODEL_NAME", "").strip()
+    """``--model``, else ``ARES_MODEL_NAME``, else empty (surrounding space removed)."""
+    return (flag or os.environ.get("ARES_MODEL_NAME", "")).strip()
 
 
 def _max_spend(flag: float | None) -> float | None:
@@ -209,17 +209,27 @@ def _spend_ledger(flag: str | None) -> Path:
     return (Path(raw) if raw else DEFAULT_SPEND_LEDGER).expanduser().resolve()  # QA6-1
 
 
-def _require_spend_cap(model: str, budget: Budget, cap: float | None) -> None:
-    """QA6-M2: fail closed. A run on a priced model (one that costs real money) needs a
-    spend cap (--max-spend-usd / ARES_MAX_SPEND_USD); an unpriced model costs $0 in
-    the ledger and a cap on it is refused by run_eval (QA3-9)."""
-    from ares.eval.blue.prices import resolve_price
+def _require_spend_cap(model: str, budget: Budget, cap: float | None,
+                       allow_unpriced: bool = False) -> None:
+    """QA6-M2/QA7-1: fail closed. A run on a priced model (one that costs real money)
+    needs a spend cap (--max-spend-usd / ARES_MAX_SPEND_USD). A model with no price
+    (not in configs/prices.yaml nor litellm's map) is refused unless it is free/local
+    (``ollama/``, the fakes, or no model) or ``--allow-unpriced`` is given; then a cap
+    is still required and the run is estimated at the dearest pinned price."""
+    from ares.eval.blue.prices import is_free_model, resolve_price
 
-    price = resolve_price(model)
-    if cap is None and price.priced and price.worst_run(budget.max_tokens) > 0:
+    if is_free_model(model):
+        return
+    price = resolve_price(model, allow_unpriced=allow_unpriced)
+    if not price.priced:
         raise ValueError(
-            f"{model!r} is a priced model ({price.source}) and no spend cap is set: pass "
-            "--max-spend-usd or set ARES_MAX_SPEND_USD (refusing to spend without a cap)")
+            f"{model.strip()!r} has no price (configs/prices.yaml, litellm) and is not a "
+            "free/local model: add its prices, or pass --allow-unpriced with a spend cap "
+            "(it is then estimated at the dearest pinned price)")
+    if cap is None and price.worst_run(budget.max_tokens) > 0:
+        raise ValueError(
+            f"{model.strip()!r} is a priced model ({price.source}) and no spend cap is set: "
+            "pass --max-spend-usd or set ARES_MAX_SPEND_USD (refusing to spend without a cap)")
 
 
 _ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -287,7 +297,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         blue_configs = _blue_configs(args.blue_config)
         max_spend = _max_spend(args.max_spend_usd)
         budget = _budget(args)
-        _require_spend_cap(_model_name(args.model), budget, max_spend)
+        _require_spend_cap(_model_name(args.model), budget, max_spend, args.allow_unpriced)
     except ValueError as exc:
         print(f"ABORTED: {exc}", file=sys.stderr)
         return 2
@@ -307,6 +317,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         tools=frozenset(tools),
         repetitions=args.repetitions,
         model_name=_model_name(args.model),
+        allow_unpriced=args.allow_unpriced,
         temperature=args.temperature,
         max_spend_usd=max_spend,
         spend_ledger=_spend_ledger(args.spend_ledger),
@@ -396,6 +407,9 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--max-spend-usd", type=float, default=None,
                     help="Stop cleanly before a run would push the model spend over this "
                          "(default: $ARES_MAX_SPEND_USD, else no cap).")
+    eb.add_argument("--allow-unpriced", action="store_true",
+                    help="Run a model that has no price (QA7-1): a spend cap is still "
+                         "required and the run is estimated at the dearest pinned price.")
     eb.add_argument("--spend-ledger", default=None, metavar="JSONL",
                     help="The global spend ledger the cap applies to, across --out "
                          "directories and worktrees (default: $ARES_SPEND_LEDGER, else "
