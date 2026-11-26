@@ -435,6 +435,7 @@ class DockerSandboxBackend(SandboxBackend):
         return [*argv, self.image, "sleep", "infinity"]
 
     def start(self) -> DockerSandboxBackend:
+        check_work_root(self.repo_root, self.work_root)  # QA5-4: before any mount
         self.work_root.mkdir(parents=True, exist_ok=True)
         self.image_id = image_id(self.host, self.image, self.runtime)
         _check_ok(self.host.run(self.run_argv(), target=DOCKER_TARGET, timeout=120),
@@ -478,11 +479,24 @@ class UnsafeAssetError(SandboxError):
     """An oracle asset would expose something arm-derived code must not read."""
 
 
+def check_work_root(repo_root: Path, work_root: Path) -> None:
+    """QA5-4: the work root is mounted read-write into the oracle container, so it may
+    be neither the repository nor a directory that contains it (that would expose
+    ``.env``, ``fixed/`` and ``.git`` to arm-derived code)."""
+    wr, rr = work_root.resolve(), repo_root.resolve()
+    if rr == wr or rr.is_relative_to(wr):
+        raise UnsafeAssetError(f"work root {wr} is or contains the repository {rr}; "
+                               "use a directory inside it or elsewhere (e.g. --out "
+                               "eval-out/...)")
+
+
 def checked_assets(assets: Iterable[Path], repo_root: Path,
                    work_root: Path) -> tuple[Path, ...]:
     """The oracle assets to mount, resolved and de-duplicated; refuses (N9) the repo
     root or any directory of it but a ``node_modules``, anything under a ``fixed``
-    tree or a ``.git`` directory, any ``.env*`` file, and paths outside the repo."""
+    tree or a ``.git`` directory, any ``.env*`` file, and paths outside the repo.
+    Refuses a work root that is or contains the repository (QA5-4)."""
+    check_work_root(repo_root, work_root)
     out: list[Path] = []
     for raw in assets:
         p = Path(raw).resolve()

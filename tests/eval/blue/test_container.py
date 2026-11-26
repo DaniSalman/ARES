@@ -381,3 +381,22 @@ def test_executor_oracle_assets_cover_the_case_and_nothing_else() -> None:
     rels8 = [a.relative_to(REPO_ROOT).as_posix() for a in checked_assets(
         ex.oracle_assets(cases["owasp-008"]), REPO_ROOT, REPO_ROOT / "eval-out")]
     assert any(r.endswith("internal-metadata.js") for r in rels8)
+
+
+def test_backend_refuses_a_work_root_that_is_or_contains_the_repo(tmp_path: Path) -> None:
+    """QA5-4: refused before any docker call."""
+    from ares.eval.blue.container import DockerSandboxBackend, UnsafeAssetError, check_work_root
+
+    repo = tmp_path / "w" / "repo"
+    repo.mkdir(parents=True)
+    for bad in (repo, tmp_path / "w", tmp_path):
+        with pytest.raises(UnsafeAssetError, match="is or contains the repository"):
+            check_work_root(repo, bad)
+    check_work_root(repo, repo / "eval-out" / "work")  # inside the repo: fine
+    check_work_root(repo, tmp_path / "elsewhere")
+
+    host = FakeHost()
+    backend = DockerSandboxBackend(host, tmp_path, repo_root=repo, user="")
+    with pytest.raises(UnsafeAssetError):
+        backend.start()
+    assert host.ran == []  # refused before any docker call
