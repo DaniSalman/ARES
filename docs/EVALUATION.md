@@ -239,6 +239,10 @@ choice. If they do not hold, we report that. Runs with `retest` on are labelled
   rewrites that one still-`reserved` line, under the ledger lock, to status
   `reconciled`, keeping `reserved_usd`. A reconciled or settled line cannot be
   rewritten again, and a late `settle` of it refuses.
+  Each reservation records the `pid` and `host` that made it, and `reconcile`
+  refuses while that pid is alive on this host unless `--force` is given. The
+  ledger must also live outside the run's work root (`<out>/work`): a run
+  refuses an `--spend-ledger` / `ARES_SPEND_LEDGER` that resolves inside it.
 - **One global ledger.** The only live ledger is `~/.ares/spend.jsonl`: 37
   entries, $0.229411 as of 2026-11-26 (the smoke plus the 36 screen attempts).
   `eval-out/spend.jsonl` was a duplicate copy made when the shard ledgers were

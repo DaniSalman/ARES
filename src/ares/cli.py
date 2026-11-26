@@ -209,6 +209,17 @@ def _spend_ledger(flag: str | None) -> Path:
     return (Path(raw) if raw else DEFAULT_SPEND_LEDGER).expanduser().resolve()  # QA6-1
 
 
+def _require_ledger_outside_work_root(ledger: Path, work_root: Path) -> None:
+    """QA8-5: refuse a spend ledger that resolves inside the run's work root. Model-run
+    code (the arm's shell, the oracles) can write the work root, so a ledger there
+    could be edited or deleted to reset the cap; the cap's ledger must live outside it."""
+    ledger, work_root = ledger.resolve(), work_root.resolve()
+    if ledger == work_root or ledger.is_relative_to(work_root):
+        raise ValueError(f"the spend ledger {ledger} is inside the run's work root "
+                         f"{work_root}, which sandboxed code can write: point "
+                         "--spend-ledger / ARES_SPEND_LEDGER outside it")
+
+
 def _require_spend_cap(model: str, budget: Budget, cap: float | None,
                        allow_unpriced: bool = False) -> None:
     """QA6-M2/QA7-1: fail closed. A run on a priced model (one that costs real money)
@@ -317,6 +328,8 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         return 2
 
     try:
+        _require_ledger_outside_work_root(_spend_ledger(args.spend_ledger),
+                                          out / "work")
         blue_configs = _blue_configs(args.blue_config)
         max_spend = _max_spend(args.max_spend_usd)
         budget = _budget(args)
