@@ -191,7 +191,7 @@ def load_llm_latencies(records: Iterable[RunRecord],
 
     out: dict[str, list[float]] = {}
     for r in records:
-        path = resolve_trace(r.result.trace_path, base)
+        path = resolve_trace(str(r.result.trace_path or ""), base)
         if path is None:
             continue
         try:
@@ -226,7 +226,7 @@ def _cost_latency(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[st
     }
 
 
-def spend_block(inputs: ReportInputs) -> dict[str, float | None]:
+def spend_block(inputs: ReportInputs) -> dict[str, float | str | None]:
     """The evaluation's spend so far against its cap (``None`` where unknown)."""
     spent, cap = inputs.spend_usd, inputs.spend_cap_usd
     return {
@@ -658,11 +658,12 @@ def write_report(out_dir: Path, records: Sequence[RunRecord],
 
 def ledger_spend(out_dir: Path) -> float | None:
     """The total of ``out_dir/spend.jsonl`` (every attempt), ``None`` without a ledger."""
+    from ares.eval.blue import spend
+
     ledger = out_dir / SPEND_LEDGER
     if not ledger.is_file():
         return None
-    return sum(float(json.loads(ln)["cost_usd"])
-               for ln in ledger.read_text(encoding="utf-8").splitlines() if ln.strip())
+    return spend.total(spend.read_entries(ledger))  # QA5-2: invalid entries fail closed
 
 
 def recompute(runs: Path, out_dir: Path, *, cases: Mapping[str, BlueCase] | None = None,

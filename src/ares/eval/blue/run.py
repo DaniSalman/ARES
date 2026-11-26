@@ -71,6 +71,7 @@ from pathlib import Path
 from typing import Any
 
 from ares.blue.errors import kind_from_reason
+from ares.eval.blue import spend
 from ares.eval.blue.arms import ArmContext, config_identity, get_arm
 from ares.eval.blue.cases import REPO_ROOT, BlueCase
 from ares.eval.blue.metrics import PriceTable
@@ -232,40 +233,21 @@ def prior_spend(out_dir: Path) -> float:
     return 0.0
 
 
-def _ledger_entries(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
-        return []
-    return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines()
-            if ln.strip()]
-
-
 def global_spend(ledger: Path, out_dir: Path) -> float:
-    """N2: spend so far for the cap: the global ledger's total, plus any attempt of
-    ``out_dir``'s own ledger the global one does not have (an ``--out`` directory
-    written before the global ledger existed, e.g. the 2026-11-24 smoke run)."""
-    entries = _ledger_entries(ledger)
-    out = str(out_dir.resolve())
-    known = {(e.get("out"), e.get("run_id"), e.get("attempt")) for e in entries}
-    local = [e for e in _ledger_entries(out_dir / SPEND_LEDGER)
-             if (out, e.get("run_id"), e.get("attempt")) not in known]
-    return sum(float(e["cost_usd"]) for e in [*entries, *local])
+    """N2: spend so far for the cap: the global ledger's total (a pending reservation
+    at its worst case, QA5-1), plus any attempt of ``out_dir``'s own ledger the global
+    one does not have (an ``--out`` directory written before the global ledger
+    existed, e.g. the 2026-11-24 smoke run). Invalid entries fail closed (QA5-2)."""
+    return spend.spend_so_far(ledger, out_dir / SPEND_LEDGER, str(out_dir.resolve()))
 
 
-def _ledger(out_dir: Path, run_id: str, attempt: int, cost: float, stopped_by: str | None,
-            source: str, global_ledger: Path | None = None) -> None:
-    """Append one attempt to ``out_dir``'s ledger and (N2) the global one, flushed."""
+def _local_ledger(out_dir: Path, entry: dict[str, Any]) -> None:
+    """Append one reconciled attempt to ``out_dir``'s own ledger (flushed, fsynced)."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    entry = {"run_id": run_id, "attempt": attempt, "cost_usd": cost,
-             "stopped_by": stopped_by, "price_source": source}
-    targets = [(out_dir / SPEND_LEDGER, entry)]
-    if global_ledger is not None:
-        targets.append((global_ledger, {**entry, "out": str(out_dir.resolve())}))
-    for path, line in targets:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(line) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
+    with (out_dir / SPEND_LEDGER).open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, allow_nan=False) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
 
 
 class CapturingSandbox:
@@ -395,9 +377,14 @@ def run_eval(
             "litellm's price map, so every run would cost $0 and the cap would enforce "
             "nothing; add the model's prices to configs/prices.yaml")
     worst = price.worst_run(cfg.budget.max_tokens)
-    # spend already recorded: the global ledger (N2), else this --out directory's
-    baseline = global_spend(cfg.spend_ledger, out_dir) if cfg.spend_ledger is not None \
-        else prior_spend(out_dir)
+    # QA5-1: every attempt reserves its worst case in ONE ledger under a file lock:
+    # the global ledger (N2), else this --out directory's. Read once up front so an
+    # invalid ledger refuses before anything runs (QA5-2: fail closed).
+    reserve_ledger = cfg.spend_ledger if cfg.spend_ledger is not None \
+        else out_dir / SPEND_LEDGER
+    local_ledger = out_dir / SPEND_LEDGER if cfg.spend_ledger is not None else None
+    out_key = str(out_dir.resolve())
+    spend.spend_so_far(reserve_ledger, local_ledger, out_key)
     context = _settings(cfg, _arm_context(cfg, arm_context), scorable, executor, out_dir)
     context, boxes = _observed(context)
     arms = [get_arm(name, context) for name in cfg.arms]
@@ -440,20 +427,37 @@ def run_eval(
             # QA3-2/V3: the hard cap is checked before EVERY attempt (retries
             # included) against the worst case of one attempt.
             nonlocal stopped
-            total = baseline + sum(spent)
-            if cfg.max_spend_usd is not None and total + worst > cfg.max_spend_usd:
-                stopped = (f"stopped at spend cap: ${total:.4f} spent, next attempt "
-                           f"estimated at worst ${worst:.4f}, cap ${cfg.max_spend_usd:.4f} "
-                           f"(before {run_id}, attempt {retry + 1})")
+            rid = spend.reserve(reserve_ledger, worst=worst, cap=cfg.max_spend_usd,
+                                out=out_key, run_id=run_id, attempt=retry + 1,
+                                price_source=price.source, local=local_ledger)
+            if rid is None:
+                total = spend.spend_so_far(reserve_ledger, local_ledger, out_key)
+                stopped = (f"stopped at spend cap: ${total:.4f} spent or reserved, next "
+                           f"attempt estimated at worst ${worst:.4f}, cap "
+                           f"${cfg.max_spend_usd:.4f} (before {run_id}, attempt {retry + 1})")
                 raise _SpendCapReached
-            # N9: a fresh oracle container for every attempt (retests and scoring
-            # of this attempt share it); nothing an earlier run started survives.
-            executor.prepare(case)
-            ws = executor.workspace(case, dest / f"try{retry}")
-            result = attempt(arm, case, exposure, ws)
+            entry = {"run_id": run_id, "attempt": retry + 1, "price_source": price.source}
+            try:
+                # N9: a fresh oracle container for every attempt (retests and scoring
+                # of this attempt share it); nothing an earlier run started survives.
+                executor.prepare(case)
+                ws = executor.workspace(case, dest / f"try{retry}")
+                result = attempt(arm, case, exposure, ws)
+            except BaseException:
+                # QA5-3: an attempt that raises may have paid for model calls: it stays
+                # charged at its reserved worst case.
+                charged = spend.settle(reserve_ledger, rid, cost=None, stopped_by=None)
+                if local_ledger is not None:
+                    _local_ledger(out_dir, {**entry, "cost_usd": charged,
+                                            "stopped_by": "exception",
+                                            "status": spend.CHARGED_ON_ERROR})
+                raise
             costs.append(spent[-1])
-            _ledger(out_dir, run_id, retry + 1, spent[-1], result.stopped_by, price.source,
-                    cfg.spend_ledger)
+            spend.settle(reserve_ledger, rid, cost=spent[-1], stopped_by=result.stopped_by)
+            if local_ledger is not None:
+                _local_ledger(out_dir, {**entry, "cost_usd": spent[-1],
+                                        "stopped_by": result.stopped_by,
+                                        "status": spend.SETTLED})
             if config_failure(result):
                 raise EvalAbortedError(
                     f"{run_id}: configuration error ({result.stop_reason}): check the "

@@ -136,8 +136,6 @@ def test_sequential_invocations_never_exceed_the_cap(
     assert _ledger_total(ledger) <= 0.85 + 1e-9
 
 
-@pytest.mark.xfail(strict=True, reason="QA5-1: the cap reads the global ledger once, at "
-                   "start; a concurrent invocation's spend is never seen, no reservation")
 def test_two_concurrent_invocations_cannot_jointly_exceed_the_cap(
     tmp_path: Path, prices: Path, make_case: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -161,18 +159,21 @@ def test_two_concurrent_invocations_cannot_jointly_exceed_the_cap(
     assert _ledger_total(ledger) <= 0.85 + 1e-9
 
 
-@pytest.mark.xfail(strict=True, reason="QA5-1: same race with real threads")
 def test_threaded_invocations_cannot_jointly_exceed_the_cap(
     tmp_path: Path, prices: Path, make_case: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Fixed by QA5-1 (worst-case reservations under a file lock). The original
+    barrier waited for all three invocations to be inside their first attempt at
+    once, i.e. three $0.40 reservations against a $0.85 cap, which the fix correctly
+    refuses; each attempt now overlaps the others by sleeping instead."""
+    import time
+
     ledger = tmp_path / "g.jsonl"
-    barrier = threading.Barrier(3)
     monkeypatch.setattr(run_mod, "validate_cases", lambda _ex, cs: (list(cs), {}))
 
     class Slow(Spender):
         def remediate(self, task: RemediationTask) -> RemediationResult:
-            if self.n == 0:
-                barrier.wait(timeout=10)  # all three have read the (empty) ledger
+            time.sleep(0.05)  # attempts of the three threads overlap
             return super().remediate(task)
 
     by_thread: dict[int, Spender] = {}
@@ -195,8 +196,6 @@ def test_threaded_invocations_cannot_jointly_exceed_the_cap(
     assert _ledger_total(ledger) <= 0.85 + 1e-9
 
 
-@pytest.mark.xfail(strict=True, reason="QA5-2: a NaN cost in the ledger makes every cap "
-                   "comparison False; the cap silently stops enforcing")
 def test_a_nan_ledger_entry_does_not_disable_the_cap(
     tmp_path: Path, prices: Path, make_case: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -211,8 +210,6 @@ def test_a_nan_ledger_entry_does_not_disable_the_cap(
     assert arm.n <= 2  # a valid ledger allows at most 2 attempts at $0.85
 
 
-@pytest.mark.xfail(strict=True, reason="QA5-2: ledger entries are not validated; a "
-                   "negative cost raises the effective cap")
 def test_a_negative_ledger_entry_does_not_raise_the_cap(
     tmp_path: Path, prices: Path, make_case: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -267,8 +264,6 @@ def test_the_cap_is_checked_before_every_retry(
     assert "spend cap" in summary["stopped"]
 
 
-@pytest.mark.xfail(strict=True, reason="QA5-3: an attempt that raises is never ledgered; "
-                   "the model calls it made before the exception are not counted")
 def test_an_attempt_that_raises_is_still_charged_to_the_ledger(
     tmp_path: Path, prices: Path, make_case: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -283,7 +278,7 @@ def test_an_attempt_that_raises_is_still_charged_to_the_ledger(
     with pytest.raises(KeyboardInterrupt):
         _go(tmp_path, "out", _cfg(prices, ledger, cap=10.0),
             [make_case("c1"), make_case("c2")])
-    # attempt 1 is ledgered; attempt 2 was started (and possibly paid) but has no line
+    # attempt 1 is ledgered; attempt 2 was started (and possibly paid): charged too
     assert len(ledger.read_text().splitlines()) == 2
 
 
@@ -305,7 +300,9 @@ def test_a_crash_keeps_the_ledger_and_the_scored_run(
             [make_case("c1"), make_case("c2")])
     assert len((tmp_path / "out" / "runs.jsonl").read_text().splitlines()) == 1
     assert (tmp_path / "out" / "summary.json").is_file()
-    assert _ledger_total(ledger) == pytest.approx(0.20)
+    # QA5-3 (decided 2026-11-26): the attempt that raised stays charged at its
+    # reserved worst case ($0.40), on top of the scored attempt's $0.20.
+    assert _ledger_total(ledger) == pytest.approx(0.60)
     arms["current"] = Spender()
     _go(tmp_path, "out", _cfg(prices, ledger, cap=10.0), [make_case("c1"), make_case("c2")])
     assert arms["current"].n == 1  # only c2 re-runs
@@ -447,8 +444,6 @@ def test_oracle_assets_refuse_a_symlink_to_the_env_file(tmp_path: Path) -> None:
         checked_assets([repo / "labs" / "c1" / "poc_link.sh"], repo, tmp_path / "work")
 
 
-@pytest.mark.xfail(strict=True, reason="QA5-4: a work root that CONTAINS the repo is "
-                   "mounted rw into the oracle container with .env; no check refuses it")
 def test_a_work_root_containing_the_repo_is_refused(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     work_root = tmp_path  # e.g. --out ~ with the repo at ~/work/ARES -> ~/work
