@@ -47,6 +47,7 @@ def _pub(case_id: str = "pub-1", **over: Any) -> dict[str, Any]:
         "corpus": "C-pub",
         "comments": "clean",
         "split": "dev",
+        "exposure_tier": "saturated",
         "source": "cases/c1/src",
         "report": {"blind": "IDOR on /o", "full": "IDOR on /o, PoC attached"},
         "ground_truth": {
@@ -72,6 +73,7 @@ def _big(case_id: str = "big-1", **over: Any) -> dict[str, Any]:
         "base": "lib@abc123",
         "corpus": "C-big",
         "split": "dev",
+        "exposure_tier": "saturated",
         "source": "cases/big/src",
         "report": {"issue": "f() returns the wrong value"},
         "ground_truth": {

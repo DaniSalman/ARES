@@ -91,6 +91,69 @@ def cluster_bootstrap(
     )
 
 
+@dataclass(frozen=True)
+class WeightedCI:
+    estimate: float
+    low: float
+    high: float
+    n_cases: dict[str, int]  # per stratum
+    weights: dict[str, float]
+    n_resamples: int
+    seed: int
+
+
+def _weighted_mean(cases: Sequence[tuple[float, float]]) -> float:
+    total = sum(w for _, w in cases)
+    return sum(v * w for v, w in cases) / total
+
+
+def weighted_stratified_bootstrap(
+    per_case: Mapping[str, Sequence[float]],
+    strata: Mapping[str, str],
+    weights: Mapping[str, float],
+    *,
+    n_resamples: int = 10_000,
+    seed: int = 0,
+    level: float = 0.95,
+) -> WeightedCI:
+    """Case-weighted mean of per-case rates, with a stratified case-level bootstrap.
+
+    Spec "Exposure tiers and the weighted pooled score": each case's rate is the
+    mean of its repetitions and carries the weight of its stratum (per case, never
+    per run). Each resample draws, within every stratum, as many whole cases (with
+    replacement) as the stratum has. With equal weights the estimate is the plain
+    mean of per-case means. Deterministic for a given ``seed``.
+    """
+    groups: dict[str, list[float]] = {}
+    for case, values in sorted(per_case.items()):
+        if not values:
+            continue
+        stratum = strata[case]
+        if stratum not in weights or weights[stratum] <= 0:
+            raise ValueError(f"no positive weight for stratum {stratum!r} (case {case})")
+        groups.setdefault(stratum, []).append(sum(values) / len(values))
+    if not groups:
+        raise ValueError("no cases")
+    pairs = [(v, float(weights[st])) for st, vals in sorted(groups.items()) for v in vals]
+    rng = random.Random(seed)  # noqa: S311 - statistical resampling, not crypto
+    stats = []
+    for _ in range(n_resamples):
+        sample = [(vals[rng.randrange(len(vals))], float(weights[st]))
+                  for st, vals in sorted(groups.items()) for _ in vals]
+        stats.append(_weighted_mean(sample))
+    stats.sort()
+    alpha = (1 - level) / 2
+    return WeightedCI(
+        estimate=_weighted_mean(pairs),
+        low=_percentile(stats, alpha),
+        high=_percentile(stats, 1 - alpha),
+        n_cases={st: len(vals) for st, vals in sorted(groups.items())},
+        weights={st: float(weights[st]) for st in sorted(groups)},
+        n_resamples=n_resamples,
+        seed=seed,
+    )
+
+
 # --------------------------------------------------------------------------- #
 # 2.6b Paired tests and multiplicity
 # --------------------------------------------------------------------------- #

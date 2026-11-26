@@ -472,3 +472,38 @@ ledgered probe ($0.000003, 9 tokens) of `deepseek/deepseek-chat` returned
 `response.model = "deepseek-flash"`. The dev-screen records predate the field, so
 the model behind them is not recorded. The requested model name is unchanged, to
 keep the comparison with the screen fair.
+
+### 7.3 Exposure tiers and the weighted pooled score (amendment 2026-11-26, before the freeze tag)
+
+Every manifest case now declares `exposure_tier`. A case is `unseen` when no
+public solution exists that a model could have trained on. These are the OWASP
+`C-priv` cases, the HTB reconstructions (`pattern_public: true`), private
+real-world baselines (local manifests only) and post-cutoff CVE cases. A case is
+`saturated` when it comes from a public benchmark or has a public solution. These
+are XBEN and OWASP `C-pub` 009–012. A case with `upstream_saturated: true` must be
+`saturated`, and a manifest case without a tier fails to load. The tier changes
+neither a case's split nor its content.
+
+- **Confirmatory set.** H1, H2a and H2b use only post-freeze `test` runs on
+  `unseen` cases. If any such run lacks a recorded tier, the analysis is refused.
+  With the current manifest, the set is 8 cases: owasp-002, -004, -005, -007 and
+  -008, plus htb-cap, htb-doubletake and htb-makesense. With 8 pairs, the exact
+  two-sided sign test is significant only when all 8 cases point the same way
+  (p = 0.0078 < α/3). With 7 of 8, p = 0.070. All three hypotheses can therefore
+  detect only uniform effects. 80% power needs each case to favour the predicted
+  arm with probability ≥ 0.973.
+- **Saturated slice.** This slice is secondary and descriptive.
+- **Weighted pooled score (descriptive).** This score is computed per arm,
+  condition and metric (poc_blocked, available_fix, strict_fix):
+  - The score is the case-weighted mean of per-case rates. An `unseen` case has
+    weight 2 and a `saturated` case has weight 1.
+  - Weights apply per case, so repetitions do not change a case's weight. With
+    equal weights, the score is the plain mean of per-case rates.
+  - The 95% interval comes from a case-level bootstrap stratified by tier. Each
+    resample draws, within each tier, as many whole cases (with replacement) as
+    the tier has. The bootstrap uses the report's fixed seed and resample count.
+  - The weights are the constant `EXPOSURE_WEIGHTS` in
+    `src/ares/eval/blue/protocol.py`, `{"saturated": 1.0, "unseen": 2.0}`.
+    Serialised as sorted, compact JSON, it has
+    sha256 `77be75f6de121091b15876067e6f0a58b5f6cb6fdde771f89b3c06ab0f4ed326`.
+    A test checks this hash against the constant.

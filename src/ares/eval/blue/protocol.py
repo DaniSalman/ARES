@@ -19,6 +19,22 @@ Exposure = Literal["blind", "full", "n/a"]  # n/a: C-big (issue-text report)
 Corpus = Literal["C-pub", "C-priv", "C-mut", "C-var", "C-dec", "C-big"]
 Comments = Literal["clean", "A", "B"]
 Split = Literal["dev", "test"]
+# Spec "Exposure tiers and the weighted pooled score": unseen = no public solution a
+# model could have trained on; saturated = public benchmark or solution.
+ExposureTier = Literal["unseen", "saturated"]
+# Pre-registered pooled-score weights (per case, never per run); their SHA-256
+# (exposure_weights_sha256) is recorded in docs/EVALUATION.md section 7.3.
+EXPOSURE_WEIGHTS: dict[str, float] = {"unseen": 2.0, "saturated": 1.0}
+
+
+def exposure_weights_sha256(weights: dict[str, float] | None = None) -> str:
+    """SHA-256 of the canonical JSON of the weights (sorted keys, no spaces)."""
+    import hashlib
+    import json
+
+    w = EXPOSURE_WEIGHTS if weights is None else weights
+    blob = json.dumps(w, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(blob).hexdigest()
 
 BASE_TOOLS: frozenset[str] = frozenset({"read", "search", "edit", "shell", "run_tests"})
 # Pre-registered: every arm, baseline-harness included, samples at this one temperature.
@@ -277,6 +293,8 @@ class RunRecord(_Model):
     case_id: str
     corpus: Corpus
     split: Split
+    # None: a record from before the field (treated as unknown, never as unseen)
+    exposure_tier: ExposureTier | None = None
     comments: Comments = "clean"
     sibling_group: str | None = None  # clean case id shared by clean/A/B versions
     mutation_of: str | None = None

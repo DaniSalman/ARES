@@ -59,6 +59,7 @@ def _record(
         "split": "dev",
         "repetition": 0,
         "commit": "c0ffee",
+        "exposure_tier": "unseen",
         "result": RemediationResult(diff=diff, **(result or {})),
         "oracles": OracleOutcomes(**oracles),
     }

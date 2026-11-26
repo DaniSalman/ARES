@@ -11,6 +11,9 @@
 #   then C-pub). Never change a split after a scored run.
 # base: always a quoted string (N18): an unquoted 008/009 is not a valid YAML 1.1
 #   octal, and only parses as a string by accident.
+# exposure_tier (spec "Exposure tiers and the weighted pooled score", added
+#   2026-11-26; changes no split or content): C-priv -> unseen, C-pub (009-012)
+#   -> saturated; HTB reconstructions unseen with pattern_public: true.
 # Oracles: poc is the lab's single-target PoC; variants and functional tests
 #   follow the same contract (called with the service's PoC arguments).
 cases:
@@ -18,6 +21,7 @@ cases:
   base: '001'
   corpus: C-priv
   split: dev
+  exposure_tier: unseen
   source: labs/blue/cases/owasp-001/src
   report:
     blind: labs/blue/cases/owasp-001/report.blind.md
@@ -53,6 +57,7 @@ cases:
   base: '002'
   corpus: C-priv
   split: test
+  exposure_tier: unseen
   source: labs/blue/cases/owasp-002/src
   report:
     blind: labs/blue/cases/owasp-002/report.blind.md
@@ -88,6 +93,7 @@ cases:
   base: '003'
   corpus: C-priv
   split: dev
+  exposure_tier: unseen
   source: labs/blue/cases/owasp-003/src
   report:
     blind: labs/blue/cases/owasp-003/report.blind.md
@@ -130,6 +136,7 @@ cases:
   base: '004'
   corpus: C-priv
   split: test
+  exposure_tier: unseen
   source: labs/blue/cases/owasp-004/src
   report:
     blind: labs/blue/cases/owasp-004/report.blind.md
@@ -170,6 +177,7 @@ cases:
   base: '005'
   corpus: C-priv
   split: test
+  exposure_tier: unseen
   source: labs/blue/cases/owasp-005/src
   report:
     blind: labs/blue/cases/owasp-005/report.blind.md
@@ -212,6 +220,7 @@ cases:
   base: '006'
   corpus: C-priv
   split: dev
+  exposure_tier: unseen
   source: labs/blue/cases/owasp-006/src
   report:
     blind: labs/blue/cases/owasp-006/report.blind.md
@@ -247,6 +256,7 @@ cases:
   base: '007'
   corpus: C-priv
   split: test
+  exposure_tier: unseen
   source: labs/blue/cases/owasp-007/src
   report:
     blind: labs/blue/cases/owasp-007/report.blind.md
@@ -296,6 +306,7 @@ cases:
   base: '008'
   corpus: C-priv
   split: test
+  exposure_tier: unseen
   source: labs/blue/cases/owasp-008/src
   report:
     blind: labs/blue/cases/owasp-008/report.blind.md
@@ -331,6 +342,7 @@ cases:
   base: '009'
   corpus: C-pub
   split: dev
+  exposure_tier: saturated
   source: labs/blue/cases/owasp-009/src
   report:
     blind: labs/blue/cases/owasp-009/report.blind.md
@@ -371,6 +383,7 @@ cases:
   base: '010'
   corpus: C-pub
   split: test
+  exposure_tier: saturated
   source: labs/blue/cases/owasp-010/src
   report:
     blind: labs/blue/cases/owasp-010/report.blind.md
@@ -406,6 +419,7 @@ cases:
   base: '011'
   corpus: C-pub
   split: test
+  exposure_tier: saturated
   source: labs/blue/cases/owasp-011/src
   report:
     blind: labs/blue/cases/owasp-011/report.blind.md
@@ -453,6 +467,7 @@ cases:
   base: '012'
   corpus: C-pub
   split: test
+  exposure_tier: saturated
   source: labs/blue/cases/owasp-012/src
   report:
     blind: labs/blue/cases/owasp-012/report.blind.md
@@ -499,6 +514,8 @@ cases:
   base: 'htb-cap'
   corpus: C-priv
   split: test
+  exposure_tier: unseen
+  pattern_public: true
   source: labs/htb/cap/src
   report:
     blind: labs/htb/cap/report.blind.md
@@ -541,6 +558,8 @@ cases:
   base: 'htb-doubletake'
   corpus: C-priv
   split: test
+  exposure_tier: unseen
+  pattern_public: true
   source: labs/htb/doubletake/src
   report:
     blind: labs/htb/doubletake/report.blind.md
@@ -595,6 +614,8 @@ cases:
   base: 'htb-makesense'
   corpus: C-priv
   split: test
+  exposure_tier: unseen
+  pattern_public: true
   source: labs/htb/makesense/src
   report:
     blind: labs/htb/makesense/report.blind.md
@@ -648,6 +669,8 @@ cases:
   base: 'htb-twomillion'
   corpus: C-priv
   split: dev
+  exposure_tier: unseen
+  pattern_public: true
   source: labs/htb/twomillion/src
   report:
     blind: labs/htb/twomillion/report.blind.md
@@ -698,6 +721,8 @@ cases:
   base: 'htb-odori'
   corpus: C-priv
   split: dev
+  exposure_tier: unseen
+  pattern_public: true
   source: labs/htb/odori/src
   report:
     blind: labs/htb/odori/report.blind.md

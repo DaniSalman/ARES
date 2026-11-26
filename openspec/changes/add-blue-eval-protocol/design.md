@@ -537,3 +537,12 @@ re-running anything.
 4. **Human labels (§2.1).** Two team members label independently and blind to
    the arm. A third resolves disagreements. If a member is unavailable, the κ
    calibration is reported with the labels that exist and says so.
+5. **Exposure tiers (amendment 2026-11-26, before the freeze tag).**
+   - Every case declares `exposure_tier: unseen | saturated`.
+   - H1, H2a and H2b use the `unseen` `test` cases only. The `saturated` slice is
+     secondary.
+   - The report adds a descriptive weighted pooled score per arm and metric:
+     - weights are unseen 2, saturated 1, applied per case;
+     - the interval comes from a tier-stratified case-level bootstrap.
+   - The weights are `EXPOSURE_WEIGHTS`. Their sha256 is recorded in
+     `docs/EVALUATION.md` §7.3.

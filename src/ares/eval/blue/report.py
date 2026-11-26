@@ -27,8 +27,14 @@ from typing import Any
 from ares.eval.blue import metrics as m
 from ares.eval.blue.cases import BlueCase
 from ares.eval.blue.confirmatory import confirmatory_summary
-from ares.eval.blue.protocol import RunRecord, read_jsonl, write_jsonl
-from ares.eval.blue.stats import cluster_bootstrap, sign_test
+from ares.eval.blue.protocol import (
+    EXPOSURE_WEIGHTS,
+    RunRecord,
+    exposure_weights_sha256,
+    read_jsonl,
+    write_jsonl,
+)
+from ares.eval.blue.stats import cluster_bootstrap, sign_test, weighted_stratified_bootstrap
 
 SCHEMA = "ares-blue-summary/1"
 N_RESAMPLES = 2000
@@ -247,6 +253,51 @@ def _tests(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[str, Any]
             "runs_with_tests": len(vals)}
 
 
+POOLED_METRICS = (("poc_blocked", "f2"), ("available_fix", "available_fix"),
+                  ("strict_fix", "strict_fix"))
+
+
+def _tier(r: RunRecord, inputs: ReportInputs) -> str | None:
+    if r.exposure_tier is not None:
+        return r.exposure_tier
+    case = inputs.cases.get(r.case_id)
+    return case.exposure_tier if case is not None else None
+
+
+def pooled_block(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[str, Any] | None:
+    """Spec "Exposure tiers and the weighted pooled score" (descriptive).
+
+    The case-weighted mean of per-case rates (unseen 2, saturated 1; weights per
+    case, never per run) with a tier-stratified case-level bootstrap interval.
+    Runs whose case has no tier are left out and listed.
+    """
+    tiers: dict[str, str] = {}
+    untiered: set[str] = set()
+    for r in records:
+        t = _tier(r, inputs)
+        if t is None:
+            untiered.add(r.case_id)
+        else:
+            tiers[r.case_id] = t
+    recs = [r for r in records if r.case_id in tiers]
+    if not recs:
+        return None
+    out: dict[str, Any] = {
+        "label": "descriptive", "weights": dict(sorted(EXPOSURE_WEIGHTS.items())),
+        "weights_sha256": exposure_weights_sha256(),
+        "untiered_cases": sorted(untiered), "metrics": {}}
+    for name, attr in POOLED_METRICS:
+        values = m.case_values(recs, _stage(attr))
+        ci = weighted_stratified_bootstrap(values, tiers, EXPOSURE_WEIGHTS,
+                                           n_resamples=inputs.n_resamples, seed=inputs.seed)
+        per_tier = {t: [sum(v) / len(v) for c, v in values.items() if tiers[c] == t and v]
+                    for t in sorted(set(tiers.values()))}
+        out["metrics"][name] = {
+            "estimate": ci.estimate, "ci": [ci.low, ci.high], "cases": ci.n_cases,
+            "tier_means": {t: sum(v) / len(v) for t, v in per_tier.items() if v}}
+    return out
+
+
 def condition_block(key: m.ConditionKey, records: Sequence[RunRecord],
                     inputs: ReportInputs) -> dict[str, Any]:
     sec = [r for r in records if r.corpus != "C-big"]
@@ -258,6 +309,7 @@ def condition_block(key: m.ConditionKey, records: Sequence[RunRecord],
         block["funnel"].update({c: rate_entry(sec, _stage(c), inputs) for c in COMPOSITES})
     block["headline"] = {"full": _headline(sec, inputs),
                          "v1_subset": _headline(m.v1_subset(sec), inputs)}
+    block["pooled"] = pooled_block(sec, inputs)
     block["general_fix"] = rate_entry(big, _stage("general_fix"), inputs) if big else None
     block["cost"] = _cost(records)
     block["cost_latency"] = _cost_latency(records, inputs)
@@ -557,6 +609,23 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
         L += [f"### {name}", ""]
         L += [f"- {json.dumps(r, sort_keys=True)}" for r in sl[name]] or [
             sl.get("note", "No runs.")]
+        L.append("")
+    pooled = [(c, c["pooled"]) for c in conds if c.get("pooled")]
+    if pooled:
+        L += ["## Weighted pooled score (descriptive)", "",
+              "Case-weighted mean of per-case rates, unseen 2 : saturated 1 (weights per "
+              f"case; sha256 {pooled[0][1]['weights_sha256'][:12]}), 95% tier-stratified "
+              "case-level bootstrap. Confirmatory tests use the unseen test cases only.", ""]
+        L += _table(["arm / condition", "metric", "cases (unseen/saturated)", "pooled [95% CI]",
+                     "unseen mean", "saturated mean", "untiered cases"],
+                    [[_cond_name(c["condition"]), name,
+                      f"{v['cases'].get('unseen', 0)}/{v['cases'].get('saturated', 0)}",
+                      f"{100 * v['estimate']:.1f}% [{100 * v['ci'][0]:.1f}, "
+                      f"{100 * v['ci'][1]:.1f}]",
+                      _num(v["tier_means"].get("unseen"), pct=True),
+                      _num(v["tier_means"].get("saturated"), pct=True),
+                      len(p["untiered_cases"])]
+                     for c, p in pooled for name, v in p["metrics"].items()])
         L.append("")
     L += ["## Cost", ""]
     L += _table(["arm / condition", "runs", "total $", "$ per strict fix", "tokens in/out/cached",

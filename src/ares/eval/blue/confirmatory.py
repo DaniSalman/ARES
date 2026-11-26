@@ -16,6 +16,11 @@ difference has the predicted sign. All three are in the reference condition
 (``clean`` comments, base tools only); H1 compares ``blind`` runs, H2a/H2b
 compare ``full`` against ``blind`` on ``ares-blue-single``. Everything else in
 the report is descriptive.
+
+Pre-registration amendment (2026-11-26, before the freeze tag): only runs on
+``unseen`` cases enter H1, H2a and H2b; ``saturated`` cases (public benchmarks
+and solutions) are a secondary, descriptive slice. A run without a recorded
+``exposure_tier`` refuses the analysis rather than being guessed into a tier.
 """
 
 from __future__ import annotations
@@ -122,6 +127,13 @@ def confirmatory_analysis(
             f"{len(pre)} test-split run(s) predate the freeze tag ({shown}); "
             "remove them or re-run after the tag")
     recs = [r for r in m.confirmatory(records, descends_from_freeze) if _reference(r)]
+    untiered = sorted({r.case_id for r in recs if r.exposure_tier is None})
+    if untiered:  # pre-registration amendment: the tier decides membership
+        shown = ", ".join(untiered[:5]) + (" ..." if len(untiered) > 5 else "")
+        raise ConfirmatoryRefusedError(
+            f"{len(untiered)} test case(s) have runs without an exposure_tier ({shown}); "
+            "the confirmatory set is the unseen cases only")
+    recs = [r for r in recs if r.exposure_tier == "unseen"]
     problems = m.comparability_problems(recs)  # V12: temperature 0.7, one model
     if problems:
         raise ConfirmatoryRefusedError("; ".join(problems))

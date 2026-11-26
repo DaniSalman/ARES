@@ -351,6 +351,7 @@ class Execution:
             raise ValueError(f"run on {case.id} was {self.status}, not scored: {self.reason}")
         return RunRecord(
             run_id=run_id, arm=arm, case_id=case.id, corpus=case.corpus, split=case.split,
+            exposure_tier=case.exposure_tier,
             comments=case.comments, sibling_group=case.sibling_of or case.id,
             mutation_of=case.mutation_of, base=case.base,
             exposure="n/a" if case.corpus == "C-big" else exposure, tools=tools,

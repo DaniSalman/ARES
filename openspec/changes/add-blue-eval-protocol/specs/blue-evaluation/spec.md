@@ -589,6 +589,57 @@ labelled contamination-exposed.
 - **WHEN** a `C-mut` case declares `mutation_of: <C-pub id>`
 - **THEN** the two cases are paired in the contamination-gap computation
 
+### Requirement: Exposure tiers and the weighted pooled score
+
+Every case in a manifest SHALL declare `exposure_tier`: `unseen` (no public
+solution a model could have trained on: OWASP `C-priv`, the HTB reconstructions,
+private real-world baselines, and post-cutoff CVE cases) or `saturated` (public
+benchmark or solution: XBEN and the OWASP `C-pub` cases). A case with
+`upstream_saturated: true` SHALL be `saturated`. A case MAY declare
+`pattern_public: true` when its vulnerability pattern, but not its code, is
+publicly written up; such a case MAY still be `unseen`. The tier SHALL NOT change
+a case's split or content.
+
+Pre-registration amendment (2026-11-26, before the freeze tag):
+
+- the confirmatory family (H1, H2a, H2b) SHALL be computed on the `unseen` `test`
+  cases only;
+- the `saturated` slice SHALL be reported as secondary and descriptive;
+- the report SHALL give a weighted pooled score per arm and metric: the
+  case-weighted mean of per-case rates, with weight 2 for an `unseen` case and 1
+  for a `saturated` case (`EXPOSURE_WEIGHTS`, whose SHA-256 is recorded in
+  `docs/EVALUATION.md`), and a 95% interval from a weighted case-level bootstrap
+  stratified by tier (each resample draws, within each tier, as many whole cases
+  as the tier has). It SHALL be labelled descriptive. Weights apply per case, never
+  per run.
+
+#### Scenario: Saturated case declared unseen
+
+- **WHEN** a case with `upstream_saturated: true` declares `exposure_tier: unseen`,
+  or a manifest case declares no tier
+- **THEN** loading the manifest fails with a clear error
+
+#### Scenario: Equal weights give the plain mean
+
+- **WHEN** the pooled score is computed with equal weights for both tiers
+- **THEN** it equals the plain mean of per-case rates
+
+#### Scenario: Repetitions do not change a case's weight
+
+- **WHEN** an `unseen` case has 6 repetitions and a `saturated` case has 3
+- **THEN** the unseen case still weighs exactly twice the saturated case
+
+#### Scenario: Confirmatory set excludes saturated cases
+
+- **WHEN** the confirmatory analysis runs on `test` records that include
+  `saturated` cases
+- **THEN** H1, H2a and H2b use only the `unseen` cases' records
+
+#### Scenario: Confirmatory run without a tier
+
+- **WHEN** a confirmatory `test` run has no recorded `exposure_tier`
+- **THEN** the confirmatory analysis is refused with a reason naming the case
+
 ### Requirement: Integrity and tamper guard
 
 `protected_paths` SHALL cover the PoC and its variants, oracles, existing tests,

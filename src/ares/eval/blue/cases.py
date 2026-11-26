@@ -23,7 +23,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from ares.eval.blue.equivalence import compare_trees
 from ares.eval.blue.lint import lint_split, lint_version_a_tree
-from ares.eval.blue.protocol import FINDING_VERDICTS, Comments, Corpus, ProtectedPath, Split
+from ares.eval.blue.protocol import (
+    FINDING_VERDICTS,
+    Comments,
+    Corpus,
+    ExposureTier,
+    ProtectedPath,
+    Split,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_MANIFEST = REPO_ROOT / "labs" / "blue" / "manifest.yaml"
@@ -190,12 +197,19 @@ class BlueCase(_M):
     upstream_saturated: bool = False
     opaque_id: str | None = None  # the only id a Blue arm sees for the case
     service: CaseService | None = None  # start recipe when base is not an OWASP lab
+    # Spec "Exposure tiers and the weighted pooled score" (required in a manifest,
+    # checked by load_manifest; optional here so a model can be built in tests).
+    exposure_tier: ExposureTier | None = None
+    pattern_public: bool = False  # the pattern (not the code) is publicly written up
 
     @model_validator(mode="after")
     def _contamination_rules(self) -> BlueCase:
         """``upstream_saturated`` cases need an ``opaque_id`` that hides the upstream id."""
         if self.upstream_saturated and not self.opaque_id:
             raise ValueError(f"case {self.id}: upstream_saturated needs opaque_id")
+        if self.upstream_saturated and self.exposure_tier == "unseen":
+            raise ValueError(f"case {self.id}: upstream_saturated cases are saturated, "
+                             "not unseen")
         if self.opaque_id is not None:
             oid = self.opaque_id
             if not OPAQUE_ID_RE.fullmatch(oid):
@@ -366,7 +380,9 @@ def load_manifest(
         manifest = BlueManifest.model_validate(data)
     except ValidationError as exc:
         raise ManifestError(f"invalid manifest {path}:\n{exc}") from exc
-    problems = validate_paths(manifest, root)
+    problems = [f"{c.id}: no exposure_tier (unseen | saturated)" for c in manifest.cases
+                if c.exposure_tier is None]
+    problems += validate_paths(manifest, root)
     problems += validate_deception(manifest, root)
     problems += lint_split(manifest.cases)
     if problems:
