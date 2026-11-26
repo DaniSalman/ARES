@@ -659,6 +659,20 @@ SHALL run in an identical container sandbox that:
 - passes an egress self-test, in which a connection to a non-allowlisted
   address (192.0.2.1, TEST-NET-1) fails, before any scored run.
 
+The oracle container mounts the evaluation's work root (`<--out>/work`)
+read-write. The evaluator SHALL refuse a work root that is the repository or
+contains it. It SHALL also refuse an existing, non-empty work root that ARES
+did not create, meaning it lacks the `.ares-work-root` marker. The evaluator
+SHALL create the work root and write the marker before the first mount. A
+restart of the oracle container within one evaluation SHALL re-check only
+the repository rule, because arm-derived code can touch the marker.
+
+#### Scenario: A foreign directory is never mounted read-write
+
+- **WHEN** `--out` names a directory whose `work/` already exists, is
+  non-empty, and has no `.ares-work-root` marker
+- **THEN** the evaluation is refused before any container starts
+
 #### Scenario: Out-of-scope oracle target refused
 
 - **WHEN** a case's oracle target is not on the allowlist
@@ -784,19 +798,69 @@ rather than score a failed fix. A model content error (for example a context
 length error) SHALL be scored, with `stopped_by` recorded.
 
 The evaluator SHALL enforce a hard spend cap when one is set (run config, CLI
-flag or `ARES_MAX_SPEND_USD`): before each run, if the spend so far (every
-attempt's cost) plus one estimated run (the largest run cost seen, or the whole
-token budget at the dearer rate before any run) would exceed the cap, it SHALL
-stop, write the records and report so far, and mark the report as stopped at
-the spend cap.
+flag `--max-spend-usd` or `ARES_MAX_SPEND_USD`):
+
+- The cap SHALL be a finite, positive amount; any other value SHALL be refused.
+- The CLI SHALL refuse a run on a priced model when no cap is set (fail closed).
+  A cap on an unpriced model SHALL be refused.
+- Before EVERY attempt, retries included, the evaluator SHALL check the spend so
+  far plus that attempt's worst case against the cap. The worst case is the
+  whole token budget at the dearer of the input and output prices. If the
+  attempt would exceed the cap, the evaluator SHALL stop, write the records and
+  report so far, and mark the report as stopped at the spend cap.
+- The spend so far SHALL be read from ONE global, user-level ledger
+  (`--spend-ledger`, else `ARES_SPEND_LEDGER`, else `~/.ares/spend.jsonl`),
+  shared by every `--out` directory, clone and git worktree. Entries of an
+  `--out` directory's own legacy ledger that the global ledger lacks SHALL be
+  added. The ledger path SHALL be resolved, so a symlink and its target share
+  one ledger and one lock.
+- The check SHALL be a reservation. Under an exclusive file lock, the evaluator
+  re-reads the ledger, checks the cap, and appends a `reserved` line at the
+  worst case. After the attempt, the line SHALL be rewritten to the actual cost
+  (`settled`). A reservation SHALL count at its worst case until it is settled,
+  so concurrent invocations cannot jointly exceed the cap. An attempt that
+  raises SHALL stay charged at its worst case (`charged_on_error`).
+- A ledger line that is not a JSON object, or whose cost is missing,
+  non-numeric, non-finite or negative, SHALL refuse the evaluation (fail
+  closed).
+- `ares eval spend pending` SHALL list reservations still at their worst case.
+  `ares eval spend reconcile <reservation> --cost <usd>` SHALL rewrite one
+  still-`reserved` line, under the lock, to `reconciled` at the given cost
+  (finite and non-negative). It is the documented way to release the
+  reservation of a killed process. A settled or reconciled line SHALL NOT be
+  rewritten again.
 
 The report SHALL include cost per `strict_fix` for each arm.
 
 #### Scenario: Spend cap stops cleanly
 
-- **WHEN** the next run could push the evaluation's spend over the cap
-- **THEN** no further run starts, and the report of the runs so far says it
+- **WHEN** the next attempt (a retry included) could push the spend over the
+  cap at its worst case
+- **THEN** it does not start, and the report of the runs so far says it
   stopped at the spend cap
+
+#### Scenario: Concurrent invocations share one cap
+
+- **WHEN** several invocations reserve attempts on the same global ledger at
+  the same time
+- **THEN** the reserved and settled amounts together never exceed the cap
+
+#### Scenario: A failed or killed attempt stays charged
+
+- **WHEN** an attempt raises, or its process is killed before it settles
+- **THEN** its line keeps the worst-case amount (`charged_on_error` or
+  `reserved`) until a settle, or a manual `ares eval spend reconcile`
+
+#### Scenario: Invalid cap or ledger fails closed
+
+- **WHEN** the cap is NaN, infinite, zero or negative, or a ledger line has a
+  non-finite or negative cost
+- **THEN** the evaluation is refused before any attempt
+
+#### Scenario: Priced model without a cap
+
+- **WHEN** `ares eval blue` is run on a priced model with no cap set
+- **THEN** it is refused before any sandbox starts
 
 #### Scenario: Cost per strict fix
 

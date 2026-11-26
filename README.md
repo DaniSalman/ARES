@@ -76,6 +76,7 @@ git clone https://github.com/DaniSalman/ARES.git && cd ARES
 python -m venv .venv && . .venv/Scripts/activate   # bin/activate on macOS/Linux
 pip install -e ".[dev]"
 cp .env.example .env         # fill in model + target config (never commit .env)
+ares --env-file .env eval blue --help   # the CLI reads .env itself (parsed, never sourced)
 pytest && openspec validate --all
 ```
 

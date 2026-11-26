@@ -377,6 +377,12 @@ under-counted when it uses them.
 - Oracles run in a separate, fresh container per run attempt that mounts the
   work root plus the case's oracle assets read-only, never the repo root,
   `fixed/` or `.env` (before M3-fix N9 the oracle container mounted the repo).
+- The oracle container's read-write work root (`<--out>/work`) must be new,
+  empty, or ARES-created, which means it carries the `.ares-work-root` marker
+  (QA6-3). It may also never be, or contain, the repository (QA5-4). The
+  2026-11-26 screen's `--out` directories predate the marker, so a resume in
+  them is refused. A later screen (for example `ares-blue-sample`) must use a
+  new `--out`.
 - The V7 Verify guard (no workspace writes during the Verify and Report phases
   of `ares-blue-phased`) can be bypassed by a background process that outlives
   its command (reaped after each Verify command since QA4-1) or by a test-path

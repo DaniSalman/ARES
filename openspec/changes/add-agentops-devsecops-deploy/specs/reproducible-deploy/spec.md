@@ -31,6 +31,11 @@ It SHALL never copy `.env` into the image.
 Every published port SHALL bind `127.0.0.1`, and no image reference SHALL
 float.
 
+On the host, the CLI SHALL read `.env` only through `ares --env-file .env`.
+That flag parses `KEY=VALUE` lines into the CLI's own process. No shell
+sources the file, and variables already set win. The `Makefile` SHALL use
+it, and SHALL never source `.env` as shell.
+
 #### Scenario: A port open on all interfaces fails the test
 
 - **WHEN** a service publishes `3000:3000` or `0.0.0.0:3000:3000`
