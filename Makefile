@@ -28,7 +28,7 @@ eval-dev:  ## the pre-registered dev screen on the host (needs .env and the sand
 scan:  ## the pinned scanners, on a `git archive` export of the tracked files only
 	@# The export streams into each scanner container and lives only in its
 	@# filesystem (--rm), so nothing is left on the host; works in git worktrees.
-	git archive HEAD | docker run --rm -i --entrypoint sh $(SEMGREP) -c \
+	git archive HEAD | docker run --rm -i -e SEMGREP_SRC_DIRECTORY=/tmp/src --entrypoint sh $(SEMGREP) -c \
 	  'mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && semgrep scan --metrics=off \
 	  --disable-version-check --config p/python --config p/security-audit --config p/secrets \
 	  --exclude labs --exclude exercises --error'

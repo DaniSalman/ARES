@@ -52,13 +52,17 @@
   `[store]` extra.
   Tests: `tests/store/`. The migration goes up and down on a temp DB, the
   import is idempotent, and a changed record is refused without `--replace`.
-- [ ] 3.4 PARTIAL (2026-11-26). Live check; done so far: `docker compose config
-  --quiet` passes, Juice Shop answered 200 on `127.0.0.1:3000`, the LAN address
-  and `[::1]` were refused, and `make down` stopped it. Not done: the image build
-  passed the hashed install (`--require-hashes`, 114 pins) but failed at the
-  runtime-stage copy, because the host disk filled up (Docker storage I/O
-  errors). The observability profile was not started for the same reason. Rerun
-  `make build` and the observability check once space is freed. Live check:
-  - build the ARES image;
-  - `docker compose config`;
-  - Juice Shop answers on `127.0.0.1:3000` and nothing else, then stop it.
+- [x] 3.4 Live check (2026-11-26):
+  - `make build`: the image builds from the hashed lock and runs as uid
+    10001; `/out` and the `ares-out` volume are writable; the mounted repo is
+    read-only;
+  - `docker compose config --quiet` passes;
+  - Juice Shop answered on `127.0.0.1:3000` only (the LAN address and `[::1]`
+    were refused), then `make down`;
+  - the observability profile: Jaeger on `127.0.0.1:16686`, OTLP/HTTP on
+    `127.0.0.1:4318`, nothing on the LAN address. One FakeLLM loop with export
+    on (no model call) produced its `chat` and `execute_tool` spans in Jaeger.
+    The first collector pull, made while the disk was full, was corrupt
+    (SIGSEGV); it was re-pulled by the same digest;
+  - `make scan`: semgrep 0 findings (239 rules, 193 files); gitleaks
+    179 commits (all refs), no leaks; trivy fs and config 0.
