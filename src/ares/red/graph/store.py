@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 from ares.findings import Finding
 from ares.red.confirm import confirm as _default_confirm
 from ares.red.graph.identity import natural_key, validate_asset
-from ares.red.graph.lineage import validate_edge
+from ares.red.graph.lineage import IllegalEdge, validate_edge
 from ares.red.graph.states import IllegalTransition, legal_states, transition
 from ares.red.graph.types import AssetType, Confidence, EdgeRelation, NodeKind, Verdict
 
@@ -93,7 +93,8 @@ CREATE TABLE IF NOT EXISTS exploration_edges (
     id          INTEGER PRIMARY KEY,
     relation    TEXT NOT NULL,
     parent_id   INTEGER NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
-    child_id    INTEGER NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE
+    child_id    INTEGER NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    CHECK (parent_id <> child_id)
 );
 
 CREATE TABLE IF NOT EXISTS exploration_anchors (
@@ -115,6 +116,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_service
     ON assets(url) WHERE type = 'service';
 CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_endpoint
     ON assets(url, method) WHERE type = 'endpoint';
+
+-- Edge dedup: at most one row per (relation, parent, child), mirroring ARTEX's
+-- ON CONFLICT (exploration_id, src, rel, dst) DO NOTHING.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_edges_triple
+    ON exploration_edges(relation, parent_id, child_id);
 """
 
 
@@ -202,7 +208,7 @@ class Store:
                 asset_id = int(cur.lastrowid)
             else:
                 asset_id = int(row["id"])
-                merged = {**json.loads(row["attributes"]), **norm_attrs}
+                merged = _merge_attrs(json.loads(row["attributes"]), norm_attrs)
                 self._conn.execute(
                     "UPDATE assets SET attributes = ?, domain = ?, ip = ?, host = ?, "
                     "url = ?, method = ? WHERE id = ?",
@@ -327,8 +333,9 @@ class Store:
         or ``inferred``; an unknown value raises) and a non-empty, single-line
         ``evidence`` string (empty/whitespace-only or multi-line evidence is
         rejected). A negative observation (for example "param X is not injectable")
-        is an ordinary fact, typically ``inferred`` — it is NOT blocked. The fact's
-        initial state mirrors its confidence.
+        is an ordinary fact, typically ``inferred`` — it is NOT blocked. Confidence
+        is a separate field from the fact's lifecycle ``state`` (which starts
+        ``active``): the two are orthogonal, matching ARTEX.
         """
         conf = Confidence(confidence)  # raises ValueError on unknown value
         if not evidence or not evidence.strip():
@@ -338,7 +345,7 @@ class Store:
         return self._insert_node(
             task_id,
             NodeKind.FACT,
-            state=conf.value,
+            state="active",  # lifecycle state, INDEPENDENT of confidence (ARTEX parity)
             label=label,
             confidence=conf.value,
             evidence=evidence,
@@ -431,17 +438,34 @@ class Store:
         :func:`~ares.red.graph.lineage.validate_edge`, which raises
         :class:`~ares.red.graph.lineage.IllegalEdge` on an unknown relation or a
         ``derived_from`` edge whose parent is not a fact/finding.
+
+        Integrity guards (ARTEX parity): a self-loop (``parent_id == child_id``) and
+        an edge whose endpoints belong to different runs are both rejected with
+        :class:`~ares.red.graph.lineage.IllegalEdge`; a duplicate
+        ``(relation, parent, child)`` is idempotent (returns the existing edge id).
         """
-        parent_kind = self._node_kind(parent_id)
-        child_kind = self._node_kind(child_id)
+        if parent_id == child_id:
+            raise IllegalEdge("an edge cannot connect a node to itself")
+        parent_kind, parent_task = self._node_kind_task(parent_id)
+        child_kind, child_task = self._node_kind_task(child_id)
+        if parent_task != child_task:
+            raise IllegalEdge(
+                f"edge endpoints belong to different runs ({parent_task!r} vs "
+                f"{child_task!r}); an edge stays within one run's exploration graph"
+            )
         rel = validate_edge(relation, parent_kind, child_kind)  # raises if illegal
         with self._conn:
-            cur = self._conn.execute(
-                "INSERT INTO exploration_edges (relation, parent_id, child_id) "
-                "VALUES (?, ?, ?)",
+            self._conn.execute(
+                "INSERT OR IGNORE INTO exploration_edges (relation, parent_id, "
+                "child_id) VALUES (?, ?, ?)",
                 (rel.value, parent_id, child_id),
             )
-        return int(cur.lastrowid)
+            row = self._conn.execute(
+                "SELECT id FROM exploration_edges WHERE relation = ? AND "
+                "parent_id = ? AND child_id = ?",
+                (rel.value, parent_id, child_id),
+            ).fetchone()
+        return int(row["id"])
 
     def add_anchor(self, node_id: int, asset_id: int) -> None:
         """Anchor an exploration node to an asset it concerns (idempotent)."""
@@ -548,6 +572,14 @@ class Store:
             raise KeyError(f"no exploration node with id {node_id}")
         return NodeKind(row["kind"])
 
+    def _node_kind_task(self, node_id: int) -> tuple[NodeKind, str]:
+        row = self._conn.execute(
+            "SELECT kind, task_id FROM exploration_nodes WHERE id = ?", (node_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"no exploration node with id {node_id}")
+        return NodeKind(row["kind"]), row["task_id"]
+
     def _asset_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         data = dict(row)
         data["attributes"] = json.loads(data["attributes"])
@@ -559,3 +591,28 @@ class Store:
 _STATEFUL_KINDS: frozenset[NodeKind] = frozenset(
     {NodeKind.GOAL, NodeKind.INTENT, NodeKind.FACT, NodeKind.FINDING, NodeKind.HINT}
 )
+
+
+def _merge_attrs(existing: dict[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
+    """Merge new attributes into existing ones the way ARTEX's upsert does.
+
+    List-valued attributes (e.g. ``params``, ``technologies``, ``auth``) are
+    UNIONED with order-preserving dedup — re-discovering an endpoint with a
+    different parameter subset accumulates the union rather than overwriting it
+    (ARTEX: ``ARRAY(SELECT DISTINCT unnest(existing || new))``). Scalar attributes
+    are keep-non-null: a new non-``None`` value wins, but a ``None`` never erases an
+    existing value (ARTEX: ``COALESCE(new, existing)``).
+    """
+    out = dict(existing)
+    for key, value in new.items():
+        if isinstance(value, list):
+            base = out.get(key)
+            merged = list(base) if isinstance(base, list) else []
+            for item in value:
+                if item not in merged:
+                    merged.append(item)
+            out[key] = merged
+        elif value is not None:
+            out[key] = value
+        # value is None and key already present -> keep the existing value.
+    return out

@@ -34,9 +34,13 @@ def test_goal_legal_and_illegal() -> None:
 
 
 def test_fact_legal_and_illegal() -> None:
-    assert transition(NodeKind.FACT, "observed", "dismissed") == "dismissed"
+    # Fact lifecycle state is independent of confidence (observed/inferred).
+    assert transition(NodeKind.FACT, "active", "dismissed") == "dismissed"
     with pytest.raises(IllegalTransition):
-        transition(NodeKind.FACT, "dismissed", "observed")
+        transition(NodeKind.FACT, "dismissed", "active")
+    # 'origin' is the protected seed fact: terminal, never dismissed/deleted.
+    with pytest.raises(IllegalTransition):
+        transition(NodeKind.FACT, "origin", "dismissed")
 
 
 def test_finding_legal_and_illegal() -> None:
@@ -62,3 +66,10 @@ def test_unknown_state_is_rejected() -> None:
 def test_begin_has_no_state_machine() -> None:
     with pytest.raises(IllegalTransition):
         legal_states(NodeKind.BEGIN)
+
+
+def test_intent_can_be_soft_deleted() -> None:
+    assert transition(NodeKind.INTENT, "open", "deleted") == "deleted"
+    assert transition(NodeKind.INTENT, "running", "deleted") == "deleted"
+    with pytest.raises(IllegalTransition):
+        transition(NodeKind.INTENT, "deleted", "running")  # deleted is terminal

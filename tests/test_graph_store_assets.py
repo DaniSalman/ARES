@@ -77,3 +77,35 @@ def test_invalid_asset_is_not_stored(tmp_path) -> None:
         with pytest.raises(InvalidAsset):
             store.upsert_asset(AssetType.ROOT_DOMAIN, {"domain": "com"}, task_id="r1")
         assert _count_assets(store) == 0
+
+
+def test_list_attributes_union_on_reupsert(tmp_path) -> None:
+    # ARTEX parity: list-valued attrs are UNIONED (dedup), not overwritten.
+    with Store(tmp_path / "g.db") as store:
+        aid = store.upsert_asset(
+            AssetType.ENDPOINT,
+            {"url": "https://app.lab.test/api/x", "method": "GET", "params": ["id"]},
+            task_id="r1",
+        )
+        store.upsert_asset(
+            AssetType.ENDPOINT,
+            {"url": "https://app.lab.test/api/x", "method": "GET", "params": ["q", "id"]},
+            task_id="r1",
+        )
+        assert sorted(store.get_asset(aid)["attributes"]["params"]) == ["id", "q"]
+
+
+def test_scalar_none_does_not_erase(tmp_path) -> None:
+    # ARTEX parity: COALESCE semantics — a None in a later upsert keeps the old value.
+    with Store(tmp_path / "g.db") as store:
+        aid = store.upsert_asset(
+            AssetType.SERVICE,
+            {"url": "https://app.lab.test", "page_title": "Home"},
+            task_id="r1",
+        )
+        store.upsert_asset(
+            AssetType.SERVICE,
+            {"url": "https://app.lab.test", "page_title": None},
+            task_id="r1",
+        )
+        assert store.get_asset(aid)["attributes"]["page_title"] == "Home"

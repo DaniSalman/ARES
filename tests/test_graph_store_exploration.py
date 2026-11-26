@@ -64,3 +64,29 @@ def test_anchored_fact_is_returned_for_its_asset(tmp_path) -> None:
         anchored = store.nodes_for_asset(asset)
         assert [n["id"] for n in anchored] == [fact]
         assert anchored[0]["kind"] == "fact"
+
+
+def test_edge_rejects_self_loop(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        fact = store.add_node("r1", NodeKind.FACT, state="active")
+        with pytest.raises(IllegalEdge):
+            store.add_edge(EdgeRelation.DERIVED_FROM, fact, fact)
+
+
+def test_edge_rejects_cross_run_endpoints(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        fact = store.add_node("r1", NodeKind.FACT, state="active")
+        intent = store.add_node("r2", NodeKind.INTENT, state="open")  # different run
+        with pytest.raises(IllegalEdge):
+            store.add_edge(EdgeRelation.DERIVED_FROM, fact, intent)
+
+
+def test_duplicate_edge_is_idempotent(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        fact = store.add_node("r1", NodeKind.FACT, state="active")
+        intent = store.add_node("r1", NodeKind.INTENT, state="open")
+        e1 = store.add_edge(EdgeRelation.DERIVED_FROM, fact, intent)
+        e2 = store.add_edge(EdgeRelation.DERIVED_FROM, fact, intent)  # same triple
+        assert e1 == e2
+        count = store._conn.execute("SELECT COUNT(*) FROM exploration_edges").fetchone()[0]
+        assert count == 1

@@ -29,14 +29,16 @@ class IllegalTransition(ValueError):
 # not a legal state for that kind at all.
 _TRANSITIONS: dict[NodeKind, dict[str, frozenset[str]]] = {
     # open -> running -> {done, blocked, exhausted, stopped, paused}; paused -> open.
+    # `deleted` is a soft-delete reachable from any non-terminal state (ARTEX parity).
     NodeKind.INTENT: {
-        "open": frozenset({"running"}),
-        "running": frozenset({"done", "blocked", "exhausted", "stopped", "paused"}),
-        "paused": frozenset({"open"}),
+        "open": frozenset({"running", "deleted"}),
+        "running": frozenset({"done", "blocked", "exhausted", "stopped", "paused", "deleted"}),
+        "paused": frozenset({"open", "deleted"}),
         "done": frozenset(),
         "blocked": frozenset(),
         "exhausted": frozenset(),
         "stopped": frozenset(),
+        "deleted": frozenset(),
     },
     # open -> {met, abandoned}.
     NodeKind.GOAL: {
@@ -44,11 +46,16 @@ _TRANSITIONS: dict[NodeKind, dict[str, frozenset[str]]] = {
         "met": frozenset(),
         "abandoned": frozenset(),
     },
-    # observed/inferred facts may be dismissed; dismissed is terminal.
+    # A fact's lifecycle state is INDEPENDENT of its confidence (observed/inferred,
+    # stored in its own column): 'active' (recorded), 'dismissed' (retracted), and
+    # 'origin' (the protected seed/root fact every intent traces back to). ARTEX
+    # parity: ARTEX keeps fact state in {confirmed, dismissed, origin} with confidence
+    # in the payload — we rename its 'confirmed' fact-state to 'active' so it never
+    # collides with the finding verdict taxonomy. 'origin' is terminal (never deleted).
     NodeKind.FACT: {
-        "observed": frozenset({"dismissed"}),
-        "inferred": frozenset({"dismissed"}),
+        "active": frozenset({"dismissed"}),
         "dismissed": frozenset(),
+        "origin": frozenset(),
     },
     # Finding states ARE the verdict taxonomy. needs_validation is the only
     # non-terminal state; confirmed/rejected are terminal. (The graph only
