@@ -160,3 +160,16 @@ def test_an_unreadable_file_is_skipped_with_its_reason(trees) -> None:
         if (ws / "app.js").exists():
             (ws / "app.js").chmod(0o644)
     assert (ws / "app.js").read_bytes() == b"original\n"
+
+
+def test_copy_file_keeps_a_000_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nit (QA5): ``file_mode(...) or 0o644`` turned a 0o000 mode into 0o644."""
+    from ares.eval.blue import safefs
+
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "f").write_text("x")
+    monkeypatch.setattr(safefs, "file_mode", lambda _r, _rel: 0)  # as root would read it
+    assert safefs.copy_file(src, dst, "f")
+    assert (dst / "f").stat().st_mode & 0o777 == 0

@@ -31,6 +31,20 @@ API = "https://api.github.com"
 GRAPHQL = "https://api.github.com/graphql"
 
 
+class _ApiOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only within the GitHub API: urllib would otherwise re-send the
+    Authorization header to wherever the redirect points."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        if not newurl.startswith(API + "/"):
+            raise urllib.error.HTTPError(newurl, code, f"refusing a redirect off {API}/",
+                                         headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_ApiOnlyRedirects)
+
+
 class GitHub:
     def __init__(self, token: str, repo: str, dry_run: bool = False) -> None:
         self.token = token
@@ -53,7 +67,7 @@ class GitHub:
         for attempt in range(4):
             try:
                 # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected  # noqa: E501
-                with urllib.request.urlopen(req) as resp:  # noqa: S310 (checked above: github api only)
+                with _OPENER.open(req) as resp:  # noqa: S310 (checked above: github api only)
                     return json.loads(resp.read() or "{}")
             except urllib.error.HTTPError as exc:
                 if exc.code in (403, 429) and attempt < 3:  # rate limit backoff

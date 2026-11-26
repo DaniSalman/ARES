@@ -68,7 +68,8 @@ def _cmd_eval_blue(args: argparse.Namespace) -> int:
         try:
             paths = report.recompute(Path(args.recompute), out, cases=case_map,
                                      descends_from_freeze=freeze,
-                                     spend_cap_usd=_max_spend(args.max_spend_usd))
+                                     spend_cap_usd=_max_spend(args.max_spend_usd),
+                                     spend_ledger=_spend_ledger(args.spend_ledger))
         except (report.RecomputeRefusedError, MixedConfigError, ValueError) as exc:
             print(f"ares eval blue --recompute: refused: {exc}", file=sys.stderr)
             return 2
@@ -86,6 +87,13 @@ def _head_commit(runner: GuardedRunner) -> str:
     commit = res.stdout.strip()
     if res.returncode != 0 or not commit:
         raise SystemExit("cannot determine the code commit (git rev-parse HEAD); pass --commit")
+    # Validator M4-LOW: a run from a tree with uncommitted changes to tracked files did
+    # not run that commit's code; it is recorded as <sha>+dirty, so selection and the
+    # freeze-tag check never mistake it for the clean commit.
+    st = runner.run([shutil.which("git") or "git", "status", "--porcelain",
+                     "--untracked-files=no"], target="localhost", timeout=30)
+    if st.returncode != 0 or st.stdout.strip():
+        commit += "+dirty"
     return commit
 
 
@@ -187,13 +195,16 @@ def _max_spend(flag: float | None) -> float | None:
     return value
 
 
-def _spend_ledger(flag: str | None) -> Path:
-    """N2: ``--spend-ledger``, else ``ARES_SPEND_LEDGER``, else ``eval-out/spend.jsonl``
-    (at the repository root): one ledger for every invocation, whatever its --out."""
-    from ares.eval.blue.cases import REPO_ROOT
+DEFAULT_SPEND_LEDGER = Path("~/.ares/spend.jsonl")
 
+
+def _spend_ledger(flag: str | None) -> Path:
+    """N2/QA5-5: ``--spend-ledger``, else ``ARES_SPEND_LEDGER``, else the user-level
+    ``~/.ares/spend.jsonl``: one ledger for every invocation, whatever its --out, and
+    for every clone or git worktree of the repository (a per-checkout default would
+    give each worktree its own cap)."""
     raw = flag or os.environ.get("ARES_SPEND_LEDGER", "").strip()
-    return Path(raw).resolve() if raw else REPO_ROOT / "eval-out" / "spend.jsonl"
+    return Path(raw).expanduser().resolve() if raw else DEFAULT_SPEND_LEDGER.expanduser()
 
 
 def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: GuardedRunner,
@@ -335,8 +346,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "(default: $ARES_MAX_SPEND_USD, else no cap).")
     eb.add_argument("--spend-ledger", default=None, metavar="JSONL",
                     help="The global spend ledger the cap applies to, across --out "
-                         "directories (default: $ARES_SPEND_LEDGER, else "
-                         "eval-out/spend.jsonl).")
+                         "directories and worktrees (default: $ARES_SPEND_LEDGER, else "
+                         "~/.ares/spend.jsonl).")
     eb.add_argument("--sandbox-image", default="ares-blue-sandbox:py3.12-node24",
                     help="The sandbox image (build: python -m ares.eval.blue.container build).")
     eb.add_argument("--commit", default=None,

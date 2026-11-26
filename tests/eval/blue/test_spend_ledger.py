@@ -123,9 +123,10 @@ def test_a_legacy_out_ledger_counts_once(tmp_path: Path) -> None:
 def test_cli_ledger_default_and_overrides(monkeypatch: pytest.MonkeyPatch,
                                           tmp_path: Path) -> None:
     from ares.cli import _spend_ledger, build_parser
-    from ares.eval.blue.cases import REPO_ROOT
 
-    assert _spend_ledger(None) == REPO_ROOT / "eval-out" / "spend.jsonl"
+    # QA5-5: user-level, shared by every clone and worktree (HOME is a tmp dir in tests)
+    assert _spend_ledger(None) == Path.home() / ".ares" / "spend.jsonl"
+    assert str(Path.home()).startswith(str(tmp_path))
     monkeypatch.setenv("ARES_SPEND_LEDGER", str(tmp_path / "g.jsonl"))
     assert _spend_ledger(None) == (tmp_path / "g.jsonl").resolve()
     assert _spend_ledger(str(tmp_path / "f.jsonl")) == (tmp_path / "f.jsonl").resolve()
@@ -211,3 +212,66 @@ def test_a_stop_never_deletes_a_prior_paid_run(
     assert made["arm-a"].n == 0 and made["arm-b"].n == 0  # 0.20 + 0.40 > 0.55
     lines = (tmp_path / "out" / "runs.jsonl").read_text().splitlines()
     assert [json.loads(ln)["arm"] for ln in lines] == ["arm-a"]
+
+
+# --------------------------------------------------------------------------- #
+# Validator M4-LOW: --recompute reports the global ledger; dirty tree; atomic rewrite
+# --------------------------------------------------------------------------- #
+
+
+def test_recompute_reports_the_global_ledger(tmp_path: Path, make_record: Any) -> None:
+    from ares.eval.blue.protocol import write_jsonl
+    from ares.eval.blue.report import recompute
+
+    out = tmp_path / "screen"
+    out.mkdir()
+    write_jsonl([make_record("r0")], out / "runs.jsonl")
+    (out / "spend.jsonl").write_text(json.dumps({"run_id": "r0", "attempt": 1,
+                                                 "cost_usd": 0.01}) + "\n")
+    ledger = tmp_path / "g.jsonl"
+    ledger.write_text(json.dumps({"run_id": "r0", "attempt": 1, "cost_usd": 0.01,
+                                  "out": str(out.resolve())}) + "\n"
+                      + json.dumps({"run_id": "x", "attempt": 1, "cost_usd": 0.5,
+                                    "out": "/other"}) + "\n")
+    s = json.loads(recompute(out / "runs.jsonl", tmp_path / "re", spend_cap_usd=1.9,
+                             spend_ledger=ledger)["summary_json"].read_text())
+    assert s["spend"]["spent_usd"] == pytest.approx(0.51)
+    assert s["spend"]["ledger"] == str(ledger)
+    local = json.loads(recompute(out / "runs.jsonl", tmp_path / "re2")["summary_json"]
+                       .read_text())
+    assert local["spend"]["spent_usd"] == pytest.approx(0.01)
+
+
+def test_head_commit_flags_a_dirty_tree() -> None:
+    from ares.cli import _head_commit
+    from ares.tooling.runner import ToolResult
+
+    class Git:
+        def __init__(self, status: str) -> None:
+            self.status = status
+
+        def run(self, argv: list[str], **_k: Any) -> ToolResult:
+            if "rev-parse" in argv:
+                return ToolResult(argv, 0, "abc123\n", "")
+            return ToolResult(argv, 0, self.status, "")
+
+    assert _head_commit(Git("")) == "abc123"  # type: ignore[arg-type]
+    assert _head_commit(Git(" M src/x.py\n")) == "abc123+dirty"  # type: ignore[arg-type]
+
+
+def test_write_jsonl_is_atomic(tmp_path: Path, make_record: Any,
+                               monkeypatch: pytest.MonkeyPatch) -> None:
+    from ares.eval.blue import protocol
+
+    path = tmp_path / "runs.jsonl"
+    protocol.write_jsonl([make_record("r0"), make_record("r1")], path)
+    before = path.read_text()
+
+    def boom(*_a: Any, **_k: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("os.replace", boom)
+    with pytest.raises(OSError):
+        protocol.write_jsonl([make_record("r9")], path)
+    assert path.read_text() == before  # the old file is intact
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["runs.jsonl"]  # no temp left

@@ -28,3 +28,24 @@ def test_a_url_outside_the_github_api_is_refused(url: str, monkeypatch: pytest.M
     with pytest.raises(ValueError, match="refusing a request outside"):
         client._req("GET", url)
     assert opened == []
+
+
+def test_a_redirect_off_the_api_is_refused() -> None:
+    import io
+    import urllib.error
+    import urllib.request
+
+    mod = _module()
+    handler = mod._ApiOnlyRedirects()
+    req = urllib.request.Request("https://api.github.com/repos/o/r")
+    req.add_header("Authorization", "Bearer t")
+    with pytest.raises(urllib.error.HTTPError, match="refusing a redirect"):
+        handler.redirect_request(req, io.BytesIO(), 302, "Found", {}, "https://evil.test/x")
+    ok = handler.redirect_request(req, io.BytesIO(), 302, "Found", {},
+                                  "https://api.github.com/repositories/1")
+    assert ok is not None and ok.full_url.startswith("https://api.github.com/")
+
+
+def test_the_workflow_pins_pyyaml() -> None:
+    wf = (ROOT / ".github/workflows/seed-backlog.yml").read_text()
+    assert "pip install pyyaml==" in wf

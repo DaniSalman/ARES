@@ -10,6 +10,7 @@ on the developer's secrets. This file is collected before any test module.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -24,6 +25,8 @@ _ISOLATED = (
 
 
 @pytest.fixture(autouse=True)
-def _no_developer_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_developer_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for var in _ISOLATED:
         monkeypatch.delenv(var, raising=False)
+    # QA5-5: the default ledger is user-level (~/.ares); no test may touch the real one.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))

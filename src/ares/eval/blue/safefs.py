@@ -189,5 +189,6 @@ def copy_file(src_root: Path, dst_root: Path, rel: str) -> bool:
     if data is None:
         remove(dst_root, rel)
         return False
-    write_bytes(dst_root, rel, data, file_mode(src_root, rel) or 0o644)
+    mode = file_mode(src_root, rel)
+    write_bytes(dst_root, rel, data, mode if mode is not None else 0o644)  # 0o000 is kept
     return True

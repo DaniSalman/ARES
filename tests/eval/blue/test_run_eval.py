@@ -120,8 +120,11 @@ def test_cli_commit_defaults_to_head() -> None:
 
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,  # noqa: S607
                           text=True, check=True).stdout.strip()
+    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],  # noqa: S607
+                           capture_output=True, text=True, check=True).stdout.strip()
     runner = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
-    assert _head_commit(runner) == head
+    # A tree with uncommitted tracked changes is recorded as <sha>+dirty (Validator LOW).
+    assert _head_commit(runner) == (head + "+dirty" if dirty else head)
 
 
 def test_cli_cases_filter_selects_and_refuses_unknown_ids() -> None:

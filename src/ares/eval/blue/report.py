@@ -666,10 +666,21 @@ def ledger_spend(out_dir: Path) -> float | None:
     return spend.total(spend.read_entries(ledger))  # QA5-2: invalid entries fail closed
 
 
+def _recompute_spend(out_dir: Path, ledger: Path | None) -> float | None:
+    """Spend for a recompute: the global ledger (what the cap applies to) when one is
+    given and exists, else the runs' own ``--out`` ledger."""
+    if ledger is not None and ledger.is_file():
+        from ares.eval.blue import spend
+
+        return spend.spend_so_far(ledger, out_dir / SPEND_LEDGER, str(out_dir.resolve()))
+    return ledger_spend(out_dir)
+
+
 def recompute(runs: Path, out_dir: Path, *, cases: Mapping[str, BlueCase] | None = None,
               excluded: Mapping[str, Sequence[str]] | None = None,
               descends_from_freeze: Callable[[str], bool] | None = None,
-              spend_cap_usd: float | None = None) -> dict[str, Path]:
+              spend_cap_usd: float | None = None,
+              spend_ledger: Path | None = None) -> dict[str, Path]:
     """Offline recompute from ``runs.jsonl`` (plus the sibling ``excluded.json``).
 
     Refuses (:class:`RecomputeRefusedError`) test-split records that ``run_eval``
@@ -685,7 +696,10 @@ def recompute(runs: Path, out_dir: Path, *, cases: Mapping[str, BlueCase] | None
     inputs = ReportInputs(cases=cases or {}, excluded=excluded,
                           descends_from_freeze=descends_from_freeze,
                           llm_latencies_s=load_llm_latencies(records, runs.parent),
-                          spend_usd=ledger_spend(runs.parent), spend_cap_usd=spend_cap_usd)
+                          spend_usd=_recompute_spend(runs.parent, spend_ledger),
+                          spend_cap_usd=spend_cap_usd,
+                          spend_ledger=spend_ledger if spend_ledger is not None
+                          and spend_ledger.is_file() else None)
     return write_report(out_dir, records, inputs, write_runs=False)
 
 

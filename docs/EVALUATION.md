@@ -211,11 +211,19 @@ choice. If they do not hold, we report that. Runs with `retest` on are labelled
   attempt (the whole token budget at the dearer price) must stay within the cap,
   or the evaluation stops cleanly and the report says "stopped at spend cap".
   The spend so far is the total of the global ledger (`--spend-ledger` /
-  `ARES_SPEND_LEDGER`, default `eval-out/spend.jsonl`) across every `--out`
-  directory, plus any attempt in this `--out` directory's own `spend.jsonl`
-  that the global ledger lacks, so neither resuming nor a new `--out`
-  directory can reset it. litellm's own retries are off (`num_retries=0`), so
-  every billed attempt is one the ledger sees. Prices come from the pinned
+  `ARES_SPEND_LEDGER`, default `~/.ares/spend.jsonl`, user-level so every clone
+  and git worktree shares it) across every `--out` directory, plus any attempt
+  in this `--out` directory's own `spend.jsonl` that the global ledger lacks, so
+  neither resuming nor a new `--out` directory can reset it. Since QA5-1/2/3
+  (2026-11-26) the check is a reservation: under an exclusive file lock on the
+  ledger, the evaluator re-reads it, checks the spend so far plus the attempt's
+  worst case against the cap, and appends a `reserved` line at that worst case;
+  after the attempt the line is rewritten to its actual cost. A reservation
+  counts until it is reconciled, so concurrent invocations cannot jointly pass
+  the cap; an attempt that raises stays charged at its worst case; a ledger line
+  with a missing, non-finite or negative cost refuses the evaluation (fail
+  closed). litellm's own retries are off (`num_retries=0`), so every billed
+  attempt is one the ledger sees. Prices come from the pinned
   `configs/prices.yaml` (source and retrieval date recorded), else litellm's
   price map; a cap on an unpriced model is refused. Each record carries
   `attempts`, `attempts_cost_usd` and `price_source`.

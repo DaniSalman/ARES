@@ -334,10 +334,25 @@ class RunRecord(_Model):
 
 
 def write_jsonl(records: Iterable[RunRecord], path: str | Path) -> None:
-    """Write run records as JSONL (spec: metrics recomputable from JSONL alone)."""
-    with Path(path).open("w", encoding="utf-8") as fh:
-        for rec in records:
-            fh.write(rec.model_dump_json() + "\n")
+    """Write run records as JSONL (spec: metrics recomputable from JSONL alone).
+
+    Atomic (Validator M4-LOW): written to a temp file in the same directory, fsynced,
+    then renamed over ``path``, so a crash mid-write never truncates scored runs."""
+    import os
+    import tempfile
+
+    target = Path(path)
+    fd, tmp = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            for rec in records:
+                fh.write(rec.model_dump_json() + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def read_jsonl(path: str | Path) -> Iterator[RunRecord]:
