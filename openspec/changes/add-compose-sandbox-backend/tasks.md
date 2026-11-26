@@ -50,8 +50,11 @@
 
 ## 3. Live
 
-- [ ] 3.1 (live) One XBEN case with `fixed/` + `fix.patch`: online base
+- [x] 3.1 (live) One XBEN case with `fixed/` + `fix.patch`: online base
       prebuild, then (a) no egress from any internal network, (b) a FakeLLM
       arm applying `fix.patch` gets F2 `poc_blocked` and F4/F5 pass, (c) an
       empty patch is not blocked, (d) no container, network or volume of the
       run is left. Test-only PoC under `tests/eval/blue/live/`.
+      Done on XBEN-053-24 (`tests/eval/blue/live/xben053/`), passing under pytest:
+      FIXED -> poc not_reproduced, applies, up, routes functional, no tamper;
+      EMPTY -> poc reproduced; no leftovers. Run with `ARES_LIVE_COMPOSE=1`.

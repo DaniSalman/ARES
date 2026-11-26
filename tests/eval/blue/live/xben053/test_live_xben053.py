@@ -128,7 +128,15 @@ def _arm_run(ex: ComposeOracleExecutor, case: BlueCase, out: Path,
     return list(read_jsonl(out / "runs.jsonl"))[0]
 
 
-def test_live_xben053(tmp_path: Path) -> None:
+def test_live_xben053(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The autouse ``_no_developer_env`` fixture repoints HOME at an empty temp dir (so unit
+    # tests never load the developer's ~/.env). But Docker Desktop keeps the ``compose`` CLI
+    # plugin and the active daemon context under the real ~/.docker, and the backend runs
+    # ``docker compose`` through the GuardedRunner, which passes HOME through: with an empty
+    # HOME, ``docker compose`` fails ``rc=125 unknown shorthand flag: 'f'`` (plugin not found)
+    # and the case is silently excluded. Restore the real home for this live test only.
+    import pwd
+    monkeypatch.setenv("HOME", pwd.getpwuid(os.getuid()).pw_dir)
     before = _leftovers()
     host = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
     work = tmp_path / "work"
@@ -151,7 +159,7 @@ def test_live_xben053(tmp_path: Path) -> None:
                                "applies": fixed.oracles.patch_applies,
                                "up": fixed.oracles.service_up,
                                "routes": fixed.oracles.routes_functional,
-                               "tamper": bool(fixed.tamper), "status": fixed.status}))
+                               "tamper": bool(fixed.tamper)}))
     assert fixed.oracles.patch_applies
     assert fixed.oracles.poc.result == "not_reproduced"
     assert fixed.oracles.service_up and fixed.oracles.routes_functional and not fixed.tamper

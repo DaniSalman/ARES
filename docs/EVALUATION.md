@@ -432,7 +432,7 @@ justification) are committed before the freeze tag, so the test split's
 pre-registration can be checked against the screen that produced the champion.
 
 
-### 7.2 Compose (multi-container) cases: disclosed limits (2026-11-26)
+### 7.4 Compose (multi-container) cases: disclosed limits (2026-11-26)
 
 These apply only to cases run through the compose sandbox backend (XBEN and
 other multi-container labs; OpenSpec change `add-compose-sandbox-backend`).

