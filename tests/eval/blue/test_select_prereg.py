@@ -32,6 +32,8 @@ SCREEN = Budget.model_validate(yaml.safe_load(DEV_SCREEN_BUDGET_FILE.read_text()
 CASES = ("d1", "d2", "d3", "d4")
 
 
+SINGLE_PHASED = ("ares-blue-single", "ares-blue-phased")  # the planned arms (explicit)
+
 def _screen(make_record: RecordFactory, arm: str, fixed: dict[str, int],
             **over: Any) -> list[Any]:
     out = []
@@ -60,7 +62,7 @@ def test_the_screen_must_run_at_the_shared_temperature(make_record: RecordFactor
     a = _screen(make_record, "ares-blue-single", {"d1": 3}, temperature=0.2)
     b = _screen(make_record, "ares-blue-phased", {"d1": 3}, temperature=0.2)
     with pytest.raises(IncompleteScreenError, match="pre-registered shared 0.7"):
-        select_champion(a + b, CASES, n_resamples=100)
+        select_champion(a + b, CASES, planned_arms=SINGLE_PHASED, n_resamples=100)
 
 
 def test_arms_outside_the_planned_set_are_excluded_and_named(
@@ -69,7 +71,7 @@ def test_arms_outside_the_planned_set_are_excluded_and_named(
     b = _screen(make_record, "ares-blue-phased", {"d1": 3, "d2": 3})
     base = _screen(make_record, "baseline-harness", {"d1": 3, "d2": 3, "d3": 3},
                    config="baseline-harness/raw@1")
-    sel = select_champion(a + b + base, CASES, n_resamples=100)
+    sel = select_champion(a + b + base, CASES, planned_arms=SINGLE_PHASED, n_resamples=100)
     assert sel.excluded == ("baseline-harness: 12 run(s) not in the screen's planned arm set",)
     assert {s.key[0] for s in sel.scores} == {"ares-blue-single", "ares-blue-phased"}
 
@@ -100,6 +102,7 @@ def test_justification_records_the_call_hashes_commit_and_planned_cases(
     try:
         assert planned_dev_cases(manifest, [a_dir / "runs.jsonl"]) == list(CASES)
         out = justify([a_dir / "runs.jsonl", b_dir / "runs.jsonl"], manifest,
+                      planned_arms=["ares-blue-single", "ares-blue-phased"],
                       n_resamples=100)
     finally:
         mp.undo()
@@ -115,7 +118,7 @@ def test_selection_refuses_mixed_commits(make_record: RecordFactory) -> None:
     a = _screen(make_record, "ares-blue-single", {"d1": 3})
     b = _screen(make_record, "ares-blue-phased", {"d1": 3}, commit="other")
     with pytest.raises(IncompleteScreenError, match="code commits"):
-        select_champion(a + b, CASES, n_resamples=100)
+        select_champion(a + b, CASES, planned_arms=SINGLE_PHASED, n_resamples=100)
 
 
 # --------------------------------------------------------------------------- #
@@ -191,7 +194,7 @@ def test_a_planned_arm_without_runs_is_refused(make_record: RecordFactory) -> No
     with pytest.raises(IncompleteScreenError, match=r"\['ares-blue-sweep'\] have no runs"):
         select_champion(a + b, CASES, planned_arms=("ares-blue-single", "ares-blue-phased",
                                                     "ares-blue-sweep"), n_resamples=100)
-    sel = select_champion(a + b, CASES, planned_arms=("ares-blue-single", "ares-blue-phased"),
+    sel = select_champion(a + b, CASES, planned_arms=SINGLE_PHASED,
                           n_resamples=100)
     assert sel.champion.key[0] == "ares-blue-single"
 
@@ -201,7 +204,7 @@ def test_the_screen_must_run_at_the_pre_registered_budget(make_record: RecordFac
     a = _screen(make_record, "ares-blue-single", {"d1": 3}, budget=other)
     b = _screen(make_record, "ares-blue-phased", {"d1": 3}, budget=other)
     with pytest.raises(IncompleteScreenError, match="pre-registered dev-screen budget"):
-        select_champion(a + b, CASES, n_resamples=100)
+        select_champion(a + b, CASES, planned_arms=SINGLE_PHASED, n_resamples=100)
 
 
 def test_justify_cli_takes_the_screened_arms(make_record: RecordFactory, tmp_path: Path,

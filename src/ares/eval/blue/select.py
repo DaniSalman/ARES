@@ -175,16 +175,19 @@ def _simplicity(arm: str) -> int:
 
 
 def select_champion(records: Iterable[RunRecord], planned_cases: Iterable[str], *,
-                    planned_arms: Iterable[str] | None = None, min_reps: int = MIN_REPS,
+                    planned_arms: Iterable[str], min_reps: int = MIN_REPS,
                     n_resamples: int = 10_000, seed: int = 0) -> Selection:
     """The champion of a complete, balanced dev screen (see the module docstring).
 
     Records of arms not in ``planned_arms`` are excluded (reported in
     :attr:`Selection.excluded`); the screen is checked on the rest, and a planned arm
-    with no runs is refused. ``None``: the :data:`ARM_ORDER` arms present."""
+    with no runs is refused. The planned arms are always explicit (QA6 nit): inferring
+    them from the records would let a missing arm, or a stray one, silently redefine
+    the screen."""
     recs = list(records)
-    arms = (set(planned_arms) if planned_arms is not None
-            else {r.arm for r in recs} & set(ARM_ORDER))
+    arms = set(planned_arms)
+    if not arms:
+        raise IncompleteScreenError("planned_arms is empty: name the screened arms")
     left_out = Counter(r.arm for r in recs if r.arm not in arms)
     excluded = tuple(f"{arm}: {n} run(s) not in the screen's planned arm set"
                      for arm, n in sorted(left_out.items()))
@@ -226,7 +229,7 @@ def planned_dev_cases(manifest: Path, runs: Sequence[Path]) -> list[str]:
 
 
 def justify(runs: Sequence[Path], manifest: Path, *,
-            planned_arms: Sequence[str] | None = None,
+            planned_arms: Sequence[str],
             min_reps: int = MIN_REPS, n_resamples: int = 10_000,
             seed: int = 0) -> dict[str, Any]:
     """The champion justification: the exact :func:`select_champion` call, the sha256
@@ -234,9 +237,6 @@ def justify(runs: Sequence[Path], manifest: Path, *,
     paths = [Path(p) for p in runs]
     records = [r for p in paths for r in read_jsonl(p)]
     planned = planned_dev_cases(manifest, paths)
-    if planned_arms is None:
-        present = {r.arm for r in records}
-        planned_arms = [a for a in ARM_ORDER if a in present]
     sel = select_champion(records, planned, planned_arms=planned_arms, min_reps=min_reps,
                           n_resamples=n_resamples, seed=seed)
     commits = sorted({r.commit for r in screen_records(records) if r.arm in planned_arms})

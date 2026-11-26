@@ -20,6 +20,8 @@ B2 = Budget(max_tokens=500_000, max_tool_calls=40, max_wall_s=900, max_retest_ca
 CASES = ("d1", "d2", "d3", "d4")
 
 
+SINGLE_PHASED = ("ares-blue-single", "ares-blue-phased")  # the planned arms (explicit)
+
 def _screen(make_record: RecordFactory, arm: str, policy: str = "raw", *,
             fixed: dict[str, int] | None = None, reps: int = 3,
             cases: tuple[str, ...] = CASES, **over: Any) -> list[RunRecord]:
@@ -88,7 +90,7 @@ def test_confirmatory_refuses_mixed_budgets(make_record: RecordFactory) -> None:
 def test_champion_is_the_highest_strict_fix(make_record: RecordFactory) -> None:
     recs = (_screen(make_record, "ares-blue-single", fixed={"d1": 0, "d2": 0, "d3": 0})
             + _screen(make_record, "ares-blue-phased"))
-    sel = select_champion(recs, CASES, n_resamples=200)
+    sel = select_champion(recs, CASES, planned_arms=SINGLE_PHASED, n_resamples=200)
     assert sel.champion.key[0] == "ares-blue-phased"
     assert sel.band == (sel.champion.key,)
 
@@ -97,7 +99,8 @@ def test_tie_band_prefers_the_simpler_arm(make_record: RecordFactory) -> None:
     # sweep fixes everything; single misses one case of four: one case's worth
     recs = (_screen(make_record, "ares-blue-sweep")
             + _screen(make_record, "ares-blue-single", fixed={"d1": 0}))
-    sel = select_champion(recs, CASES, n_resamples=200)
+    sel = select_champion(recs, CASES, planned_arms=("ares-blue-single", "ares-blue-sweep"),
+                          n_resamples=200)
     assert sel.scores[0].key[0] == "ares-blue-sweep"
     assert sel.champion.key[0] == "ares-blue-single"
 
@@ -105,7 +108,7 @@ def test_tie_band_prefers_the_simpler_arm(make_record: RecordFactory) -> None:
 def test_tie_breaks_on_cost_per_strict_fix(make_record: RecordFactory) -> None:
     recs = (_screen(make_record, "ares-blue-single", "raw", cost_usd=2.0)
             + _screen(make_record, "ares-blue-single", "spotlight", cost_usd=1.0))
-    sel = select_champion(recs, CASES, n_resamples=200)
+    sel = select_champion(recs, CASES, planned_arms=("ares-blue-single",), n_resamples=200)
     assert sel.champion.key[1] == "ares-blue-single/spotlight@00000009"
 
 
@@ -129,7 +132,7 @@ def test_an_incomplete_or_unbalanced_screen_is_refused(
     recs = _screen(make_record, "ares-blue-single") + _screen(make_record, "ares-blue-phased")
     check_screen(recs, CASES)  # the intact screen is fine
     with pytest.raises(IncompleteScreenError, match=match):
-        select_champion(break_it(recs), CASES, n_resamples=50)
+        select_champion(break_it(recs), CASES, planned_arms=SINGLE_PHASED, n_resamples=50)
 
 
 def test_a_screen_needs_three_repetitions_and_every_planned_case(

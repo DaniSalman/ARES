@@ -65,6 +65,8 @@ SCREEN_BUDGET = Budget(max_tokens=1_000_000, max_tool_calls=40, max_wall_s=900,
 # =========================================================================== #
 
 
+SINGLE_PHASED = ("ares-blue-single", "ares-blue-phased")  # the planned arms (explicit)
+
 def _verify_ws(tmp: Path) -> tuple[Path, Path]:
     ws = tmp / "ws"
     ws.mkdir()
@@ -330,16 +332,17 @@ def test_select_refuses_an_unbalanced_or_incomplete_screen(make_record: RecordFa
     a = _screen(make_record, "ares-blue-single", {"d1": 3})
     b = _screen(make_record, "ares-blue-phased", {"d1": 3})
     with pytest.raises(IncompleteScreenError, match="lacks"):
-        select_champion(a + b[:-1], CASES4, n_resamples=200)
+        select_champion(a + b[:-1], CASES4, planned_arms=SINGLE_PHASED, n_resamples=200)
     with pytest.raises(IncompleteScreenError, match="planned dev case"):
-        select_champion(a + b, (*CASES4, "d5"), n_resamples=200)
+        select_champion(a + b, (*CASES4, "d5"), planned_arms=SINGLE_PHASED, n_resamples=200)
     short_a = _screen(make_record, "ares-blue-single", {"d1": 2}, reps=2)
     short_b = _screen(make_record, "ares-blue-phased", {"d1": 2}, reps=2)
     with pytest.raises(IncompleteScreenError, match="fewer than 3"):
-        select_champion(short_a + short_b, CASES4, n_resamples=200)
+        select_champion(short_a + short_b, CASES4, planned_arms=SINGLE_PHASED,
+                        n_resamples=200)
     with pytest.raises(IncompleteScreenError, match="models"):
         select_champion(a + _screen(make_record, "ares-blue-phased", {}, model_name="other"),
-                        CASES4, n_resamples=200)
+                        CASES4, planned_arms=SINGLE_PHASED, n_resamples=200)
 
 
 def test_tie_band_is_one_case_worth_and_simplicity_breaks_it(
@@ -348,7 +351,8 @@ def test_tie_band_is_one_case_worth_and_simplicity_breaks_it(
     # sample: 3 cases fully fixed (0.75); single: 2 fixed (0.50) -> diff 0.25 = 1/4: tie
     single = _screen(make_record, "ares-blue-single", {"d1": 3, "d2": 3})
     sample = _screen(make_record, "ares-blue-sample", {"d1": 3, "d2": 3, "d3": 3})
-    sel = select_champion(single + sample, CASES4, n_resamples=500)
+    sel = select_champion(single + sample, CASES4, n_resamples=500,
+                          planned_arms=("ares-blue-single", "ares-blue-sample"))
     assert sel.scores[0].key[0] == "ares-blue-sample"
     assert sel.champion.key[0] == "ares-blue-single"
     assert [k[0] for k in sel.band] == ["ares-blue-single", "ares-blue-sample"]
@@ -362,12 +366,14 @@ def test_tie_band_one_case_worth_holds_without_ci_overlap(make_record: RecordFac
     two = dict.fromkeys(CASES4, 2)
     sample = _screen(make_record, "ares-blue-sample", three, reps=4)
     single = _screen(make_record, "ares-blue-single", two, reps=4)
-    sel = select_champion(sample + single, CASES4, n_resamples=300)
+    sel = select_champion(sample + single, CASES4, n_resamples=300,
+                          planned_arms=("ares-blue-single", "ares-blue-sample"))
     s = {sc.key[0]: sc for sc in sel.scores}
     assert s["ares-blue-sample"].ci == (0.75, 0.75) and s["ares-blue-single"].ci == (0.5, 0.5)
     assert sel.champion.key[0] == "ares-blue-single"
     best = _screen(make_record, "ares-blue-sample", dict.fromkeys(CASES4, 4), reps=4)
-    sel2 = select_champion(best + single, CASES4, n_resamples=300)
+    sel2 = select_champion(best + single, CASES4, n_resamples=300,
+                           planned_arms=("ares-blue-single", "ares-blue-sample"))
     assert sel2.champion.key[0] == "ares-blue-sample" and len(sel2.band) == 1
 
 
@@ -375,7 +381,8 @@ def test_simplicity_order_single_phased_sweep_sample(make_record: RecordFactory)
     recs = []
     for arm in ("ares-blue-sample", "ares-blue-sweep", "ares-blue-phased"):
         recs += _screen(make_record, arm, {"d1": 3, "d2": 3})
-    sel = select_champion(recs, CASES4, n_resamples=200)
+    sel = select_champion(recs, CASES4, n_resamples=200, planned_arms=(
+        "ares-blue-phased", "ares-blue-sweep", "ares-blue-sample"))
     assert [k[0] for k in sel.band] == ["ares-blue-phased", "ares-blue-sweep",
                                         "ares-blue-sample"]
 
@@ -384,7 +391,8 @@ def test_outside_the_band_the_best_wins(make_record: RecordFactory) -> None:
     # best 1.0 with CI [1, 1]; single 0.0 with CI [0, 0]: no tie
     single = _screen(make_record, "ares-blue-single", {})
     sweep = _screen(make_record, "ares-blue-sweep", dict.fromkeys(CASES4, 3))
-    sel = select_champion(single + sweep, CASES4, n_resamples=200)
+    sel = select_champion(single + sweep, CASES4, n_resamples=200,
+                          planned_arms=("ares-blue-single", "ares-blue-sweep"))
     assert sel.champion.key[0] == "ares-blue-sweep"
     assert sel.band == (sel.champion.key,)
 
@@ -393,7 +401,8 @@ def test_cost_breaks_a_tie_between_two_configs_of_one_arm(make_record: RecordFac
     a = _screen(make_record, "ares-blue-single", {"d1": 3}, cost=2.0)
     b = _screen(make_record, "ares-blue-single", {"d1": 3}, cost=1.0,
                 config="ares-blue-single/spotlight@00000002")
-    sel = select_champion(a + b, CASES4, n_resamples=200)
+    sel = select_champion(a + b, CASES4, planned_arms=("ares-blue-single",),
+                          n_resamples=200)
     assert sel.champion.key[1] == "ares-blue-single/spotlight@00000002"
 
 
