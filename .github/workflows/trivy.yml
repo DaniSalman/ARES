@@ -3,7 +3,8 @@ name: trivy
 # Trivy filesystem (vulnerabilities, secrets) and config (IaC misconfiguration)
 # scans of our code, plus an image scan of the Blue sandbox image. labs/ and
 # exercises/ hold intentionally vulnerable content and are skipped by the fs and
-# config scans; the sandbox image (which bakes lab 009's express) has its own job.
+# config scans; the sandbox image (which bakes lab 009's express) and the ARES
+# CLI image (root Dockerfile) have their own jobs.
 
 on:
   pull_request:
@@ -60,3 +61,22 @@ jobs:
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro "$TRIVY_IMAGE"
           image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 --no-progress
           ares-blue-sandbox:ci
+
+  ares-image:
+    name: ARES CLI image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the ARES CLI image (root Dockerfile, hashed requirements.lock)
+        run: docker build -t ares-cli:ci .
+
+      - name: Image scan (report only)
+        # Report-only for the same reason as the sandbox image; Python dependency
+        # findings also fail pip-audit against requirements.lock.
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro "$TRIVY_IMAGE"
+          image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 --no-progress
+          ares-cli:ci

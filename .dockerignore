@@ -1,0 +1,12 @@
+# Build context for the root Dockerfile: only what the image needs.
+**
+!requirements.lock
+!pyproject.toml
+!README.md
+!LICENSE
+!src/
+src/**/__pycache__
+# Never in the image, whatever the rules above say.
+.env
+.env.*
+**/.env

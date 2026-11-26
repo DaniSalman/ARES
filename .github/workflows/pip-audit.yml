@@ -38,3 +38,8 @@ jobs:
           python -m pip install pip-audit==2.10.1
           pip-audit --strict --progress-spinner off --no-deps --disable-pip \
             -r "$RUNNER_TEMP/requirements.txt"
+
+      - name: Audit the image lock (requirements.lock, the Docker image's exact set)
+        run: |
+          pip-audit --strict --progress-spinner off --require-hashes --disable-pip \
+            -r requirements.lock

@@ -1,0 +1,23 @@
+# OpenTelemetry collector for the compose `observability` profile
+# (docs/observability.md). Receives OTLP from `ares` and forwards to Jaeger on
+# the compose network. Published ports are loopback-only (docker-compose.yml).
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317   # inside the container; published on 127.0.0.1 only
+      http:
+        endpoint: 0.0.0.0:4318
+processors:
+  batch: {}
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true             # compose-internal network only
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/jaeger]

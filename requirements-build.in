@@ -1,0 +1,3 @@
+# Build backend for installing ARES itself (pyproject [build-system]), hashed with the rest.
+setuptools>=68
+wheel

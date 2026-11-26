@@ -79,6 +79,15 @@ cp .env.example .env         # fill in model + target config (never commit .env)
 pytest && openspec validate --all
 ```
 
+Or with Docker (every image is digest-pinned; every port binds `127.0.0.1` only):
+
+```bash
+make build                    # the ARES CLI image, from the hashed requirements.lock
+make up                       # Juice Shop on 127.0.0.1:3000; `make down` stops it
+docker compose run --rm ares --help     # the CLI; repo mounted read-only, outputs in the ares-out volume
+docker compose --profile observability up -d   # OTLP collector + Jaeger UI on 127.0.0.1:16686
+```
+
 Then read **[`AGENTS.md`](AGENTS.md)** and
 **[`docs/RULES_OF_ENGAGEMENT.md`](docs/RULES_OF_ENGAGEMENT.md)** before writing
 any code.

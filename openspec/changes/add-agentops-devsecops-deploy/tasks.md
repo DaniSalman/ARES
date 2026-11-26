@@ -40,9 +40,10 @@
 
 ## 3. Reproducible deployment
 
-- [ ] 3.1 TODO (cut 2026-11-26, deadline): `requirements.lock` (`pip-compile --generate-hashes`), the root
-  `Dockerfile` (multi-stage, digest-pinned, non-root) and `.dockerignore`.
-- [ ] 3.2 TODO (cut 2026-11-26, deadline): `docker-compose.yml` (`ares`, `juice-shop`, `observability` profile
+- [x] 3.1 `requirements.lock` (hashed; generated with `uv pip compile --universal`
+  instead of pip-compile, see design §4 *As built*), the root `Dockerfile`
+  (multi-stage, digest-pinned, non-root) and `.dockerignore`.
+- [x] 3.2 `docker-compose.yml` (`ares`, `juice-shop`, `observability` profile
   with `deploy/otel-collector.yaml`) and the `Makefile`.
   Tests: `tests/deploy/test_compose.py`, which checks loopback-only ports,
   digest-pinned images, and a non-root, pinned Dockerfile.
@@ -51,7 +52,13 @@
   `[store]` extra.
   Tests: `tests/store/`. The migration goes up and down on a temp DB, the
   import is idempotent, and a changed record is refused without `--replace`.
-- [ ] 3.4 TODO (cut 2026-11-26, deadline; depends on 3.1/3.2). Live check:
+- [ ] 3.4 PARTIAL (2026-11-26). Live check; done so far: `docker compose config
+  --quiet` passes, Juice Shop answered 200 on `127.0.0.1:3000`, the LAN address
+  and `[::1]` were refused, and `make down` stopped it. Not done: the image build
+  passed the hashed install (`--require-hashes`, 114 pins) but failed at the
+  runtime-stage copy, because the host disk filled up (Docker storage I/O
+  errors). The observability profile was not started for the same reason. Rerun
+  `make build` and the observability check once space is freed. Live check:
   - build the ARES image;
   - `docker compose config`;
   - Juice Shop answers on `127.0.0.1:3000` and nothing else, then stop it.
