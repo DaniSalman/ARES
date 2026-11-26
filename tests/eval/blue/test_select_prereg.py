@@ -178,3 +178,45 @@ def test_the_confirmatory_budget_is_the_dev_screen_budget() -> None:
 
     assert confirmatory_budget_hash() == budget_hash(Budget(
         max_tokens=1_000_000, max_tool_calls=40, max_wall_s=900, max_retest_calls=0))
+
+
+# --------------------------------------------------------------------------- #
+# Validator M4-3: a planned arm with no runs, --arms, the screen budget
+# --------------------------------------------------------------------------- #
+
+
+def test_a_planned_arm_without_runs_is_refused(make_record: RecordFactory) -> None:
+    a = _screen(make_record, "ares-blue-single", {"d1": 3})
+    b = _screen(make_record, "ares-blue-phased", {"d1": 3})
+    with pytest.raises(IncompleteScreenError, match=r"\['ares-blue-sweep'\] have no runs"):
+        select_champion(a + b, CASES, planned_arms=("ares-blue-single", "ares-blue-phased",
+                                                    "ares-blue-sweep"), n_resamples=100)
+    sel = select_champion(a + b, CASES, planned_arms=("ares-blue-single", "ares-blue-phased"),
+                          n_resamples=100)
+    assert sel.champion.key[0] == "ares-blue-single"
+
+
+def test_the_screen_must_run_at_the_pre_registered_budget(make_record: RecordFactory) -> None:
+    other = Budget(max_tokens=500_000, max_tool_calls=40, max_wall_s=900, max_retest_calls=0)
+    a = _screen(make_record, "ares-blue-single", {"d1": 3}, budget=other)
+    b = _screen(make_record, "ares-blue-phased", {"d1": 3}, budget=other)
+    with pytest.raises(IncompleteScreenError, match="pre-registered dev-screen budget"):
+        select_champion(a + b, CASES, n_resamples=100)
+
+
+def test_justify_cli_takes_the_screened_arms(make_record: RecordFactory, tmp_path: Path,
+                                             capsys: pytest.CaptureFixture[str],
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    from ares.eval.blue import select as select_mod
+
+    runs = tmp_path / "runs.jsonl"
+    write_jsonl(_screen(make_record, "ares-blue-single", {"d1": 3})
+                + _screen(make_record, "ares-blue-phased", {"d1": 3}), runs)
+    monkeypatch.setattr(select_mod, "planned_dev_cases", lambda _m, _r: list(CASES))
+    with pytest.raises(SystemExit):
+        select_mod.main([str(runs)])  # --arms is required
+    assert select_mod.main([str(runs), "--arms", "ares-blue-single,ares-blue-sweep"]) == 2
+    assert "['ares-blue-sweep'] have no runs" in capsys.readouterr().err
+    assert select_mod.main([str(runs), "--arms", "ares-blue-single,ares-blue-phased"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "planned_arms=['ares-blue-single', 'ares-blue-phased']" in out["call"]

@@ -117,6 +117,12 @@ def check_screen(records: Iterable[RunRecord], planned_cases: Iterable[str], *,
             f"the screen ran at temperature {recs[0].temperature}, not the pre-registered "
             f"shared {SHARED_TEMPERATURE}")
     _one({r.budget_hash for r in recs}, "budgets")
+    from ares.eval.blue.run import confirmatory_budget_hash
+
+    if recs[0].budget_hash != confirmatory_budget_hash():  # Validator M4-3c
+        raise IncompleteScreenError(
+            "the screen did not run at the pre-registered dev-screen budget "
+            "(configs/blue/dev-screen/budget.yaml)")
     cells: dict[ConfigKey, Counter[tuple[str, str, int]]] = {
         k: Counter((r.case_id, r.exposure, r.repetition) for r in v)
         for k, v in groups.items()}
@@ -169,17 +175,24 @@ def _simplicity(arm: str) -> int:
 
 
 def select_champion(records: Iterable[RunRecord], planned_cases: Iterable[str], *,
-                    planned_arms: Iterable[str] = ARM_ORDER, min_reps: int = MIN_REPS,
+                    planned_arms: Iterable[str] | None = None, min_reps: int = MIN_REPS,
                     n_resamples: int = 10_000, seed: int = 0) -> Selection:
     """The champion of a complete, balanced dev screen (see the module docstring).
 
     Records of arms not in ``planned_arms`` are excluded (reported in
-    :attr:`Selection.excluded`); the screen is checked on the rest."""
-    arms = set(planned_arms)
+    :attr:`Selection.excluded`); the screen is checked on the rest, and a planned arm
+    with no runs is refused. ``None``: the :data:`ARM_ORDER` arms present."""
     recs = list(records)
+    arms = (set(planned_arms) if planned_arms is not None
+            else {r.arm for r in recs} & set(ARM_ORDER))
     left_out = Counter(r.arm for r in recs if r.arm not in arms)
     excluded = tuple(f"{arm}: {n} run(s) not in the screen's planned arm set"
                      for arm, n in sorted(left_out.items()))
+    absent = sorted(arms - {r.arm for r in recs})
+    if absent:  # Validator M4-3a: a planned arm with no runs is not a screened arm
+        raise IncompleteScreenError(
+            f"planned arm(s) {absent} have no runs; pass the arms actually screened "
+            "as planned_arms (--arms) and report the omission")
     groups = check_screen([r for r in recs if r.arm in arms], planned_cases,
                           min_reps=min_reps)
     scores = sorted((_score(k, v, n_resamples, seed) for k, v in groups.items()),
@@ -212,7 +225,8 @@ def planned_dev_cases(manifest: Path, runs: Sequence[Path]) -> list[str]:
                   if c.split == "dev" and c.id not in excluded)
 
 
-def justify(runs: Sequence[Path], manifest: Path, *, planned_arms: Sequence[str] = ARM_ORDER,
+def justify(runs: Sequence[Path], manifest: Path, *,
+            planned_arms: Sequence[str] | None = None,
             min_reps: int = MIN_REPS, n_resamples: int = 10_000,
             seed: int = 0) -> dict[str, Any]:
     """The champion justification: the exact :func:`select_champion` call, the sha256
@@ -220,6 +234,9 @@ def justify(runs: Sequence[Path], manifest: Path, *, planned_arms: Sequence[str]
     paths = [Path(p) for p in runs]
     records = [r for p in paths for r in read_jsonl(p)]
     planned = planned_dev_cases(manifest, paths)
+    if planned_arms is None:
+        present = {r.arm for r in records}
+        planned_arms = [a for a in ARM_ORDER if a in present]
     sel = select_champion(records, planned, planned_arms=planned_arms, min_reps=min_reps,
                           n_resamples=n_resamples, seed=seed)
     commits = sorted({r.commit for r in screen_records(records) if r.arm in planned_arms})
@@ -246,7 +263,7 @@ def justify(runs: Sequence[Path], manifest: Path, *, planned_arms: Sequence[str]
     }
 
 
-def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - CLI shim
+def main(argv: Sequence[str] | None = None) -> int:
     """``python -m ares.eval.blue.select RUNS.jsonl... [--manifest M]``: print the
     champion justification as JSON (refuses an incomplete screen, exit 2)."""
     import argparse
@@ -257,9 +274,12 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - CLI sh
     ap = argparse.ArgumentParser(prog="python -m ares.eval.blue.select")
     ap.add_argument("runs", nargs="+", type=Path)
     ap.add_argument("--manifest", type=Path, default=REPO_ROOT / "labs/blue/manifest.yaml")
+    ap.add_argument("--arms", required=True,
+                    help="The planned (screened) arms, comma-separated; each must have runs.")
     args = ap.parse_args(argv)
     try:
-        out = justify(args.runs, args.manifest)
+        out = justify(args.runs, args.manifest,
+                      planned_arms=[a for a in args.arms.split(",") if a])
     except IncompleteScreenError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
