@@ -189,6 +189,8 @@ def test_gitleaks_allowlists_are_content_based_not_commit_bound() -> None:
     assert cfg["extend"]["useDefault"] is True
     lists = cfg["allowlists"]
     assert lists[0]["paths"] == ["^labs/", "^exercises/"]
+    # QA6-5: the lab-tree allowlist covers only the rules the demo credentials trigger
+    assert lists[0]["targetRules"] == ["curl-auth-header", "generic-api-key"]
     assert not any(a.get("commits") for a in lists)
     assert not (ROOT / ".gitleaksignore").exists()
     tokens = lists[1]

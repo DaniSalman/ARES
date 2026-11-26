@@ -23,7 +23,11 @@ services:
       - .:/repo:ro          # the repository, read-only
       - ares-out:/out       # outputs (reports, store, ledger)
     working_dir: /repo
-    profiles: ["cli"]       # run on demand: docker compose run --rm ares ...
+    # Run on demand: docker compose run --rm ares ... (offline commands only).
+    # It cannot reach juice-shop: that service name is not on the scope allowlist,
+    # and 127.0.0.1 here is this container. No Docker socket is mounted, so it
+    # cannot start eval sandboxes either; `make eval-dev` runs on the host.
+    profiles: ["cli"]
     read_only: true
     tmpfs:
       - /tmp

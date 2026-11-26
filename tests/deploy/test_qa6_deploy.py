@@ -9,7 +9,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -74,10 +73,9 @@ def test_dockerignore_keeps_env_out_after_every_negation() -> None:
     assert {".env", "**/.env"} <= set(tail)  # later rules win in .dockerignore
 
 
-@pytest.mark.xfail(strict=True, reason="QA6-4: /out (the ares-out named volume) does not "
-                   "exist in the image, so Docker creates it root-owned and the non-root "
-                   "user 10001 cannot write the ledger, reports or store")
 def test_the_out_volume_is_writable_by_the_runtime_user() -> None:
+    """QA6-4 (fixed): /out exists in the image owned by 10001, so the empty ares-out
+    named volume is initialised writable for the non-root user."""
     df = (ROOT / "Dockerfile").read_text()
     runtime = df.split(" AS runtime", 1)[1]
     assert re.search(r"(mkdir[^\n]*/out[\s\S]*chown[^\n]*10001[^\n]*/out)|"

@@ -7,7 +7,11 @@ title = "ARES"
 useDefault = true
 
 [[allowlists]]
+# QA6-5: scoped to the rules the lab demo credentials actually trigger (a full-history
+# scan on 2026-11-26: curl-auth-header x69, generic-api-key x5, all under labs/); any
+# other rule (private keys, cloud or provider tokens, ...) still reports in these trees.
 description = "Intentionally vulnerable lab and exercise trees (loopback demo credentials)"
+targetRules = ["curl-auth-header", "generic-api-key"]
 paths = ['''^labs/''', '''^exercises/''']
 
 [[allowlists]]

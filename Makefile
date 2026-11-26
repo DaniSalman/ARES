@@ -1,12 +1,15 @@
 # ARES convenience targets (add-agentops-devsecops-deploy 3.2).
 # Scanners and images are digest-pinned; see .github/workflows/ for the same pins.
 SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -ec
 PY ?= .venv/bin/python
 SEMGREP := semgrep/semgrep:1.183.0@sha256:2e45517a85e13a9cca14a2a00df6bb48affd66b8ebfae1b0991cd57578362fb0
 GITLEAKS := zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
 TRIVY := aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
 PYIMG := python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
-SCAN_DIR := eval-out/scan-src
+# The dev screen's pre-registered hard cap (QA6-M2); `ares eval blue` also refuses a
+# priced model without a cap. Override: make eval-dev MAX_SPEND_USD=0.50
+MAX_SPEND_USD ?= 1.90
 
 .PHONY: build config eval-dev scan up down lock
 
@@ -17,25 +20,28 @@ config:  ## validate the compose file without printing it (a render inlines .env
 	docker compose --profile cli --profile observability config --quiet
 
 eval-dev:  ## the pre-registered dev screen on the host (needs .env and the sandbox image)
-	set -a; [ ! -f .env ] || . ./.env; set +a; \
-	$(PY) -m ares.cli eval blue --split dev --arms ares-blue-single,ares-blue-phased,ares-blue-sweep \
+	$(PY) -m ares.cli --env-file .env eval blue --split dev \
+	  --arms ares-blue-single,ares-blue-phased,ares-blue-sweep \
 	  --repetitions 3 --temperature 0.7 --blue-config configs/blue/dev-screen \
-	  --out eval-out/blue/dev-screen
+	  --max-spend-usd $(MAX_SPEND_USD) --out eval-out/blue/dev-screen
 
-scan:  ## the pinned scanners, on an export of the tracked files only
-	rm -rf $(SCAN_DIR) && mkdir -p $(SCAN_DIR)
-	git archive HEAD | tar -x -C $(SCAN_DIR)
-	docker run --rm -v "$(CURDIR)/$(SCAN_DIR):/src:ro" -w /src $(SEMGREP) semgrep scan --metrics=off \
+scan:  ## the pinned scanners, on a `git archive` export of the tracked files only
+	@# The export streams into each scanner container and lives only in its
+	@# filesystem (--rm), so nothing is left on the host; works in git worktrees.
+	git archive HEAD | docker run --rm -i --entrypoint sh $(SEMGREP) -c \
+	  'mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && semgrep scan --metrics=off \
 	  --disable-version-check --config p/python --config p/security-audit --config p/secrets \
-	  --exclude labs --exclude exercises --error
+	  --exclude labs --exclude exercises --error'
 	docker run --rm --network none -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory \
-	  -e GIT_CONFIG_VALUE_0='*' -v "$(CURDIR):/repo:ro" $(GITLEAKS) git /repo --redact \
-	  --no-banner -c /repo/.gitleaks.toml
-	docker run --rm -v "$(CURDIR)/$(SCAN_DIR):/src:ro" $(TRIVY) fs --scanners vuln,secret \
-	  --skip-dirs /src/labs --skip-dirs /src/exercises --severity HIGH,CRITICAL --exit-code 1 /src
-	docker run --rm -v "$(CURDIR)/$(SCAN_DIR):/src:ro" $(TRIVY) config --skip-dirs /src/labs \
-	  --skip-dirs /src/exercises --severity HIGH,CRITICAL --exit-code 1 /src
-	rm -rf $(SCAN_DIR)
+	  -e GIT_CONFIG_VALUE_0='*' -v "$$(cd "$$(git rev-parse --git-common-dir)" && pwd):/repo.git:ro" \
+	  -v "$(CURDIR)/.gitleaks.toml:/gitleaks.toml:ro" $(GITLEAKS) git /repo.git \
+	  --log-opts=--all --redact --no-banner -c /gitleaks.toml
+	git archive HEAD | docker run --rm -i --entrypoint sh $(TRIVY) -c \
+	  'mkdir -p /tmp/src && tar -x -C /tmp/src \
+	  && trivy fs --scanners vuln,secret --skip-dirs /tmp/src/labs --skip-dirs /tmp/src/exercises \
+	     --severity HIGH,CRITICAL --exit-code 1 /tmp/src \
+	  && trivy config --skip-dirs /tmp/src/labs --skip-dirs /tmp/src/exercises \
+	     --severity HIGH,CRITICAL --exit-code 1 /tmp/src'
 
 up:  ## Juice Shop on 127.0.0.1:3000 only
 	docker compose up -d juice-shop

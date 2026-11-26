@@ -88,6 +88,12 @@ docker compose run --rm ares --help     # the CLI; repo mounted read-only, outpu
 docker compose --profile observability up -d   # OTLP collector + Jaeger UI on 127.0.0.1:16686
 ```
 
+The containerised CLI is for offline work (`--recompute`, `ares db`, `scope-check`).
+It cannot attack Juice Shop: inside the compose network the service is
+`juice-shop`, which is not on the scope allowlist, and `127.0.0.1` there is the
+`ares` container itself. It also has no Docker socket, so it cannot start eval
+sandboxes. Run `make eval-dev` (capped by `MAX_SPEND_USD`) on the host.
+
 Then read **[`AGENTS.md`](AGENTS.md)** and
 **[`docs/RULES_OF_ENGAGEMENT.md`](docs/RULES_OF_ENGAGEMENT.md)** before writing
 any code.

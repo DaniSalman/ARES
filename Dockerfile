@@ -22,8 +22,12 @@ FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf22
 ENV PATH=/opt/ares/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     LITELLM_MODE=PRODUCTION
 COPY --from=build /opt/ares /opt/ares
+# /out must exist in the image owned by 10001 (QA6-4): an empty named volume
+# (compose's ares-out) is initialised from it, so the non-root user can write
+# the ledger, reports and store there.
 RUN groupadd --system --gid 10001 ares \
- && useradd --system --uid 10001 --gid ares --home-dir /home/ares --create-home ares
+ && useradd --system --uid 10001 --gid ares --home-dir /home/ares --create-home ares \
+ && install -d -o 10001 -g 10001 -m 0750 /out
 USER 10001:10001
 # A one-shot CLI, not a service: there is nothing to health-check (trivy DS-0026).
 HEALTHCHECK NONE

@@ -139,6 +139,18 @@ are suppressed inline with a reason. Secret values are never printed.
   - `docker compose --profile cli config` inlines `.env` values (the API key)
     into its render. The Makefile only validates (`config --quiet`), and the
     compose file carries a warning.
+  - QA6 (2026-11-26):
+    - the runtime stage creates `/out` owned by 10001, so the empty `ares-out`
+      volume is initialised writable for the non-root user;
+    - `make eval-dev` passes `--max-spend-usd $(MAX_SPEND_USD)` (default 1.90),
+      and `ares eval blue` refuses a priced model without a cap;
+    - `.env` is never sourced by a shell: `ares --env-file .env` parses
+      `KEY=VALUE` lines into its own process, and existing variables win;
+    - `make scan` streams `git archive HEAD` into each scanner container, so no
+      host export is left behind. gitleaks reads the git common dir with
+      `--log-opts=--all`, which works in worktrees;
+    - the containerised CLI is offline-only: `juice-shop` is not an allowlisted
+      host, and there is no Docker socket.
 
 **`docker-compose.yml`**
 - Every image is pinned by digest, and every published port is
