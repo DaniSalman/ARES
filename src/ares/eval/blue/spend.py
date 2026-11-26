@@ -30,6 +30,7 @@ import fcntl
 import json
 import math
 import os
+import socket
 import tempfile
 import uuid
 from collections.abc import Iterator
@@ -166,7 +167,8 @@ def reserve(ledger: Path, *, worst: float, cap: float | None, out: str, run_id: 
         rid = uuid.uuid4().hex
         _append(ledger, {"run_id": run_id, "attempt": attempt, "cost_usd": worst,
                          "status": RESERVED, "reservation": rid, "reserved_usd": worst,
-                         "price_source": price_source, "out": out})
+                         "price_source": price_source, "out": out,
+                         "pid": os.getpid(), "host": socket.gethostname()})
         return rid
 
 
@@ -194,7 +196,23 @@ def pending(ledger: Path) -> list[dict[str, Any]]:
     return [e for e in read_entries(ledger) if e.get("status") == RESERVED]
 
 
-def reconcile(ledger: Path, rid: str, *, cost: float, note: str = "") -> float:
+def pid_alive(pid: Any) -> bool:
+    """Is ``pid`` a live process on THIS host? (signal 0: nothing is sent.) A pid that
+    is not a positive int is not alive; a process owned by another user (``EPERM``)
+    is alive."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def reconcile(ledger: Path, rid: str, *, cost: float, note: str = "",
+              force: bool = False) -> float:
     """Release a stale reservation by hand: rewrite still-``reserved`` line ``rid`` to
     ``cost`` (the attempt's actual cost, e.g. from the provider's usage page) with
     status ``reconciled``. Refuses an unknown or already reconciled/settled id, and a
@@ -202,13 +220,22 @@ def reconcile(ledger: Path, rid: str, *, cost: float, note: str = "") -> float:
 
     Only for a reservation whose process is gone: reconciling an attempt that is
     still running would let it settle nothing (its settle then refuses) and undercount
-    it, so check ``ps`` first."""
+    it. The reservation records the ``pid`` and ``host`` that made it, so this REFUSES
+    (:class:`LedgerError`) while that pid is alive on this host, unless ``force``. A
+    line from another host, or an older line with no pid, cannot be checked and is
+    allowed (the operator reconciles from the provider's usage page)."""
     cost = valid_cost(cost, "reconcile")
     ledger = _resolved(ledger)
     with locked(ledger):
         entries = read_entries(ledger)
         for e in entries:
             if e.get("reservation") == rid and e.get("status") == RESERVED:
+                if (not force and e.get("host") == socket.gethostname()
+                        and pid_alive(e.get("pid"))):
+                    raise LedgerError(
+                        f"reservation {rid} belongs to pid {e['pid']}, which is still alive "
+                        "on this host: reconciling a running attempt would undercount it "
+                        "(wait for it, kill it, or pass --force)")
                 e.update(cost_usd=cost, status=RECONCILED, stopped_by="reconciled",
                          reconcile_note=note)
                 _rewrite(ledger, entries)

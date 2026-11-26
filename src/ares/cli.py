@@ -456,6 +456,8 @@ def build_parser() -> argparse.ArgumentParser:
     esr.add_argument("reservation", help="The reservation id (see `ares eval spend pending`).")
     esr.add_argument("--cost", type=float, required=True, help="The attempt's actual USD cost.")
     esr.add_argument("--note", default="", help="Why, and where the cost came from.")
+    esr.add_argument("--force", action="store_true",
+                     help="Reconcile even though the reserving pid is still alive on this host.")
     esr.set_defaults(func=_cmd_spend_reconcile)
 
     db = sub.add_parser("db", help="Derived experiment store ([store] extra).")
@@ -522,7 +524,7 @@ def _cmd_spend_pending(args: argparse.Namespace) -> int:
     except spend.LedgerError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
-    keep = ("reservation", "run_id", "attempt", "cost_usd", "out")
+    keep = ("reservation", "run_id", "attempt", "cost_usd", "out", "pid", "host")
     print(json.dumps({"ledger": str(ledger), "pending": [{k: r.get(k) for k in keep}
                                                          for r in rows]}, indent=2))
     return 0
@@ -533,7 +535,8 @@ def _cmd_spend_reconcile(args: argparse.Namespace) -> int:
 
     ledger = _spend_ledger(args.spend_ledger)
     try:
-        charged = spend.reconcile(ledger, args.reservation, cost=args.cost, note=args.note)
+        charged = spend.reconcile(ledger, args.reservation, cost=args.cost, note=args.note,
+                                  force=args.force)
     except spend.LedgerError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2

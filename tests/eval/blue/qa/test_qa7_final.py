@@ -11,6 +11,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -58,10 +60,29 @@ def test_an_unpriced_paid_model_cannot_run_without_a_cap(model: str) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _reserve(ledger: Path, run_id: str = "r") -> str:
+def _dead_pid() -> int:
+    """The pid of a process that has exited (and been reaped)."""
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+def _orphan(ledger: Path, rid: str) -> None:
+    """Make reservation ``rid`` look like it was made by a process that has since died
+    (spend.reserve records the pytest process's own, live pid)."""
+    entries = spend.read_entries(ledger)
+    for e in entries:
+        if e["reservation"] == rid:
+            e["pid"] = _dead_pid()
+    spend._rewrite(ledger, entries)
+
+
+def _reserve(ledger: Path, run_id: str = "r", *, orphan: bool = True) -> str:
     rid = spend.reserve(ledger, worst=0.4, cap=None, out="/o", run_id=run_id, attempt=1,
                         price_source="t")
     assert rid is not None
+    if orphan:
+        _orphan(ledger, rid)
     return rid
 
 
@@ -73,8 +94,9 @@ def test_a_late_settle_after_reconcile_refuses_and_is_visible(tmp_path: Path) ->
     """Documented race: reconciling an attempt that is still running. The late settle
     must refuse loudly (never silently double-write or drop the line)."""
     ledger = tmp_path / "g.jsonl"
-    rid = _reserve(ledger)
-    assert _cli(ledger, "reconcile", rid, "--cost", "0.01", "--note", "qa") == 0
+    rid = _reserve(ledger, orphan=False)  # its pid (this process) is alive
+    assert _cli(ledger, "reconcile", rid, "--cost", "0.01", "--note", "qa") == 2  # QA8-4
+    assert _cli(ledger, "reconcile", rid, "--cost", "0.01", "--note", "qa", "--force") == 0
     with pytest.raises(spend.LedgerError, match="not pending"):
         spend.settle(ledger, rid, cost=0.30, stopped_by="submit")
     entries = spend.read_entries(ledger)

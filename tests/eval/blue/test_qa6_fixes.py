@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -92,11 +94,29 @@ def test_the_cli_refuses_an_uncapped_priced_run_before_any_sandbox(
 # --- killed-process reservations: pending / reconcile ------------------------- #
 
 
+def _dead_pid() -> int:
+    """The pid of a process that has exited (and been reaped)."""
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+def _orphan(ledger: Path, rid: str) -> None:
+    """Make reservation ``rid`` look like it was made by a process that has since died
+    (spend.reserve records the pytest process's own, live pid)."""
+    entries = spend.read_entries(ledger)
+    for e in entries:
+        if e["reservation"] == rid:
+            e["pid"] = _dead_pid()
+    spend._rewrite(ledger, entries)
+
+
 def _stale(ledger: Path) -> str:
     """A reservation whose process died before it settled."""
     rid = spend.reserve(ledger, worst=0.42, cap=1.9, out="/o", run_id="killed",
                         attempt=1, price_source="t")
     assert rid is not None
+    _orphan(ledger, rid)
     return rid
 
 
