@@ -230,13 +230,19 @@ def planned_dev_cases(manifest: Path, runs: Sequence[Path]) -> list[str]:
 
 def justify(runs: Sequence[Path], manifest: Path, *,
             planned_arms: Sequence[str],
+            planned_cases: Sequence[str] | None = None,
             min_reps: int = MIN_REPS, n_resamples: int = 10_000,
             seed: int = 0) -> dict[str, Any]:
     """The champion justification: the exact :func:`select_champion` call, the sha256
-    of every input ``runs.jsonl``, the one commit the screen ran from, and the result."""
+    of every input ``runs.jsonl``, the one commit the screen ran from, and the result.
+
+    ``planned_cases`` (``--planned-cases``) re-checks against the screened case list
+    recorded in the justification instead of the live manifest's dev split, so cases
+    added to the manifest later cannot change the re-check."""
     paths = [Path(p) for p in runs]
     records = [r for p in paths for r in read_jsonl(p)]
-    planned = planned_dev_cases(manifest, paths)
+    planned = (sorted(set(planned_cases)) if planned_cases is not None
+               else planned_dev_cases(manifest, paths))
     sel = select_champion(records, planned, planned_arms=planned_arms, min_reps=min_reps,
                           n_resamples=n_resamples, seed=seed)
     commits = sorted({r.commit for r in screen_records(records) if r.arm in planned_arms})
@@ -276,10 +282,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--manifest", type=Path, default=REPO_ROOT / "labs/blue/manifest.yaml")
     ap.add_argument("--arms", required=True,
                     help="The planned (screened) arms, comma-separated; each must have runs.")
+    ap.add_argument("--planned-cases", default=None,
+                    help="The screened dev cases, comma-separated (e.g. the planned_cases "
+                         "recorded in champion-justification.json); default: the "
+                         "manifest's dev split minus self-validation exclusions.")
     args = ap.parse_args(argv)
+    planned = ([c.strip() for c in args.planned_cases.split(",") if c.strip()]
+               if args.planned_cases is not None else None)
     try:
         out = justify(args.runs, args.manifest,
-                      planned_arms=[a for a in args.arms.split(",") if a])
+                      planned_arms=[a for a in args.arms.split(",") if a],
+                      planned_cases=planned)
     except IncompleteScreenError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
