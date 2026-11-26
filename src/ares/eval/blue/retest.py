@@ -27,6 +27,15 @@ from ares.eval.blue.workspace import SKIP_DIRS, WorkspaceError, copy_tree
 from ares.scope import ScopeError
 
 
+def _require(executor: OracleExecutor, case: BlueCase) -> None:
+    """The per-case provenance gate (a compose case needs the compose backend)."""
+    gate = getattr(executor, "require", None)
+    if gate is not None:
+        gate("arm", case)
+    else:  # a minimal executor double without the per-case gate
+        require_backend("arm", executor.backend)
+
+
 class RetestRefusedError(RuntimeError):
     """``retest`` was refused (cap reached, or no single-target PoC); nothing ran."""
 
@@ -37,7 +46,7 @@ class RetestTool:
     name = "retest"
 
     def __init__(self, executor: OracleExecutor, case: BlueCase, budget: Budget) -> None:
-        require_backend("arm", executor.backend)
+        _require(executor, case)
         if not case.oracles.poc:
             raise RetestRefusedError(f"case {case.id} has no single-target PoC")
         self._executor = executor
@@ -57,7 +66,7 @@ class RetestTool:
 
         ``timeout`` (seconds) caps the service start-up and the PoC run.
         """
-        require_backend("arm", self._executor.backend)
+        _require(self._executor, self._case)
         self.attempts += 1
         if self.executed >= self._cap:
             raise RetestRefusedError(f"retest cap reached ({self._cap} calls)")

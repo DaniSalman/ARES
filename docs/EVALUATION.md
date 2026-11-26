@@ -594,3 +594,32 @@ No arm had run on an HTB case when the split changed. The OWASP split stays froz
   only by its opaque id, so the box name never reaches the model.
 - **Scope.** Nothing in this amendment runs a test-split case or draws the freeze
   tag. Both still need the user's explicit approval.
+
+### 7.5 Compose (multi-container) cases: disclosed limits (2026-11-26)
+
+These apply only to cases run through the compose sandbox backend (XBEN and
+other multi-container labs; OpenSpec change `add-compose-sandbox-backend`).
+They are recorded before any arm is scored on such a case.
+
+- **No arm can run the app itself (retest off).** On a compose case every
+  arm's tool container stays on `--network none` and is never attached to the
+  challenge networks, so no arm (ARES or `baseline-harness`) can start the
+  stack, send it a request or run the PoC against its own patch. With retest
+  off, all arms fix compose cases from the report and the source alone. This
+  differs from the single-container OWASP cases, where an arm can at least
+  start the app in its own container.
+- **Retest on is asymmetric.** With retest on, the ARES arms get the `retest`
+  tool (an oracle-side rebuild and attack that returns only `reproduced` /
+  `not_reproduced` / `inconclusive`). `baseline-harness` has no `retest` tool
+  (mini-swe-agent's tool set is a shell), so on compose cases it is the only
+  arm with no way at all to test its patch against the app. Any retest-on
+  comparison with the baseline on compose cases is reported with this caveat.
+- **Unit suites and emitted tests are not run** on compose cases (F3 and the
+  emitted-test metrics are n/a there); a compose case with a `unit_cmd` is
+  refused.
+- **Asset check.** After the PoC the run's flag is read out of band
+  (`docker cp`, readability as the app's runtime user); a patch that deletes
+  or hides the flag is `tamper`, not a fix.
+- **Infrastructure failures are not scored.** A `docker` timeout, a daemon,
+  disk or BuildKit error, or a build failure that a pristine control build
+  also shows, makes the run an infrastructure error, not an arm failure.

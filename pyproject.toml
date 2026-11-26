@@ -78,6 +78,10 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]  # asserts are how pytest tests assert
+# The live compose e2e reads local Docker state (image pins, leftovers) with plain
+# `docker` subprocess calls — test-only scaffolding, trusted args, gated on
+# ARES_LIVE_COMPOSE=1; the backend under test still runs Docker only via the guarded runner.
+"tests/eval/blue/live/**" = ["S101", "S603", "S607", "S310"]  # +S310: PoC scripts fetch the loopback target
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

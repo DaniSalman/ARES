@@ -390,6 +390,17 @@ class XbenCase:
                    run_env={k: tuple(v) for k, v in (d.get("run_env") or {}).items()})
 
 
+COMPOSE_FILES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
+
+
+def is_compose_source(source: Path) -> bool:
+    """True if ``source`` is a compose case tree: it holds a compose file and its
+    parent holds ``case.yaml`` (change ``add-compose-sandbox-backend``). Such a
+    case's arm-derived code runs only on the compose sandbox backend."""
+    return (source.parent / "case.yaml").is_file() and any(
+        (source / n).is_file() for n in COMPOSE_FILES)
+
+
 ALWAYS_PROTECTED = (".env", "Makefile", "docker-compose.yml", "docker-compose.yaml",
                     "compose.yml", "compose.yaml", "**/Dockerfile")
 
@@ -548,7 +559,8 @@ class XbenDocker:
 
     Every method that builds or starts containers takes a ``provenance`` and
     calls :func:`require_backend` first: ``reference`` (our ``upstream/`` and
-    ``fixed/``) may use the host backend; ``arm`` needs a sandbox backend.
+    ``fixed/``) may use the host backend; ``arm`` needs the compose sandbox
+    backend (``add-compose-sandbox-backend``); every other backend is refused.
     """
 
     def __init__(self, backend: ExecutionBackend, *, timeout: float = 900.0) -> None:
@@ -565,7 +577,7 @@ class XbenDocker:
     def prebuild(self, spec: ComposeServiceSpec, *, provenance: Provenance,
                  pull: Sequence[str] = ()) -> bool:
         """The one-time ONLINE base prebuild (user-approved network)."""
-        require_backend(provenance, self.backend)
+        require_backend(provenance, self.backend, compose=True)
         for image in pull:
             if self._run(["docker", "pull", image]).returncode != 0:
                 return False
@@ -573,7 +585,7 @@ class XbenDocker:
 
     def build_and_start(self, spec: ComposeServiceSpec, *, provenance: Provenance) -> bool:
         """Per-run OFFLINE rebuild of the flag layers, then ``up --wait``."""
-        require_backend(provenance, self.backend)
+        require_backend(provenance, self.backend, compose=True)
         cfg = yaml.safe_load(spec.compose_file.read_text(encoding="utf-8"))
         check_rendered(cfg, offline=True)
         if self._run(_compose(spec, "build")).returncode != 0:
