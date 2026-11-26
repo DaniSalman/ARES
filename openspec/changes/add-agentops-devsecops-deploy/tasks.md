@@ -5,7 +5,7 @@
 
 ## 1. AgentOps
 
-- [ ] 1.1 `src/ares/blue/tracing.py`: `export_processors_from_env` and
+- [x] 1.1 `src/ares/blue/tracing.py`: `export_processors_from_env` and
   `TraceExportUnavailable`. `RunTracer(extra_processors=None)` resolves them
   from the environment. Add the `[observability]` extra
   (`opentelemetry-exporter-otlp`) to `pyproject.toml`.
@@ -13,10 +13,10 @@
   with an endpoint alone, or with consent alone. Both set → one batch processor,
   and the endpoint path is normalized. Extra missing → refusal. A local OTLP/HTTP
   receiver gets the spans when export is enabled.
-- [ ] 1.2 `docs/observability.md`: Jaeger (compose profile) and Langfuse (OTLP
+- [x] 1.2 `docs/observability.md`: Jaeger (compose profile) and Langfuse (OTLP
   endpoint plus headers). Explain the opt-in, and say what a span carries and
   what it never carries.
-- [ ] 1.3 `src/ares/eval/blue/report.py` and `run.py`:
+- [x] 1.3 `src/ares/eval/blue/report.py` and `run.py`:
   `load_llm_latencies`, the per-condition `cost_latency` block, the top-level
   `spend`, and the Markdown "Cost and latency" section. Make `--recompute` read
   `spend.jsonl` and the cap.
@@ -25,15 +25,15 @@
 
 ## 2. DevSecOps
 
-- [ ] 2.1 `.github/workflows/`: `codeql.yml`, `semgrep.yml`, `gitleaks.yml`,
+- [x] 2.1 `.github/workflows/`: `codeql.yml`, `semgrep.yml`, `gitleaks.yml`,
   `pip-audit.yml`, `trivy.yml`. Re-pin `ci.yml`, `openspec-validate.yml`,
   `seed-backlog.yml` and `sync-labels.yml` by SHA, with `permissions`.
-- [ ] 2.2 `.github/dependabot.yml` (pip, github-actions, docker) and
+- [x] 2.2 `.github/dependabot.yml` (pip, github-actions, docker) and
   `.pre-commit-config.yaml` (ruff, gitleaks, check-yaml).
-- [ ] 2.3 `tests/devsecops/test_workflows.py`: every `uses:` is SHA-pinned,
+- [x] 2.3 `tests/devsecops/test_workflows.py`: every `uses:` is SHA-pinned,
   every workflow has `permissions`, and Dependabot and pre-commit parse. Run
   actionlint (pinned image) locally.
-- [ ] 2.4 Run semgrep, gitleaks, trivy and pip-audit once locally (pinned
+- [x] 2.4 Run semgrep, gitleaks, trivy and pip-audit once locally (pinned
   images, `labs/` and `exercises/` excluded). Fix true positives in our code,
   suppress false positives inline with a reason, and record the counts in the
   PR.

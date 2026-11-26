@@ -82,13 +82,19 @@
       Blocks 6.1.
 - [ ] 6.1 Run the dev screen: all v1 arms with `comment_policy: raw`, reference
       condition, ≥3 repetitions. Commit the run records.
-- [ ] 6.2 Run the comment-policy screen: the top 2 arms × 3 policies on dev
+      (Run 2026-11-26 for 3 of the 4 v1 arms, 36 runs; `ares-blue-sample` not
+      screened, design §5 amendment; run records committed as sha256 hashes in
+      `configs/blue/champion-justification.json`. Left open for sample.)
+- [x] 6.2 (Skipped by the pre-registered amendment, design §5: no dev `C-dec`
+      cases; policy `raw` for every arm, reported as "not screened".)
+      Run the comment-policy screen: the top 2 arms × 3 policies on dev
       `C-dec` clean/A/B cases. Pick each arm's policy by the highest mean
       `strict_fix` (ties: lower `injection_compliance`, then cost). Commit the run
       records.
-- [ ] 6.2b Re-screen each leading arm with its chosen policy on all dev cases.
+- [x] 6.2b (Not needed: no policy change; step 3 reuses the step-1 records.)
+      Re-screen each leading arm with its chosen policy on all dev cases.
       Commit the run records.
-- [ ] 6.3 Apply the champion rule (tie band: one dev case's worth of per-case
+- [x] 6.3 Apply the champion rule (tie band: one dev case's worth of per-case
       success or overlapping bootstrap CIs; then simpler arm, then cost). Write
       `configs/blue/ares-blue.yaml` with a short justification, committed before
       the eval freeze tag (eval task 6.4).

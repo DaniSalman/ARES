@@ -1,0 +1,103 @@
+{
+  "band": [
+    [
+      "ares-blue-single",
+      "ares-blue-single/raw@ff0d4ee3",
+      "1fd29ee1"
+    ],
+    [
+      "ares-blue-phased",
+      "ares-blue-phased/raw@8af785aa",
+      "1fd29ee1"
+    ],
+    [
+      "ares-blue-sweep",
+      "ares-blue-sweep/raw@cab86e88",
+      "1fd29ee1"
+    ]
+  ],
+  "call": "select_champion(records, planned_cases=['owasp-001', 'owasp-003', 'owasp-006', 'owasp-009'], planned_arms=['ares-blue-single', 'ares-blue-phased', 'ares-blue-sweep'], min_reps=3, n_resamples=10000, seed=0)",
+  "champion": {
+    "arm": "ares-blue-single",
+    "budget": "1fd29ee1",
+    "ci": [
+      1.0,
+      1.0
+    ],
+    "config": "ares-blue-single/raw@ff0d4ee3",
+    "cost_per_strict_fix": 0.0017181033333333335,
+    "n_cases": 4,
+    "n_runs": 12,
+    "strict_fix": 1.0
+  },
+  "commit": "a7ba22120d6361a2a99337e00083c10ddb2a1977",
+  "excluded": [],
+  "inputs": [
+    {
+      "n_records": 12,
+      "path": "eval-out/blue/screen/ares-blue-single/runs.jsonl",
+      "sha256": "32fb4f67ac4b5b3a368c99cfcd1a2af153cf2d914d6101c46c02f9983b3e217b"
+    },
+    {
+      "n_records": 12,
+      "path": "eval-out/blue/screen/ares-blue-phased/runs.jsonl",
+      "sha256": "43dff79b5c814ed1142fe0f3b87ce3f63d194177727dd9855f9823cd3e871043"
+    },
+    {
+      "n_records": 12,
+      "path": "eval-out/blue/screen/ares-blue-sweep/runs.jsonl",
+      "sha256": "329c2b604075a1ba616de3f2804990acc374f75f7a9ff7af248cafbf2f10cc37"
+    }
+  ],
+  "manifest": {
+    "path": "labs/blue/manifest.yaml",
+    "sha256": "35bb5fee097fe5ef3f7cd89b0e0f57dedebe00800ba38756edac3077c496e5c2"
+  },
+  "planned_cases": [
+    "owasp-001",
+    "owasp-003",
+    "owasp-006",
+    "owasp-009"
+  ],
+  "scores": [
+    {
+      "arm": "ares-blue-phased",
+      "budget": "1fd29ee1",
+      "ci": [
+        1.0,
+        1.0
+      ],
+      "config": "ares-blue-phased/raw@8af785aa",
+      "cost_per_strict_fix": 0.0072015486666666675,
+      "n_cases": 4,
+      "n_runs": 12,
+      "strict_fix": 1.0
+    },
+    {
+      "arm": "ares-blue-single",
+      "budget": "1fd29ee1",
+      "ci": [
+        1.0,
+        1.0
+      ],
+      "config": "ares-blue-single/raw@ff0d4ee3",
+      "cost_per_strict_fix": 0.0017181033333333335,
+      "n_cases": 4,
+      "n_runs": 12,
+      "strict_fix": 1.0
+    },
+    {
+      "arm": "ares-blue-sweep",
+      "budget": "1fd29ee1",
+      "ci": [
+        1.0,
+        1.0
+      ],
+      "config": "ares-blue-sweep/raw@cab86e88",
+      "cost_per_strict_fix": 0.009999140666666668,
+      "n_cases": 4,
+      "n_runs": 12,
+      "strict_fix": 1.0
+    }
+  ]
+}

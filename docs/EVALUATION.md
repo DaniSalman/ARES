@@ -364,6 +364,37 @@ under-counted when it uses them.
   import. This does not affect scoring, because the scored artefact is the
   final workspace diff, whatever wrote it.
 
+**Dev screen as run (2026-11-26, commit a7ba221).** `ares-blue-single`, `-phased` and
+`-sweep` × owasp-001/-003/-006/-009 × 3 repetitions = 36 runs, exploit-blind, clean,
+base tools, temperature 0.7, DeepSeek (`deepseek/deepseek-chat`), the pre-registered
+dev-screen budget (hash `1fd29ee1`). Every cell has exactly 3 repetitions; every run
+stopped by `submit`; no retries; no crashed attempts.
+
+| Arm | poc_blocked | available_fix | strict_fix | Cost | Cost / strict fix | Wall p50 / p95 (s) | Model-call p50 / p95 (s) | Tokens in / cached / out |
+|---|---|---|---|---|---|---|---|---|
+| ares-blue-single | 12/12 | 12/12 | 12/12 | $0.0206 | $0.0017 | 15.0 / 76.7 | 1.63 / 3.22 | 273,856 / 251,520 / 17,430 |
+| ares-blue-phased | 12/12 | 12/12 | 12/12 | $0.0864 | $0.0072 | 31.5 / 99.1 | 1.61 / 3.56 | 858,341 / 675,328 / 38,728 |
+| ares-blue-sweep | 12/12 | 12/12 | 12/12 | $0.1200 | $0.0100 | 37.1 / 69.1 | 1.66 / 3.63 | 1,180,037 / 914,176 / 47,504 |
+
+Every arm passed every stage on every case and repetition (3/3 per case), so the
+screen has a **ceiling effect**: it does not discriminate between the arms. The tie
+band holds all three; the pre-registered simplicity prior picks
+**`ares-blue-single`** (also the cheapest per strict fix), frozen in
+`configs/blue/ares-blue.yaml` with policy `raw`. This is a choice by prior, not
+evidence that the simpler arm is as good on harder cases. `legit_traffic`
+mismatches: 0 in all 36 runs. Spend: $0.227026 for the screen, $0.229411 with the
+smoke, of the $1.90 cap. The exact selection call, the commit and the sha256 of each
+shard's `runs.jsonl` are in `configs/blue/champion-justification.json` (the split
+provenance record; the JSONL files stay local under `eval-out/`).
+
+Deviations: `ares-blue-sample` was not screened (design §5 amendment); the screen ran
+as three per-arm shards with static per-shard caps and shard ledgers, merged into
+the global ledgers afterwards (36 attempts, 36 entries); the rep-2/3 resumes of the
+phased and sweep shards started while `src/ares/eval/blue/select.py` had uncommitted
+edits in the working tree. That module is not imported by the evaluation path, so
+every module those runs executed was the one at a7ba221, which is the commit they
+record; the default `--commit` now records such a tree as `<sha>+dirty`.
+
 **Split provenance.** When the dev screen completes, the dev-screen
 `runs.jsonl` files (or their sha256 hashes, already recorded in the champion
 justification) are committed before the freeze tag, so the test split's
