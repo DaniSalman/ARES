@@ -137,9 +137,8 @@ def test_reserve_refuses_an_invalid_worst_case(tmp_path: Path, worst: float) -> 
         _reserve(tmp_path / "g.jsonl", worst=worst)
 
 
-@pytest.mark.xfail(strict=True, reason="QA6-2: a NaN cap is accepted (CLI/env and "
-                   "reserve); every 'spent + worst > cap' is False, the cap never stops")
 def test_a_nan_cap_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """QA6-2 (fixed): a NaN (or infinite) cap from the environment is refused."""
     from ares.cli import _max_spend
 
     monkeypatch.setenv("ARES_MAX_SPEND_USD", "nan")
@@ -147,17 +146,19 @@ def test_a_nan_cap_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         _max_spend(None)
 
 
-@pytest.mark.xfail(strict=True, reason="QA6-2: reserve() does not validate the cap")
 def test_reserve_with_a_nan_cap_admits_nothing_unbounded(tmp_path: Path) -> None:
+    """QA6-2 (fixed): a NaN cap is refused outright (LedgerError, fail closed) rather
+    than returning None per attempt: admitting nothing, and writing nothing."""
     ledger = tmp_path / "g.jsonl"
-    admitted = sum(1 for _ in range(10) if _reserve(ledger, cap=float("nan")) is not None)
-    assert admitted == 0
+    admitted = 0
+    for _ in range(10):
+        with pytest.raises(spend.LedgerError, match="cap"):
+            admitted += _reserve(ledger, cap=float("nan")) is not None
+    assert admitted == 0 and not ledger.exists()
 
 
-@pytest.mark.xfail(strict=True, reason="QA6-1: lock and rewrite use the unresolved path; "
-                   "a symlinked ledger gets its own lock file and settle() replaces the "
-                   "symlink with a regular file, splitting the ledger in two")
 def test_a_symlinked_ledger_path_shares_one_ledger_and_lock(tmp_path: Path) -> None:
+    """QA6-1 (fixed): every entry point resolves the ledger path."""
     real = tmp_path / "real" / "spend.jsonl"
     real.parent.mkdir()
     link = tmp_path / "spend.jsonl"
@@ -166,7 +167,8 @@ def test_a_symlinked_ledger_path_shares_one_ledger_and_lock(tmp_path: Path) -> N
     rid = _reserve(link, cap=None)
     assert rid is not None
     spend.settle(link, rid, cost=0.1, stopped_by="submit")
-    assert link.is_symlink()  # fails: os.replace swapped the link for a file
+    assert link.is_symlink()  # os.replace rewrote the target, not the link
+    assert not (tmp_path / "spend.jsonl.lock").exists()  # one lock, next to the target
     assert spend.spend_so_far(real) == pytest.approx(0.1)
 
 

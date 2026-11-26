@@ -443,14 +443,21 @@ def run_eval(
                 executor.prepare(case)
                 ws = executor.workspace(case, dest / f"try{retry}")
                 result = attempt(arm, case, exposure, ws)
-            except BaseException:
+            except BaseException as exc:
                 # QA5-3: an attempt that raises may have paid for model calls: it stays
-                # charged at its reserved worst case.
-                charged = spend.settle(reserve_ledger, rid, cost=None, stopped_by=None)
-                if local_ledger is not None:
-                    _local_ledger(out_dir, {**entry, "cost_usd": charged,
-                                            "stopped_by": "exception",
-                                            "status": spend.CHARGED_ON_ERROR})
+                # charged at its reserved worst case. QA6 nit: a failure to record that
+                # must not mask the attempt's own exception; the line then simply stays
+                # ``reserved`` (still charged at the worst case, fail-safe).
+                try:
+                    charged = spend.settle(reserve_ledger, rid, cost=None, stopped_by=None)
+                    if local_ledger is not None:
+                        _local_ledger(out_dir, {**entry, "cost_usd": charged,
+                                                "stopped_by": "exception",
+                                                "status": spend.CHARGED_ON_ERROR})
+                except Exception as settle_exc:  # noqa: BLE001 - reported on exc, re-raised below
+                    exc.add_note(f"spend ledger: could not mark reservation {rid} "
+                                 f"charged_on_error ({type(settle_exc).__name__}: "
+                                 f"{settle_exc}); it stays reserved at its worst case")
                 raise
             costs.append(spent[-1])
             spend.settle(reserve_ledger, rid, cost=spent[-1], stopped_by=result.stopped_by)

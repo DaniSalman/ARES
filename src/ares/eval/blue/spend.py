@@ -12,7 +12,16 @@ the cap, and an attempt that raises, or a process that is killed, stays charged.
 
 Every line is validated when read: a line that is not JSON, or a cost that is
 missing, non-finite or negative, raises :class:`LedgerError` (fail closed) rather
-than silently weakening the cap.
+than silently weakening the cap. A cap must be finite and positive (QA6-2).
+
+Every entry point resolves the ledger path first (QA6-1), so a symlinked ledger
+shares one lock with its target and a settle rewrites the target, never the link.
+
+A process killed mid-attempt (SIGKILL, power loss) leaves its line ``reserved`` at
+the worst case forever: that is the fail-safe direction. Once the provider's usage
+page shows what the attempt actually cost, release it with
+``ares eval spend reconcile <reservation> --cost <usd>`` (:func:`reconcile`), which
+rewrites only a still-``reserved`` line, under the same lock, to ``reconciled``.
 """
 
 from __future__ import annotations
@@ -29,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 RESERVED, SETTLED, CHARGED_ON_ERROR = "reserved", "settled", "charged_on_error"
+RECONCILED = "reconciled"  # a stale reservation settled by hand (killed process)
 
 
 class LedgerError(ValueError):
@@ -46,8 +56,23 @@ def valid_cost(value: Any, where: str) -> float:
     return cost
 
 
+def valid_cap(value: Any) -> float:
+    """QA6-2: a finite, positive cap, else :class:`LedgerError` (a NaN cap would make
+    every ``spent + worst > cap`` comparison False, so the cap would never stop)."""
+    cap = valid_cost(value, "cap")
+    if cap <= 0:
+        raise LedgerError(f"cap: the spend cap must be positive, got {value!r}")
+    return cap
+
+
+def _resolved(path: Path) -> Path:
+    """QA6-1: one canonical path for the ledger, its lock and its rewrite."""
+    return Path(path).expanduser().resolve()
+
+
 def read_entries(path: Path) -> list[dict[str, Any]]:
     """Every ledger line, validated (``[]`` when the file does not exist)."""
+    path = _resolved(path)
     if not path.is_file():
         return []
     out: list[dict[str, Any]] = []
@@ -74,6 +99,7 @@ def total(entries: list[dict[str, Any]]) -> float:
 def locked(path: Path) -> Iterator[None]:
     """An exclusive lock for ``path``'s ledger, held on a sidecar ``.lock`` file (the
     ledger itself is replaced on settle, so it cannot carry the lock)."""
+    path = _resolved(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = path.with_name(path.name + ".lock")
     fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
@@ -130,6 +156,9 @@ def reserve(ledger: Path, *, worst: float, cap: float | None, out: str, run_id: 
 
     Under the lock: re-read, check ``spent + worst <= cap``, append a ``reserved`` line."""
     worst = valid_cost(worst, "reservation")
+    if cap is not None:
+        cap = valid_cap(cap)
+    ledger = _resolved(ledger)
     with locked(ledger):
         spent = spend_so_far(ledger, local, out)
         if cap is not None and spent + worst > cap:
@@ -144,6 +173,7 @@ def reserve(ledger: Path, *, worst: float, cap: float | None, out: str, run_id: 
 def settle(ledger: Path, rid: str, *, cost: float | None, stopped_by: str | None) -> float:
     """Reconcile reservation ``rid``: its actual ``cost``, or (``cost=None``: the attempt
     raised) its reserved worst case. Returns the amount charged."""
+    ledger = _resolved(ledger)
     with locked(ledger):
         entries = read_entries(ledger)
         for e in entries:
@@ -155,4 +185,32 @@ def settle(ledger: Path, rid: str, *, cost: float | None, stopped_by: str | None
                              stopped_by=stopped_by)
                 _rewrite(ledger, entries)
                 return float(e["cost_usd"])
+    raise LedgerError(f"reservation {rid} is not pending in {ledger}")
+
+
+def pending(ledger: Path) -> list[dict[str, Any]]:
+    """Reservations still at their worst case (an attempt in flight, or a process that
+    was killed before it could settle)."""
+    return [e for e in read_entries(ledger) if e.get("status") == RESERVED]
+
+
+def reconcile(ledger: Path, rid: str, *, cost: float, note: str = "") -> float:
+    """Release a stale reservation by hand: rewrite still-``reserved`` line ``rid`` to
+    ``cost`` (the attempt's actual cost, e.g. from the provider's usage page) with
+    status ``reconciled``. Refuses an unknown or already reconciled/settled id, and a
+    cost that is not finite and non-negative. Returns the amount now charged.
+
+    Only for a reservation whose process is gone: reconciling an attempt that is
+    still running would let it settle nothing (its settle then refuses) and undercount
+    it, so check ``ps`` first."""
+    cost = valid_cost(cost, "reconcile")
+    ledger = _resolved(ledger)
+    with locked(ledger):
+        entries = read_entries(ledger)
+        for e in entries:
+            if e.get("reservation") == rid and e.get("status") == RESERVED:
+                e.update(cost_usd=cost, status=RECONCILED, stopped_by="reconciled",
+                         reconcile_note=note)
+                _rewrite(ledger, entries)
+                return cost
     raise LedgerError(f"reservation {rid} is not pending in {ledger}")

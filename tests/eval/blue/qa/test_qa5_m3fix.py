@@ -297,6 +297,33 @@ def test_an_attempt_that_raises_is_still_charged_to_the_ledger(
     assert len(ledger.read_text().splitlines()) == 2
 
 
+def test_a_failing_charge_does_not_mask_the_attempts_exception(
+    tmp_path: Path, prices: Path, make_case: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """QA6 nit (run.py): if recording charged_on_error itself fails, the attempt's own
+    exception still surfaces (with a note) and the line stays reserved (charged)."""
+    from ares.eval.blue import spend
+
+    ledger = tmp_path / "g.jsonl"
+    real_settle = spend.settle
+
+    def settle(path: Path, rid: str, *, cost: float | None, stopped_by: str | None) -> float:
+        if cost is None:
+            raise OSError("disk full")
+        return real_settle(path, rid, cost=cost, stopped_by=stopped_by)
+
+    def boom(n: int) -> None:
+        raise RuntimeError("the arm's own failure")
+
+    monkeypatch.setattr(spend, "settle", settle)
+    _patch(monkeypatch, {"current": Spender(hook=boom)})
+    with pytest.raises(RuntimeError, match="the arm's own failure") as info:
+        _go(tmp_path, "out", _cfg(prices, ledger, cap=10.0), [make_case("c1")])
+    assert any("stays reserved" in n for n in getattr(info.value, "__notes__", []))
+    (entry,) = spend.read_entries(ledger)
+    assert entry["status"] == spend.RESERVED and entry["cost_usd"] == pytest.approx(0.4)
+
+
 def test_a_crash_keeps_the_ledger_and_the_scored_run(
     tmp_path: Path, prices: Path, make_case: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

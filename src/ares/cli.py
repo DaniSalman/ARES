@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -190,8 +192,8 @@ def _max_spend(flag: float | None) -> float | None:
             value = float(raw)
         except ValueError as exc:
             raise ValueError(f"ARES_MAX_SPEND_USD is not a number: {raw!r}") from exc
-    if value <= 0:
-        raise ValueError(f"the spend cap must be positive, got {value}")
+    if not math.isfinite(value) or value <= 0:  # QA6-2: NaN would never stop a run
+        raise ValueError(f"the spend cap must be a finite, positive amount, got {value}")
     return value
 
 
@@ -204,7 +206,53 @@ def _spend_ledger(flag: str | None) -> Path:
     for every clone or git worktree of the repository (a per-checkout default would
     give each worktree its own cap)."""
     raw = flag or os.environ.get("ARES_SPEND_LEDGER", "").strip()
-    return Path(raw).expanduser().resolve() if raw else DEFAULT_SPEND_LEDGER.expanduser()
+    return (Path(raw) if raw else DEFAULT_SPEND_LEDGER).expanduser().resolve()  # QA6-1
+
+
+def _require_spend_cap(model: str, budget: Budget, cap: float | None) -> None:
+    """QA6-M2: fail closed. A run on a priced model (one that costs real money) needs a
+    spend cap (--max-spend-usd / ARES_MAX_SPEND_USD); an unpriced model costs $0 in
+    the ledger and a cap on it is refused by run_eval (QA3-9)."""
+    from ares.eval.blue.prices import resolve_price
+
+    price = resolve_price(model)
+    if cap is None and price.priced and price.worst_run(budget.max_tokens) > 0:
+        raise ValueError(
+            f"{model!r} is a priced model ({price.source}) and no spend cap is set: pass "
+            "--max-spend-usd or set ARES_MAX_SPEND_USD (refusing to spend without a cap)")
+
+
+_ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def load_env_file(path: Path) -> list[str]:
+    """``--env-file``: read ``KEY=VALUE`` lines into the environment of THIS process
+    only, never through a shell (no expansion, no command substitution). A variable
+    already set wins. Comments, blank lines and an ``export`` prefix are allowed;
+    one pair of matching quotes is stripped. Returns the keys set (values are never
+    printed or logged). The offline guards of :mod:`ares` are re-applied afterwards,
+    so a file cannot switch LangSmith tracing on."""
+    import ares
+
+    keys: list[str] = []
+    for i, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        key, sep, value = line.partition("=")
+        key = key.strip()
+        if not sep or not _ENV_KEY.fullmatch(key):
+            raise ValueError(f"{path}:{i}: not a KEY=VALUE line")  # the line is not echoed
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if key not in os.environ:
+            os.environ[key] = value
+            keys.append(key)
+    ares.force_offline()
+    return keys
 
 
 def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: GuardedRunner,
@@ -235,19 +283,20 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         print(f"ABORTED: {exc}", file=sys.stderr)
         return 2
 
+    try:
+        blue_configs = _blue_configs(args.blue_config)
+        max_spend = _max_spend(args.max_spend_usd)
+        budget = _budget(args)
+        _require_spend_cap(_model_name(args.model), budget, max_spend)
+    except ValueError as exc:
+        print(f"ABORTED: {exc}", file=sys.stderr)
+        return 2
     runtime = available_runtime()
     if runtime != "docker":
         print("ABORTED: no sandbox backend: " + (
             f"{runtime} found, but only the docker backend is implemented" if runtime
             else "no container runtime (docker) available"), file=sys.stderr)
         return 3
-    try:
-        blue_configs = _blue_configs(args.blue_config)
-        max_spend = _max_spend(args.max_spend_usd)
-        budget = _budget(args)
-    except ValueError as exc:
-        print(f"ABORTED: {exc}", file=sys.stderr)
-        return 2
     tools = set(BASE_TOOLS) | ({"retest"} if args.retest else set()) | (
         {"code_graph"} if args.code_graph else set())
     cfg = RunConfig(
@@ -295,6 +344,9 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ares", description="ARES dual-agent security loop.")
     p.add_argument("--version", action="version", version=f"ares {__version__}")
+    p.add_argument("--env-file", default=None, metavar="PATH",
+                   help="Load KEY=VALUE lines (e.g. .env) into this process only; set "
+                        "variables win. Parsed, never sourced by a shell.")
     sub = p.add_subparsers(dest="command", required=True)
 
     sc = sub.add_parser("scope-check", help="Check whether a target is in authorized scope.")
@@ -355,6 +407,20 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--freeze-tag", help="Flag test-split runs not descending from this tag.")
     eb.set_defaults(func=_cmd_eval_blue)
 
+    es = ev_sub.add_parser("spend", help="Inspect or reconcile the spend ledger.")
+    es.add_argument("--spend-ledger", default=None, metavar="JSONL",
+                    help="Default: $ARES_SPEND_LEDGER, else ~/.ares/spend.jsonl.")
+    es_sub = es.add_subparsers(dest="spend_command", required=True)
+    esp = es_sub.add_parser("pending", help="List reservations still at their worst case.")
+    esp.set_defaults(func=_cmd_spend_pending)
+    esr = es_sub.add_parser(
+        "reconcile", help="Release a stale reservation (its process was killed) at its "
+        "actual cost, from the provider's usage page.")
+    esr.add_argument("reservation", help="The reservation id (see `ares eval spend pending`).")
+    esr.add_argument("--cost", type=float, required=True, help="The attempt's actual USD cost.")
+    esr.add_argument("--note", default="", help="Why, and where the cost came from.")
+    esr.set_defaults(func=_cmd_spend_reconcile)
+
     db = sub.add_parser("db", help="Derived experiment store ([store] extra).")
     db_sub = db.add_subparsers(dest="db_command", required=True)
     du = db_sub.add_parser("upgrade", help="Create or migrate the store (alembic upgrade head).")
@@ -410,9 +476,45 @@ def _cmd_db_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_spend_pending(args: argparse.Namespace) -> int:
+    from ares.eval.blue import spend
+
+    ledger = _spend_ledger(args.spend_ledger)
+    try:
+        rows = spend.pending(ledger)
+    except spend.LedgerError as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    keep = ("reservation", "run_id", "attempt", "cost_usd", "out")
+    print(json.dumps({"ledger": str(ledger), "pending": [{k: r.get(k) for k in keep}
+                                                         for r in rows]}, indent=2))
+    return 0
+
+
+def _cmd_spend_reconcile(args: argparse.Namespace) -> int:
+    from ares.eval.blue import spend
+
+    ledger = _spend_ledger(args.spend_ledger)
+    try:
+        charged = spend.reconcile(ledger, args.reservation, cost=args.cost, note=args.note)
+    except spend.LedgerError as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps({"ledger": str(ledger), "reservation": args.reservation,
+                      "status": spend.RECONCILED, "cost_usd": charged,
+                      "spent_usd": spend.spend_so_far(ledger)}))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.env_file:
+        try:
+            load_env_file(Path(args.env_file))
+        except (OSError, ValueError) as exc:
+            print(f"--env-file: {exc}", file=sys.stderr)
+            return 2
     return args.func(args)
 
 
