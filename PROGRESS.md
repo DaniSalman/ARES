@@ -38,6 +38,31 @@ those need the user's explicit approval.
 
 ## Next step (exact)
 
+Case triage (2026-11-27): the two leftover .NET unit candidates are not sound as
+unit cases (one needs a PRNG seed-recovery attack, not a deterministic observable;
+the other's sink is entrypoint config, so it is a service case, not a unit case).
+Private specifics are in the private notes, never here.
+
+1. Next clean private UNIT case: a JWT-signature-verification bypass in the first
+   private backend (Java). It needs a new Java unit harness (a tiny Maven program
+   that references the backend classes via the offline m2 cache image and exercises
+   the token-validation method), then poc/variants/functional/fix + 3x
+   self-validation in the oracle container, then register one new opaque id in
+   `labs/blue/private_cases.yaml`.
+2. The bulk of remaining private cases are SERVICE/DB cases (IDOR, missing authz,
+   SQLi, SSRF, JWT-lifetime), now unblocked by the compose-sandbox backend. These
+   are the showcase centrepiece and are more numerous than the unit leftovers.
+3. XBEN tasks 1.6, 1.7, 2.1-2.12, 3.1-3.3.
+4. The seroval CVE case (unseen, test) once it self-validates.
+5. Validator-doc fixes.
+
+Confirmatory TEST count is 14 unseen (5 OWASP C-priv + 5 HTB + 4 private); target
+~20+ for power (currently 12/14 for significance). owasp-011 is explicitly
+excluded (manifest flag; task 4.1d). Flag the coordinator when the count crosses ~20.
+
+## Superseded next-step (kept for history)
+### (old) ## Next step (exact)
+
 1. More private unit cases on the .NET code base. The cases can be self-validated
    now. Two candidates remain: a weak-randomness token case and a token-lifetime
    case.
@@ -53,6 +78,7 @@ those need the user's explicit approval.
 4. XBEN tasks 1.6, 1.7, 2.1–2.12, 3.1–3.3 (`openspec/changes/add-xben-remediation-cases/tasks.md`).
 5. The seroval CVE case: unseen and `test` once it self-validates.
 6. Validator-doc fixes. The QA7/QA8 small fixes are merged (520b3d7).
+
 
 ## Rules that still apply
 
