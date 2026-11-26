@@ -32,22 +32,20 @@ those need the user's explicit approval.
 
 ## Next step (exact)
 
-1. Build the remaining private unit cases for the .NET code base on
-   the private NuGet cache image (local only; its name is in the private notes).
-   - Add an image option to the private verify script.
-   - Use the case-level `service:`/unit recipe with a `dotnet test --no-restore`
-     `unit_cmd` (plus the private build flags).
-   - Register each new case's opaque id in `labs/blue/private_cases.yaml`
-     (test / unseen / C-priv), one commit per case. Commit only the registry
-     line.
-2. DB-backed private cases: wait for the compose-backend merge.
-3. HTB live proofs are done (3x each, VERIFICATION §4). Re-run only if the
-   oracle image changes.
+1. More private unit cases on the .NET code base. The cases can be self-validated
+   now. Two candidates remain: a weak-randomness token case and a token-lifetime
+   case.
+   - Copy the pattern of the two verified cases. The private notes have their
+     layout, the shared build-once harness (cached in the oracle container's
+     /tmp) and the verify command (`VERIFY_IMAGE=<private NuGet image>`).
+   - Register each opaque id in `labs/blue/private_cases.yaml`, one commit per
+     case, after 3/3 self-validation.
+2. Java unit cases for the first private code base: use the JDK 17 + Maven image
+   plus its private Maven cache. The route resolver now handles `.java`.
+3. DB-backed private cases: wait for the compose-backend merge.
 4. XBEN tasks 1.6, 1.7, 2.1–2.12, 3.1–3.3 (`openspec/changes/add-xben-remediation-cases/tasks.md`).
 5. The seroval CVE case: unseen and `test` once it self-validates.
-6. Validator-doc fixes. The small CLI/spend/gitleaks fixes (QA7-2/3, gitleaks
-   `sk-` rule, reconcile pid, ledger-in-work-root) are on a separate branch: do
-   not redo them.
+6. Validator-doc fixes. The QA7/QA8 small fixes are merged (520b3d7).
 
 ## Rules that still apply
 
