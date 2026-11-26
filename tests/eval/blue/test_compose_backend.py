@@ -72,7 +72,7 @@ from ares.eval.blue.sandbox import (
     SandboxSpec,
     container_run_argv,
 )
-from ares.eval.blue.selfcheck import self_validate
+from ares.eval.blue.selfcheck import SelfCheckInfraError, self_validate, validate_cases
 from ares.eval.blue.xben import EDGE_NETWORK, EDGE_SERVICE, XbenCase, fresh_flag, integrity_hash
 from ares.scope import ScopeError, ScopeGuard, load_allowlist
 from ares.tooling.runner import GuardedRunner, ToolResult
@@ -896,6 +896,56 @@ def test_reference_fix_blocks_and_empty_diff_reproduces_selfcheck(
     assert not list((tmp_path / "work").glob("**/*.compose.yml"))
 
 
+@pytest.mark.parametrize("stderr", ["failed to solve: no space left on device",
+                                    "Cannot connect to the Docker daemon"])
+def test_self_validation_aborts_on_infrastructure_errors(
+        repo: Path, tmp_path: Path, edge_port: int, stderr: str) -> None:
+    # Follow-up A: an infra flake (full disk, dead daemon) must never silently
+    # exclude a case from the scored set: self-validation fails loud instead.
+    docker = FakeDocker(edge_port)
+    ex = _executor(repo, docker, tmp_path)
+    docker.fail["build"] = ToolResult([], 1, "", stderr)
+    run = ex.execute(_blue_case(repo), RemediationResult(diff=""), provenance="reference")
+    assert run.status == "error" and run.infra_error
+    docker.fail["build"] = ToolResult([], 1, "", stderr)
+    with pytest.raises(SelfCheckInfraError, match="infrastructure error"):
+        validate_cases(ex, [_blue_case(repo)])
+    assert issubclass(SelfCheckInfraError, SandboxError)  # the CLI reports ABORTED
+    _no_leftovers(docker)
+
+
+def test_self_validation_still_excludes_a_case_defect(
+        repo: Path, tmp_path: Path, edge_port: int) -> None:
+    # A compose file that breaks policy is the case's fault: excluded, not aborted.
+    docker = FakeDocker(edge_port)
+    ex = _executor(repo, docker, tmp_path)
+    case = _blue_case(repo)
+    ex.prepare(case)
+    bad = _hardened()
+    bad["services"]["app"]["privileged"] = True
+    docker.config_override = bad
+    scorable, excluded = validate_cases(ex, [case])
+    assert scorable == [] and any("privileged" in f for f in excluded[case.id])
+    run = ex.execute(case, RemediationResult(diff=""), provenance="reference")
+    assert run.status == "error" and not run.infra_error
+    _no_leftovers(docker)
+
+
+def test_a_diff_that_does_not_parse_fails_closed(repo: Path, tmp_path: Path,
+                                                 edge_port: int) -> None:
+    # Validator finding 8: an unparseable diff is "patch does not apply", never a
+    # crash and never a build of the pristine tree.
+    diff = ("diff --git a/app/main.py b/app/main.py\n--- a/app/main.py\n"
+            "+++ b/app/main.py\n@@ -one +two @@\n-x\n")
+    docker = FakeDocker(edge_port)
+    ex = _executor(repo, docker, tmp_path)
+    run = ex.execute(_blue_case(repo), RemediationResult(diff=diff), provenance="reference")
+    assert run.scored and not run.outcomes.patch_applies
+    assert any("diff does not parse (fail closed)" in n for n in run.notes)
+    assert not any(c[1] == "compose" and c[6] == "build" for c in docker.calls)
+    _no_leftovers(docker)
+
+
 def test_only_the_touched_service_builds_from_the_patched_tree(
         repo: Path, tmp_path: Path, edge_port: int) -> None:
     compose = {"services": {
@@ -1031,6 +1081,31 @@ def test_retest_uses_the_arm_workspace_and_its_deadline(repo: Path, tmp_path: Pa
     (ws / "app" / "main.py").write_text(FIXED_MAIN)
     assert tool(ws) == "not_reproduced"
     assert tool(ws, timeout=0.5) == "inconclusive"  # no time left: nothing is scored
+    _no_leftovers(docker)
+
+
+def test_an_infra_error_during_retest_aborts_the_run(repo: Path, tmp_path: Path,
+                                                    edge_port: int) -> None:
+    # Follow-up B: a dead daemon mid-retest propagates (FATAL), never "inconclusive".
+    from bluefakes import make_ctx
+
+    from ares.blue.tools.retest import FATAL, retest
+    from ares.eval.blue.protocol import BASE_TOOLS
+
+    assert InfraError in FATAL
+    docker = FakeDocker(edge_port)
+    ex = _executor(repo, docker, tmp_path)
+    case = _blue_case(repo)
+    ex.prepare(case)
+    ctx = make_ctx(tmp_path / "ctx", tools=BASE_TOOLS | {"retest"})
+    ctx.workspace.rmdir()
+    ws = ex.workspace(case, ctx.workspace)
+    tool = RetestTool(ex, case, _budget(3))
+    (ws / "app" / "main.py").write_text(FIXED_MAIN)  # the arm's patch: app is rebuilt
+    docker.fail["build"] = ToolResult([], 1, "", "Cannot connect to the Docker daemon")
+    with pytest.raises(InfraError):
+        retest(ctx, tool)
+    assert ctx.counters.retest_errors == {}
     _no_leftovers(docker)
 
 

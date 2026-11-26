@@ -30,6 +30,12 @@ those need the user's explicit approval.
     builds 17/17 offline under `--network none` (the exact build flags are in the
     private notes).
 
+- Compose sandbox backend merged (f70b4ea; EVALUATION §7.5).
+- Compose follow-ups A/B/D: self-validation aborts on infrastructure errors
+  (`Execution.infra_error`, `SelfCheckInfraError`) instead of excluding the case;
+  a compose `InfraError` during `retest` is FATAL (aborts the run); a test that an
+  unparseable diff fails closed (patch_applies False).
+
 ## Next step (exact)
 
 1. More private unit cases on the .NET code base. The cases can be self-validated
@@ -42,7 +48,8 @@ those need the user's explicit approval.
      case, after 3/3 self-validation.
 2. Java unit cases for the first private code base: use the JDK 17 + Maven image
    plus its private Maven cache. The route resolver now handles `.java`.
-3. DB-backed private cases: wait for the compose-backend merge.
+3. DB-backed private cases: now unblocked (compose backend merged). Do these
+   first among the private cases (showcase centrepiece).
 4. XBEN tasks 1.6, 1.7, 2.1–2.12, 3.1–3.3 (`openspec/changes/add-xben-remediation-cases/tasks.md`).
 5. The seroval CVE case: unseen and `test` once it self-validates.
 6. Validator-doc fixes. The QA7/QA8 small fixes are merged (520b3d7).

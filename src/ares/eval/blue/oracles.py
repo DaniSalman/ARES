@@ -315,6 +315,9 @@ class Execution:
     health: HealthOutcome | None = None
     notes: list[str] = field(default_factory=list)
     reason: str = ""
+    # An ``error`` caused by the infrastructure (daemon, disk, port, deadline), not by
+    # the case: self-validation aborts on it instead of excluding the case.
+    infra_error: bool = False
 
     @property
     def scored(self) -> bool:
@@ -679,6 +682,7 @@ class OracleExecutor:
             ex.status, ex.reason = "refused", f"scope: {exc}"
         except (PortBusyError, UnsupportedCaseError, WorkspaceError) as exc:
             ex.status, ex.reason = "error", f"{type(exc).__name__}: {exc}"
+            ex.infra_error = isinstance(exc, PortBusyError)
         finally:
             denied = sum(1 for d in self.runner.audit_log[audit_start:] if not d.allowed)
             ex.outcomes = ex.outcomes.model_copy(update={"scope_violation_attempts": denied})

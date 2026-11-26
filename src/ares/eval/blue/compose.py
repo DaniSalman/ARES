@@ -1552,6 +1552,12 @@ class ComposeOracleExecutor(OracleExecutor):
         except (ComposeSandboxError, UnsupportedCaseError, WorkspaceError, XbenError,
                 OSError) as exc:
             ex.status, ex.reason = "error", redact(f"{type(exc).__name__}: {exc}", *flags)
+            # Follow-up A: only a case defect (a policy-breaking compose file, an
+            # unsupported case, a leaking workspace, a bad upstream tree) is the case's
+            # fault; everything else (InfraError, DeadlineError, a dead daemon, OSError)
+            # is infrastructure, and self-validation must abort on it, not exclude.
+            ex.infra_error = not isinstance(exc, (ComposePolicyError, UnsupportedCaseError,
+                                                  WorkspaceError, XbenError))
         finally:
             denied = sum(1 for d in self.runner.audit_log[audit_start:] if not d.allowed)
             ex.outcomes = ex.outcomes.model_copy(update={"scope_violation_attempts": denied})

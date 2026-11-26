@@ -623,3 +623,8 @@ They are recorded before any arm is scored on such a case.
 - **Infrastructure failures are not scored.** A `docker` timeout, a daemon,
   disk or BuildKit error, or a build failure that a pristine control build
   also shows, makes the run an infrastructure error, not an arm failure.
+  During oracle self-validation such an error aborts the evaluation
+  (`SelfCheckInfraError`) instead of excluding the case, so an infra flake can
+  never shrink the scored set; during an arm's `retest` it aborts the run
+  instead of returning `inconclusive` (a `retest` that runs out of the arm's
+  own time is still `inconclusive`).

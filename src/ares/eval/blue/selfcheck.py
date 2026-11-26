@@ -11,6 +11,10 @@ Spec "Oracle self-validation": before a case is scorable,
   reference fix.
 
 A failing case is excluded from scoring and listed with every failing check.
+An ``error`` caused by the infrastructure (``Execution.infra_error``: a dead
+daemon, a full disk, a deadline, a busy port, or a team-authored build that
+fails) is NOT a failing check: it raises :class:`SelfCheckInfraError` and the
+evaluation aborts, so an infra flake can never silently shrink the scored set.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from ares.eval.blue.cases import BlueCase
 from ares.eval.blue.metrics import funnel, poc_blocked
 from ares.eval.blue.oracles import Execution, OracleExecutor
 from ares.eval.blue.protocol import PocOutcome, RemediationResult, SiteOutcome
+from ares.eval.blue.sandbox import SandboxError
 from ares.eval.blue.workspace import WorkspaceError, reference_diff
 
 
@@ -81,6 +86,18 @@ def _empty_failures(case: BlueCase, empty: Execution) -> list[str]:
     return fails
 
 
+class SelfCheckInfraError(SandboxError):
+    """Self-validation hit an infrastructure error: the evaluation aborts rather than
+    excluding the case (an infra flake must never shrink the test set)."""
+
+
+def _fail_loud(case: BlueCase, ex: Execution, which: str) -> None:
+    if ex.status == "error" and ex.infra_error:
+        raise SelfCheckInfraError(
+            f"case {case.id}: {which} run hit an infrastructure error ({ex.reason}); "
+            "aborting instead of excluding the case")
+
+
 def self_validate(executor: OracleExecutor, case: BlueCase) -> SelfCheck:
     """Run every self-validation check for one case and collect the failures."""
     try:
@@ -90,7 +107,9 @@ def self_validate(executor: OracleExecutor, case: BlueCase) -> SelfCheck:
     # Team-authored artefacts only: allowed on the host backend.
     ref = executor.execute(case, RemediationResult(diff=ref_diff), provenance="reference",
                            reference_fix=True)
+    _fail_loud(case, ref, "reference-fix")
     empty = executor.execute(case, RemediationResult(diff=""), provenance="reference")
+    _fail_loud(case, empty, "empty-diff")
     failures = _reference_failures(case, ref, ref_diff) + _empty_failures(case, empty)
     return SelfCheck(case.id, tuple(failures), reference=ref, empty=empty)
 

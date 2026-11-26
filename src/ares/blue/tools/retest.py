@@ -9,8 +9,8 @@ payload, output, evidence or exception text) ever reaches the model or the
 trace. When the harness itself failed, the model still sees ``inconclusive``,
 but the exception TYPE (never its message) is counted in
 ``ToolCounters.retest_errors`` and set as ``ares.retest_error`` on the span.
-:data:`FATAL` faults (``ProvenanceError``, ``TypeError``, ``AttributeError``)
-propagate and abort the run. Offered only when ``"retest"`` is in
+:data:`FATAL` faults (``ProvenanceError``, a compose ``InfraError``, ``TypeError``,
+``AttributeError``) propagate and abort the run. Offered only when ``"retest"`` is in
 ``RemediationTask.tools``.
 
 Budget: the loop charges the tool call; this wrapper charges each executed
@@ -29,13 +29,15 @@ from pydantic import BaseModel, ConfigDict
 from ares.blue.loop import BlueTool, BudgetExhausted, ToolError, ToolOutput
 from ares.blue.tools.base import ToolContext
 from ares.eval.blue.backend import ProvenanceError
+from ares.eval.blue.compose import InfraError
 from ares.eval.blue.protocol import PocResult, Usage
 from ares.eval.blue.retest import RetestRefusedError
 
 REFUSED = "refused: retest cap reached"
 VERDICTS: frozenset[str] = frozenset(get_args(PocResult))
 # Harness faults, not PoC outcomes: they abort the run (never shown as a verdict).
-FATAL: tuple[type[BaseException], ...] = (ProvenanceError, TypeError, AttributeError)
+FATAL: tuple[type[BaseException], ...] = (ProvenanceError, InfraError, TypeError,
+                                           AttributeError)
 
 
 @runtime_checkable

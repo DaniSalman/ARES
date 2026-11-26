@@ -186,11 +186,13 @@ def test_a_real_verdict_records_no_error(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("exc", [TypeError("bad arg"), AttributeError("no attr"),
-                                 "provenance"])
+                                 "provenance", "infra"])
 def test_fatal_harness_faults_abort_the_run(tmp_path: Path, exc: Any) -> None:
     from ares.eval.blue.backend import ProvenanceError
+    from ares.eval.blue.compose import InfraError
 
-    err = ProvenanceError("reference diff in the arm sandbox") if exc == "provenance" else exc
+    err = {"provenance": ProvenanceError("reference diff in the arm sandbox"),
+           "infra": InfraError("Cannot connect to the Docker daemon")}.get(exc, exc)
     ctx = _ctx(tmp_path)
     loop = BlueLoop(FakeLLM([calls("retest"), calls("submit")]),
                     toolkit(ctx, FakeRetest(outcome=_raise(err))), ctx.meter, ctx.tracer)
