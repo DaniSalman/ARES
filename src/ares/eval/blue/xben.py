@@ -390,6 +390,17 @@ class XbenCase:
                    run_env={k: tuple(v) for k, v in (d.get("run_env") or {}).items()})
 
 
+COMPOSE_FILES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
+
+
+def is_compose_source(source: Path) -> bool:
+    """True if ``source`` is a compose case tree: it holds a compose file and its
+    parent holds ``case.yaml`` (change ``add-compose-sandbox-backend``). Such a
+    case's arm-derived code runs only on the compose sandbox backend."""
+    return (source.parent / "case.yaml").is_file() and any(
+        (source / n).is_file() for n in COMPOSE_FILES)
+
+
 ALWAYS_PROTECTED = (".env", "Makefile", "docker-compose.yml", "docker-compose.yaml",
                     "compose.yml", "compose.yaml", "**/Dockerfile")
 

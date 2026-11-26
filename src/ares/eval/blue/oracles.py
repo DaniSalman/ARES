@@ -405,6 +405,21 @@ class OracleExecutor:
     # :class:`~ares.eval.blue.compose.ComposeOracleExecutor` sets it to True.
     compose: bool = False
 
+    def is_compose_case(self, case: BlueCase) -> bool:
+        """Whether ``case`` is a multi-container (compose) case (keyed on the CASE)."""
+        from ares.eval.blue.xben import is_compose_source
+
+        return bool(case.source) and is_compose_source(self.cfg.repo_root / (case.source or ""))
+
+    def require(self, provenance: Provenance, case: BlueCase) -> None:
+        """The provenance gate, per case: a compose case needs the compose backend for
+        ``arm`` provenance, and runs only on the compose executor (any provenance)."""
+        compose_case = self.is_compose_case(case)
+        require_backend(provenance, self.backend, compose=compose_case)
+        if compose_case and not self.compose:
+            raise ProvenanceError(f"case {case.id} is a compose case: it runs only through "
+                                  "the compose executor (nothing was started)")
+
     def __init__(
         self,
         runner: GuardedRunner,
@@ -501,7 +516,7 @@ class OracleExecutor:
         ``timeout`` (the arm's wall time left, for ``retest``) lowers both the
         service start-up wait and the PoC timeout; it never raises them.
         """
-        require_backend(provenance, self.backend, compose=self.compose)
+        self.require(provenance, case)
         self._ensure(case)
         path = self._path(script)
         poc_t, ready_t = self.cfg.poc_timeout_s, self.cfg.ready_timeout_s
@@ -649,7 +664,7 @@ class OracleExecutor:
         otherwise. ``reference_fix`` (self-validation: ``tamper_exempt`` applied
         in full) requires ``provenance="reference"``.
         """
-        require_backend(provenance, self.backend, compose=self.compose)
+        self.require(provenance, case)
         if reference_fix and provenance != "reference":
             raise ValueError("reference_fix=True requires provenance='reference'")
         self._ensure(case)
