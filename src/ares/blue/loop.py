@@ -53,8 +53,8 @@ from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ares.blue.errors import ErrorKind, is_timeout
 from ares.blue.errors import classify as classify_model_error
-from ares.blue.errors import is_timeout
 from ares.blue.graph import drive
 from ares.eval.blue.protocol import Budget, Usage
 from ares.eval.blue.trace import ToolKind
@@ -676,7 +676,7 @@ class LoopOutcome:
     exit_data: Any = None
     reason: str = ""
     # for stopped_by "error": content / infra / config (ares.blue.errors)
-    error_kind: str | None = None
+    error_kind: ErrorKind | None = None
 
 
 class LoopState(TypedDict, total=False):
@@ -690,7 +690,7 @@ class LoopState(TypedDict, total=False):
     exit_args: dict[str, Any] | None
     exit_data: Any
     reason: str
-    error_kind: str
+    error_kind: ErrorKind
 
 
 # Renders every tool message the model sees: (tool or tool name, output) -> text.

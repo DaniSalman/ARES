@@ -659,6 +659,8 @@ def _source_files(case: BlueCase) -> frozenset[str]:
     or missing source counts every file as pre-existing."""
     from ares.eval.blue.cases import REPO_ROOT
 
+    if not case.source:
+        return _ANY
     root = REPO_ROOT / case.source
     if not root.is_dir():
         return _ANY
