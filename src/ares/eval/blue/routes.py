@@ -10,8 +10,10 @@ applied to the *vulnerable* source (the numbering diff hunks use):
    the symbol text verbatim is used (for inline handlers keyed by their route
    literal, e.g. ``'/api/documents/import'``).
 2. Its range runs from that line to the end of the first brace block opened at or
-   after it (JS/TS; a ``;`` before any ``{`` ends it on that line), or to the end
-   of the indented block (Python).
+   after it (JS/TS, and the C-like C#/Java; a ``;`` before any ``{`` ends it on
+   that line), or to the end of the indented block (Python). C#/Java method
+   definitions are found by a declaration pattern (modifiers, a return type, the
+   name, ``(``, and no ``;`` ending the line, so interface members are skipped).
 3. A route is touched when a changed line of a non-test file falls inside its
    range, or when its range references (by identifier) a named function that is
    touched, transitively. So a hunk in a shared helper touches every route whose
@@ -34,6 +36,7 @@ from ares.eval.blue.tamper import is_test_path
 
 JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".cts"})
 PY_SUFFIXES = frozenset({".py"})
+CLIKE_SUFFIXES = frozenset({".cs", ".java"})
 _IDENT = r"[A-Za-z_$][\w$]*"
 _JS_DEF_RES = (
     re.compile(rf"\bfunction\s*\*?\s*({_IDENT})\s*\("),
@@ -43,6 +46,71 @@ _JS_DEF_RES = (
 _PY_DEF_RE = re.compile(r"^(\s*)(?:async\s+)?def\s+(\w+)\s*\(")
 _NOT_METHODS = frozenset({"if", "for", "while", "switch", "catch", "function", "return", "with"})
 _IDENT_RE = re.compile(_IDENT)
+_CLIKE_DEF_RE = re.compile(
+    r"^\s*(?:\[[^\]]*\]\s*)*(?:(?:public|private|protected|internal|static|async|override|"
+    r"virtual|sealed|abstract|partial|extern|unsafe|new|final|synchronized|native|default)"
+    r"\s+)*(?:[\w<>\[\],.?]+(?:<[^()]*>)?\s+)+(\w+)\s*(?:<[^()]*>)?\s*\(")
+_CLIKE_NOT_DEFS = frozenset({"if", "for", "foreach", "while", "switch", "catch", "return",
+                             "using", "lock", "fixed", "throw", "await", "new", "else",
+                             "case", "yield", "when", "nameof", "typeof", "sizeof"})
+
+
+def _clike_tokens(text: str) -> list[tuple[str, str, int]]:
+    """Brackets, ``;`` and identifiers of C#/Java source with their lines; comments
+    and string/char literals (escaped, verbatim ``@"..."``, raw ``\"\"\"...\"\"\"``
+    and text blocks) are skipped, so braces inside them never count."""
+    out: list[tuple[str, str, int]] = []
+    i, line, n = 0, 1, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line += 1
+            i += 1
+        elif text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            line += text.count("\n", i, end)
+            i = end
+        elif c == '"' and text.startswith('"""', i):
+            q = i
+            while q < n and text[q] == '"':
+                q += 1
+            fence = text[i:q]
+            end = text.find(fence, q)
+            end = n if end < 0 else end + len(fence)
+            line += text.count("\n", i, end)
+            i = end
+        elif c == '"' or (c == "'"):
+            verbatim = i > 0 and text[i - 1] == "@" or (i > 1 and text[i - 2:i] in ("@$", "$@"))
+            j = i + 1
+            while j < n:
+                if verbatim and text[j] == '"':
+                    if j + 1 < n and text[j + 1] == '"':
+                        j += 2
+                        continue
+                    break
+                if not verbatim and text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == c or (not verbatim and text[j] == "\n"):
+                    break
+                j += 1
+            line += text.count("\n", i, min(j + 1, n))
+            i = j + 1
+        elif c.isalpha() or c == "_":
+            j = i + 1
+            while j < n and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            out.append(("ident", text[i:j], line))
+            i = j
+        else:
+            if c in "{}()[];":
+                out.append(("punct", c, line))
+            i += 1
+    return out
 
 
 class RouteMapError(ValueError):
@@ -95,6 +163,8 @@ class SourceFile:
                 (k, t, ln) for (k, t), ln in zip(lexer.tokens, lexer.lines, strict=True)
                 if (k, t) != NEWLINE_MARK
             ]
+        elif Path(self.rel).suffix in CLIKE_SUFFIXES:
+            self.tokens = _clike_tokens(self.text)
 
     @property
     def is_py(self) -> bool:
@@ -161,6 +231,14 @@ class SourceFile:
                 if m:
                     out.setdefault(m.group(2), n)
                 continue
+            if Path(self.rel).suffix in CLIKE_SUFFIXES:
+                m = _CLIKE_DEF_RE.match(ln)
+                head = ln.split("//", 1)[0].rstrip()
+                if (m and m.group(1) not in _CLIKE_NOT_DEFS and not head.endswith(";")
+                        and "=" not in head.split("(", 1)[0]
+                        and head.split("(", 1)[0].split()[0] not in _CLIKE_NOT_DEFS):
+                    out.setdefault(m.group(1), n)
+                continue
             for rx in _JS_DEF_RES:
                 m = rx.search(ln)
                 if m and m.group(1) not in _NOT_METHODS:
@@ -221,7 +299,7 @@ class RouteResolver:
         """Also index helper definitions in other (changed or sink) source files."""
         for rel in rels:
             if rel not in self._files and (self.root / rel).is_file() and (
-                Path(rel).suffix in JS_SUFFIXES | PY_SUFFIXES
+                Path(rel).suffix in JS_SUFFIXES | PY_SUFFIXES | CLIKE_SUFFIXES
             ):
                 self._index(rel)
 
