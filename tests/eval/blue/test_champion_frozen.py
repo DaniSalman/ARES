@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from ares.eval.blue.arms import CHAMPION_FILE, CHAMPION_NAME, config_identity, register_champion
 from ares.eval.blue.cases import REPO_ROOT
 
@@ -29,3 +31,36 @@ def test_the_justification_is_complete_and_portable() -> None:
                                             for i in just["inputs"])
     assert just["excluded"] == []
     assert "/Users/" not in JUSTIFICATION.read_text()  # repo-relative paths only
+
+
+SCREEN = REPO_ROOT / "results" / "blue" / "dev-screen"
+
+
+def test_the_committed_screen_records_are_the_justified_inputs() -> None:
+    """Validator M4 LOW 3: the screen's runs.jsonl files are committed (split
+    provenance) and are byte-identical to the inputs the justification hashed."""
+    import hashlib
+
+    from ares.eval.blue import spend
+    from ares.eval.blue.protocol import read_jsonl
+
+    just = json.loads(JUSTIFICATION.read_text())
+    total = 0.0
+    for item in just["inputs"]:
+        path = REPO_ROOT / item["path"]
+        assert path.is_relative_to(SCREEN), item["path"]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == item["sha256"]
+        records = list(read_jsonl(path))
+        assert len(records) == item["n_records"] == 12
+        assert {r.split for r in records} == {"dev"} and {r.commit for r in records} == {
+            just["commit"]}
+        total += sum(r.cost_usd for r in records)
+    ledger = SCREEN / "spend-ledger.jsonl"
+    assert len(spend.read_entries(ledger)) == 36  # one attempt per run, none retried
+    assert spend.spend_so_far(ledger) == pytest.approx(total, abs=1e-6)
+    assert round(total, 6) == 0.227026
+    for f in SCREEN.rglob("*"):  # no secrets, no absolute paths, no traces
+        if f.is_file():
+            text = f.read_text()
+            assert "sk-" not in text and "/Users/" not in text and "/home/" not in text, f
+    assert not any(p.name == "traces" for p in SCREEN.rglob("*"))

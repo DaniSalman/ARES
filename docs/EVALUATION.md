@@ -225,8 +225,27 @@ choice. If they do not hold, we report that. Runs with `retest` on are labelled
   closed). litellm's own retries are off (`num_retries=0`), so every billed
   attempt is one the ledger sees. Prices come from the pinned
   `configs/prices.yaml` (source and retrieval date recorded), else litellm's
-  price map; a cap on an unpriced model is refused. Each record carries
-  `attempts`, `attempts_cost_usd` and `price_source`.
+  price map; a cap on an unpriced model is refused, and (QA6-M2) the CLI refuses
+  a run on a priced model with no cap. A cap must be finite and positive
+  (QA6-2). Each record carries `attempts`, `attempts_cost_usd` and
+  `price_source`.
+- **Stale reservations (killed processes).** A process killed mid-attempt
+  (SIGKILL, power loss) never settles: its line stays `reserved` at the worst
+  case and keeps counting against the cap. That is the fail-safe direction.
+  Release it by hand once its process is gone (check `ps`) and the provider's
+  usage page shows what the attempt actually cost:
+  `ares eval spend pending` lists the reservations, and
+  `ares eval spend reconcile <reservation> --cost <usd> --note "<source>"`
+  rewrites that one still-`reserved` line, under the ledger lock, to status
+  `reconciled`, keeping `reserved_usd`. A reconciled or settled line cannot be
+  rewritten again, and a late `settle` of it refuses.
+- **One global ledger.** The only live ledger is `~/.ares/spend.jsonl`: 37
+  entries, $0.229411 as of 2026-11-26 (the smoke plus the 36 screen attempts).
+  `eval-out/spend.jsonl` was a duplicate copy made when the shard ledgers were
+  merged on 2026-11-26. It was retired (renamed to
+  `eval-out/spend.jsonl.retired-2026-11-26`) after checking that its 37 entries
+  equal the global ledger's. Never pass `--spend-ledger eval-out/spend.jsonl`:
+  a fresh file there would start from $0 and would not see the global spend.
 - **Configuration identity.** A configuration is its arm, comment policy and
   a hash of its whole `BlueConfig` (`RunRecord.config`), under a budget hash
   (`RunRecord.budget`). Run ids, aggregation conditions, `comparability.mixed`
@@ -323,8 +342,8 @@ retest).
   dearer DeepSeek price) and counts the global ledger. With the total $1.90
   cap (raised from $1.70 on 2026-11-26), runs are admitted only while spend is ≤ $1.48. The smoke run cost
   $0.002385 per run, which projects 48 runs (4 arms × 4 dev cases × 3 reps)
-  to about $0.14 with a 25% margin, so `ares-blue-sample` is included in the
-  screen.
+  to about $0.14 with a 25% margin, so `ares-blue-sample` passes the cost
+  rule; it was not screened (see Concurrency below).
 - Concurrency (decided 2026-11-26, deadline): the per-attempt check is not atomic across processes, so the screen runs as 3 parallel shards, one per arm (single, phased, sweep), each in its own `--out` directory with its own shard ledger and a cap of $0.6325. Each shard admits an attempt only while its own spend plus $0.42 stays within $0.6325, so the shards together can never spend more than 3 × $0.6325 = $1.8975; with the smoke's $0.002385 that is ≤ $1.90. **`ares-blue-sample` is therefore not screened**, despite passing the cost rule: a 4th concurrent shard would leave each shard only $0.054 of spend headroom (4 × $0.42 reserved out of $1.8976), and its wall time (N = 3 samples plus the ranker per run) does not fit the 2026-11-26 time window. Its absence is a deviation, reported as such. The shard ledgers are appended to the global ledger afterwards. Each shard ran `--repetitions 1`, then one resume with `--repetitions 3` in the same `--out` (`run_eval` loops over all repetitions and skips run ids already present, so the resume adds reps 2 and 3; re-invoking with `--repetitions 1` would add nothing). As run on 2026-11-26 (commit a7ba221): rep 1 took ~9-11 min per shard, about 5 of them the per-invocation case self-check, so reps 2-3 were folded into one resume to pay that check once.
 
 **`baseline-harness` differences** (from the `ares.eval.blue.arms.baseline`
@@ -384,12 +403,18 @@ band holds all three; the pre-registered simplicity prior picks
 evidence that the simpler arm is as good on harder cases. `legit_traffic`
 mismatches: 0 in all 36 runs. Spend: $0.227026 for the screen, $0.229411 with the
 smoke, of the $1.90 cap. The exact selection call, the commit and the sha256 of each
-shard's `runs.jsonl` are in `configs/blue/champion-justification.json` (the split
-provenance record; the JSONL files stay local under `eval-out/`).
+shard's `runs.jsonl` are in `configs/blue/champion-justification.json`. The three
+shard `runs.jsonl` files and the screen's spend-ledger extract are committed under
+`results/blue/dev-screen/` (the split provenance record); `test_champion_frozen.py`
+checks their sha256 against the justification.
 
 Deviations: `ares-blue-sample` was not screened (design §5 amendment); the screen ran
 as three per-arm shards with static per-shard caps and shard ledgers, merged into
-the global ledgers afterwards (36 attempts, 36 entries); the rep-2/3 resumes of the
+the global ledgers afterwards (36 attempts, 36 entries). Because the shards ran in
+parallel, one per arm, the pre-registered **arm-innermost ordering was lost**: cells
+were not interleaved arm by arm within each case and repetition. Here it had no
+effect on the selection, since the screen is complete, balanced (3 reps in every
+cell) and at the ceiling for every arm. The rep-2/3 resumes of the
 phased and sweep shards started while `src/ares/eval/blue/select.py` had uncommitted
 edits in the working tree. That module is not imported by the evaluation path, so
 every module those runs executed was the one at a7ba221, which is the commit they

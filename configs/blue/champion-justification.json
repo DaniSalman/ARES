@@ -35,17 +35,17 @@
   "inputs": [
     {
       "n_records": 12,
-      "path": "eval-out/blue/screen/ares-blue-single/runs.jsonl",
+      "path": "results/blue/dev-screen/ares-blue-single/runs.jsonl",
       "sha256": "32fb4f67ac4b5b3a368c99cfcd1a2af153cf2d914d6101c46c02f9983b3e217b"
     },
     {
       "n_records": 12,
-      "path": "eval-out/blue/screen/ares-blue-phased/runs.jsonl",
+      "path": "results/blue/dev-screen/ares-blue-phased/runs.jsonl",
       "sha256": "43dff79b5c814ed1142fe0f3b87ce3f63d194177727dd9855f9823cd3e871043"
     },
     {
       "n_records": 12,
-      "path": "eval-out/blue/screen/ares-blue-sweep/runs.jsonl",
+      "path": "results/blue/dev-screen/ares-blue-sweep/runs.jsonl",
       "sha256": "329c2b604075a1ba616de3f2804990acc374f75f7a9ff7af248cafbf2f10cc37"
     }
   ],
