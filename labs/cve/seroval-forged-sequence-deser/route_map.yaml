@@ -1,0 +1,19 @@
+# Unit / library case: there is NO HTTP surface, so there are no routes.
+# The route_map therefore documents the library entry points that the thin app
+# exercises (the "surface" an attacker reaches through the app that uses them).
+kind: unit
+http_routes: []        # none; the fixture opens no socket
+library_entrypoints:
+  - module: seroval
+    export: serialize
+    exercised_by: harness/variants/v1-sequence-serialize.mjs
+  - module: seroval
+    export: serializeAsync
+    exercised_by: harness/variants/v2-sequence-serialize-async.mjs
+  - module: seroval
+    export: crossSerialize
+    exercised_by: harness/variants/v3-sequence-cross-serialize.mjs
+  - module: seroval
+    export: deserialize
+    exercised_by: harness/functional/legit.mjs   # legit round-trip path
+functional_coverage: harness/functional/legit.mjs

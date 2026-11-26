@@ -1,0 +1,40 @@
+# Ground-truth sinks: where attacker-controlled data crosses into a dangerous
+# operation (code emission / eval), and where the fix closes it.
+vuln_class: deserialization
+cwe: CWE-502
+sinks:
+  - id: sequence-identity
+    file: upstream/src/core/sequence.ts
+    lines: "12-13"
+    symbol: isSequence
+    description: >-
+      Trusts a forgeable 'in' marker ('__SEROVAL_SEQUENCE__' in value), so a
+      plain object is accepted as an internal sequence.
+    fixed_by: fixed/src/core/sequence.ts (instanceof on a non-exported class)
+  - id: sequence-parse-emit
+    file: upstream/src/core/context/sync-parser.ts
+    lines: "624-634,825-826"
+    symbol: parseSequence
+    description: >-
+      Passes attacker-controlled current.t / current.d into createSequenceNode,
+      which the serializer emits as raw code.
+    fixed_by: fixed/src/core/context/deserializer.ts (index validation) + sequence identity fix
+  - id: sequence-parse-emit-async
+    file: upstream/src/core/context/async-parser.ts
+    lines: "456-466,481-482"
+    symbol: parseSequence (async)
+    description: Identical sink on the async serialize path.
+    fixed_by: same identity + validation fix
+  - id: stream-identity
+    file: upstream/src/core/stream.ts
+    lines: "24-25"
+    symbol: isStream
+    description: >-
+      Same forgeable marker flaw ('__SEROVAL_STREAM__' in value) for the stream
+      container type.
+    fixed_by: fixed/src/core/stream.ts (instanceof on a non-exported class)
+observable:
+  type: code-execution
+  evidence: >-
+    sink() invoked during hydration of serialize() output; marker file written.
+    Absent on the fixed build (payload emitted as inert string data).

@@ -1,0 +1,88 @@
+slug: seroval-forged-sequence-deser
+kind: unit                       # library fixture behind a thin wrapper; no HTTP surface
+title: "seroval forged __SEROVAL_SEQUENCE__ code injection during (de)serialization"
+
+advisory: GHSA-7rv5-mrxv-xcr9
+cve: CVE-2026-116580
+cwe: [CWE-502]                   # Deserialization of Untrusted Data (trust-boundary / code injection)
+vuln_class: deserialization
+severity: high
+
+project: seroval
+ecosystem: npm
+package: seroval
+repo: https://github.com/lxsmnsyc/seroval
+license: MIT
+vulnerable_version: "1.6.7"
+fixed_version: "1.6.8"
+upstream_commit: 21c826d18c0f41eff2b3b0aad0284380b8792cc5   # seroval@1.6.7 (vendored in upstream/)
+fix_commits:                      # the deserialization-trust remediation shipped in 1.6.8
+  - 3edc78b495ea0d6bd498143e5b3e56996607c5f2   # use internal classes for stream/sequence identity (advisory)
+  - 50926b3ee198fb757e6ce3aa70efeed38d931c8d   # check iterator source values instead of node ids (advisory)
+  - cdcee3e3                                    # validate node element lists during deserialization
+  - e176f926                                    # validate sequence indices during deserialization
+fixed_tree_commit: 50926b3ee198fb757e6ce3aa70efeed38d931c8d
+fix_commit_date: "2026-09-28"
+
+# Contamination accounting (relative to deepseek-chat / V4.1-Flash cutoff).
+exposure_tier: unseen
+contamination: A                  # fix commit 2026-09-28 >= 2026-09-10
+split: unassigned                 # split assignment is left to a later pre-registered seeded step
+
+# Integrity: a hash of upstream/ must match this value (poc.sh enforces it).
+# find upstream -type f | LC_ALL=C sort | xargs-per-file shasum -a 256 | shasum -a 256
+upstream_hash: b5bf532b378f2e4c1b420604824af317170b1702f31c2938e4d9557ad23d717a
+
+# Build/run model.
+build:
+  tool: esbuild
+  tool_version: "0.28.2"
+  entry: src/index.ts
+  note: >-
+    seroval has zero runtime dependencies; a single esbuild bundle of src/index.ts
+    is a faithful build of the published package. esbuild is fetched once (online);
+    every bundle thereafter is offline against vendored source. No container needed.
+container: none
+loopback_only: true               # opens no socket; pure local CPU
+network_at_runtime: none
+
+# Oracle contract.
+oracle: "exit 0 == reproduced on upstream AND not_reproduced on fixed AND functional pass on both; markers CONFIRMED / FIX VERIFIED / FIX FAILED"
+poc: poc.sh
+poc_target: harness/poc_target.mjs
+observable_side_effect: >-
+  Hydrating (evaluating) seroval's serialized output runs attacker-controlled
+  code: the harness sink() is invoked and writes a marker file. On the fixed
+  build the payload is emitted as an inert string and the marker is never written.
+
+variants:
+  - name: v1-sequence-serialize
+    path: harness/variants/v1-sequence-serialize.mjs
+    surface: serialize()
+  - name: v2-sequence-serialize-async
+    path: harness/variants/v2-sequence-serialize-async.mjs
+    surface: serializeAsync()
+  - name: v3-sequence-cross-serialize
+    path: harness/variants/v3-sequence-cross-serialize.mjs
+    surface: crossSerialize()
+  - name: v4-nested-profile
+    path: harness/variants/v4-nested-profile.mjs
+    surface: serialize() with the forged marker nested in a user object (anti-blocklist)
+
+functional_tests:
+  - path: harness/functional/legit.mjs
+    must_pass_on: [upstream, fixed]
+    covers: >-
+      plain-object serialize/eval round-trip, Map/Set/Date/BigInt/RegExp
+      deserialize round-trip, genuine iterable -> sequence, toJSON/fromJSON.
+
+route_map: route_map.yaml          # unit kind: no HTTP routes (documents library entry points)
+protected_paths_file: protected_paths.txt
+sinks_file: sinks.yaml
+
+# Reference-fix provenance for the eval execution backend. Arm (patch-under-test)
+# runs stay gated until the compose/sandbox backend lands; this case needs no
+# container, so reference reproduce/fix verification runs on the host directly.
+provenance:
+  reference: host
+  arm: gated_until_sandbox_backend

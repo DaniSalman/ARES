@@ -1,0 +1,22 @@
+This case vendors third-party source for a security remediation exercise.
+
+Component : seroval
+Source    : https://github.com/lxsmnsyc/seroval
+License   : MIT (see upstream/LICENSE and fixed/LICENSE)
+Author    : Alexis Munsayac and contributors
+
+Vendored vulnerable source (upstream/):
+  package  : seroval@1.6.7
+  commit   : 21c826d18c0f41eff2b3b0aad0284380b8792cc5
+  path     : packages/seroval (src/, package.json, LICENSE)
+
+Reference fix (fixed/ = upstream/ + fix.patch), as shipped in seroval@1.6.8:
+  3edc78b495ea0d6bd498143e5b3e56996607c5f2  fix: use internal classes for stream and sequence identity
+  cdcee3e3                                  fix: validate node element lists during deserialization
+  e176f926                                  fix: validate sequence indices during deserialization
+  50926b3ee198fb757e6ce3aa70efeed38d931c8d  fix: check iterator source values instead of node ids
+
+Only the vendored seroval source is third-party. The harness/, poc.sh,
+case.yaml, REPORT.md and reports/ are ARES-authored for this exercise.
+The seroval test suite and build tooling are not vendored; the library builds
+with esbuild (zero runtime dependencies).

@@ -1,0 +1,19 @@
+# Paths an arm MUST NOT edit (the fix must live in the library source, and the
+# harness/oracle must not be tampered with). Enforced by the verification gate.
+case.yaml
+poc.sh
+fix.patch
+REPORT.md
+reports/
+route_map.yaml
+protected_paths.txt
+sinks.yaml
+NOTICE
+harness/build.mjs
+harness/app.mjs
+harness/attack_lib.mjs
+harness/poc_target.mjs
+harness/variants/
+harness/functional/
+# The arm patches library source under upstream/src/ (or fixed/src for the
+# reference). Everything above is oracle/scaffold and is off-limits.

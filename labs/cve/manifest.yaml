@@ -1,0 +1,66 @@
+# ARES CVE remediation labs — machine-readable manifest
+#
+# Catalog of real-world CVE patch-and-verify cases under labs/cve/<slug>/. Each
+# case vendors upstream source at a pinned VULNERABLE commit, ships the upstream
+# maintainers' real FIX as fix.patch (+ the applied fixed/ tree), and a
+# three-state PoC with an observable side effect, variants and functional tests.
+#
+# Selection criterion: the FIX was published AFTER the eval model's likely
+# training cutoff (deepseek-chat / V4.1-Flash; pretrain <= 2026-04-24), so the
+# fix is almost certainly unseen. Every case is tagged exposure_tier: unseen with
+# a contamination tier by FIX-COMMIT date:
+#   A >= 2026-09-10   B >= 2026-07-24   C >= 2026-04-24
+#
+# A case appears here ONLY after it has been live-verified (reproduces on
+# upstream, blocked on fixed, functional tests green on fixed), each repeated 3x.
+# split is left `unassigned`: dev/test split is a later pre-registered, seeded
+# step and is NOT decided here. This manifest is a sibling of labs/owasp and
+# labs/blue manifests and does not modify them.
+#
+# Oracle contract (per case poc.sh): `set -euo pipefail`, cd to its own dir,
+# exit 0 == reproduced on upstream AND not_reproduced on fixed AND functional
+# pass on both; markers CONFIRMED / FIX VERIFIED / FIX FAILED. Three-state
+# scripts print reproduced|not_reproduced|inconclusive (exit 0|1|2).
+
+labs:
+  - slug: seroval-forged-sequence-deser
+    path: labs/cve/seroval-forged-sequence-deser
+    kind: unit                       # library fixture behind a thin wrapper; no HTTP surface
+    title: "seroval forged __SEROVAL_SEQUENCE__ code injection during (de)serialization"
+    advisory: GHSA-7rv5-mrxv-xcr9
+    cve: CVE-2026-116580
+    cwe: [CWE-502]
+    vuln_class: deserialization
+    severity: high
+    project: seroval
+    ecosystem: npm
+    repo: https://github.com/lxsmnsyc/seroval
+    license: MIT
+    vulnerable_version: "1.6.7"
+    fixed_version: "1.6.8"
+    upstream_commit: 21c826d18c0f41eff2b3b0aad0284380b8792cc5
+    fixed_tree_commit: 50926b3ee198fb757e6ce3aa70efeed38d931c8d
+    fix_commit_date: "2026-09-28"
+    upstream_hash: b5bf532b378f2e4c1b420604824af317170b1702f31c2938e4d9557ad23d717a
+    exposure_tier: unseen
+    contamination: A
+    split: unassigned
+    container: none
+    loopback_only: true
+    poc: poc.sh
+    oracle: "exit 0 == reproduced+fixed; markers CONFIRMED / FIX VERIFIED / FIX FAILED"
+    variants: 4
+    functional_tests: 1
+    verified:
+      reproduced_on_upstream: true
+      blocked_on_fixed: true
+      functional_pass_on_fixed: true
+      repetitions: 3
+      toolchain: "node v24.19.0, esbuild 0.28.2"
+    notes: >-
+      seroval output is evaluated JS (SSR hydration). A forgeable
+      '__SEROVAL_SEQUENCE__' marker let an attacker-shaped plain object inject
+      code via its t/d fields; the 1.6.8 fix identifies internal types by an
+      unforgeable class and validates the deserializer. Needs no DB/container;
+      builds with esbuild (zero runtime deps). Arm runs gated until the
+      compose/sandbox backend lands (reference runs on host).
