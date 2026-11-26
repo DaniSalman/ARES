@@ -11,6 +11,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -58,10 +60,29 @@ def test_an_unpriced_paid_model_cannot_run_without_a_cap(model: str) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _reserve(ledger: Path, run_id: str = "r") -> str:
+def _dead_pid() -> int:
+    """The pid of a process that has exited (and been reaped)."""
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+def _orphan(ledger: Path, rid: str) -> None:
+    """Make reservation ``rid`` look like it was made by a process that has since died
+    (spend.reserve records the pytest process's own, live pid)."""
+    entries = spend.read_entries(ledger)
+    for e in entries:
+        if e["reservation"] == rid:
+            e["pid"] = _dead_pid()
+    spend._rewrite(ledger, entries)
+
+
+def _reserve(ledger: Path, run_id: str = "r", *, orphan: bool = True) -> str:
     rid = spend.reserve(ledger, worst=0.4, cap=None, out="/o", run_id=run_id, attempt=1,
                         price_source="t")
     assert rid is not None
+    if orphan:
+        _orphan(ledger, rid)
     return rid
 
 
@@ -73,8 +94,9 @@ def test_a_late_settle_after_reconcile_refuses_and_is_visible(tmp_path: Path) ->
     """Documented race: reconciling an attempt that is still running. The late settle
     must refuse loudly (never silently double-write or drop the line)."""
     ledger = tmp_path / "g.jsonl"
-    rid = _reserve(ledger)
-    assert _cli(ledger, "reconcile", rid, "--cost", "0.01", "--note", "qa") == 0
+    rid = _reserve(ledger, orphan=False)  # its pid (this process) is alive
+    assert _cli(ledger, "reconcile", rid, "--cost", "0.01", "--note", "qa") == 2  # QA8-4
+    assert _cli(ledger, "reconcile", rid, "--cost", "0.01", "--note", "qa", "--force") == 0
     with pytest.raises(spend.LedgerError, match="not pending"):
         spend.settle(ledger, rid, cost=0.30, stopped_by="submit")
     entries = spend.read_entries(ledger)
@@ -203,9 +225,7 @@ def test_a_missing_env_file_refuses(tmp_path: Path) -> None:
     assert main(["--env-file", str(tmp_path / "absent"), "scope-check", "127.0.0.1"]) == 2
 
 
-@pytest.mark.xfail(strict=True, reason="QA7-2: an inline ' # comment' after an unquoted "
-                   "value stays part of the value (dotenv/compose strip it): a commented "
-                   "API key or cap line silently becomes a different value")
+# QA7-2 (fixed): an inline comment after an unquoted value is dropped.
 def test_inline_comment_after_an_unquoted_value_is_stripped(
         tmp_path: Path, clean_env: pytest.MonkeyPatch) -> None:
     env = tmp_path / ".env"
@@ -214,13 +234,42 @@ def test_inline_comment_after_an_unquoted_value_is_stripped(
     assert os.environ["QA7_CAP"] == "1.70"
 
 
-@pytest.mark.xfail(strict=True, reason="QA7-3 (nit): a UTF-8 BOM (Windows editors) makes "
-                   "the first line 'not a KEY=VALUE line' (fails closed)")
+# QA7-3 (fixed): a UTF-8 BOM is tolerated.
 def test_a_bom_prefixed_env_file_loads(tmp_path: Path, clean_env: pytest.MonkeyPatch) -> None:
     env = tmp_path / ".env"
     env.write_bytes("﻿QA7_BOM=1\n".encode())
     load_env_file(env)
     assert os.environ["QA7_BOM"] == "1"
+
+
+def test_quoted_values_keep_hashes_and_drop_a_trailing_comment(
+        tmp_path: Path, clean_env: pytest.MonkeyPatch) -> None:
+    env = tmp_path / ".env"
+    env.write_text(
+        'QA7_Q1="a # b"\n'
+        "QA7_Q2='a #b'  # trailing\n"
+        'QA7_Q3="x"\t# tab comment\n'
+        "QA7_HASH=abc#def\n"        # no whitespace before '#': part of the value
+        "QA7_ONLYC=   # nothing\n"
+        "QA7_LEAD=#notcomment\n"
+    )
+    load_env_file(env)
+    e = os.environ
+    assert e["QA7_Q1"] == "a # b" and e["QA7_Q2"] == "a #b" and e["QA7_Q3"] == "x"
+    assert e["QA7_HASH"] == "abc#def" and e["QA7_ONLYC"] == "" and e["QA7_LEAD"] == "#notcomment"
+
+
+def test_a_malformed_line_partway_through_sets_nothing(
+        tmp_path: Path, clean_env: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """QA7-3: parse and validate the whole file first; no variable is set on a failure."""
+    env = tmp_path / ".env"
+    env.write_bytes("\ufeffQA7_FIRST=1\nQA7_SECOND=2\nsk-SECRET-VALUE-0123456789\nQA7_LAST=3\n"
+                    .encode())
+    assert main(["--env-file", str(env), "scope-check", "127.0.0.1"]) == 2
+    assert not any(k in os.environ for k in ("QA7_FIRST", "QA7_SECOND", "QA7_LAST"))
+    cap = capsys.readouterr()
+    assert "SECRET-VALUE" not in cap.err + cap.out
 
 
 # --------------------------------------------------------------------------- #

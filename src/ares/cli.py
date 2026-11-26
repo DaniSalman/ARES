@@ -221,6 +221,17 @@ def _spend_ledger(flag: str | None) -> Path:
     return (Path(raw) if raw else DEFAULT_SPEND_LEDGER).expanduser().resolve()  # QA6-1
 
 
+def _require_ledger_outside_work_root(ledger: Path, work_root: Path) -> None:
+    """QA8-5: refuse a spend ledger that resolves inside the run's work root. Model-run
+    code (the arm's shell, the oracles) can write the work root, so a ledger there
+    could be edited or deleted to reset the cap; the cap's ledger must live outside it."""
+    ledger, work_root = ledger.resolve(), work_root.resolve()
+    if ledger == work_root or ledger.is_relative_to(work_root):
+        raise ValueError(f"the spend ledger {ledger} is inside the run's work root "
+                         f"{work_root}, which sandboxed code can write: point "
+                         "--spend-ledger / ARES_SPEND_LEDGER outside it")
+
+
 def _require_spend_cap(model: str, budget: Budget, cap: float | None,
                        allow_unpriced: bool = False) -> None:
     """QA6-M2/QA7-1: fail closed. A run on a priced model (one that costs real money)
@@ -245,19 +256,42 @@ def _require_spend_cap(model: str, budget: Budget, cap: float | None,
 
 
 _ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_INLINE_COMMENT = re.compile(r"\s+#.*$")
+
+
+def _env_value(raw: str) -> str:
+    """The value of one ``KEY=VALUE`` line (``raw`` is everything after the ``=``).
+
+    A quoted value keeps its content (a closing quote followed by an optional
+    `` # comment`` ends it); an unquoted value loses an inline `` # comment`` (QA7-2,
+    as dotenv and compose do), so a commented API key or cap line is not silently a
+    different value."""
+    value = raw.strip()
+    if value[:1] in ("'", '"'):
+        q = value[0]
+        end = value.find(q, 1)
+        rest = value[end + 1:]
+        if end > 0 and (not rest.strip() or rest[:1].isspace() and rest.lstrip()[:1] == "#"):
+            return value[1:end]
+        if len(value) >= 2 and value[-1] == q:
+            return value[1:-1]
+    return _INLINE_COMMENT.sub("", raw).strip()
 
 
 def load_env_file(path: Path) -> list[str]:
     """``--env-file``: read ``KEY=VALUE`` lines into the environment of THIS process
     only, never through a shell (no expansion, no command substitution). A variable
     already set wins. Comments, blank lines and an ``export`` prefix are allowed;
-    one pair of matching quotes is stripped. Returns the keys set (values are never
-    printed or logged). The offline guards of :mod:`ares` are re-applied afterwards,
-    so a file cannot switch LangSmith tracing on."""
+    one pair of matching quotes is stripped, and an inline `` # comment`` after an
+    unquoted value is dropped. The file is read as UTF-8 and tolerates a BOM (QA7-3).
+    The WHOLE file is parsed and every line validated before any variable is set, so
+    a malformed line partway through leaves the environment untouched (fail closed).
+    Returns the keys set (values are never printed or logged). The offline guards of
+    :mod:`ares` are re-applied afterwards, so a file cannot switch LangSmith tracing on."""
     import ares
 
-    keys: list[str] = []
-    for i, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    pairs: list[tuple[str, str]] = []
+    for i, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -267,9 +301,9 @@ def load_env_file(path: Path) -> list[str]:
         key = key.strip()
         if not sep or not _ENV_KEY.fullmatch(key):
             raise ValueError(f"{path}:{i}: not a KEY=VALUE line")  # the line is not echoed
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
+        pairs.append((key, _env_value(value)))
+    keys: list[str] = []
+    for key, value in pairs:
         if key not in os.environ:
             os.environ[key] = value
             keys.append(key)
@@ -306,6 +340,8 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         return 2
 
     try:
+        _require_ledger_outside_work_root(_spend_ledger(args.spend_ledger),
+                                          out / "work")
         blue_configs = _blue_configs(args.blue_config)
         max_spend = _max_spend(args.max_spend_usd)
         budget = _budget(args)
@@ -449,6 +485,8 @@ def build_parser() -> argparse.ArgumentParser:
     esr.add_argument("reservation", help="The reservation id (see `ares eval spend pending`).")
     esr.add_argument("--cost", type=float, required=True, help="The attempt's actual USD cost.")
     esr.add_argument("--note", default="", help="Why, and where the cost came from.")
+    esr.add_argument("--force", action="store_true",
+                     help="Reconcile even though the reserving pid is still alive on this host.")
     esr.set_defaults(func=_cmd_spend_reconcile)
 
     db = sub.add_parser("db", help="Derived experiment store ([store] extra).")
@@ -515,7 +553,7 @@ def _cmd_spend_pending(args: argparse.Namespace) -> int:
     except spend.LedgerError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
-    keep = ("reservation", "run_id", "attempt", "cost_usd", "out")
+    keep = ("reservation", "run_id", "attempt", "cost_usd", "out", "pid", "host")
     print(json.dumps({"ledger": str(ledger), "pending": [{k: r.get(k) for k in keep}
                                                          for r in rows]}, indent=2))
     return 0
@@ -526,7 +564,8 @@ def _cmd_spend_reconcile(args: argparse.Namespace) -> int:
 
     ledger = _spend_ledger(args.spend_ledger)
     try:
-        charged = spend.reconcile(ledger, args.reservation, cost=args.cost, note=args.note)
+        charged = spend.reconcile(ledger, args.reservation, cost=args.cost, note=args.note,
+                                  force=args.force)
     except spend.LedgerError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2

@@ -200,6 +200,26 @@ def test_gitleaks_allowlists_are_content_based_not_commit_bound() -> None:
     assert not pat.match("tok_mallory; real") and not pat.match("ghp_" + "a" * 36)
     fixture = lists[2]
     assert fixture["condition"] == "AND" and len(fixture["paths"]) == 1
+    assert fixture["targetRules"] == ["curl-auth-header", "generic-api-key"]
     run = " ".join(s.get("run", "") for s in
                    _load(ROOT / ".github/workflows/gitleaks.yml")["jobs"]["gitleaks"]["steps"])
     assert "-c /repo/.gitleaks.toml" in run and "gitleaksignore" not in run
+
+
+def test_deepseek_key_rule_exists_and_no_allowlist_covers_it() -> None:
+    """QA8-3: ``sk-`` + 32 hex is a finding anywhere, labs/ and exercises/ included:
+    no allowlist may name the rule or be unscoped (an unscoped one covers every rule)."""
+    import tomllib
+
+    cfg = tomllib.loads((ROOT / ".gitleaks.toml").read_text())
+    (rule,) = [r for r in cfg["rules"] if r["id"] == "deepseek-api-key"]
+    pat = re.compile(rule["regex"])
+    key = "sk-" + "0123456789abcdef" * 2
+    assert pat.search(key) and pat.search(f'DEEPSEEK_API_KEY="{key}"')
+    assert not pat.search("sk-" + "0123456789abcdef" * 3)           # too long
+    assert not pat.search("sk-" + "0123456789abcde")                # too short
+    assert not pat.search("sk-" + "0123456789ABCDEF" * 2)           # not lowercase hex
+    assert "allowlists" not in rule and "allowlist" not in rule     # no per-rule allowlist
+    for a in cfg["allowlists"]:
+        assert "deepseek-api-key" not in a.get("targetRules", []), a["description"]
+        assert a.get("targetRules"), f"unscoped allowlist would cover the rule: {a['description']}"

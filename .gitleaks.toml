@@ -6,6 +6,15 @@ title = "ARES"
 [extend]
 useDefault = true
 
+[[rules]]
+# QA8-3: DeepSeek API keys (sk- + 32 lowercase hex). The default rules miss this shape.
+# No allowlist may name this rule: a key is a finding everywhere, labs/ and exercises/
+# included (the lab allowlists below are scoped by targetRules to other rules).
+id = "deepseek-api-key"
+description = "DeepSeek API key"
+regex = '''\bsk-[a-f0-9]{32}\b'''
+keywords = ["sk-"]
+
 [[allowlists]]
 # QA6-5: scoped to the rules the lab demo credentials actually trigger (a full-history
 # scan on 2026-11-26: curl-auth-header x69, generic-api-key x5, all under labs/); any
@@ -22,6 +31,7 @@ regexes = ['''^tok_[a-z]{1,16}$''']
 
 [[allowlists]]
 description = "Recorded lab PoC output (raw_evidence) in the OWASP lab findings fixture"
+targetRules = ["curl-auth-header", "generic-api-key"]
 condition = "AND"
 paths = ['''^tests/eval/blue/data/owasp_lab_findings\.json$''']
 regexTarget = "line"
