@@ -67,6 +67,10 @@ class TraceEvent(BaseModel):
     tokens_in: int = 0
     tokens_out: int = 0
     agent: str = "main"  # sub-agent / role for multi-agent arms
+    # llm_call: the model the provider says answered, and its system fingerprint
+    # ("" when not reported, or a trace written before the fields existed)
+    response_model: str = ""
+    system_fingerprint: str = ""
 
 
 class NormalizedTrace(BaseModel):
@@ -86,6 +90,12 @@ class NormalizedTrace(BaseModel):
             fh.write(json.dumps({"run_id": self.run_id, "arm": self.arm}) + "\n")
             for e in self.events:
                 fh.write(e.model_dump_json() + "\n")
+
+    def response_identities(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Distinct (sorted) response models and system fingerprints of the LLM calls."""
+        calls = [e for e in self.events if e.kind == "llm_call"]
+        return (tuple(sorted({e.response_model for e in calls if e.response_model})),
+                tuple(sorted({e.system_fingerprint for e in calls if e.system_fingerprint})))
 
     @classmethod
     def read(cls, path: str | Path) -> NormalizedTrace:
@@ -182,6 +192,9 @@ def from_otel(spans: Iterable[Mapping[str, Any]], *, run_id: str, arm: str) -> N
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
                 agent=agent,
+                response_model=str(a.get("gen_ai.response.model", "") or ""),
+                system_fingerprint=str(
+                    a.get("gen_ai.openai.response.system_fingerprint", "") or ""),
             )
             rows.append((start, event))
     rows.sort(key=lambda r: r[0])

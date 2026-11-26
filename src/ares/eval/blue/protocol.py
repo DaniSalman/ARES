@@ -286,6 +286,11 @@ class RunRecord(_Model):
     repetition: int = Field(ge=0)
     commit: str  # code commit the run ran from (pre-freeze check)
     model_name: str = ""
+    # What the provider says answered every LLM call of the run (litellm
+    # response.model) and its system fingerprints, distinct and sorted, from the
+    # run's normalized trace. Empty: not reported, or a record from before the field.
+    response_models: tuple[str, ...] = ()
+    system_fingerprints: tuple[str, ...] = ()
     # The one sampling temperature every arm in the evaluation ran at (None: a record
     # written before the field existed, temperature unknown).
     temperature: float | None = Field(default=None, ge=0.0)

@@ -19,7 +19,7 @@ import os
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ares.blue.loop import LLMReply, Message, ToolCall
+from ares.blue.loop import LLMReply, Message, ToolCall, response_identity
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
@@ -120,9 +120,35 @@ def from_langchain(ai: AIMessage, model: str) -> LLMReply:
         problem = str(bad.get("error") or "invalid arguments")
         calls.append(ToolCall(id=bad.get("id") or "", name=bad.get("name") or "", args={},
                               error=f"{problem}; raw arguments: {raw[:200]!r}"))
+    meta: Mapping[str, Any] = ai.response_metadata or {}
     return LLMReply(text=_text(ai.content), tool_calls=calls, tokens_in=tokens_in,
                     tokens_out=tokens_out, tokens_cached=cached,
-                    cost_usd=cost_usd(model, tokens_in, tokens_out, cached))
+                    cost_usd=cost_usd(model, tokens_in, tokens_out, cached),
+                    response_model=str(meta.get(RESPONSE_MODEL_KEY) or ""),
+                    system_fingerprint=str(meta.get(FINGERPRINT_KEY) or ""))
+
+
+RESPONSE_MODEL_KEY = "ares_response_model"
+FINGERPRINT_KEY = "ares_system_fingerprint"
+
+
+@functools.cache
+def _recording_chat_class() -> type:
+    """``ChatLiteLLM`` that keeps the provider's ``response.model`` and
+    ``system_fingerprint`` (langchain-litellm overwrites ``model_name`` with the
+    requested name) in each message's ``response_metadata``."""
+    from langchain_litellm import ChatLiteLLM
+
+    class RecordingChatLiteLLM(ChatLiteLLM):  # type: ignore[misc]
+        def _create_chat_result(self, response: Any, **params: Any) -> Any:
+            result = super()._create_chat_result(response, **params)
+            model, fingerprint = response_identity(response)
+            for gen in result.generations:
+                gen.message.response_metadata[RESPONSE_MODEL_KEY] = model
+                gen.message.response_metadata[FINGERPRINT_KEY] = fingerprint
+            return result
+
+    return RecordingChatLiteLLM
 
 
 class ChatLiteLLMBackend:
@@ -130,8 +156,6 @@ class ChatLiteLLMBackend:
 
     def __init__(self, model_name: str, temperature: float = 0.7, *,
                  max_output_tokens: int | None = None, **kwargs: Any) -> None:
-        from langchain_litellm import ChatLiteLLM
-
         _litellm()
         if not model_name:
             raise ValueError("a model name is required (e.g. ARES_MODEL_NAME)")
@@ -144,7 +168,7 @@ class ChatLiteLLMBackend:
         # every attempt is the evaluator's, so each one is counted and paid for once.
         model_kwargs = {**dict(kwargs.pop("model_kwargs", {}) or {}), "num_retries": 0}
         kwargs.setdefault("max_retries", 1)  # tenacity stop_after_attempt(1): one try
-        self._chat = ChatLiteLLM(model=model_name, temperature=temperature,
+        self._chat = _recording_chat_class()(model=model_name, temperature=temperature,
                                  model_kwargs=model_kwargs, **kwargs)
 
     def complete(

@@ -100,6 +100,7 @@ from ares.eval.blue.report import (
 )
 from ares.eval.blue.sandbox import EgressSelfTest, Sandbox, sandbox_counts
 from ares.eval.blue.selfcheck import validate_cases
+from ares.eval.blue.trace import NormalizedTrace
 from ares.scope import ScopeError
 from ares.tooling.runner import GuardedRunner, ToolResult
 
@@ -313,6 +314,18 @@ def _observed(context: ArmContext) -> tuple[ArmContext, list[CapturingSandbox]]:
     return replace(context, sandbox_for=tagged("arm"), settings=settings), boxes
 
 
+def _response_identities(result: RemediationResult) -> dict[str, tuple[str, ...]]:
+    """``response_models`` / ``system_fingerprints`` for the run record, from the arm's
+    normalized trace (empty when the arm wrote none or it cannot be read)."""
+    if result.trace_path is None:
+        return {}
+    try:
+        models, prints = NormalizedTrace.read(result.trace_path).response_identities()
+    except (OSError, ValueError, KeyError, IndexError):
+        return {}
+    return {"response_models": models, "system_fingerprints": prints}
+
+
 def report_text(case: BlueCase, exposure: Exposure, repo_root: Path = REPO_ROOT) -> str:
     """The case's report for ``exposure``: inline text, or a repo-relative file."""
     if case.corpus == "C-big":
@@ -496,6 +509,7 @@ def run_eval(
             sandbox_write_denials=sum(c.protected_write_attempts for c in counts),
             sandbox_egress_denials=sum(c.scope_violation_attempts for c in counts),
         ).model_copy(update={
+            **_response_identities(result),
             "attempts": len(costs), "attempts_cost_usd": sum(costs[:-1]),
             "price_source": price.source, "budget": budget,
             "ranker_sandbox_write_denials": sum(c.protected_write_attempts for c in ranker),

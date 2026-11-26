@@ -111,8 +111,10 @@ temperature of 0.7, fixed before the first dev-split run. The temperature SHALL
 be one value per evaluation, given to every arm by the evaluator; an arm's own
 configuration SHALL NOT set it. Every `RunRecord` SHALL carry the temperature
 it ran at (a record written before the field existed reads as unknown), the
-model actually used, and the arm's configuration identity (arm, comment policy
-and a hash of its configuration). The evaluator SHALL refuse a test-split run
+model actually used (the requested `model_name` and, as `response_models` and
+`system_fingerprints`, what the provider reported answering each call, since an
+alias can be remapped server-side), and the arm's configuration identity (arm,
+comment policy and a hash of its configuration). The evaluator SHALL refuse a test-split run
 at any other temperature, and the report SHALL flag a comparison that mixes
 models or temperatures. A non-zero temperature makes the ≥3 repetitions measure run-to-run
 variance and gives `ares-blue-sample` independent candidates; temperature 0
@@ -150,6 +152,17 @@ no upstream history and no seeding commit.
 - **THEN** both arms receive temperature 0.7 from the evaluator and every
   `RunRecord` carries `temperature: 0.7`
 - **AND** an arm configuration file that sets a temperature is rejected
+
+#### Scenario: The answering model is recorded
+
+- **WHEN** a provider answers a call for a model alias (for example
+  `deepseek/deepseek-chat`) and reports the model it used (litellm
+  `response.model`) and a `system_fingerprint`
+- **THEN** the call's trace event and span carry that `response_model` and
+  fingerprint, and the `RunRecord` lists the distinct `response_models` and
+  `system_fingerprints` of the run's calls, next to the requested `model_name`
+- **AND** a provider that reports neither leaves them empty, never filled in
+  with the requested name
 
 #### Scenario: Workspace contains no answers
 

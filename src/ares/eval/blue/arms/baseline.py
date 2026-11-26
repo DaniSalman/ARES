@@ -82,6 +82,7 @@ from ares.blue.loop import (
     next_call_estimate,
     output_limit,
     prompt_anchor,
+    response_identity,
     trailing_json_object,
 )
 from ares.blue.tools.exec import SHELL_DEFAULT_TIMEOUT_S
@@ -391,7 +392,9 @@ def trajectory_to_trace(messages: Sequence[Mapping[str, Any]], *, run_id: str,
                 step=len(events), ts=ts, kind="llm_call",
                 duration_s=float(extra.get("ares_duration_s") or 0.0),
                 tokens_in=int(usage.get("tokens_in", 0)),
-                tokens_out=int(usage.get("tokens_out", 0))))
+                tokens_out=int(usage.get("tokens_out", 0)),
+                response_model=str(extra.get("ares_response_model") or ""),
+                system_fingerprint=str(extra.get("ares_system_fingerprint") or "")))
         elif "ares_command" in extra:
             cmd = str(extra["ares_command"])
             reads = tuple(command_reads(cmd, workspace))
@@ -525,15 +528,18 @@ def build_model(model_name: str, temperature: float, config: Mapping[str, Any],
             # no tenacity retries: the evaluator's retry rule applies to every arm
             response = self._query(self._prepare_messages_for_api(messages), **kwargs)
             usage = usage_of(response)
+            answered, fingerprint = response_identity(response)
+            ident = {"ares_response_model": answered, "ares_system_fingerprint": fingerprint}
             try:
                 actions = self._parse_actions(response)
             except FormatError as e:
                 text = response.choices[0].message.content or ""
                 e.messages[0]["extra"].update({"usage": usage, "timestamp": time.time(),
-                                               "ares_reply_text": str(text)})
+                                               "ares_reply_text": str(text), **ident})
                 raise
             message: dict[str, Any] = response.choices[0].message.model_dump()
-            message["extra"] = {"actions": actions, "usage": usage, "timestamp": time.time()}
+            message["extra"] = {"actions": actions, "usage": usage, "timestamp": time.time(),
+                                **ident}
             return message
 
     model_cfg = dict(config.get("model") or {})

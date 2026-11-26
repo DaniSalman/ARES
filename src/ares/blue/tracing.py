@@ -9,7 +9,9 @@ one span carrying exactly the attributes
 
 - LLM spans: ``gen_ai.operation.name="chat"``, ``gen_ai.request.model``,
   ``gen_ai.usage.input_tokens`` / ``output_tokens``, ``ares.agent``, plus
-  ``ares.cost_usd`` (0 when the backend cannot price the call);
+  ``ares.cost_usd`` (0 when the backend cannot price the call), and
+  ``gen_ai.response.model`` / ``gen_ai.openai.response.system_fingerprint``
+  (what the provider says answered) when the provider reports them;
 - tool spans: ``gen_ai.operation.name="execute_tool"``, ``gen_ai.tool.name``,
   ``ares.tool.kind``, ``ares.tool.args`` (JSON), ``ares.files_read`` /
   ``ares.files_edited`` (JSON lists of ``{path, start, end}``),
@@ -119,6 +121,11 @@ class _LLMSpan:
             "gen_ai.usage.output_tokens": reply.tokens_out,
             "ares.cost_usd": float(reply.cost_usd),
         })
+        if reply.response_model:  # OTel GenAI semconv; absent when the provider is silent
+            self._span.set_attribute("gen_ai.response.model", reply.response_model)
+        if reply.system_fingerprint:
+            self._span.set_attribute("gen_ai.openai.response.system_fingerprint",
+                                     reply.system_fingerprint)
         if error is not None:  # the exception type only, never its message
             self._span.set_attribute("error.type", error)
             self._span.set_status(Status(StatusCode.ERROR))

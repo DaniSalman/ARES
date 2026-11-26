@@ -108,6 +108,23 @@ class LLMReply:
     tokens_out: int = 0
     tokens_cached: int = 0
     cost_usd: float = 0.0
+    # What the provider says answered (litellm ``response.model``; "" if not stated):
+    # an alias such as ``deepseek-chat`` can be remapped server-side.
+    response_model: str = ""
+    system_fingerprint: str = ""
+
+
+def response_identity(response: Any) -> tuple[str, str]:
+    """``(model, system_fingerprint)`` a provider response reports ("" when absent).
+
+    Works on a litellm ``ModelResponse`` (attributes) and on a plain mapping.
+    """
+    def field(name: str) -> str:
+        value = response.get(name) if isinstance(response, Mapping) else getattr(
+            response, name, None)
+        return value.strip() if isinstance(value, str) else ""
+
+    return field("model"), field("system_fingerprint")
 
 
 class LLMBackend(Protocol):
