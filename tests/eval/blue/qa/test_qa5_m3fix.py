@@ -171,9 +171,22 @@ def test_threaded_invocations_cannot_jointly_exceed_the_cap(
     ledger = tmp_path / "g.jsonl"
     monkeypatch.setattr(run_mod, "validate_cases", lambda _ex, cs: (list(cs), {}))
 
+    # QA6: the sleep alone does not prove the attempts overlapped; record the peak
+    # number of attempts in flight and the ledger (reservations included) seen
+    # from inside every attempt.
+    gate = threading.Lock()
+    inflight = [0, 0]  # current, peak
+    seen: list[float] = []
+
     class Slow(Spender):
         def remediate(self, task: RemediationTask) -> RemediationResult:
-            time.sleep(0.05)  # attempts of the three threads overlap
+            with gate:
+                inflight[0] += 1
+                inflight[1] = max(inflight)
+            seen.append(_ledger_total(ledger))
+            time.sleep(0.2)  # attempts of the three threads overlap
+            with gate:
+                inflight[0] -= 1
             return super().remediate(task)
 
     by_thread: dict[int, Spender] = {}
@@ -193,6 +206,8 @@ def test_threaded_invocations_cannot_jointly_exceed_the_cap(
     for t in threads:
         t.join(30)
     assert not errors
+    assert inflight[1] == 2  # two $0.40 reservations fit under $0.85, never three
+    assert seen and max(seen) <= 0.85 + 1e-9  # pending reservations included
     assert _ledger_total(ledger) <= 0.85 + 1e-9
 
 
