@@ -312,11 +312,12 @@ retest).
   inert: there is no unit suite and retest is off, so candidates are ranked
   on builds, their own tests and diff size only.
 - **Spend cap.** The cap reserves $0.42 per attempt (the whole 1M tokens at the
-  dearer DeepSeek price) and counts the global ledger. With the night's $1.70
-  cap, runs are admitted only while spend is ≤ $1.28. The smoke run cost
+  dearer DeepSeek price) and counts the global ledger. With the total $1.90
+  cap (raised from $1.70 on 2026-11-26), runs are admitted only while spend is ≤ $1.48. The smoke run cost
   $0.002385 per run, which projects 48 runs (4 arms × 4 dev cases × 3 reps)
   to about $0.14 with a 25% margin, so `ares-blue-sample` is included in the
   screen.
+- Concurrency (decided 2026-11-26, deadline): the per-attempt check is not atomic across processes, so the screen runs as 3 parallel shards, one per arm (single, phased, sweep), each in its own `--out` directory with its own shard ledger and a cap of $0.6325. Each shard admits an attempt only while its own spend plus $0.42 stays within $0.6325, so the shards together can never spend more than 3 × $0.6325 = $1.8975; with the smoke's $0.002385 that is ≤ $1.90. **`ares-blue-sample` is therefore not screened**, despite passing the cost rule: a 4th concurrent shard would leave each shard only $0.054 of spend headroom (4 × $0.42 reserved out of $1.8976), and its wall time (N = 3 samples plus the ranker per run) does not fit the 2026-11-26 time window. Its absence is a deviation, reported as such. The shard ledgers are appended to the global ledger afterwards. Each shard runs its repetitions as separate invocations (reps 1, then 2, then 3) in the same `--out`, so a time stop leaves whole balanced repetitions.
 
 **`baseline-harness` differences** (from the `ares.eval.blue.arms.baseline`
 docstring). Identical to the ARES arms: the task text (report, shared output

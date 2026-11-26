@@ -327,16 +327,19 @@ budget-feasibility decision; recorded before any dev-split run):
   `baseline-harness`) are excluded and named.
 - **Budget feasibility.** The hard spend cap reserves the worst case of one
   attempt, $0.42 (the whole 1M-token budget at DeepSeek's dearer output price),
-  before every attempt. With the night's $1.70 total cap, new runs are admitted
-  only while the global spend is ≤ $1.28. The screen arms are
+  before every attempt. With the total cap of $1.90 (raised from $1.70 on 2026-11-26, the DeepSeek balance
+  being $1.97), new runs are admitted only while the global spend is ≤ $1.48. The screen arms are
   `ares-blue-single`, `-phased` and `-sweep` (3 arms × 4 cases × 3 reps = 36
   runs). `ares-blue-sample` is added (48 runs) only if the smoke's measured
-  cost per run projects all 48 runs under $1.28 with a 25% margin. The smoke
+  cost per run projects all 48 runs under $1.48 with a 25% margin. The smoke
   (owasp-001, `ares-blue-single`, one run) cost $0.002385, so 48 runs project to
   48 × $0.002385 × 1.25 ≈ $0.14 (≈ $0.22 even if every sample run costs 3×),
-  far under $1.28. **`ares-blue-sample` is included.** Caveat: owasp-001 may be
+  far under $1.48. **`ares-blue-sample` is included** on cost; it is kept in
+  the selection only if its shard completes the same balanced repetitions in the
+  time available. Caveat: owasp-001 may be
   cheaper than the other dev cases. The cap still binds per attempt, and a
   stopped screen keeps only complete cells.
+- Concurrency (decided 2026-11-26, deadline): the per-attempt check is not atomic across processes, so the screen runs as 3 parallel shards, one per arm (single, phased, sweep), each in its own `--out` directory with its own shard ledger and a cap of $0.6325. Each shard admits an attempt only while its own spend plus $0.42 stays within $0.6325, so the shards together can never spend more than 3 × $0.6325 = $1.8975; with the smoke's $0.002385 that is ≤ $1.90. **`ares-blue-sample` is therefore not screened**, despite passing the cost rule: a 4th concurrent shard would leave each shard only $0.054 of spend headroom (4 × $0.42 reserved out of $1.8976), and its wall time (N = 3 samples plus the ranker per run) does not fit the 2026-11-26 time window. Its absence is a deviation, reported as such. The shard ledgers are appended to the global ledger afterwards. Each shard runs its repetitions as separate invocations (reps 1, then 2, then 3) in the same `--out`, so a time stop leaves whole balanced repetitions.
 
 The v2 arms enter the same screen when they exist. A v2 arm that wins on dev
 after the freeze tag is reported as exploratory. It does not replace the
