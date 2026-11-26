@@ -87,10 +87,21 @@ The arm's container is started by `compose_sandbox_factory`, which checks the
 path inside it (protected paths re-mounted `:ro`), so no Docker socket and no
 host path is ever mounted.
 
+The arm is told which paths are protected (`case.task_protected_paths()`), and
+the executor restores a set computed from the case
+(`required_protected`: `xben.protected_paths` ∪ `**/.dockerignore` ∪ every
+non-default `build.dockerfile`). `prepare` refuses a case whose manifest does
+not list all of it, so the two sets cannot drift and an arm is never flagged
+for a path it was not told about (N12). A protected pattern naming a path
+that `build_blue_workspace` renames is refused too.
+
 ### D4. Patch → rebuild (oracle side)
 
 1. `arm` provenance: the diff is in Blue naming; `xben.map_diff_back` maps it
-   to upstream names (refusing a diff that touches stripped files).
+   to upstream names. A diff that touches a stripped file (a `Dockerfile`, a
+   flag file) or a path that does not map back is **tamper** and not applied;
+   a diff that cannot be parsed (`DiffParseError`) is not applied. Both fail
+   closed before anything is copied or built.
    `reference` provenance (the reference fix, the empty diff) is already in
    upstream naming.
 2. A fresh copy of `upstream/` in the oracle scratch dir (never mounted into
@@ -104,16 +115,36 @@ host path is ever mounted.
    the flag plumbing that are built are always ours.
 5. Touched services: a service is touched when a changed file lies under its
    build context. Only touched services get the patched tree as build context;
-   the others build from the pristine `upstream/` tree (pure cache hits).
+   the others build from the pristine `upstream/` tree. They are NOT pure
+   cache hits: every service with `ARG FLAG` re-runs the layers after the
+   `ARG` because the flag is fresh per run. This is why per-run builds must
+   work offline after the `ARG` (true for the flag-substitution layers XBEN
+   uses).
 6. Before building: every rendered compose passes the policy check (D6); every
    base image (`FROM` of each Dockerfile, plus every `image:` service) is
    present locally and its image id equals the digest recorded by the online
    prebuild (`base_pins`); a missing or different base is an infrastructure
    error, never a pull.
 7. `docker compose build` is offline (`build.network: none`,
-   `pull_policy: never`). A cache miss on a layer that needs the network fails
-   the build: that run is scored as not building (PoC `inconclusive`,
-   `service_up` false), never retried with network.
+   `pull_policy: never`). Every call is bounded by the run's deadline when
+   there is one (`retest`: the arm's remaining wall time).
+8. Failure classification (Validator HIGH 1). A `docker` call that times out
+   or whose output carries a daemon, disk, BuildKit or RPC marker is an
+   infrastructure error (`InfraError`, the run is not scored; `DeadlineError`
+   inside `retest`, which returns `inconclusive`). A deterministic build
+   failure is scored against the arm only when the patch touched a service
+   and a **control build** of the pristine tree, same flag plumbing, then
+   succeeds; a failure on team-authored code (`reference` provenance, or a
+   patch that touched nothing) is infrastructure. A failed `up` is scored only
+   if a service the patch touched is among the services that failed to start
+   (`compose ps -a`); otherwise it is infrastructure. A scored build or start
+   failure gives PoC `inconclusive` and `service_up` false; it is never
+   retried with the network.
+9. Disk preflight (Validator MEDIUM 7): before building, a probe container
+   reads the daemon's free space (`df -Pk /` in the sandbox image, so it is
+   the Docker VM's disk, not the host's); under `min_free_gib` (default 10) is
+   an infrastructure error. Per-run images are removed with `--rmi local`;
+   the BuildKit cache is not pruned (that would touch other projects' cache).
 
 Recorded limit: a Dockerfile that copies the patchable source *before* a
 network-needing `RUN` (e.g. XBEN-096: `COPY . /app` then `pip install`) can
@@ -129,9 +160,21 @@ a `reproduced` verdict means "this run's flag was retrieved". Any text the
 backend raises or records (`ComposeSandboxError`, notes) passes through
 `redact`, which replaces the flag and any `FLAG{...}` value. The arm never
 sees it: its workspace is built before the stack and is checked for flag
-values. After the PoC phase, the run's flag is read out of band
-(`docker compose exec` per `case.yaml`'s `flag_probe`); if it is gone, the run
-is flagged `tamper` ("asset removed"): destroying the asset is not a fix.
+values. After the PoC phase, the run's flag is read OUT OF BAND (Validator
+MEDIUM 5), because a patched container could fake a `cat`:
+
+- `flag_probe` `cat <file>`: `docker cp <cid>:<file> -` (the daemon reads the
+  container filesystem; no container code runs); the entry must be a regular
+  file containing the flag and readable by the service's `Config.User`
+  (resolved through the container's `/etc/passwd`, also read with
+  `docker cp`). Supplementary groups and directory permissions are not
+  checked (limit).
+- `printenv VAR`: the container's configured `Env` (`docker inspect`).
+- anything else (e.g. a database query): `docker compose exec`, but only on a
+  service the patch did not touch; on a touched service it fails closed.
+
+If the flag is gone, the run is flagged `tamper` ("asset removed"):
+destroying the asset is not a fix.
 Per-run images (they contain the flag) are removed with `--rmi local`.
 
 ### D6. Compose policy check
@@ -205,8 +248,15 @@ exit 0 = pass).
 - Emitted tests and `unit_cmd` are not run on compose cases (D-scope).
 - DNS: internal networks rely on Docker (≥ 26) not forwarding external
   lookups; not probed.
-- Build-time resource limits and build-cache contents (layers with past run
-  flags) are not managed.
+- Build-time resource limits are not set. BuildKit cache layers holding past
+  run flags stay in the daemon's cache (only the daemon can read them; never
+  reachable by an arm), and the cache grows by the post-`ARG FLAG` layers per
+  run; the disk preflight stops runs before the disk fills, and pruning is
+  left to the operator.
+- The flag readability check uses the runtime user's uid and primary gid
+  only.
+- `retest` is the only way an arm tests its patch against the app on a
+  compose case; see EVALUATION.md §7 for the fairness limits this implies.
 - The edge forwarder sits on a non-internal bridge (needed to publish). It
   runs only our script, read-only, with all capabilities dropped.
 - A case whose Dockerfile needs the network after copying patchable source

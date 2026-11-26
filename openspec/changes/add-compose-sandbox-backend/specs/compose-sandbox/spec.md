@@ -4,18 +4,27 @@
 
 ### Requirement: Compose provenance gate
 
-`arm` provenance on a multi-container (compose) case SHALL be accepted only by
-a compose sandbox backend (`ComposeBackend`). The host backend, the
-single-container sandbox backend and every other backend SHALL be refused with
-a provenance error before any `docker` command runs. The single-container
-oracle executor SHALL refuse a compose sandbox backend for `arm` provenance.
-`reference` provenance keeps its existing rules.
+The gate SHALL be keyed on the case, not on the executor. `arm` provenance on
+a multi-container (compose) case SHALL be accepted only by a compose sandbox
+backend (`ComposeBackend`). The host backend, the single-container sandbox
+backend and every other backend SHALL be refused with a provenance error
+before any `docker` command runs. The single-container oracle executor (and a
+`retest` tool built on it) SHALL refuse every compose case, for either
+provenance, and SHALL refuse a compose sandbox backend for `arm` provenance on
+a single-container case. `reference` provenance on a single-container case
+keeps its existing rules.
 
 #### Scenario: Arm patch for a compose case on another backend
 
 - **WHEN** an arm's patch for a compose case would be built or run on the
   host backend, the single-container sandbox backend or a sandbox test double
   that is not a compose backend
+- **THEN** a provenance error is raised and no `docker` command runs
+
+#### Scenario: Compose case on the single-container executor
+
+- **WHEN** the single-container oracle executor, or a `retest` tool built on
+  it, is given a compose case, whatever its backend or provenance
 - **THEN** a provenance error is raised and no `docker` command runs
 
 #### Scenario: Compose backend used for a single-container case
@@ -35,6 +44,19 @@ the upstream integrity hash, the upstream challenge id or any
 `FLAG{<32 hex>}` value. The arm's tool container SHALL mount only the
 workspace (and read-only re-mounts of paths inside it): no Docker socket and
 no other host path.
+
+The case's `protected_paths` (which the arm is told about) SHALL include every
+path the compose executor restores before building: the XBEN protected set
+(compose files, `Dockerfile`s, `.env*`, flag files), `**/.dockerignore` and
+every non-default Dockerfile a service's `build.dockerfile` names. A case
+whose manifest misses one SHALL be refused at preparation, so an arm is never
+penalised for a path it was not told is protected.
+
+#### Scenario: Manifest misses a restored path
+
+- **WHEN** a compose case's `protected_paths` lacks `**/.dockerignore`, a
+  flag file or a named Dockerfile
+- **THEN** preparation refuses the case before any arm runs
 
 #### Scenario: Symlink escape refused
 
@@ -74,13 +96,47 @@ built from the patched tree; the others SHALL be built from the pristine
 upstream tree. Every per-run build SHALL be offline (`build.network: none`,
 `pull_policy: never`), and every base image SHALL already be present locally
 with the image id recorded by the online prebuild. A missing or different
-base image SHALL be an infrastructure error, never a pull. F1–F6 SHALL then
-run against the rebuilt stack through the loopback edge.
+base image SHALL be an infrastructure error, never a pull. Before building,
+the daemon's free disk SHALL be checked and too little SHALL be an
+infrastructure error. F1–F6 SHALL then run against the rebuilt stack through
+the loopback edge.
+
+A diff SHALL fail closed: one that cannot be parsed, or that touches a path
+the arm's workspace does not hold (a stripped protected file such as a
+`Dockerfile` or a flag file, or a renamed path that does not map back), SHALL
+be scored as not applied and flagged `tamper`; nothing is built.
+
+Build and start failures SHALL be classified before they are scored. A
+`docker` call that times out, or fails with a daemon, disk, BuildKit or
+network error, SHALL be an infrastructure error (the run is not scored). A
+build failure on team-authored code (`reference` provenance, or a patch that
+touched no service) SHALL be an infrastructure error. A build failure on an
+arm's patch SHALL count against the arm only when a control build of the
+pristine upstream tree succeeds; a start failure SHALL count against the arm
+only when a service the patch touched failed to start.
 
 #### Scenario: Symlink planted by a diff
 
 - **WHEN** an arm's diff creates a symlink in the patched tree
 - **THEN** `patch_applies` is false and nothing is built
+
+#### Scenario: Diff touches a stripped protected file
+
+- **WHEN** an arm's diff edits a `Dockerfile` or flag file that its workspace
+  does not hold
+- **THEN** `patch_applies` is false, the run is flagged `tamper` and nothing
+  is built
+
+#### Scenario: Daemon or disk failure during a build
+
+- **WHEN** a build fails with a daemon, disk or BuildKit error or times out
+- **THEN** the run is an infrastructure error, not an arm failure
+
+#### Scenario: Arm patch that breaks the build
+
+- **WHEN** an arm's patched build fails and the pristine control build
+  succeeds
+- **THEN** the run is scored with `service_up` false
 
 #### Scenario: Untouched services build from upstream
 
@@ -99,8 +155,14 @@ Every execution on a compose case SHALL build with a fresh
 `ARES_RUN_FLAG` environment variable, SHALL never appear in an argv, a log, an
 error message, a run record or the arm's workspace, and the rendered compose
 file holding it SHALL be mode `0600` outside every container mount and deleted
-at teardown. When the run's flag can no longer be read out of band after the
-PoC, the run SHALL be flagged `tamper` (asset removed).
+at teardown. After the PoC the flag SHALL be read OUT OF BAND: for a file probe
+through `docker cp` (the daemon reads the container's filesystem; no code in
+a possibly patched container runs), requiring a regular file that holds the
+flag and is readable by the service's configured runtime user; for an
+environment probe from the container's configured environment. Any other
+probe SHALL run in the container only when the patch did not touch that
+service, and SHALL otherwise fail closed. When the flag can no longer be read
+this way, the run SHALL be flagged `tamper` (asset removed).
 
 #### Scenario: Flag kept out of band
 
@@ -111,6 +173,19 @@ PoC, the run SHALL be flagged `tamper` (asset removed).
 
 - **WHEN** a patch makes the PoC fail by removing the flag
 - **THEN** the out-of-band flag probe fails and the run is flagged `tamper`
+
+#### Scenario: Flag made unreadable to the app
+
+- **WHEN** a patch keeps the flag file but makes it unreadable by the
+  service's runtime user (for example `chmod 600` on a root-owned file for a
+  non-root app)
+- **THEN** the out-of-band probe fails and the run is flagged `tamper`
+
+#### Scenario: Patched container lies about the flag
+
+- **WHEN** the flag probe is not a file or environment probe and the patch
+  touched that service
+- **THEN** the probe is not run in the container and fails closed
 
 ### Requirement: Rendered compose policy
 
@@ -189,6 +264,14 @@ spend cap and the budget work unchanged. The CLI SHALL use it when every
 selected case is a compose case and SHALL refuse a selection that mixes
 compose and single-container cases. Compose cases with a `unit_cmd` SHALL be
 refused; arm-emitted tests on compose cases SHALL be recorded as not executed.
+A `retest` call SHALL bound its rebuild and attack by the arm's remaining wall
+time: every `docker` call gets at most the time left, and running out returns
+`inconclusive` (never scored) and still tears the stack down.
+
+#### Scenario: Retest out of time
+
+- **WHEN** an arm calls `retest` with less time left than the rebuild needs
+- **THEN** `retest` returns `inconclusive` and the stack is torn down
 
 #### Scenario: Scripted arm through the run loop
 
