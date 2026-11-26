@@ -3,15 +3,27 @@
 Resolution order for a run's model (the source is recorded on every run record):
 
 1. ``RunConfig.price``: an explicit table (source ``config``);
-2. ``configs/prices.yaml``: the pinned table (source ``pinned:<model>@<retrieved>``);
+2. ``configs/prices.yaml``: the pinned table (source ``pinned:<model>@<retrieved>``).
+   The ``current`` map routes a requested model name to the pin new runs use (for
+   example ``deepseek/deepseek-chat`` -> ``deepseek-flash``, the model the provider
+   reports answering); otherwise the model's own entry or an alias is used;
 3. litellm's offline price map (source ``litellm``), a fallback only;
 4. otherwise the model is ``unpriced``: cost 0, and a spend cap is refused (QA3-9).
+
+Superseded pins stay in the file, so a recorded run is re-priced by its recorded
+``price_source`` label (:func:`price_for_source`), never by today's rates. A pin
+may carry peak and off-peak rates: the top-level rates are the PEAK (dearest)
+ones and are what run costs and the spend-cap reservation use, so the cap stays
+conservative; ``offpeak`` rates and the ``peak_utc`` windows are kept for
+reporting (:attr:`ResolvedPrice.offpeak_cost`, :func:`is_peak`).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -29,9 +41,30 @@ class PriceError(ValueError):
 
 
 @dataclass(frozen=True)
+class PeakWindow:
+    """A UTC window, ``start <= minute-of-day < end``, on the given ISO weekdays."""
+
+    start_min: int
+    end_min: int
+    weekdays: frozenset[int] = frozenset({1, 2, 3, 4, 5})
+
+
+@dataclass(frozen=True)
+class Pin:
+    """One dated price pin from ``configs/prices.yaml``."""
+
+    model: str
+    label: str  # pinned:<model>@<retrieved>
+    table: PriceTable  # the peak (dearest) rates when the pin has a peak schedule
+    offpeak: PriceTable | None = None
+    peak_utc: tuple[PeakWindow, ...] = ()
+
+
+@dataclass(frozen=True)
 class ResolvedPrice:
     source: str
     cost: Callable[[Usage], float]
+    offpeak_cost: Callable[[Usage], float] | None = None  # reporting only, never the cap
 
     @property
     def priced(self) -> bool:
@@ -42,25 +75,113 @@ class ResolvedPrice:
         return max(self.cost(Usage(tokens_in=max_tokens)), self.cost(Usage(tokens_out=max_tokens)))
 
 
-def load_pinned(path: Path = PRICES_FILE) -> dict[str, tuple[PriceTable, str]]:
-    """``model -> (table, source label)`` from the pinned price file (aliases included)."""
+_WINDOW = re.compile(r"^(\d{2}):(\d{2})-(\d{2}):(\d{2})$")
+_DAYS = {"weekdays": frozenset({1, 2, 3, 4, 5}), "daily": frozenset(range(1, 8))}
+
+
+def _table(row: dict[str, object]) -> PriceTable:
+    def f(key: str, default: float | None = None) -> float:
+        val = row.get(key, default)
+        if val is None:
+            raise KeyError(key)
+        num = float(val)  # type: ignore[arg-type]
+        if num < 0:
+            raise ValueError(f"{key} is negative")
+        return num
+
+    return PriceTable(input_per_mtok=f("input_per_mtok"), output_per_mtok=f("output_per_mtok"),
+                      cached_per_mtok=f("cached_per_mtok", 0.0))
+
+
+def _windows(row: dict[str, object]) -> tuple[PeakWindow, ...]:
+    raw = row.get("peak_utc") or []
+    days = _DAYS[str(row.get("peak_days", "weekdays"))]
+    out = []
+    for w in raw:  # type: ignore[attr-defined]
+        m = _WINDOW.match(str(w))
+        if not m:
+            raise ValueError(f"peak_utc window {w!r} is not HH:MM-HH:MM")
+        h1, m1, h2, m2 = (int(x) for x in m.groups())
+        start, end = h1 * 60 + m1, h2 * 60 + m2
+        if not (0 <= start < end <= 24 * 60 and m1 < 60 and m2 < 60):
+            raise ValueError(f"peak_utc window {w!r} is not a same-day range")
+        out.append(PeakWindow(start, end, days))
+    return tuple(out)
+
+
+def _offpeak_not_dearer(model: str, peak: PriceTable, off: PriceTable) -> None:
+    for name in ("input_per_mtok", "cached_per_mtok", "output_per_mtok"):
+        if getattr(off, name) > getattr(peak, name):
+            raise ValueError(f"{model}: offpeak {name} exceeds the peak rate; the top-level "
+                             "rates must be the dearest (they back the spend cap)")
+
+
+def load_pins(path: Path = PRICES_FILE) -> dict[str, Pin]:
+    """Every pin in the file (current and superseded), keyed by model."""
     if not path.is_file():
         return {}
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        out: dict[str, tuple[PriceTable, str]] = {}
+        out: dict[str, Pin] = {}
         for model, row in (data.get("models") or {}).items():
-            table = PriceTable(input_per_mtok=float(row["input_per_mtok"]),
-                               output_per_mtok=float(row["output_per_mtok"]),
-                               cached_per_mtok=float(row.get("cached_per_mtok", 0.0)))
-            out[str(model)] = (table, f"pinned:{model}@{row.get('retrieved', '?')}")
-        for alias, target in (data.get("aliases") or {}).items():
-            if str(target) not in out:
-                raise PriceError(f"{path}: alias {alias} -> unknown model {target}")
-            out[str(alias)] = out[str(target)]
+            table = _table(row)
+            off = _table(row["offpeak"]) if row.get("offpeak") else None
+            windows = _windows(row)
+            if off is not None:
+                _offpeak_not_dearer(str(model), table, off)
+                if not windows:
+                    raise ValueError(f"{model}: offpeak rates need peak_utc windows")
+            out[str(model)] = Pin(str(model), f"pinned:{model}@{row.get('retrieved', '?')}",
+                                  table, off, windows)
     except (KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
         raise PriceError(f"invalid price file {path}: {exc}") from exc
     return out
+
+
+def _routes(path: Path, pins: dict[str, Pin]) -> dict[str, Pin]:
+    """``requested name -> pin``: model entries, then ``aliases``, then ``current``."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise PriceError(f"invalid price file {path}: {exc}") from exc
+    out = dict(pins)
+    for section in ("aliases", "current"):
+        for name, target in (data.get(section) or {}).items():
+            if str(target) not in pins:
+                raise PriceError(f"{path}: {section} {name} -> unknown model {target}")
+            out[str(name)] = pins[str(target)]
+    return out
+
+
+def load_pinned(path: Path = PRICES_FILE) -> dict[str, tuple[PriceTable, str]]:
+    """``requested model -> (table, source label)`` for new runs (aliases and the
+    ``current`` routes applied)."""
+    if not path.is_file():
+        return {}
+    return {name: (pin.table, pin.label) for name, pin in _routes(path, load_pins(path)).items()}
+
+
+def price_for_source(label: str, path: Path = PRICES_FILE) -> ResolvedPrice:
+    """Re-price a recorded run by its recorded ``price_source`` label (superseded pins
+    included), so old ledgers reconcile under the rates they were charged at."""
+    for pin in load_pins(path).values():
+        if pin.label == label:
+            return _resolved(pin)
+    raise PriceError(f"no pin with label {label!r} in {path}")
+
+
+def is_peak(when: datetime, pin: Pin) -> bool:
+    """Whether ``when`` (aware, or naive UTC) falls in one of the pin's peak windows."""
+    utc = when.astimezone(UTC) if when.tzinfo else when
+    minute = utc.hour * 60 + utc.minute
+    return any(utc.isoweekday() in w.weekdays and w.start_min <= minute < w.end_min
+               for w in pin.peak_utc)
+
+
+def _resolved(pin: Pin) -> ResolvedPrice:
+    table, off = pin.table, pin.offpeak
+    return ResolvedPrice(pin.label, lambda u: cost_of(u, table),
+                         (lambda u: cost_of(u, off)) if off is not None else None)
 
 
 def resolve_price(model: str, explicit: PriceTable | None = None,
@@ -70,10 +191,9 @@ def resolve_price(model: str, explicit: PriceTable | None = None,
         return ResolvedPrice("config", lambda u: cost_of(u, explicit))
     if not model:
         return ResolvedPrice(UNPRICED, lambda _u: 0.0)
-    pinned = load_pinned(path) if path is not None else {}
-    if model in pinned:
-        table, label = pinned[model]
-        return ResolvedPrice(label, lambda u: cost_of(u, table))
+    routes = _routes(path, load_pins(path)) if path is not None and path.is_file() else {}
+    if model in routes:
+        return _resolved(routes[model])
     from ares.blue.llm_litellm import cost_usd
 
     if cost_usd(model, 1_000_000, 0) > 0 or cost_usd(model, 0, 1_000_000) > 0:

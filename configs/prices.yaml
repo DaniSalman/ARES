@@ -4,15 +4,45 @@
 # USD per million tokens. `cached_per_mtok` is the cache-hit input price
 # (DeepSeek bills prefix-cache hits at this rate). These values are what
 # RunRecord.cost_usd and --max-spend-usd use; litellm's offline price map is a
-# fallback only, and every run record names the source it was priced from.
+# fallback only, and every run record names the source it was priced from
+# (`pinned:<model>@<retrieved>`).
 #
-# Change a price only with a new `retrieved` date; never re-price recorded runs.
+# Change a price only by ADDING a new dated pin; never edit or delete a pin that
+# recorded runs name, and never re-price recorded runs (they are re-priced by
+# their recorded price_source label, ares.eval.blue.prices.price_for_source).
+#
+# Peak / off-peak: when a pin has an `offpeak` block, its top-level rates are the
+# PEAK (dearest) ones. Run costs and the spend-cap reservation use them, so the
+# cap stays conservative; the off-peak rates and `peak_utc` windows are kept for
+# reporting. Run the evaluation OFF-PEAK: it roughly halves the real bill.
 models:
+  # Superseded 2026-11-26. Kept unchanged: the M3 dev-screen ledger
+  # (results/blue/dev-screen/spend-ledger.jsonl) was charged at these rates.
   deepseek/deepseek-chat:
     input_per_mtok: 0.28
     cached_per_mtok: 0.028
     output_per_mtok: 0.42
     source: "DeepSeek API pricing (api-docs.deepseek.com/quick_start/pricing), deepseek-chat"
     retrieved: "2026-11-24"   # pinned by the team for the M3 dev screen
+  # The model the provider reports answering `deepseek/deepseek-chat` requests
+  # (response.model = "deepseek-flash", ledgered probe 2026-11-26; docs/EVALUATION.md
+  # §7.2). V4.1-Flash rates as given to the team on 2026-11-26.
+  deepseek-flash:
+    input_per_mtok: 0.30      # peak, cache miss
+    cached_per_mtok: 0.006    # peak, cache hit
+    output_per_mtok: 1.20     # peak
+    offpeak:
+      input_per_mtok: 0.15
+      cached_per_mtok: 0.003
+      output_per_mtok: 0.60
+    peak_utc: ["01:00-04:00", "06:00-10:00"]   # approximate windows
+    peak_days: weekdays
+    source: "DeepSeek V4.1-Flash public rates (peak / off-peak), team-supplied"
+    retrieved: "2026-11-26"
 aliases:
   deepseek-chat: deepseek/deepseek-chat
+# Requested model name -> the pin NEW runs are priced at. The requested name is
+# unchanged (the comparison with the dev screen stays fair); only its price moves.
+current:
+  deepseek/deepseek-chat: deepseek-flash
+  deepseek-chat: deepseek-flash

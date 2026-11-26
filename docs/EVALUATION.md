@@ -473,6 +473,31 @@ ledgered probe ($0.000003, 9 tokens) of `deepseek/deepseek-chat` returned
 the model behind them is not recorded. The requested model name is unchanged, to
 keep the comparison with the screen fair.
 
+**Prices (2026-11-26).** `configs/prices.yaml` adds the dated pin
+`deepseek-flash@2026-11-26` for the answering model, with V4.1-Flash rates per
+million tokens:
+
+| Rate | Peak | Off-peak |
+|---|---|---|
+| Input (cache miss) | $0.30 | $0.15 |
+| Input (cache hit) | $0.006 | $0.003 |
+| Output | $1.20 | $0.60 |
+
+Peak is roughly 01:00–04:00 and 06:00–10:00 UTC on weekdays.
+
+- **New runs.** The `current` map routes the unchanged requested name
+  `deepseek/deepseek-chat` to this pin. Run costs and the spend-cap reservation
+  use the peak rates, so the cap stays conservative. The off-peak rates are kept
+  for reporting.
+- **Dev screen.** The old pin `deepseek/deepseek-chat@2026-11-24` is unchanged.
+  The dev-screen ledger ($0.227026, 36 runs) still reconciles exactly under it,
+  run by run (`tests/eval/blue/test_price_pins.py`). The screen's results and the
+  champion are unaffected.
+- **Effect on the cap.** At the 1M-token run budget, the worst-case reservation is
+  now $1.20 per attempt, up from $0.42. Under a $1.90 cap, a new attempt is
+  admitted only while recorded spend is at or below $0.70.
+- **Timing.** Running off-peak roughly halves the real bill.
+
 ### 7.3 Exposure tiers and the weighted pooled score (amendment 2026-11-26, before the freeze tag)
 
 Every manifest case now declares `exposure_tier`. A case is `unseen` when no

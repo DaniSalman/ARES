@@ -322,16 +322,19 @@ def test_pinned_prices_price_deepseek_and_records_say_so() -> None:
     from ares.eval.blue.prices import UNPRICED, load_pinned, resolve_price
 
     pinned = load_pinned()
-    table, label = pinned["deepseek/deepseek-chat"]
+    table, label = pinned["deepseek/deepseek-chat"]  # routed to the current pin
+    assert label == "pinned:deepseek-flash@2026-11-26"
     assert (table.input_per_mtok, table.cached_per_mtok, table.output_per_mtok) == (
-        0.28, 0.028, 0.42)
-    assert pinned["deepseek-chat"][1] == label and label.startswith("pinned:deepseek/")
+        0.30, 0.006, 1.20)  # peak rates
+    assert pinned["deepseek-chat"][1] == label
     price = resolve_price("deepseek/deepseek-chat")
     assert price.source == label
     # 1M uncached in + 1M cached in + 1M out
-    assert price.cost(Usage(tokens_in=2_000_000, tokens_cached=1_000_000,
-                            tokens_out=1_000_000)) == pytest.approx(0.28 + 0.028 + 0.42)
-    assert price.worst_run(1_000_000) == pytest.approx(0.42)
+    usage = Usage(tokens_in=2_000_000, tokens_cached=1_000_000, tokens_out=1_000_000)
+    assert price.cost(usage) == pytest.approx(0.30 + 0.006 + 1.20)
+    assert price.offpeak_cost is not None
+    assert price.offpeak_cost(usage) == pytest.approx(0.15 + 0.003 + 0.60)
+    assert price.worst_run(1_000_000) == pytest.approx(1.20)
     assert resolve_price("someproxy/unknown-model-x").source == UNPRICED
     assert resolve_price("x", PriceTable(input_per_mtok=1, output_per_mtok=1)).source == "config"
 

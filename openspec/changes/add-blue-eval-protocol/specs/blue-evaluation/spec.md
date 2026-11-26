@@ -913,6 +913,19 @@ Every `RunRecord` SHALL carry:
   from litellm's offline map);
 - how the run stopped (`stopped_by`: submit, budget, error, no_tool).
 
+Price pins SHALL be dated and append-only. A price change SHALL add a new pin and
+route new runs to it. A pin that recorded runs name SHALL stay unchanged, and a
+recorded run SHALL be re-priced only by its recorded `price_source`. When a pin
+has peak and off-peak rates, run costs and the spend-cap worst case SHALL use the
+peak (dearest) rates, and the off-peak rates SHALL be kept for reporting.
+
+#### Scenario: A price change does not re-price history
+
+- **WHEN** a new pin is added for the model that answers a requested name
+- **THEN** new runs of that name are priced at the new pin's peak rates
+- **AND** every earlier run still re-prices exactly to its recorded cost under
+  the pin it names
+
 A run that stopped on a model error with an infrastructure cause (rate limit,
 5xx, timeout, connection, authentication) SHALL be retried up to twice on a
 fresh workspace, with backoff; if it still fails, the evaluation SHALL abort

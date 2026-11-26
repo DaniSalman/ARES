@@ -228,9 +228,15 @@ def test_worst_run_cost_bounds_every_usage_within_the_token_budget(prices: Path)
 
 
 def test_pinned_deepseek_worst_run_matches_the_dev_screen_budget() -> None:
+    # The dev screen ran under the 2026-11-24 pin; new runs are priced at the
+    # deepseek-flash pin (2026-11-26, peak rates back the cap).
+    from ares.eval.blue.prices import price_for_source
+
+    screen = price_for_source("pinned:deepseek/deepseek-chat@2026-11-24")
+    assert screen.worst_run(SCREEN_BUDGET.max_tokens) == pytest.approx(0.42)
     price = resolve_price("deepseek/deepseek-chat")
-    assert price.source.startswith("pinned:deepseek/deepseek-chat@")
-    assert price.worst_run(SCREEN_BUDGET.max_tokens) == pytest.approx(0.42)
+    assert price.source == "pinned:deepseek-flash@2026-11-26"
+    assert price.worst_run(SCREEN_BUDGET.max_tokens) == pytest.approx(1.20)
     assert resolve_price("deepseek-chat").source == price.source  # alias
 
 
