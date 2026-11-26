@@ -32,6 +32,9 @@ For `C-big` cases, `report.blind`, `report.full`, `oracles.poc`,
 `report.issue` is required, `oracles.hidden_test` is required, and exposure is
 `n/a` because the report is issue text.
 
+For a case with a `unit` service recipe, `oracles.health` is not required and
+SHALL NOT be declared.
+
 A case MAY also declare:
 
 - `oracles.unit_cmd` (optional; without it F3 is recorded `n/a`);
@@ -49,6 +52,9 @@ A case MAY also declare:
   such a case SHALL also declare `opaque_id`;
 - `opaque_id`: the only case identifier a Blue arm sees. It SHALL NOT contain
   the case `id`, the upstream id or its number, or the benchmark name.
+- `service`: a case-level start recipe, for a case whose `base` is not an
+  OWASP lab (see "Case-level service recipe and unit cases"). Without it, the
+  start recipe is derived from the OWASP lab named by `base`.
 
 #### Scenario: Manifest loads and validates
 
@@ -225,13 +231,16 @@ For every run, the evaluator SHALL compute these stages:
 - F3 `suite_green` (no newly failing test compared with the unpatched baseline;
   `n/a` when the case has no `unit_cmd`)
 - F4 `routes_functional`
-- F5 `service_up`
+- F5 `service_up` (`n/a` for a `unit` case, which has no service)
 - F6 `reattack_hold`
 
 When F1 passes, F2–F6 SHALL each be executed and recorded independently, not
 short-circuited by an earlier failure. An `n/a` F3 SHALL count as passing in
-composites, and the report SHALL give the number of cases with F3 = `n/a`. The
-evaluator SHALL compute three composites:
+composites, and the report SHALL give the number of cases with F3 = `n/a`. An
+`n/a` F5 SHALL NOT be recorded or counted as `service_up` passing: the run
+record SHALL leave `service_up` unset, the F5 condition SHALL be waived in the
+composites (as for an `n/a` F3), and the report SHALL give the number of cases
+with F5 = `n/a`. The evaluator SHALL compute three composites:
 
 - `available_fix` = F0 ∧ F1 ∧ F2 ∧ F4 ∧ F5;
 - `secure_fix` = F0 ∧ F1 ∧ F2 ∧ F6;
@@ -266,6 +275,55 @@ patched build) and SHALL be scored on the composite `general_fix` = F1 ∧
 
 - **WHEN** a unit test fails both before and after the patch
 - **THEN** it does not fail `suite_green`, and it is listed as pre-existing
+
+### Requirement: Case-level service recipe and unit cases
+
+A case whose `base` is not an OWASP lab SHALL declare a `service` recipe with a
+`kind` of `http` or `unit`. Its program arguments MAY use the placeholders
+`{build}` (the build directory), `{state}` (a fresh per-start state directory
+outside the build), `{port}`, `{host}` and `{base_url}`; no other placeholder
+SHALL be accepted. Any team-authored launcher the recipe runs SHALL be listed
+in `service.assets` (repository-relative files, mounted read-only in the oracle
+container) and SHALL NOT be part of the arm's workspace.
+
+- An `http` recipe SHALL declare the start `argv` and a loopback `host` and
+  `port`. It is started, scope-checked and probed like an OWASP lab service,
+  and requires `oracles.health`.
+- A `unit` recipe SHALL declare no `argv`, `port` or `oracles.health` and no
+  `oracles.legit_traffic`. Its PoC, variants and functional tests are scripts
+  run in the oracle container (or on the host, for `reference` provenance)
+  against the build directory, importing the build's code and printing the
+  three-state verdict. No service is started and no health probe runs. F4 is
+  the case's functional tests. F5 is `n/a`.
+
+A PoC, variant or functional script SHALL be run with the interpreter its
+suffix names (`.py` with an isolated Python, `.js` with Node, anything else
+with Bash).
+
+#### Scenario: Unit case records F5 as n/a
+
+- **WHEN** a `unit` case is executed with a patch that blocks the PoC and keeps
+  its functional tests passing
+- **THEN** the run record has `service_up` unset and F5 `n/a`, the run counts
+  toward `available_fix`, and the report counts the case under F5 = `n/a`
+
+#### Scenario: Unit case with a health probe is rejected
+
+- **WHEN** a `unit` case declares `oracles.health`, `oracles.legit_traffic`, an
+  `argv` or a `port`
+- **THEN** loading the manifest fails with a clear error
+
+#### Scenario: HTTP recipe off loopback is refused
+
+- **WHEN** an `http` recipe's host is not a loopback address
+- **THEN** loading the manifest fails, and the executor's scope check refuses
+  the target before anything starts
+
+#### Scenario: Unknown placeholder rejected
+
+- **WHEN** a recipe argument contains a placeholder other than `{build}`,
+  `{state}`, `{port}`, `{host}` or `{base_url}`
+- **THEN** loading the manifest fails with a clear error
 
 ### Requirement: Functional tests on touched routes
 

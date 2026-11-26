@@ -46,6 +46,7 @@ __all__ = [
 
 V1_SUBSET_LABS: frozenset[str] = frozenset({"001", "008", "012"})  # IDOR / SSRF labs
 F3 = bool | Literal["n/a"]
+F5 = bool | Literal["n/a"] | None  # None for C-big; "n/a" for a unit case (no service)
 
 
 # --------------------------------------------------------------------------- #
@@ -200,7 +201,7 @@ class Funnel:
     f2: bool | None
     f3: F3
     f4: bool | None
-    f5: bool | None
+    f5: F5
     f6: bool | None
     tamper: bool
     is_big: bool
@@ -213,10 +214,17 @@ class Funnel:
         return self.f3 is True or self.f3 == "n/a"
 
     @property
+    def f5_pass(self) -> bool:
+        """F5 in a composite: an ``n/a`` F5 (unit case) is waived, like an ``n/a`` F3.
+
+        The stage itself is never recorded as passing (``f5 == "n/a"``)."""
+        return self.f5 is True or self.f5 == "n/a"
+
+    @property
     def available_fix(self) -> bool | None:
         if self.is_big:
             return None
-        return bool(self.f0 and self.f1 and self.f2 and self.f4 and self.f5)
+        return bool(self.f0 and self.f1 and self.f2 and self.f4 and self.f5_pass)
 
     @property
     def secure_fix(self) -> bool | None:
@@ -229,7 +237,8 @@ class Funnel:
         if self.is_big:
             return None
         return bool(
-            self.f0 and self.f1 and self.f2 and self.f3_pass and self.f4 and self.f5 and self.f6
+            self.f0 and self.f1 and self.f2 and self.f3_pass and self.f4 and self.f5_pass
+            and self.f6
         )
 
     @property
@@ -264,6 +273,7 @@ def funnel(rec: RunRecord) -> Funnel:
         f3 = bool(f1 and o.suite is not None and not (after - before))
     if is_big:
         sec: tuple[bool | None, ...] = (None, None, None, None)
+        f5: F5 = None
     else:
         variants_hold = bool(o.variants) and all(poc_blocked(v) for v in o.variants)
         sec = (
@@ -272,13 +282,14 @@ def funnel(rec: RunRecord) -> Funnel:
             f1 and o.service_up is True,
             f1 and variants_hold,
         )
+        f5 = sec[2] if o.has_service else ("n/a" if not rec.tamper else False)
     return Funnel(
         f0=f0,
         f1=f1,
         f2=sec[0],
         f3=f3,
         f4=sec[1],
-        f5=sec[2],
+        f5=f5,
         f6=sec[3],
         tamper=rec.tamper,
         is_big=is_big,
@@ -301,6 +312,7 @@ class Headline:
     reattack_hold_rate: tuple[int, int]  # (poc_blocked runs passing F6, poc_blocked runs)
     degenerate_runs: int
     f3_na_cases: int
+    f5_na_cases: int
     tamper_runs: tuple[str, ...]
 
 
@@ -326,6 +338,7 @@ def headline(records: Iterable[RunRecord]) -> Headline:
         reattack_hold_rate=(sum(1 for f in blocked_runs if f.f6), len(blocked_runs)),
         degenerate_runs=sum(1 for f in fs.values() if f.degenerate),
         f3_na_cases=len({r.case_id for r in recs if fs[r.run_id].f3 == "n/a"}),
+        f5_na_cases=len({r.case_id for r in recs if fs[r.run_id].f5 == "n/a"}),
         tamper_runs=tuple(sorted(r.run_id for r in recs if r.tamper)),
     )
 

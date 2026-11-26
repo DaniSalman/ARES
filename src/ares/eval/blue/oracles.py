@@ -82,6 +82,8 @@ from ares.eval.blue.services import (
     PortBusyError,
     RunningService,
     ServiceSpec,
+    case_service,
+    interpreter_for,
     lab_dir,
     lab_for_case,
     lab_service,
@@ -128,16 +130,6 @@ class UnsupportedCaseError(ValueError):
 # --------------------------------------------------------------------------- #
 # Scripts and tests
 # --------------------------------------------------------------------------- #
-
-
-def interpreter_for(path: Path) -> list[str]:
-    """argv prefix for an oracle script or test file, by suffix."""
-    suffix = path.suffix
-    if suffix in {".js", ".mjs", ".cjs"}:
-        return [NODE]
-    if suffix == ".py":
-        return [sys.executable]
-    return [BASH]
 
 
 def test_command(rel: str) -> list[str]:
@@ -377,10 +369,13 @@ class Execution:
 def lab_service_factory(
     labs: dict[str, LabEntry] | None = None, repo_root: Path = REPO_ROOT
 ) -> ServiceFactory:
-    """Start recipes for cases based on an OWASP lab."""
+    """Start recipes: a case's own ``service`` block, else its OWASP lab's."""
     table = labs if labs is not None else {lab.id: lab for lab in load_lab_manifest().labs}
 
     def make(case: BlueCase, build_dir: Path, state_dir: Path) -> ServiceSpec:
+        if case.service is not None:
+            return case_service(case.service, build_dir, state_dir=state_dir,
+                                repo_root=repo_root)
         lab = lab_for_case(case, table)
         if lab is None:
             raise UnsupportedCaseError(f"case {case.id}: no start recipe for base {case.base!r}")
@@ -431,6 +426,8 @@ class OracleExecutor:
         rels = [o.poc, *o.poc_variants, *(s.poc for s in case.variant_sites),
                 *o.functional.values(), o.legit_traffic, o.hidden_test]
         paths = [self._path(r) for r in rels if r]
+        if case.service is not None:  # team-authored launchers, never in the workspace
+            return [*paths, *(self._path(a) for a in case.service.assets)]
         lab = lab_for_case(case)
         if lab is not None:
             root = lab_dir(lab, self.cfg.repo_root)
@@ -701,7 +698,11 @@ class OracleExecutor:
             upd["routes_functional"] = ok
             if note:
                 ex.notes.append(note)
-            if self._spec(case, patched, scratch).kind == "cli":
+            kind = self._spec(case, patched, scratch).kind
+            if kind == "unit":  # spec: F5 is n/a, never recorded as a pass
+                upd["has_service"] = False
+                ex.notes.append("unit case: no service; F5 n/a")
+            elif kind == "cli":
                 upd["service_up"] = True  # no long-running service to keep up
                 ex.notes.append("cli fixture: no service; F5 recorded as up")
             else:

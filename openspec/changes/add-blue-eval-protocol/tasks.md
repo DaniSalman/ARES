@@ -136,6 +136,14 @@
       counts one tool call, and refuses calls beyond `max_retest_calls`. Depends on 3.2. Tests in
       `tests/eval/blue/test_retest.py`, covering the "Retest leaks nothing but
       the verdict" scenario.
+- [x] 3.12 Case-level service recipe (`service:` in the case schema, spec "Case-level
+      service recipe and unit cases"): an `http` recipe (argv with `{build}`,
+      `{state}`, `{port}`, `{host}`, `{base_url}` placeholders, a loopback host,
+      team-authored launcher `assets` mounted read-only, never in the workspace)
+      for cases not based on an OWASP lab, and a `unit` kind (no service, no
+      health probe; PoC and functional scripts import the build; F5 recorded
+      `n/a`, waived in the composites, counted in the report). `.py` oracle
+      scripts run with `python -I`. Tests in `tests/eval/blue/test_case_service.py`.
 
 ## 4. Case corpus (`labs/blue/`, plus single-target PoCs in `labs/owasp/`)
 

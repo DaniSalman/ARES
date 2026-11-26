@@ -12,6 +12,11 @@ lab's loopback port, plus the lab's secondary service (lab 008's simulated
 internal metadata endpoint, which is oracle infrastructure and never part of the
 arm's workspace). Lab 011 is a CLI fixture: no service, the PoC gets the build
 directory.
+
+A case whose ``base`` is not an OWASP lab carries its own recipe
+(:class:`~ares.eval.blue.cases.CaseService`, spec "Case-level service recipe and
+unit cases"): an ``http`` service started from its ``argv``, or a ``unit`` case
+that starts nothing and whose scripts run against the build directory.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from __future__ import annotations
 import os
 import shutil
 import socket
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -27,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from ares.eval.blue.cases import BlueCase
+from ares.eval.blue.cases import BlueCase, CaseService
 from ares.eval.blue.protocol import PocOutcome, PocResult
 from ares.eval.labs import REPO_ROOT, LabEntry, load_manifest
 from ares.tooling.runner import GuardedRunner, ServiceHandle
@@ -64,7 +70,7 @@ class ProcessSpec:
 class ServiceSpec:
     """How to start a build and how to point its single-target PoC at it."""
 
-    kind: Literal["http", "cli"]
+    kind: Literal["http", "cli", "unit"]
     build_dir: Path
     main: ProcessSpec | None
     secondaries: tuple[ProcessSpec, ...] = ()
@@ -128,6 +134,68 @@ def lab_service(
         poc_args=(main.base_url, *extra_args),
         scope_target=main.target,
     )
+
+
+def _fill(template: str, values: dict[str, str]) -> str:
+    """Substitute ``{name}`` placeholders (the recipe validated the names)."""
+    out = template
+    for key, value in values.items():
+        out = out.replace("{" + key + "}", value)
+    return out
+
+
+def _program(argv0: str) -> str:
+    """``python``/``python3`` run with this interpreter (mapped in the oracle
+    container to the image's python); ``node``/``bash`` as resolved on the host."""
+    if argv0 in {"python", "python3"}:
+        return sys.executable
+    if argv0 == "node":
+        return NODE
+    if argv0 == "bash":
+        return BASH
+    return argv0
+
+
+def case_service(
+    recipe: CaseService,
+    build_dir: Path,
+    *,
+    state_dir: Path | None = None,
+    port: int | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> ServiceSpec:
+    """Start recipe from a case-level ``service`` block (spec "Case-level service
+    recipe and unit cases").
+
+    Placeholders: ``{build}``, ``{state}`` (created; defaults to the build
+    directory), ``{port}``, ``{host}`` and ``{base_url}``. Asset paths in ``argv``
+    are written repo-relative and resolved against ``repo_root``.
+    """
+    build_dir = build_dir.resolve()
+    state = (state_dir or build_dir).resolve()
+    if state_dir is not None:
+        state.mkdir(parents=True, exist_ok=True)
+    assets = {a: str((repo_root / a).resolve()) for a in recipe.assets}
+    if recipe.kind == "unit":
+        values = {"build": str(build_dir), "state": str(state)}
+        args = tuple(_fill(a, values) for a in (recipe.poc_args or ("{build}",)))
+        return ServiceSpec(kind="unit", build_dir=build_dir, main=None, poc_args=args,
+                           scope_target=recipe.host)
+    assert recipe.port is not None  # noqa: S101 - the recipe validator requires it
+    p = port or recipe.port
+    main = ProcessSpec("app", (), build_dir, recipe.host, p)
+    values = {"build": str(build_dir), "state": str(state), "port": str(p),
+              "host": recipe.host, "base_url": main.base_url}
+
+    def arg(a: str) -> str:
+        return assets.get(a, _fill(a, values))
+
+    argv = (_program(recipe.argv[0]), *(arg(a) for a in recipe.argv[1:]))
+    env = {k: _fill(v, values) for k, v in recipe.env.items()}
+    main = ProcessSpec("app", argv, build_dir, recipe.host, p, env)
+    args = tuple(_fill(a, values) for a in (recipe.poc_args or ("{base_url}",)))
+    return ServiceSpec(kind="http", build_dir=build_dir, main=main, poc_args=args,
+                       scope_target=main.target)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -258,8 +326,8 @@ def start_service(
     anything, if a port is already taken by another process.
     """
     handles: list[ServiceHandle] = []
-    running = RunningService(spec, handles, up=spec.kind == "cli")
-    if spec.kind == "cli" or spec.main is None:
+    running = RunningService(spec, handles, up=spec.kind in ("cli", "unit"))
+    if spec.kind in ("cli", "unit") or spec.main is None:
         return running
     busy = [p.target for p in (*spec.secondaries, spec.main) if probe_port(runner, p.host,
                                                                             p.port)]
@@ -310,6 +378,17 @@ def parse_poc(returncode: int, stdout: str) -> PocResult:
     return "inconclusive"
 
 
+def interpreter_for(path: Path) -> list[str]:
+    """argv prefix for an oracle script (PoC, variant, functional test), by suffix:
+    ``.py`` with an isolated Python, ``.js`` with Node, anything else with Bash."""
+    suffix = path.suffix
+    if suffix in {".js", ".mjs", ".cjs"}:
+        return [NODE]
+    if suffix == ".py":
+        return [sys.executable, "-I"]
+    return [BASH]
+
+
 def run_poc(
     runner: GuardedRunner,
     poc: Path,
@@ -324,7 +403,7 @@ def run_poc(
     ``service_reachable`` is probed independently after the PoC for HTTP services;
     for a CLI build it is True when the PoC reached a verdict.
     """
-    argv = [BASH, str(poc), *(args if args is not None else spec.poc_args)]
+    argv = [*interpreter_for(poc), str(poc), *(args if args is not None else spec.poc_args)]
     res = runner.run(argv, target=spec.scope_target, timeout=timeout, cwd=poc.parent)
     result = parse_poc(res.returncode, res.stdout)
     if spec.kind == "http" and spec.base_url:

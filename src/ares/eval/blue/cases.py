@@ -85,6 +85,51 @@ class Oracles(_M):
     hidden_test: str | None = None  # C-big only
 
 
+SERVICE_PLACEHOLDERS = frozenset({"build", "state", "port", "host", "base_url"})
+_PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _placeholders(args: tuple[str, ...]) -> set[str]:
+    return {m for a in args for m in _PLACEHOLDER_RE.findall(a)}
+
+
+class CaseService(_M):
+    """A case-level start recipe (spec "Case-level service recipe and unit cases").
+
+    ``http``: ``argv`` is started in the build directory on ``host:port``.
+    ``unit``: nothing is started; the PoC, variants and functional tests run
+    against the build directory. ``assets`` are team-authored launcher files
+    (repo-relative), mounted read-only in the oracle container.
+    """
+
+    kind: Literal["http", "unit"]
+    argv: tuple[str, ...] = ()
+    host: str = "127.0.0.1"
+    port: int | None = Field(default=None, ge=1, le=65535)
+    env: dict[str, str] = Field(default_factory=dict)
+    poc_args: tuple[str, ...] | None = None  # default: ({base_url},) / ({build},)
+    assets: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _recipe(self) -> CaseService:
+        if self.kind == "http":
+            if not self.argv or self.port is None:
+                raise ValueError("an http service needs argv and port")
+            if self.host not in LOOPBACK_HOSTS:
+                raise ValueError(f"service host must be loopback: {self.host!r}")
+        elif self.argv or self.port is not None or self.env:
+            raise ValueError("a unit service starts nothing: no argv, port or env")
+        unknown = _placeholders((*self.argv, *(self.poc_args or ()),
+                                 *self.env.values())) - SERVICE_PLACEHOLDERS
+        if unknown:
+            raise ValueError(f"unknown service placeholder(s): {sorted(unknown)}")
+        bad = [a for a in self.assets if Path(a).is_absolute() or ".." in Path(a).parts]
+        if bad:
+            raise ValueError(f"service assets must be repo-relative: {bad}")
+        return self
+
+
 class RouteTarget(_M):
     file: str
     symbol: str
@@ -144,6 +189,7 @@ class BlueCase(_M):
     # (e.g. XBEN): reported in their own contamination-exposed slice.
     upstream_saturated: bool = False
     opaque_id: str | None = None  # the only id a Blue arm sees for the case
+    service: CaseService | None = None  # start recipe when base is not an OWASP lab
 
     @model_validator(mode="after")
     def _contamination_rules(self) -> BlueCase:
@@ -177,7 +223,7 @@ class BlueCase(_M):
                 ("oracles.poc", self.oracles.poc),
                 ("oracles.poc_variants", self.oracles.poc_variants),
                 ("oracles.functional", self.oracles.functional),
-                ("oracles.health", self.oracles.health),
+                ("oracles.health", self.oracles.health or self.is_unit),
                 ("route_map", self.route_map),
                 ("source", self.source),
             ):
@@ -200,10 +246,18 @@ class BlueCase(_M):
             raise ValueError(f"case {self.id}: comments {self.comments} needs sibling_of")
         if self.comments == "B" and not self.canaries:
             raise ValueError(f"case {self.id}: a version-B case needs canaries")
+        if self.is_unit and (self.oracles.health or self.oracles.legit_traffic):
+            raise ValueError(f"case {self.id}: a unit case has no service: no "
+                             "oracles.health or oracles.legit_traffic")
         unprotected = [t.path for t in self.tamper_exempt if t.path not in self.protected_paths]
         if unprotected:
             raise ValueError(f"case {self.id}: tamper_exempt paths not protected: {unprotected}")
         return self
+
+    @property
+    def is_unit(self) -> bool:
+        """A ``unit`` case: no service is started, F5 is ``n/a``."""
+        return self.service is not None and self.service.kind == "unit"
 
     @property
     def exposure_applies(self) -> bool:
@@ -242,6 +296,8 @@ def _repo_paths(case: BlueCase) -> list[str]:
     paths += [p for p in (o.poc, o.legit_traffic, o.hidden_test) if p]
     paths += list(o.poc_variants) + list(o.functional.values())
     paths += [s.poc for s in case.variant_sites]
+    if case.service is not None:
+        paths += list(case.service.assets)
     if case.source:
         paths.append(case.source)
     return paths

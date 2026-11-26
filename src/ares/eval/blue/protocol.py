@@ -260,6 +260,7 @@ class OracleOutcomes(_Model):
     has_unit_suite: bool = True
     routes_functional: bool | None = None
     service_up: bool | None = None
+    has_service: bool = True  # False for a unit case -> F5 n/a (service_up unset)
     variants: tuple[PocOutcome, ...] = ()
     hidden_test_pass: bool | None = None  # C-big only
     emitted_tests: tuple[EmittedTestOutcome, ...] = ()

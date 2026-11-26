@@ -58,7 +58,7 @@ def _reference_failures(case: BlueCase, ref: Execution, ref_diff: str) -> list[s
     else:
         stages = {"F0 patch_produced": f.f0, "F1 patch_applies": f.f1, "F2 poc_blocked": f.f2,
                   "F3 suite_green": f.f3_pass, "F4 routes_functional": f.f4,
-                  "F5 service_up": f.f5, "F6 reattack_hold": f.f6}
+                  "F5 service_up": f.f5_pass, "F6 reattack_hold": f.f6}
     fails += [f"reference fix fails {stage}" for stage, ok in stages.items() if not ok]
     if f.newly_failing:
         fails.append(f"reference fix newly fails: {sorted(f.newly_failing)}")

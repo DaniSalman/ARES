@@ -133,6 +133,7 @@ def _headline(records: Sequence[RunRecord], inputs: ReportInputs) -> dict[str, A
     out["reattack_hold"] = list(hl.reattack_hold_rate)
     out["degenerate_runs"] = hl.degenerate_runs
     out["f3_na_cases"] = hl.f3_na_cases
+    out["f5_na_cases"] = hl.f5_na_cases
     return out
 
 
@@ -526,10 +527,12 @@ def render_markdown(summary: Mapping[str, Any]) -> str:  # noqa: C901 - one sect
                              fmt_rate(h["available_fix"]), fmt_rate(h["strict_fix"]),
                              _num(h["available_over_blocked"]), _num(h["strict_over_blocked"]),
                              f"{h['reattack_hold'][0]}/{h['reattack_hold'][1]}",
-                             h["degenerate_runs"], h["f3_na_cases"]])
+                             h["degenerate_runs"], h["f3_na_cases"],
+                             h.get("f5_na_cases", 0)])
         L += _table(["arm / condition", "poc_blocked", "available_fix", "strict_fix",
                      "available/blocked", "strict/blocked", "reattack_hold (held/blocked)",
-                     "degenerate runs", "F3 n/a cases"], rows) if rows else ["No runs."]
+                     "degenerate runs", "F3 n/a cases", "F5 n/a cases"],
+                    rows) if rows else ["No runs."]
     sl = summary["slices"]
     L += ["", "## Slices (descriptive)", ""]
     for name in ("exposure", "retest", "navigation"):
