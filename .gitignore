@@ -53,3 +53,6 @@ openspec/.cache/
 # --- Local artifacts ---
 *.db
 .claude/worktrees/
+
+# --- Private real-world baselines (confidential; never committed) ---
+vuln/
