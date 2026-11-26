@@ -291,9 +291,11 @@ Recorded before any dev-split run. Selection details are in
 [`explore-blue-architectures` design §5](../openspec/changes/explore-blue-architectures/design.md).
 
 **Corpus as built.** 12 OWASP cases (`labs/blue/manifest.yaml`). 4 are `dev`
-(owasp-001, -003, -006, -009). 8 are `test`, of which owasp-011 is excluded
-until eval task 4.1d (its reference fix is a dependency upgrade that diffs do
-not carry, `labs/blue/VERIFICATION.md` §2). That leaves **7 usable test cases**
+(owasp-001, -003, -006, -009). 8 are `test`, of which owasp-011 is explicitly
+flagged `excluded: true` in the manifest (so it is dropped before any run, never
+by a self-check failure) until eval task 4.1d — its reference fix is a dependency
+upgrade that diffs do not carry, `labs/blue/VERIFICATION.md` §2. That leaves
+**7 usable test cases**
 (5 C-priv, 2 C-pub). The planned C-var, C-dec, C-big, XBEN and team-app corpora
 do not exist yet.
 

@@ -205,6 +205,10 @@ class BlueCase(_M):
     # checked by load_manifest; optional here so a model can be built in tests).
     exposure_tier: ExposureTier | None = None
     pattern_public: bool = False  # the pattern (not the code) is publicly written up
+    # Explicitly excluded from scoring (never relies on a runtime self-check
+    # failure). ``validate_cases`` records it as excluded with ``exclude_reason``.
+    excluded: bool = False
+    exclude_reason: str | None = None
 
     @model_validator(mode="after")
     def _contamination_rules(self) -> BlueCase:

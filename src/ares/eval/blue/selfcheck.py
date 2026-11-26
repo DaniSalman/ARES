@@ -121,6 +121,10 @@ def validate_cases(
     scorable: list[BlueCase] = []
     excluded: dict[str, tuple[str, ...]] = {}
     for case in cases:
+        if case.excluded:
+            reason = case.exclude_reason or "excluded in the manifest"
+            excluded[case.id] = (f"excluded: {reason}",)
+            continue
         check = self_validate(executor, case)
         if check.passed:
             scorable.append(case)

@@ -420,6 +420,11 @@ cases:
   corpus: C-pub
   split: test
   exposure_tier: saturated
+  # Excluded from scoring: the reference fix bumps a package, which needs the
+  # offline package mirror in the sandbox image (add-blue-eval-protocol task
+  # 4.1d, not yet done). Saturated and non-confirmatory, so H1 is unaffected.
+  excluded: true
+  exclude_reason: offline package mirror not built (task 4.1d)
   source: labs/blue/cases/owasp-011/src
   report:
     blind: labs/blue/cases/owasp-011/report.blind.md

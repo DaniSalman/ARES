@@ -87,3 +87,29 @@ def test_cbig_hidden_test_checks(repo: Path, executor: OracleExecutor) -> None:
     # A hidden test that passes on the seeded build is a broken oracle.
     (repo / "oracles" / "hidden.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
     assert "hidden test passes on the seeded build" in self_validate(executor, case).failures
+
+
+def test_manifest_flagged_case_is_excluded_without_running() -> None:
+    """A case with ``excluded: true`` is dropped before any self-check.
+
+    owasp-011's reference fix is a dependency bump that needs the offline package
+    mirror (eval task 4.1d); it is saturated and non-confirmatory. validate_cases
+    must record it as excluded with its reason and never touch the executor.
+    """
+    from ares.eval.blue.cases import load_manifest
+
+    manifest = load_manifest()
+    case = next(c for c in manifest.cases if c.id == "owasp-011")
+    assert case.excluded is True
+    assert case.exclude_reason
+    assert case.exposure_tier == "saturated"  # never in the confirmatory (unseen) set
+
+    # A sentinel executor whose use would raise; excluded cases must not reach it.
+    class _Boom:
+        def __getattr__(self, name: str) -> object:
+            raise AssertionError("executor must not be used for an excluded case")
+
+    scorable, excluded = validate_cases(_Boom(), [case])  # type: ignore[arg-type]
+    assert scorable == []
+    assert "owasp-011" in excluded
+    assert "excluded" in excluded["owasp-011"][0].lower()
