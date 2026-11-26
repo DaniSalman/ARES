@@ -1,0 +1,561 @@
+"""The SQLite-backed knowledge-graph store (the I/O edge of the dual graph).
+
+This is the only module in the package that touches ``sqlite3`` (design D2/D3):
+the pure correctness core (:mod:`~ares.red.graph.identity`,
+:mod:`~ares.red.graph.states`, :mod:`~ares.red.graph.lineage`) stays I/O-free and
+is *called* from here — the store never re-encodes those rules.
+
+Schema:
+
+* ``assets`` — the global, deduplicated asset graph. Dedup is enforced at the DB
+  level by per-type **partial-unique indexes** on each type's natural-key
+  columns. A join table ``asset_tasks`` records every run/task that touched an
+  asset (assets are shared across runs, not copied).
+* ``exploration_nodes`` — per-run reasoning nodes, by kind and state.
+* ``exploration_edges`` — typed, directed lineage edges between nodes.
+* ``exploration_anchors`` — links a node to zero or more assets it concerns.
+
+The store is passive memory: it executes nothing against a target and makes no
+network request; authorization/scope stays solely with the GuardedRunner.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from types import TracebackType
+from typing import TYPE_CHECKING, Any
+
+from ares.findings import Finding
+from ares.red.confirm import confirm as _default_confirm
+from ares.red.graph.identity import natural_key, validate_asset
+from ares.red.graph.lineage import validate_edge
+from ares.red.graph.states import IllegalTransition, legal_states, transition
+from ares.red.graph.types import AssetType, Confidence, EdgeRelation, NodeKind, Verdict
+
+if TYPE_CHECKING:
+    from ares.red.engine import Target
+
+__all__ = ["FindingDiscipline", "Store"]
+
+# A confirmer: obtains a verdict for a finding by acting on its executed PoC.
+# Matches ``ares.red.confirm.confirm``'s signature so a fake can be injected.
+ConfirmFn = Callable[..., Verdict]
+
+
+class FindingDiscipline(ValueError):
+    """Raised when the fact/finding confirmation discipline is violated.
+
+    Covers: a finding recorded without a proof-of-concept (an observation alone),
+    and any attempt to write a finding's verdict to ``confirmed`` through a path
+    other than :meth:`Store.record_finding` driving the confirmer (ARES rule #2 /
+    design decision D4 — the confirmer is the sole authority for ``confirmed``).
+    """
+
+# Natural-key fields that get their own columns (so the partial-unique indexes
+# can be defined on them). Kept in step with identity._KEY_FIELDS by the tests.
+_KEY_COLUMNS: tuple[str, ...] = ("domain", "ip", "host", "url", "method")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS assets (
+    id          INTEGER PRIMARY KEY,
+    type        TEXT NOT NULL,
+    nkey        TEXT NOT NULL,
+    domain      TEXT,
+    ip          TEXT,
+    host        TEXT,
+    url         TEXT,
+    method      TEXT,
+    attributes  TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS asset_tasks (
+    asset_id    INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    task_id     TEXT NOT NULL,
+    PRIMARY KEY (asset_id, task_id)
+);
+
+CREATE TABLE IF NOT EXISTS exploration_nodes (
+    id          INTEGER PRIMARY KEY,
+    task_id     TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    state       TEXT,
+    label       TEXT,
+    confidence  TEXT,
+    evidence    TEXT,
+    verdict     TEXT,
+    payload     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS exploration_edges (
+    id          INTEGER PRIMARY KEY,
+    relation    TEXT NOT NULL,
+    parent_id   INTEGER NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    child_id    INTEGER NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS exploration_anchors (
+    node_id     INTEGER NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    asset_id    INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    PRIMARY KEY (node_id, asset_id)
+);
+
+-- Per-type partial-unique indexes: DB-level dedup on each type's natural key.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_root_domain
+    ON assets(domain) WHERE type = 'root_domain';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_ip
+    ON assets(ip) WHERE type = 'ip';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_subdomain
+    ON assets(host) WHERE type = 'subdomain';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_app
+    ON assets(url) WHERE type = 'app';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_service
+    ON assets(url) WHERE type = 'service';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_endpoint
+    ON assets(url, method) WHERE type = 'endpoint';
+"""
+
+
+class Store:
+    """A SQLite-backed knowledge graph. Open with a filesystem path (or ``:memory:``).
+
+    Use as a context manager, or call :meth:`close` when done. Concurrent writers
+    are out of scope for v1 (single Red loop); the ``Store`` boundary keeps the
+    engine off ``sqlite3`` specifics so a Postgres swap stays a later, local change.
+    """
+
+    def __init__(self, path: str | Path) -> None:
+        self._path = str(path)
+        self._conn = sqlite3.connect(self._path)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.executescript(_SCHEMA)
+        self._conn.commit()
+
+    # -- lifecycle ---------------------------------------------------------
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> Store:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    # -- asset graph -------------------------------------------------------
+
+    def upsert_asset(
+        self,
+        asset_type: AssetType,
+        attrs: Mapping[str, Any],
+        task_id: str,
+    ) -> int:
+        """Register an asset idempotently and return its row id.
+
+        Validates via the pure guard (:func:`validate_asset` — raises
+        :class:`~ares.red.graph.identity.InvalidAsset` on an implausible
+        registration), deduplicates on the per-type natural key (a re-registration
+        updates the existing row, never a duplicate), merges new attributes into
+        the stored row, and records ``task_id`` in the ``asset_tasks`` back-ref so
+        the shared asset lists every run that touched it. The normalized form is
+        persisted (method upper-cased, as :func:`natural_key` returns).
+        """
+        asset_type = AssetType(asset_type)
+        validate_asset(asset_type, attrs)
+        key = natural_key(asset_type, attrs)  # (type, *normalized values)
+        nkey = json.dumps(list(key))
+
+        # Normalize the stored attributes (method upper-cased to match the key).
+        norm_attrs = dict(attrs)
+        if "method" in norm_attrs and norm_attrs["method"] is not None:
+            norm_attrs["method"] = str(norm_attrs["method"]).upper()
+
+        columns = {col: norm_attrs.get(col) for col in _KEY_COLUMNS}
+
+        with self._conn:
+            row = self._conn.execute(
+                "SELECT id, attributes FROM assets WHERE nkey = ?", (nkey,)
+            ).fetchone()
+            if row is None:
+                cur = self._conn.execute(
+                    "INSERT INTO assets (type, nkey, domain, ip, host, url, method, "
+                    "attributes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        asset_type.value,
+                        nkey,
+                        columns["domain"],
+                        columns["ip"],
+                        columns["host"],
+                        columns["url"],
+                        columns["method"],
+                        json.dumps(norm_attrs),
+                    ),
+                )
+                asset_id = int(cur.lastrowid)
+            else:
+                asset_id = int(row["id"])
+                merged = {**json.loads(row["attributes"]), **norm_attrs}
+                self._conn.execute(
+                    "UPDATE assets SET attributes = ?, domain = ?, ip = ?, host = ?, "
+                    "url = ?, method = ? WHERE id = ?",
+                    (
+                        json.dumps(merged),
+                        columns["domain"],
+                        columns["ip"],
+                        columns["host"],
+                        columns["url"],
+                        columns["method"],
+                        asset_id,
+                    ),
+                )
+            self._conn.execute(
+                "INSERT OR IGNORE INTO asset_tasks (asset_id, task_id) VALUES (?, ?)",
+                (asset_id, task_id),
+            )
+        return asset_id
+
+    def get_asset(self, asset_id: int) -> dict[str, Any] | None:
+        """Return an asset row (with merged ``attributes`` and its ``task_ids``)."""
+        row = self._conn.execute(
+            "SELECT * FROM assets WHERE id = ?", (asset_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return self._asset_to_dict(row)
+
+    def asset_task_ids(self, asset_id: int) -> list[str]:
+        """Return every run/task id that has touched this asset."""
+        rows = self._conn.execute(
+            "SELECT task_id FROM asset_tasks WHERE asset_id = ? ORDER BY task_id",
+            (asset_id,),
+        ).fetchall()
+        return [r["task_id"] for r in rows]
+
+    # -- exploration graph -------------------------------------------------
+
+    def add_node(
+        self,
+        task_id: str,
+        kind: NodeKind,
+        *,
+        state: str | None = None,
+        label: str | None = None,
+        confidence: str | None = None,
+        evidence: str | None = None,
+        verdict: str | None = None,
+    ) -> int:
+        """Insert an exploration node of ``kind`` and return its id.
+
+        ``kind`` is coerced to :class:`NodeKind` (an unknown kind raises). If
+        ``state`` is given and the kind has a state machine, it is checked against
+        the kind's legal states.
+
+        This public path refuses to mint a ``finding`` node: findings are a
+        distinct kind that may only be created through :meth:`record_finding`,
+        which obtains the verdict from the confirmer. Any attempt to add a finding
+        here (whether or not ``verdict`` is ``confirmed``) raises
+        :class:`FindingDiscipline` — there is no public way to write a
+        confirmed verdict directly (ARES rule #2 / D4). Use :meth:`record_fact`
+        for an observation and :meth:`record_finding` for a vulnerability.
+        """
+        kind = NodeKind(kind)
+        if kind is NodeKind.FINDING:
+            raise FindingDiscipline(
+                "a finding node may only be created via record_finding() so its "
+                "verdict comes from the confirmer; it cannot be written directly"
+            )
+        return self._insert_node(
+            task_id,
+            kind,
+            state=state,
+            label=label,
+            confidence=confidence,
+            evidence=evidence,
+            verdict=verdict,
+        )
+
+    def _insert_node(
+        self,
+        task_id: str,
+        kind: NodeKind,
+        *,
+        state: str | None = None,
+        label: str | None = None,
+        confidence: str | None = None,
+        evidence: str | None = None,
+        verdict: str | None = None,
+        payload: str | None = None,
+    ) -> int:
+        """Raw node insert (internal). Enforces state legality only.
+
+        The fact/finding discipline guards live in the public callers
+        (:meth:`add_node`, :meth:`record_fact`, :meth:`record_finding`); this sink
+        is the single place that writes a node row.
+        """
+        if state is not None and kind in _STATEFUL_KINDS and state not in legal_states(kind):
+            raise IllegalTransition(f"{state!r} is not a legal state for {kind!r}")
+        with self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO exploration_nodes (task_id, kind, state, label, "
+                "confidence, evidence, verdict, payload) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (task_id, kind.value, state, label, confidence, evidence, verdict, payload),
+            )
+        return int(cur.lastrowid)
+
+    # -- fact / finding confirmation discipline ----------------------------
+
+    def record_fact(
+        self,
+        task_id: str,
+        *,
+        confidence: Confidence | str,
+        evidence: str,
+        label: str | None = None,
+    ) -> int:
+        """Record a ``fact`` node and return its id.
+
+        A fact requires a :class:`~ares.red.graph.types.Confidence` (``observed``
+        or ``inferred``; an unknown value raises) and a non-empty, single-line
+        ``evidence`` string (empty/whitespace-only or multi-line evidence is
+        rejected). A negative observation (for example "param X is not injectable")
+        is an ordinary fact, typically ``inferred`` — it is NOT blocked. The fact's
+        initial state mirrors its confidence.
+        """
+        conf = Confidence(confidence)  # raises ValueError on unknown value
+        if not evidence or not evidence.strip():
+            raise FindingDiscipline("a fact requires a non-empty evidence string")
+        if "\n" in evidence or "\r" in evidence:
+            raise FindingDiscipline("fact evidence must be a single line")
+        return self._insert_node(
+            task_id,
+            NodeKind.FACT,
+            state=conf.value,
+            label=label,
+            confidence=conf.value,
+            evidence=evidence,
+        )
+
+    def record_finding(
+        self,
+        finding: Finding,
+        target: Target,
+        task_id: str,
+        *,
+        confirm_fn: ConfirmFn = _default_confirm,
+        guard: Any = None,
+        http_get: Any = None,
+    ) -> int:
+        """Record a ``finding`` node for a run, stamped with the confirmer's verdict.
+
+        This is the ONLY sanctioned path to a finding node. It requires
+        ``finding.poc is not None`` — a finding without a proof-of-concept (an
+        "observation alone" / "looks injectable" suspicion) is rejected with
+        :class:`FindingDiscipline` and must instead be recorded via
+        :meth:`record_fact`. The verdict is OBTAINED by calling
+        ``confirm_fn(finding, target, guard=guard, http_get=http_get)`` (the
+        confirmer, injectable for tests); the caller does not supply a verdict.
+        The returned verdict is what the node is stamped with, so ``confirmed`` is
+        reachable only when the confirmer said so.
+
+        ``task_id`` associates the finding node with the run that produced it (the
+        schema requires it; :class:`~ares.findings.Finding` carries no run id).
+        """
+        if finding.poc is None:
+            raise FindingDiscipline(
+                "a finding requires a proof-of-concept; an observation alone is a "
+                "fact, not a finding — use record_fact()"
+            )
+        verdict = confirm_fn(finding, target, guard=guard, http_get=http_get)
+        verdict = Verdict(verdict)  # normalize / reject a non-verdict return
+        # Persist the whole finding (poc, vuln_class, severity, …), stamped with
+        # the confirmer's verdict so the reconstructed model and the node column
+        # agree — the confirmer, not the caller, owns the verdict.
+        stamped = finding.model_copy(update={"verdict": verdict})
+        return self._insert_node(
+            task_id,
+            NodeKind.FINDING,
+            state=verdict.value,
+            label=finding.title,
+            verdict=verdict.value,
+            payload=stamped.model_dump_json(),
+        )
+
+    def get_finding(self, node_id: int) -> Finding | None:
+        """Reconstruct the full :class:`~ares.findings.Finding` stored on a node.
+
+        Returns ``None`` if the node does not exist, is not a ``finding``, or has
+        no stored payload. The reconstructed finding carries the confirmer's
+        verdict and its proof-of-concept, vuln class and severity intact.
+        """
+        row = self._conn.execute(
+            "SELECT kind, payload FROM exploration_nodes WHERE id = ?", (node_id,)
+        ).fetchone()
+        if row is None or row["kind"] != NodeKind.FINDING.value or row["payload"] is None:
+            return None
+        return Finding.model_validate_json(row["payload"])
+
+    def set_state(self, node_id: int, target: str) -> str:
+        """Transition a node to ``target`` via the pure validator; return the new state.
+
+        Raises :class:`~ares.red.graph.states.IllegalTransition` (leaving the node
+        unchanged) when the move is illegal, and ``KeyError`` for an unknown node.
+        """
+        row = self._conn.execute(
+            "SELECT kind, state FROM exploration_nodes WHERE id = ?", (node_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"no exploration node with id {node_id}")
+        kind = NodeKind(row["kind"])
+        new_state = transition(kind, row["state"], target)  # raises if illegal
+        with self._conn:
+            self._conn.execute(
+                "UPDATE exploration_nodes SET state = ? WHERE id = ?",
+                (new_state, node_id),
+            )
+        return new_state
+
+    def add_edge(self, relation: EdgeRelation | str, parent_id: int, child_id: int) -> int:
+        """Add a directed edge ``parent -[relation]-> child`` and return its id.
+
+        ``parent_id`` is the node the edge originates from (for ``derived_from``,
+        the evidence the child is derived from). Routes through
+        :func:`~ares.red.graph.lineage.validate_edge`, which raises
+        :class:`~ares.red.graph.lineage.IllegalEdge` on an unknown relation or a
+        ``derived_from`` edge whose parent is not a fact/finding.
+        """
+        parent_kind = self._node_kind(parent_id)
+        child_kind = self._node_kind(child_id)
+        rel = validate_edge(relation, parent_kind, child_kind)  # raises if illegal
+        with self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO exploration_edges (relation, parent_id, child_id) "
+                "VALUES (?, ?, ?)",
+                (rel.value, parent_id, child_id),
+            )
+        return int(cur.lastrowid)
+
+    def add_anchor(self, node_id: int, asset_id: int) -> None:
+        """Anchor an exploration node to an asset it concerns (idempotent)."""
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO exploration_anchors (node_id, asset_id) "
+                "VALUES (?, ?)",
+                (node_id, asset_id),
+            )
+
+    def get_node(self, node_id: int) -> dict[str, Any] | None:
+        """Return an exploration node row as a dict, or ``None`` if absent."""
+        row = self._conn.execute(
+            "SELECT * FROM exploration_nodes WHERE id = ?", (node_id,)
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def nodes_for_asset(self, asset_id: int) -> list[dict[str, Any]]:
+        """Return every exploration node anchored to the given asset."""
+        rows = self._conn.execute(
+            "SELECT n.* FROM exploration_nodes n "
+            "JOIN exploration_anchors a ON a.node_id = n.id "
+            "WHERE a.asset_id = ? ORDER BY n.id",
+            (asset_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def nodes_by_kind(self, task_id: str, kind: NodeKind) -> list[dict[str, Any]]:
+        """Return a run's exploration nodes of a given kind."""
+        kind = NodeKind(kind)
+        rows = self._conn.execute(
+            "SELECT * FROM exploration_nodes WHERE task_id = ? AND kind = ? "
+            "ORDER BY id",
+            (task_id, kind.value),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    # -- lineage traversal -------------------------------------------------
+
+    def neighbors(
+        self,
+        node_id: int,
+        relation: EdgeRelation | str,
+        *,
+        direction: str,
+    ) -> list[dict[str, Any]]:
+        """Return nodes reachable from ``node_id`` along ``relation`` edges.
+
+        ``direction`` is ``"out"`` (follow edges where ``node_id`` is the parent,
+        returning the children) or ``"in"`` (follow edges where ``node_id`` is the
+        child, returning the parents). Raises ``ValueError`` on an unknown
+        direction or relation.
+        """
+        rel = EdgeRelation(relation)
+        if direction == "out":
+            query = (
+                "SELECT n.* FROM exploration_nodes n "
+                "JOIN exploration_edges e ON e.child_id = n.id "
+                "WHERE e.parent_id = ? AND e.relation = ? ORDER BY n.id"
+            )
+        elif direction == "in":
+            query = (
+                "SELECT n.* FROM exploration_nodes n "
+                "JOIN exploration_edges e ON e.parent_id = n.id "
+                "WHERE e.child_id = ? AND e.relation = ? ORDER BY n.id"
+            )
+        else:
+            raise ValueError(f"direction must be 'in' or 'out', got {direction!r}")
+        rows = self._conn.execute(query, (node_id, rel.value)).fetchall()
+        return [dict(r) for r in rows]
+
+    def justifying_facts(self, intent_id: int) -> list[dict[str, Any]]:
+        """Return the fact(s) an intent was ``derived_from`` (its evidence).
+
+        A ``derived_from`` edge points parent(evidence) -> child(intent), so the
+        justifying facts are the parents of the intent's incoming derived_from
+        edges, filtered to the ``fact`` kind.
+        """
+        return [
+            n
+            for n in self.neighbors(intent_id, EdgeRelation.DERIVED_FROM, direction="in")
+            if n["kind"] == NodeKind.FACT.value
+        ]
+
+    def yielded_findings(self, intent_id: int) -> list[dict[str, Any]]:
+        """Return the finding(s) an intent ``yields``.
+
+        A ``yields`` edge points parent(intent) -> child(finding), so the yielded
+        findings are the children of the intent's outgoing yields edges.
+        """
+        return [
+            n
+            for n in self.neighbors(intent_id, EdgeRelation.YIELDS, direction="out")
+            if n["kind"] == NodeKind.FINDING.value
+        ]
+
+    # -- internals ---------------------------------------------------------
+
+    def _node_kind(self, node_id: int) -> NodeKind:
+        row = self._conn.execute(
+            "SELECT kind FROM exploration_nodes WHERE id = ?", (node_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"no exploration node with id {node_id}")
+        return NodeKind(row["kind"])
+
+    def _asset_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        data = dict(row)
+        data["attributes"] = json.loads(data["attributes"])
+        data["task_ids"] = self.asset_task_ids(int(row["id"]))
+        return data
+
+
+# Node kinds that carry a lifecycle (have a state machine). ``begin`` has none.
+_STATEFUL_KINDS: frozenset[NodeKind] = frozenset(
+    {NodeKind.GOAL, NodeKind.INTENT, NodeKind.FACT, NodeKind.FINDING, NodeKind.HINT}
+)
