@@ -24,7 +24,8 @@ those need the user's explicit approval.
 - `python -m ares.eval.blue.select --planned-cases`: re-check the champion from
   the recorded case list.
 - Private (outside the repo, never committed):
-  - two unit cases self-validated 3x in the oracle container;
+  - four unit cases self-validated 3x in the oracle container (two on the
+    .NET code base, using a build-once harness and the C#/Java route resolver);
   - offline Maven and NuGet cache images built. The private .NET code base
     builds 17/17 offline under `--network none` (the exact build flags are in the
     private notes).

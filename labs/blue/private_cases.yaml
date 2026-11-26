@@ -5,3 +5,5 @@
 cases:
   - {id: pc-92be31fa, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-50031068, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-b7d1e0c9, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-1bf24869, corpus: C-priv, split: test, exposure_tier: unseen}

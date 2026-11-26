@@ -561,15 +561,16 @@ No arm had run on an HTB case when the split changed. The OWASP split stays froz
   - This document reports confirmatory results for these cases only as
     aggregates, for example "k/n cases, mean, p". It never reports a per-case
     row, name or detail.
-- **Confirmatory set now.** There are 12 unseen `test` cases:
+- **Confirmatory set now.** There are 14 unseen `test` cases:
   - OWASP owasp-002, -004, -005, -007 and -008;
   - all five HTB cases;
-  - two private cases.
+  - four private cases, each self-validated 3 of 3 times in the oracle container
+    under `--network none`.
 
   More private and CVE cases join as they pass self-validation, and before the
-  freeze tag. With 12 pairs, the exact two-sided sign test needs 11 of 12 cases
-  in one direction at Holm's first step α/3 (10/12 gives p = 0.039, 11/12 gives
-  p = 0.0063).
+  freeze tag. With 14 pairs, the exact two-sided sign test needs 12 of 14 cases
+  in one direction at Holm's first step α/3 (11/14 gives p = 0.057, 12/14 gives
+  p = 0.013).
 - **Sensitivity analysis.** This analysis is pre-registered and is not part of the
   Holm family.
   - H1 is recomputed on the strictest unseen subset: the OWASP `C-priv` test
