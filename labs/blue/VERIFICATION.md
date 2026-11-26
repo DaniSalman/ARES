@@ -175,3 +175,29 @@ reference fix.
 Excluded before the split draw: `garfield` (unsound as a remediation case, see
 `labs/htb/SPLIT_RULE.md`). The makesense stored-HTML variants check raw markup in
 the reviewer page; no browser is run.
+
+## 5. SDK sandbox images (JDK 17 + Maven, .NET 8), 2026-11-26
+
+Generic toolchain images for Java and C# `unit` cases. Each one extends the base
+sandbox image (section 1) and carries no case code or packages. The base images
+were pulled once, with user approval (online prebuild). Every later run uses
+`--network none`.
+
+| Item | Value |
+|---|---|
+| `ares-blue-sandbox:py3.12-node24-jdk17` (`labs/blue/sandbox/jdk17-maven.Dockerfile`) | local image id `sha256:42813d3e145e07981f995a3e3bd85167f2020b0890c4559694c931fd723c5490` |
+| Base: maven | `maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82` |
+| Inside | OpenJDK 17.0.17 (Temurin), Apache Maven 3.9.11; `settings.xml` sets `offline` and `localRepository /opt/m2/repository` (empty) |
+| `ares-blue-sandbox:py3.12-node24-dotnet8` (`labs/blue/sandbox/dotnet8.Dockerfile`) | local image id `sha256:3f3361413326c0c4c9d3817f7c229f87eeb756114a4eced0d5454d86d88c6ff1` |
+| Base: .NET SDK | `mcr.microsoft.com/dotnet/sdk:8.0-bookworm-slim@sha256:1b955f179b02df4f0eb5fadedaa898cbe44d620a64aab52eec72c8e91d1355b5` |
+| Inside | .NET SDK 8.0.428, `NUGET_PACKAGES=/opt/nuget/packages` (empty), telemetry off |
+
+Live check (`ARES_RUN_SANDBOX_E2E=1 pytest tests/eval/blue/test_sdk_images.py`):
+6 passed. Under `--network none`, a read-only root, `--cap-drop ALL` and
+`no-new-privileges`, both toolchains answer, and the project's egress probe fails
+(rc 1).
+
+Offline package caches for a specific code base go in derived, local-only images.
+These are built from that code base's build manifests only (`pom.xml`,
+`*.csproj`), and their build context stays outside the repo. They are never
+committed and never pushed.
