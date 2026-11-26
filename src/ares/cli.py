@@ -12,7 +12,7 @@ import math
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -312,8 +312,17 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         spend_ledger=_spend_ledger(args.spend_ledger),
     )
     from ares.eval.blue.arms import ArmContext
+    from ares.eval.blue.compose import is_compose_case
     from ares.eval.blue.container import DockerSandboxBackend, egress_check, sandbox_factory
     from ares.eval.blue.run import CurrentTask
+
+    kinds = {is_compose_case(c) for c in cases}
+    if kinds == {True, False}:
+        print("ABORTED: the selection mixes compose and single-container cases; run each "
+              "kind in its own invocation (--cases)", file=sys.stderr)
+        return 2
+    if kinds == {True}:
+        return _run_blue_compose(args, cases, cfg, out, runner, freeze, blue_configs)
 
     # Every arm's shell, every oracle on an arm's diff, and every retest run in
     # --network none containers (task 3.8); the egress self-test runs first (3.9).
@@ -337,6 +346,47 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         return 3
     finally:
         backend.stop()
+    print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
+    return 0
+
+
+def _run_blue_compose(args: argparse.Namespace, cases: Sequence[Any], cfg: Any, out: Path,
+                      runner: GuardedRunner, freeze: Callable[[str], bool] | None,
+                      blue_configs: dict[str, Any]) -> int:
+    """``ares eval blue`` on compose cases (add-compose-sandbox-backend): the arm's
+    shell in a ``--network none`` sandbox, every oracle through the compose backend."""
+    from ares.eval.blue.arms import ArmContext
+    from ares.eval.blue.backend import ProvenanceError
+    from ares.eval.blue.compose import (
+        ComposeOracleExecutor,
+        ComposeSandboxBackend,
+        compose_egress_check,
+        compose_sandbox_factory,
+        load_pins,
+    )
+    from ares.eval.blue.container import REPO_ROOT, claim_work_root
+    from ares.eval.blue.oracles import ExecutorConfig
+    from ares.eval.blue.run import CurrentTask, EvalAbortedError, run_eval
+    from ares.eval.blue.sandbox import SandboxError
+
+    work_root = (out / "work").resolve()
+    current = CurrentTask()
+    try:
+        claim_work_root(REPO_ROOT, work_root)
+        backend = ComposeSandboxBackend(runner, work_root, probe_image=args.sandbox_image,
+                                        base_pins=load_pins(Path(args.compose_base_pins)))
+        executor = ComposeOracleExecutor(backend, ExecutorConfig(work_root=work_root))
+        make_sandbox = compose_sandbox_factory(runner, current.protected_paths,
+                                               image=args.sandbox_image)
+        context = ArmContext(sandbox_for=make_sandbox,
+                             settings={"blue_configs": blue_configs} if blue_configs else {})
+        check = compose_egress_check(backend, compose_sandbox_factory(
+            runner, lambda: (), image=args.sandbox_image), work_root / "egress-probe")
+        paths = run_eval(cases, cfg, executor=executor, egress_check=check, out_dir=out,
+                         arm_context=context, descends_from_freeze=freeze, current=current)
+    except (SandboxError, EvalAbortedError, ProvenanceError, ValueError) as exc:
+        print(f"ABORTED before or during scored runs: {exc}", file=sys.stderr)
+        return 3
     print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
     return 0
 
@@ -402,6 +452,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "~/.ares/spend.jsonl).")
     eb.add_argument("--sandbox-image", default="ares-blue-sandbox:py3.12-node24",
                     help="The sandbox image (build: python -m ares.eval.blue.container build).")
+    eb.add_argument("--compose-base-pins", default="eval-out/compose-base-pins.json",
+                    metavar="JSON",
+                    help="Base-image digest pins for compose cases, written by the online "
+                         "prebuild: python -m ares.eval.blue.compose prebuild JSON CASE_DIR...")
     eb.add_argument("--commit", default=None,
                     help="Code commit recorded on every run (default: git rev-parse HEAD).")
     eb.add_argument("--freeze-tag", help="Flag test-split runs not descending from this tag.")
