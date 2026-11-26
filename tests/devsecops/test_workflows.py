@@ -180,19 +180,24 @@ def test_pre_commit_has_ruff_gitleaks_check_yaml_pinned() -> None:
             assert re.fullmatch(r"[0-9a-f]{40}", str(repo["rev"])), repo["repo"]
 
 
-def test_gitleaks_allowlists_only_the_lab_trees_and_fingerprints() -> None:
+def test_gitleaks_allowlists_are_content_based_not_commit_bound() -> None:
+    """QA5-6: fingerprints name commits, which a squash-merge rewrites; the allowlists
+    are paths and content regexes only."""
     import tomllib
 
     cfg = tomllib.loads((ROOT / ".gitleaks.toml").read_text())
     assert cfg["extend"]["useDefault"] is True
-    paths = [p for a in cfg["allowlists"] for p in a.get("paths", [])]
-    assert paths == ["^labs/", "^exercises/"]
-    assert not any(a.get("regexes") or a.get("commits") for a in cfg["allowlists"])
-    entries = [ln for ln in (ROOT / ".gitleaksignore").read_text().splitlines()
-               if ln and not ln.startswith("#")]
-    # commit:file:rule:line, one reviewed false positive each.
-    assert entries and all(re.fullmatch(r"[0-9a-f]{40}:[^:]+:[\w-]+:\d+", e) for e in entries)
+    lists = cfg["allowlists"]
+    assert lists[0]["paths"] == ["^labs/", "^exercises/"]
+    assert not any(a.get("commits") for a in lists)
+    assert not (ROOT / ".gitleaksignore").exists()
+    tokens = lists[1]
+    assert tokens["targetRules"] == ["curl-auth-header"] and tokens["regexTarget"] == "secret"
+    pat = re.compile(tokens["regexes"][0])
+    assert pat.match("tok_mallory") and not pat.match("sk-abcdef0123456789")
+    assert not pat.match("tok_mallory; real") and not pat.match("ghp_" + "a" * 36)
+    fixture = lists[2]
+    assert fixture["condition"] == "AND" and len(fixture["paths"]) == 1
     run = " ".join(s.get("run", "") for s in
                    _load(ROOT / ".github/workflows/gitleaks.yml")["jobs"]["gitleaks"]["steps"])
-    assert "-c /repo/.gitleaks.toml" in run
-    assert "--gitleaks-ignore-path /repo/.gitleaksignore" in run
+    assert "-c /repo/.gitleaks.toml" in run and "gitleaksignore" not in run

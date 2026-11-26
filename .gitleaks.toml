@@ -1,8 +1,6 @@
-# gitleaks configuration (add-agentops-devsecops-deploy 2.4). Default rules, plus
-# one path allowlist: labs/ and exercises/ are intentionally vulnerable trees whose
-# demo credentials (tok_mallory, alice-token, ...) only work against loopback lab
-# apps. Individual false positives elsewhere are listed by fingerprint in
-# .gitleaksignore, never by path, so a real secret added later is still caught.
+# gitleaks configuration (add-agentops-devsecops-deploy 2.4; QA5-6). Default rules,
+# plus content-based allowlists only: no commit fingerprints, which a squash-merge
+# would invalidate on main.
 title = "ARES"
 
 [extend]
@@ -11,3 +9,16 @@ useDefault = true
 [[allowlists]]
 description = "Intentionally vulnerable lab and exercise trees (loopback demo credentials)"
 paths = ['''^labs/''', '''^exercises/''']
+
+[[allowlists]]
+description = "Lab demo tokens (tok_<user>) in curl commands that tests and spikes send to loopback lab apps"
+targetRules = ["curl-auth-header"]
+regexTarget = "secret"
+regexes = ['''^tok_[a-z]{1,16}$''']
+
+[[allowlists]]
+description = "Recorded lab PoC output (raw_evidence) in the OWASP lab findings fixture"
+condition = "AND"
+paths = ['''^tests/eval/blue/data/owasp_lab_findings\.json$''']
+regexTarget = "line"
+regexes = ['''"raw_evidence":''']
