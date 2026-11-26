@@ -38,6 +38,11 @@ baseline = [
 observability = [
     "opentelemetry-exporter-otlp>=1.27",
 ]
+# Derived experiment store: ares db upgrade | import (src/ares/store/).
+store = [
+    "sqlalchemy>=2.0,<3",
+    "alembic>=1.13,<2",
+]
 dev = [
     "pytest>=8.2",
     "pytest-cov>=5.0",
@@ -57,7 +62,7 @@ where = ["src"]
 
 # Ship the PEP 561 marker so downstream/mypy treats ares as typed.
 [tool.setuptools.package-data]
-ares = ["py.typed"]
+ares = ["py.typed", "store/migrations/script.py.mako"]
 
 [tool.ruff]
 line-length = 100

@@ -40,18 +40,18 @@
 
 ## 3. Reproducible deployment
 
-- [ ] 3.1 `requirements.lock` (`pip-compile --generate-hashes`), the root
+- [ ] 3.1 TODO (cut 2026-11-26, deadline): `requirements.lock` (`pip-compile --generate-hashes`), the root
   `Dockerfile` (multi-stage, digest-pinned, non-root) and `.dockerignore`.
-- [ ] 3.2 `docker-compose.yml` (`ares`, `juice-shop`, `observability` profile
+- [ ] 3.2 TODO (cut 2026-11-26, deadline): `docker-compose.yml` (`ares`, `juice-shop`, `observability` profile
   with `deploy/otel-collector.yaml`) and the `Makefile`.
   Tests: `tests/deploy/test_compose.py`, which checks loopback-only ports,
   digest-pinned images, and a non-root, pinned Dockerfile.
-- [ ] 3.3 `src/ares/store/`: models, Alembic env and the initial migration,
+- [x] 3.3 `src/ares/store/`: models, Alembic env and the initial migration,
   the importer, and `ares db upgrade|import` in `src/ares/cli.py`. Add the
   `[store]` extra.
   Tests: `tests/store/`. The migration goes up and down on a temp DB, the
   import is idempotent, and a changed record is refused without `--replace`.
-- [ ] 3.4 Live check:
+- [ ] 3.4 TODO (cut 2026-11-26, deadline; depends on 3.1/3.2). Live check:
   - build the ARES image;
   - `docker compose config`;
   - Juice Shop answers on `127.0.0.1:3000` and nothing else, then stop it.

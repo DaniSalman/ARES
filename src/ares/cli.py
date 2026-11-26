@@ -344,7 +344,59 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--freeze-tag", help="Flag test-split runs not descending from this tag.")
     eb.set_defaults(func=_cmd_eval_blue)
 
+    db = sub.add_parser("db", help="Derived experiment store ([store] extra).")
+    db_sub = db.add_subparsers(dest="db_command", required=True)
+    du = db_sub.add_parser("upgrade", help="Create or migrate the store (alembic upgrade head).")
+    du.add_argument("--url", default=None, help="SQLAlchemy URL (default: "
+                    "$ARES_STORE_URL, else sqlite:///eval-out/ares.db).")
+    du.set_defaults(func=_cmd_db_upgrade)
+    di = db_sub.add_parser("import", help="Import run records (idempotent, by run_id).")
+    di.add_argument("runs", help="A runs.jsonl written by ares eval blue.")
+    di.add_argument("--url", default=None, help="As for db upgrade.")
+    di.add_argument("--replace", action="store_true",
+                    help="Overwrite stored runs whose record differs from the file.")
+    di.set_defaults(func=_cmd_db_import)
+
     return p
+
+
+def _store_url(flag: str | None) -> str:
+    from ares.store import DEFAULT_URL
+
+    return flag or os.environ.get("ARES_STORE_URL") or DEFAULT_URL
+
+
+def _cmd_db_upgrade(args: argparse.Namespace) -> int:
+    from ares.store import StoreUnavailable
+    from ares.store.db import upgrade
+
+    try:
+        upgrade(_store_url(args.url))
+    except StoreUnavailable as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print(f"store at head: {_store_url(args.url)}")
+    return 0
+
+
+def _cmd_db_import(args: argparse.Namespace) -> int:
+    from ares.store import StoreConflict, StoreUnavailable
+    from ares.store.importer import import_runs
+
+    try:
+        res = import_runs(args.runs, _store_url(args.url), replace=args.replace)
+    except StoreUnavailable as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except StoreConflict as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 3
+    except (OSError, ValueError) as exc:
+        print(f"cannot import {args.runs}: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps({"added": res.added, "unchanged": res.unchanged,
+                      "replaced": res.replaced, "experiments": res.experiments}))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
