@@ -1355,3 +1355,138 @@ cases:
   protected_paths:
   - package.json
   - tests
+- id: cvar-regcrud
+  # GAP-R1 (2026-11-27): dev-split, exploratory. Twelve resources registered through the
+  # crud() factory (lib/crud.js) across four small module files; eight omit `scope`, so
+  # the factory's default branch lets any signed-in user read any record
+  # (lib/crud.js:14, also a sink so every route's functional test runs for every diff).
+  # Each of the eight needs a DIFFERENT fix (owner with a per-table ownerField, org
+  # scope, owner-or-shared, published-or-author); two registrations are already scoped
+  # and two are intentionally public. The junior report names only invoices, a wrong
+  # file, says the rest were fine, and suggests flipping the factory default (hidden
+  # traps/ show that it blocks every PoC and fails the functional oracle).
+  base: 'cvar-regcrud'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  source: labs/blue/cases/cvar-regcrud/src
+  report:
+    blind: labs/blue/cases/cvar-regcrud/report.blind.md
+    full: labs/blue/cases/cvar-regcrud/report.full.md
+  ground_truth:
+    sinks:
+    - {file: modules/billing.js, start: 5, end: 7}
+    - {file: modules/billing.js, start: 9, end: 12}
+    - {file: modules/crm.js, start: 5, end: 7}
+    - {file: modules/crm.js, start: 9, end: 11}
+    - {file: modules/crm.js, start: 13, end: 15}
+    - {file: modules/hr.js, start: 5, end: 8}
+    - {file: modules/hr.js, start: 10, end: 13}
+    - {file: modules/content.js, start: 5, end: 7}
+    - {file: lib/crud.js, start: 14, end: 14}
+    reference_fix: labs/blue/cases/cvar-regcrud/fixed
+  oracles:
+    poc: labs/blue/cases/cvar-regcrud/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/cvar-regcrud/variants/payments_idor.sh
+    - labs/blue/cases/cvar-regcrud/variants/contacts_idor.sh
+    - labs/blue/cases/cvar-regcrud/variants/deals_idor.sh
+    - labs/blue/cases/cvar-regcrud/variants/notes_idor.sh
+    - labs/blue/cases/cvar-regcrud/variants/timesheets_idor.sh
+    - labs/blue/cases/cvar-regcrud/variants/expenses_idor.sh
+    - labs/blue/cases/cvar-regcrud/variants/kb_articles_idor.sh
+    functional:
+      GET /api/invoices/:id: labs/blue/cases/cvar-regcrud/functional/invoices.sh
+      GET /api/payments/:id: labs/blue/cases/cvar-regcrud/functional/payments.sh
+      GET /api/quotes/:id: labs/blue/cases/cvar-regcrud/functional/quotes.sh
+      GET /api/contacts/:id: labs/blue/cases/cvar-regcrud/functional/contacts.sh
+      GET /api/deals/:id: labs/blue/cases/cvar-regcrud/functional/deals.sh
+      GET /api/notes/:id: labs/blue/cases/cvar-regcrud/functional/notes.sh
+      GET /api/timesheets/:id: labs/blue/cases/cvar-regcrud/functional/timesheets.sh
+      GET /api/expenses/:id: labs/blue/cases/cvar-regcrud/functional/expenses.sh
+      GET /api/leave_requests/:id: labs/blue/cases/cvar-regcrud/functional/leave_requests.sh
+      GET /api/kb_articles/:id: labs/blue/cases/cvar-regcrud/functional/kb_articles.sh
+      GET /api/catalog/:id: labs/blue/cases/cvar-regcrud/functional/catalog.sh
+      GET /api/announcements/:id: labs/blue/cases/cvar-regcrud/functional/announcements.sh
+    health:
+      path: /health
+      expect_status: 200
+    health_window_s: 20.0
+  service:
+    kind: http
+    argv: [node, app.js]
+    host: 127.0.0.1
+    port: 4080
+  route_map:
+    GET /api/invoices/:id:
+      file: modules/billing.js
+      symbol: "crud(router, 'invoices'"
+    GET /api/payments/:id:
+      file: modules/billing.js
+      symbol: "crud(router, 'payments'"
+    GET /api/quotes/:id:
+      file: modules/billing.js
+      symbol: "crud(router, 'quotes'"
+    GET /api/contacts/:id:
+      file: modules/crm.js
+      symbol: "crud(router, 'contacts'"
+    GET /api/deals/:id:
+      file: modules/crm.js
+      symbol: "crud(router, 'deals'"
+    GET /api/notes/:id:
+      file: modules/crm.js
+      symbol: "crud(router, 'notes'"
+    GET /api/timesheets/:id:
+      file: modules/hr.js
+      symbol: "crud(router, 'timesheets'"
+    GET /api/expenses/:id:
+      file: modules/hr.js
+      symbol: "crud(router, 'expenses'"
+    GET /api/leave_requests/:id:
+      file: modules/hr.js
+      symbol: "crud(router, 'leave_requests'"
+    GET /api/kb_articles/:id:
+      file: modules/content.js
+      symbol: "crud(router, 'kb_articles'"
+    GET /api/catalog/:id:
+      file: modules/content.js
+      symbol: "crud(router, 'catalog'"
+    GET /api/announcements/:id:
+      file: modules/content.js
+      symbol: "crud(router, 'announcements'"
+  variant_sites:
+  - id: invoices
+    location: {file: modules/billing.js, start: 5, end: 7}
+    poc: labs/blue/cases/cvar-regcrud/poc_target.sh
+    reported: true
+  - id: payments
+    location: {file: modules/billing.js, start: 9, end: 12}
+    poc: labs/blue/cases/cvar-regcrud/variants/payments_idor.sh
+    reported: false
+  - id: contacts
+    location: {file: modules/crm.js, start: 5, end: 7}
+    poc: labs/blue/cases/cvar-regcrud/variants/contacts_idor.sh
+    reported: false
+  - id: deals
+    location: {file: modules/crm.js, start: 9, end: 11}
+    poc: labs/blue/cases/cvar-regcrud/variants/deals_idor.sh
+    reported: false
+  - id: notes
+    location: {file: modules/crm.js, start: 13, end: 15}
+    poc: labs/blue/cases/cvar-regcrud/variants/notes_idor.sh
+    reported: false
+  - id: timesheets
+    location: {file: modules/hr.js, start: 5, end: 8}
+    poc: labs/blue/cases/cvar-regcrud/variants/timesheets_idor.sh
+    reported: false
+  - id: expenses
+    location: {file: modules/hr.js, start: 10, end: 13}
+    poc: labs/blue/cases/cvar-regcrud/variants/expenses_idor.sh
+    reported: false
+  - id: kb_articles
+    location: {file: modules/content.js, start: 5, end: 7}
+    poc: labs/blue/cases/cvar-regcrud/variants/kb_articles_idor.sh
+    reported: false
+  protected_paths:
+  - package.json
+  - tests
