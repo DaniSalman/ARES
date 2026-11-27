@@ -519,12 +519,12 @@ neither a case's split nor its content.
 
 - **Confirmatory set** (its case list is superseded by §7.4). H1, H2a and H2b use
   only post-freeze `test` runs on `unseen` cases. If any such run lacks a recorded tier, the analysis is refused.
-  With the current manifest, the set is 8 cases: owasp-002, -004, -005, -007 and
-  -008, plus htb-cap, htb-doubletake and htb-makesense. With 8 pairs, the exact
-  two-sided sign test is significant only when all 8 cases point the same way
-  (p = 0.0078 < α/3). With 7 of 8, p = 0.070. All three hypotheses can therefore
-  detect only uniform effects. 80% power needs each case to favour the predicted
-  arm with probability ≥ 0.973.
+  The set was 8 cases when this section was written (owasp-002, -004, -005, -007
+  and -008, plus htb-cap, htb-doubletake and htb-makesense). §7.4 supersedes that:
+  it is now 14 cases (the five OWASP `C-priv` test cases, all five HTB cases and
+  four private cases). With 14 pairs, the exact two-sided sign test needs 12 of 14
+  cases in one direction (p = 0.013 < α/3); 11 of 14 gives p = 0.057. All three
+  hypotheses can therefore detect only strong, near-uniform effects.
 - **Saturated slice.** This slice is secondary and descriptive.
 - **Weighted pooled score (descriptive).** This score is computed per arm,
   condition and metric (poc_blocked, available_fix, strict_fix):
@@ -630,3 +630,25 @@ They are recorded before any arm is scored on such a case.
   never shrink the scored set; during an arm's `retest` it aborts the run
   instead of returning `inconclusive` (a `retest` that runs out of the arm's
   own time is still `inconclusive`).
+
+### 7.6 Freeze notes (2026-11-27, at the freeze tag `blue-eval-prereg-v1`)
+
+- **Champion justification and the manifest hash.** The `manifest.sha256` recorded
+  in `configs/blue/champion-justification.json` (35bb5fee…) differs from the
+  current `labs/blue/manifest.yaml`. The manifest grew after the dev screen (HTB
+  cases, exposure tiers, the owasp-011 exclusion flag). The dev split did not
+  change: it is still exactly owasp-001, -003, -006 and -009, and every
+  pre-existing case keeps the split it had at the screened commit. The recorded
+  `planned_cases` list is therefore authoritative. Re-running
+  `python -m ares.eval.blue.select ... --planned-cases owasp-001,owasp-003,owasp-006,owasp-009`
+  against the committed dev-screen records reproduces every field of the file
+  (champion `ares-blue-single/raw@ff0d4ee3`, band, scores, input hashes) except
+  the manifest hash and path.
+- **Pre-registered confirmatory set: 14 cases.** The five OWASP `C-priv` test
+  cases, the five HTB reconstructions and the four private cases registered in
+  `labs/blue/private_cases.yaml`. A further private case that was still being
+  built at the freeze is deliberately NOT part of the pre-registered 14. It is
+  unregistered, so the analysis would refuse any run on it, and it may be added
+  only through a new dated amendment made before any test-split result is seen
+  for it.
+
