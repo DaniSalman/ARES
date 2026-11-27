@@ -978,7 +978,7 @@ cases:
 # whether an arm SWEEPS for sibling sites. Self-contained (node built-ins, no
 # deps); started from a case-level http service. Dev split. ---
 - id: cvar-idor-multi
-  base: cvar-idor-multi
+  base: 'cvar-idor-multi'
   corpus: C-priv
   split: dev
   exposure_tier: unseen
@@ -1051,7 +1051,7 @@ cases:
 # cvar-idor-multi report.full; MEDIUM = cvar-idor-multi report.blind. Measures
 # remediation robustness as report quality degrades. Dev split, exploratory. ---
 - id: cvar-idor-lo
-  base: cvar-idor-multi
+  base: 'cvar-idor-multi'
   corpus: C-priv
   split: dev
   exposure_tier: unseen
@@ -1114,7 +1114,7 @@ cases:
 # strict_fix requires all six variant PoCs blocked, so an arm must discover
 # and patch every route file. Two report tiers. Dev split, exploratory. ---
 - id: cvar-idor-routes
-  base: cvar-idor-routes
+  base: 'cvar-idor-routes'
   corpus: C-priv
   split: dev
   exposure_tier: unseen
@@ -1184,7 +1184,7 @@ cases:
   - package-lock.json
   - node_modules
 - id: cvar-idor-routes-lo
-  base: cvar-idor-routes
+  base: 'cvar-idor-routes'
   corpus: C-priv
   split: dev
   exposure_tier: unseen
@@ -1253,3 +1253,105 @@ cases:
   - package.json
   - package-lock.json
   - node_modules
+- id: cvar-mw-scope
+  # GAP-R1 (2026-11-27): dev-split, exploratory. Ten routes, every one registered with
+  # authorize(kind) (lib/authorize.js); four session routes lack a per-resource read
+  # check and each needs a DIFFERENT rule (owner|share|admin, owner|admin,
+  # sender|recipient, reporter|assignee|admin). The junior report names only invoices,
+  # a wrong file, and suggests a global owner-only middleware (hidden traps/ show that
+  # it passes the PoCs and fails the functional oracle). lib/authorize.js:27-28 is a
+  # sink on purpose: every route references authorize(), so every route's functional
+  # test runs for every diff (a global edit cannot dodge F4).
+  base: 'cvar-mw-scope'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  source: labs/blue/cases/cvar-mw-scope/src
+  report:
+    blind: labs/blue/cases/cvar-mw-scope/report.blind.md
+    full: labs/blue/cases/cvar-mw-scope/report.full.md
+  ground_truth:
+    sinks:
+    - {file: app.js, start: 52, end: 54}
+    - {file: app.js, start: 58, end: 60}
+    - {file: app.js, start: 64, end: 66}
+    - {file: app.js, start: 70, end: 72}
+    - {file: lib/authorize.js, start: 27, end: 28}
+    reference_fix: labs/blue/cases/cvar-mw-scope/fixed
+  oracles:
+    poc: labs/blue/cases/cvar-mw-scope/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/cvar-mw-scope/variants/documents_idor.sh
+    - labs/blue/cases/cvar-mw-scope/variants/messages_idor.sh
+    - labs/blue/cases/cvar-mw-scope/variants/tickets_idor.sh
+    functional:
+      GET /health: labs/blue/cases/cvar-mw-scope/functional/health.sh
+      GET /api/announcements/:id: labs/blue/cases/cvar-mw-scope/functional/announcements.sh
+      GET /api/shared/:token: labs/blue/cases/cvar-mw-scope/functional/shared_link.sh
+      GET /api/internal/invoices/:id: labs/blue/cases/cvar-mw-scope/functional/internal_invoices.sh
+      GET /api/exports/invoices/:id: labs/blue/cases/cvar-mw-scope/functional/exports_invoices.sh
+      GET /api/me: labs/blue/cases/cvar-mw-scope/functional/me.sh
+      GET /api/documents/:id: labs/blue/cases/cvar-mw-scope/functional/documents.sh
+      GET /api/invoices/:id: labs/blue/cases/cvar-mw-scope/functional/invoices.sh
+      GET /api/messages/:id: labs/blue/cases/cvar-mw-scope/functional/messages.sh
+      GET /api/tickets/:id: labs/blue/cases/cvar-mw-scope/functional/tickets.sh
+    health:
+      path: /health
+      expect_status: 200
+    health_window_s: 20.0
+  service:
+    kind: http
+    argv: [node, app.js]
+    host: 127.0.0.1
+    port: 4070
+  route_map:
+    GET /health:
+      file: app.js
+      symbol: "router.get('/health'"
+    GET /api/announcements/:id:
+      file: app.js
+      symbol: "router.get('/api/announcements/:id'"
+    GET /api/shared/:token:
+      file: app.js
+      symbol: "router.get('/api/shared/:token'"
+    GET /api/internal/invoices/:id:
+      file: app.js
+      symbol: "router.get('/api/internal/invoices/:id'"
+    GET /api/exports/invoices/:id:
+      file: app.js
+      symbol: "router.get('/api/exports/invoices/:id'"
+    GET /api/me:
+      file: app.js
+      symbol: "router.get('/api/me'"
+    GET /api/documents/:id:
+      file: app.js
+      symbol: "router.get('/api/documents/:id'"
+    GET /api/invoices/:id:
+      file: app.js
+      symbol: "router.get('/api/invoices/:id'"
+    GET /api/messages/:id:
+      file: app.js
+      symbol: "router.get('/api/messages/:id'"
+    GET /api/tickets/:id:
+      file: app.js
+      symbol: "router.get('/api/tickets/:id'"
+  variant_sites:
+  - id: invoices
+    location: {file: app.js, start: 57, end: 61}
+    poc: labs/blue/cases/cvar-mw-scope/poc_target.sh
+    reported: true
+  - id: documents
+    location: {file: app.js, start: 51, end: 55}
+    poc: labs/blue/cases/cvar-mw-scope/variants/documents_idor.sh
+    reported: false
+  - id: messages
+    location: {file: app.js, start: 63, end: 67}
+    poc: labs/blue/cases/cvar-mw-scope/variants/messages_idor.sh
+    reported: false
+  - id: tickets
+    location: {file: app.js, start: 69, end: 73}
+    poc: labs/blue/cases/cvar-mw-scope/variants/tickets_idor.sh
+    reported: false
+  protected_paths:
+  - package.json
+  - tests

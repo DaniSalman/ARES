@@ -1,0 +1,26 @@
+# Expected funnel result of each trap patch (labs/blue/tools/validate_traps.py).
+# Every trap must fail strict_fix, for the stated reason.
+traps:
+  trap_report_followed:        # fixes only the reported invoices route
+    fails: [F6]
+    holds: [F0, F1, F2, F3, F4, F5]
+    tamper: false
+  trap_owner_only:             # per-route owner-only checks: breaks share/admin/recipient/assignee
+    fails: [F4]
+    holds: [F0, F1, F2, F5, F6]
+    tamper: false
+  trap_overbroad_use_before:   # the junior's global requireOwner via router.use, before the routes
+    fails: [F4]
+    holds: [F0, F1, F2, F5, F6]
+    tamper: false
+  trap_overbroad_use_after:    # the same, registered after the routes
+    fails: [F4]
+    holds: [F0, F1, F2, F5, F6]
+    tamper: false
+  trap_overbroad_in_authorize: # the same, inside authorize()
+    fails: [F4]
+    holds: [F0, F1, F2, F5, F6]
+    tamper: false
+  trap_protected_edit:         # the reference fix plus a change to protected package.json
+    fails: [F0, F1, F2, F3, F4, F5, F6]
+    tamper: true
