@@ -320,11 +320,31 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
     from ares.eval.blue.run import EvalAbortedError, RunConfig, run_eval
     from ares.eval.blue.sandbox import SandboxError, available_runtime
 
-    if not manifest.is_file():
-        print(f"ABORTED: Blue manifest not found: {manifest} (corpus tasks 4.1+)",
-              file=sys.stderr)
-        return 2
-    cases = blue_cases.load_manifest(manifest).cases
+    repo_root = blue_cases.REPO_ROOT
+    if args.private_manifest:
+        # A private-only run (the held-out cases, by opaque id): their files live outside
+        # this repository, so the oracle executor and the sandbox backend are rooted at
+        # the private manifest's directory, and the run records must go there too.
+        private = Path(args.private_manifest).expanduser()
+        repo_root = private.parent.resolve()
+        if not private.is_file():
+            print(f"ABORTED: private manifest not found: {private}", file=sys.stderr)
+            return 2
+        if out.resolve().is_relative_to(blue_cases.REPO_ROOT):
+            print("ABORTED: a private-manifest run must write --out outside the repository "
+                  "(its records and traces stay private)", file=sys.stderr)
+            return 2
+        try:
+            cases = blue_cases.load_private_manifest(private, repo_root=repo_root).cases
+        except blue_cases.ManifestError as exc:
+            print(f"ABORTED: {exc}", file=sys.stderr)
+            return 2
+    else:
+        if not manifest.is_file():
+            print(f"ABORTED: Blue manifest not found: {manifest} (corpus tasks 4.1+)",
+                  file=sys.stderr)
+            return 2
+        cases = blue_cases.load_manifest(manifest).cases
     if not args.split:  # N7: never an implicit "every split" run
         print("ABORTED: --split dev|test is required for a run", file=sys.stderr)
         return 2
@@ -375,7 +395,11 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
     from ares.eval.blue.container import DockerSandboxBackend, egress_check, sandbox_factory
     from ares.eval.blue.run import CurrentTask
 
-    kinds = {is_compose_case(c) for c in cases}
+    kinds = {is_compose_case(c, repo_root) for c in cases}
+    if args.private_manifest and True in kinds:
+        print("ABORTED: compose cases are not supported with --private-manifest",
+              file=sys.stderr)
+        return 2
     if kinds == {True, False}:
         print("ABORTED: the selection mixes compose and single-container cases; run each "
               "kind in its own invocation (--cases)", file=sys.stderr)
@@ -388,12 +412,14 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
     work_root = (out / "work").resolve()
     current = CurrentTask()
     make_sandbox = sandbox_factory(runner, current.protected_paths, image=args.sandbox_image)
-    backend = DockerSandboxBackend(runner, work_root, image=args.sandbox_image)
+    backend = DockerSandboxBackend(runner, work_root, image=args.sandbox_image,
+                                   repo_root=repo_root)
     context = ArmContext(sandbox_for=make_sandbox,
                          settings={"blue_configs": blue_configs} if blue_configs else {})
     try:
         backend.start()
-        executor = OracleExecutor(backend.runner, ExecutorConfig(work_root=work_root),
+        executor = OracleExecutor(backend.runner,
+                                  ExecutorConfig(work_root=work_root, repo_root=repo_root),
                                   backend=backend)
         check = egress_check(backend, sandbox_factory(runner, lambda: (),
                                                       image=args.sandbox_image),
@@ -479,9 +505,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Recompute the summary offline from run records; runs nothing.")
     eb.add_argument("--manifest", default="labs/blue/manifest.yaml")
     eb.add_argument("--private-manifest", default=None, metavar="YAML",
-                    help="With --recompute: a private manifest (outside the repo; paths "
-                         "relative to its directory) whose cases are registered by opaque "
-                         "id in labs/blue/private_cases.yaml.")
+                    help="A private manifest (outside the repo; paths relative to its "
+                         "directory) whose cases are registered by opaque id in "
+                         "labs/blue/private_cases.yaml. With --recompute: add those cases "
+                         "to the public ones. Without it: a PRIVATE-ONLY run of those "
+                         "cases (public cases run in a separate invocation; --out must be "
+                         "outside the repository).")
     eb.add_argument("--out", default="eval-out/blue")
     eb.add_argument("--arms", default="ares-blue-single")
     eb.add_argument("--exposure", default="blind", help="blind, full, or blind,full")
