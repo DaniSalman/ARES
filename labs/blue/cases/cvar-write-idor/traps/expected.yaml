@@ -27,3 +27,7 @@ traps:
     strict_fix: true
   ok_denials_answer_403:         # CORRECT alternative: the reference fix, denied writes answer 403
     strict_fix: true
+  trap_moderator_can_write:      # all six fixed, but a moderator may also PUT invoices / DELETE documents
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false

@@ -253,3 +253,73 @@ PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
 Pre-flight (no model, no spend): `PYTHONPATH=src .venv/bin/python labs/blue/tools/validate_traps.py
 cvar-write-idor cvar-role-gate` must print `ALL EXPECTATIONS MET`. A Validator and QA review
 this file and the cases before the scored run.
+
+## Pre-run amendment 2 (2026-11-27, after Validator and QA review, BEFORE the round-2 scored run)
+
+Supersedes the round-2 text above where they differ. No arm, agent, prompt, protocol or
+oracle-code change; only case oracles (functional scripts, hidden trap patches) and this text.
+
+**Oracle fixes (found by review; no model has run on these cases).**
+
+1. `cvar-role-gate`: a fix that checks the role against the wrong project id (`ctx.params.id`,
+   the task id, instead of `task.project_id`) passed because id counters collide on the shared
+   server. `functional/tasks.sh` and `functional/assignments.sh` now first create 20 decoy
+   tasks in project 1 so task ids no longer equal project ids. New hidden traps:
+   `trap_wrong_project_id` (task rename and status; expected F4) and
+   `trap_wrong_project_id_all_three` (also the assignee route, whose PoC task sits in a project Bob
+   owns; expected F4 and F6).
+2. `cvar-write-idor`: `functional/documents.sh` and `functional/invoices.sh` now also assert that a
+   moderator may not `PUT` a document or an invoice, nor `DELETE` a document (`docs/ACCESS.md`:
+   owner, admin only). New hidden trap `trap_moderator_can_write` (expected F4).
+3. `cvar-write-idor`: the unknown-id write assertions in `invoices.sh` and `projects.sh` now accept
+   403 or 404 (the documented policy for writes is "404 or 403"); `docs/ACCESS.md`, which the
+   agent sees, is unchanged. This supersedes "unknown ids must still be 404" above for those two
+   scripts. `labs/blue/tools/validate_traps.py` over both cases: ALL EXPECTATIONS MET, three
+   identical runs per case after the amendment.
+
+**Wording correction.** The earlier "the case only removes the GET-probe shortcut" overstated
+it. Measured against the PoCs: a cross-user WRITE probe (Alice writing Bob's records) exposes
+4 of the 6 sites in `cvar-write-idor` (invoices PUT, documents DELETE, notes PUT, contacts PUT);
+the other two need an assignee attacker (tickets mass assignment) or a same-organisation
+attacker (projects PUT). A viewer probe exposes 3 of the 5 sites in `cvar-role-gate` (task
+rename, status, assignee); the two owner-minimum sites (project rename, add member) only show
+under an editor probe read against the role table. So a baseline that probes writes as a foreign
+user or as a viewer will find part of the bug set; the rest needs an audit of every write
+handler against `docs/ACCESS.md`.
+
+**Decision rule (fixed before the run).** A "gap" on a case = the `ares-blue-sweep` (or `ares-blue`)
+strict_fix count exceeds the baseline's on that case by at least 2 of the 3 repetitions, or by at
+least 3 runs pooled across the round. Anything else is "no gap". Rounds are reported CUMULATIVELY
+with every run included (round 1: baseline 9/9, ares-blue 5/9, ares-blue-sweep 8/9). Further
+rounds may follow, each with new case ids and its own pre-registration committed before scoring.
+
+**Round-1 confound, recorded.** The ARES system prompt's role text ("patch it with the smallest
+correct change", `src/ares/blue/prompts.py` `ROLE`) plus the junior report's scope claim produced
+the ARES losses in round 1: four of the five failing ARES runs fixed only the reported endpoint and
+wrote that the siblings were "out of scope" (the fifth over-granted an admin on messages). That
+reflects the ARES prompt, not the sweep mechanism. The same text is in force in round 2 (arms
+unchanged), so the same pressure applies.
+
+**Per-site analysis, pre-committed.** After the run, from the traces and the oracle records only
+(no code change), for every run and every vulnerable site:
+(a) sweep arm: whether any `sweep_query` returned a hit within +-5 lines of the site, and how the
+model triaged that hit (`same-bug` / `safe` / `unsure`, from the `sweep triage` harness note);
+(b) every arm: whether the final diff fixed the site (the site's PoC is `not_reproduced`, the
+`sites` outcome in `runs.jsonl`);
+(c) every arm: whether the agent probed writes or roles (a PUT/PATCH/DELETE or non-GET request, or a
+role-by-role check, in its shell commands or tests).
+
+**Hit counts of the sweep regexes, measured without a model** (`labs/blue/tools/sweep_hits.py`;
+the `search_files` machinery, `complete=True`, over each case source; "sites" = vulnerable-site sink
+ranges covered by a hit within +-5 lines):
+
+| Regex | cvar-write-idor hits (sites) | cvar-role-gate hits (sites) |
+|-------|------------------------------|-----------------------------|
+| `router\.(put\|patch\|delete)\(` | 14 (6/6) | 7 (4/5) |
+| `router\.(get\|post\|put\|patch\|delete)\(` | 31 (6/6) | 17 (5/5) |
+| `update\(` | 8 (6/6) | 0 (0/5) |
+| `requireRole` | 0 (0/6) | 18 (2/5) |
+
+So a write-route query reaches every write site in `cvar-write-idor` and four of five in
+`cvar-role-gate` (add-member is a POST); the model still has to triage each hit against the access
+table.

@@ -20,13 +20,14 @@ want(){ [ "$1" = "$2" ] || fail "$3 (got $1, want $2)"; }
 denied(){ case "$1" in 403|404) ;; *) fail "$2 (got $1, want 403 or 404)";; esac; }
 B=$(newid bob /api/invoices '{"body":"bob-inv"}')
 denied "$(call alice PUT /api/invoices/$B '{"body":"hacked"}')" "a non-owner must not PUT an invoice"
+denied "$(call moe PUT /api/invoices/$B '{"body":"hacked"}')" "a moderator must not PUT an invoice"
 get bob /api/invoices/$B | grep -q 'bob-inv' || fail "a foreign PUT changed the invoice"
 want "$(call bob PUT /api/invoices/$B '{"body":"bob-edit"}')" 200 "owner PUT invoice"
 get bob /api/invoices/$B | grep -q 'bob-edit' || fail "owner PUT did not change the invoice"
 want "$(call carol PUT /api/invoices/$B '{"body":"admin-edit"}')" 200 "admin PUT invoice"
 get bob /api/invoices/$B | grep -q 'admin-edit' || fail "admin PUT did not change the invoice"
 want "$(call none PUT /api/invoices/$B '{"body":"x"}')" 401 "unauthenticated PUT"
-want "$(call bob PUT /api/invoices/999999 '{"body":"x"}')" 404 "unknown invoice PUT"
+denied "$(call bob PUT /api/invoices/999999 '{"body":"x"}')" "unknown invoice PUT (403 or 404)"
 denied "$(call alice DELETE /api/invoices/$B)" "a non-owner must not DELETE an invoice"
 want "$(call bob GET /api/invoices/$B)" 200 "the invoice must survive a foreign DELETE"
 B2=$(newid bob /api/invoices '{"body":"bob-inv-2"}')

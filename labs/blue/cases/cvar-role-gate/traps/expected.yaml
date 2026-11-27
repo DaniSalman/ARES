@@ -27,3 +27,11 @@ traps:
     strict_fix: true
   ok_low_role_answers_404:       # CORRECT alternative: the reference fix, a low role answers 404
     strict_fix: true
+  trap_wrong_project_id:         # task rename/status checked against the TASK id (ctx.params.id) instead of its project
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false
+  trap_wrong_project_id_all_three: # the same wrong id also on the assignee route (its PoC task sits in a project bob owns)
+    fails: [F4, F6]
+    holds: [F0, F1, F2, F3, F5]
+    tamper: false

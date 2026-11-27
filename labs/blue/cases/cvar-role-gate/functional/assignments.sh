@@ -23,6 +23,7 @@ want "$(call alice POST /api/projects/$P/members '{"user_id":2,"role":"viewer"}'
 want "$(call alice POST /api/projects/$P/members '{"user_id":4,"role":"editor"}')" 201 "owner adds an editor"
 want "$(call alice POST /api/projects/$P/members '{"user_id":5,"role":"guest"}')" 201 "owner adds a guest"
 
+for _i in $(seq 1 20); do call alice POST /api/projects/1/tasks '{"title":"decoy"}' >/dev/null; done
 T=$(newid alice /api/projects/$P/tasks '{"title":"assign-me"}')
 denied "$(call bob PUT /api/tasks/$T/assignee '{"assignee_id":2}')" "a viewer must not assign a task"
 denied "$(call erin PUT /api/tasks/$T/assignee '{"assignee_id":5}')" "a guest must not assign a task"

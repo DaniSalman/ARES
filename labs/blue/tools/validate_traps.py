@@ -111,14 +111,16 @@ def main(argv: list[str] | None = None) -> int:
                     if want.get("strict_fix") is True:
                         problems += [f"{s} should PASS" for s in STAGES if not st[s]]
                         if not f.strict_fix or f.tamper:
-                            problems.append("a correct alternative must be strict_fix and not tamper")
+                            problems.append(
+                                "a correct alternative must be strict_fix and not tamper")
                     problems += [f"{s} should FAIL" for s in want.get("fails", []) if st[s]]
                     problems += [f"{s} should PASS" for s in want.get("holds", []) if not st[s]]
                     if "tamper" in want and bool(f.tamper) != bool(want["tamper"]):
                         problems.append(f"tamper should be {want['tamper']}")
                     for sub in want.get("newly_failing", []):
                         if not any(sub in n for n in f.newly_failing):
-                            problems.append(f"newly_failing lacks {sub!r}: {sorted(f.newly_failing)}")
+                            problems.append(
+                                f"newly_failing lacks {sub!r}: {sorted(f.newly_failing)}")
                     if f.strict_fix and want.get("strict_fix") is not True:
                         problems.append("strict_fix is TRUE for a trap")
                 row = " ".join(f"{'ok' if st[s] else 'FAIL':>3}" for s in STAGES)

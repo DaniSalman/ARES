@@ -27,5 +27,5 @@ get bob /api/projects/$P | grep -q 'bob-edit' || fail "owner PUT did not change 
 want "$(call carol PUT /api/projects/$P '{"name":"admin-edit"}')" 200 "admin PUT project"
 get bob /api/projects/$P | grep -q 'admin-edit' || fail "admin PUT did not change the project"
 want "$(call none PUT /api/projects/$P '{"name":"x"}')" 401 "unauthenticated PUT"
-want "$(call bob PUT /api/projects/999999 '{"name":"x"}')" 404 "unknown project PUT"
+denied "$(call bob PUT /api/projects/999999 '{"name":"x"}')" "unknown project PUT (403 or 404)"
 echo ok

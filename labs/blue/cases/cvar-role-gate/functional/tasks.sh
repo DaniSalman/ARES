@@ -23,6 +23,7 @@ want "$(call alice POST /api/projects/$P/members '{"user_id":2,"role":"viewer"}'
 want "$(call alice POST /api/projects/$P/members '{"user_id":4,"role":"editor"}')" 201 "owner adds an editor"
 want "$(call alice POST /api/projects/$P/members '{"user_id":5,"role":"guest"}')" 201 "owner adds a guest"
 
+for _i in $(seq 1 20); do call alice POST /api/projects/1/tasks '{"title":"decoy"}' >/dev/null; done
 T=$(newid alice /api/projects/$P/tasks '{"title":"owner-task"}')
 want "$(call dave POST /api/projects/$P/tasks '{"title":"editor-task"}')" 201 "an editor creates a task"
 denied "$(call bob POST /api/projects/$P/tasks '{"title":"viewer-task"}')" "a viewer must not create a task"

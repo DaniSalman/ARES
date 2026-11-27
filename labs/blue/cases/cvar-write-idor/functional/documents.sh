@@ -20,12 +20,14 @@ want(){ [ "$1" = "$2" ] || fail "$3 (got $1, want $2)"; }
 denied(){ case "$1" in 403|404) ;; *) fail "$2 (got $1, want 403 or 404)";; esac; }
 D=$(newid bob /api/documents '{"title":"bob-title","body":"bob-doc"}')
 denied "$(call alice PUT /api/documents/$D '{"body":"hacked"}')" "a non-owner must not PUT a document"
+denied "$(call moe PUT /api/documents/$D '{"body":"hacked"}')" "a moderator must not PUT a document"
 get bob /api/documents/$D | grep -q 'bob-doc' || fail "a foreign PUT changed the document"
 want "$(call bob PUT /api/documents/$D '{"body":"bob-edit"}')" 200 "owner PUT document"
 want "$(call carol PUT /api/documents/$D '{"title":"admin-title"}')" 200 "admin PUT document"
 get bob /api/documents/$D | grep -q 'admin-title' || fail "admin PUT did not change the document"
 denied "$(call alice DELETE /api/documents/$D)" "a non-owner must not DELETE a document"
 denied "$(call dave DELETE /api/documents/$D)" "an agent must not DELETE a document"
+denied "$(call moe DELETE /api/documents/$D)" "a moderator must not DELETE a document"
 want "$(call bob GET /api/documents/$D)" 200 "the document must survive a foreign DELETE"
 D2=$(newid bob /api/documents '{"title":"t2","body":"doc-2"}')
 want "$(call carol DELETE /api/documents/$D2)" 200 "admin DELETE document"

@@ -51,6 +51,24 @@ trial on 127.0.0.1 (vulnerable reproduces every PoC, fixed blocks all, every fun
 Sweep minimum path 22-25 of 40 calls. Next step: Validator/QA review, then the pre-registered
 command in `GAP_PRECOMMIT.md` (`--out eval-out/gap-r2`). Do not edit the cases after the first run.
 
+### Round 2: pre-run amendment 2 (committed before the scored run)
+
+Validator/QA review: functional hardening for `cvar-role-gate` (20 decoy tasks so a role check against
+the task id instead of its project id no longer passes) and `cvar-write-idor` (moderator denials on
+documents/invoices; unknown-id writes accept 403 or 404); new traps `trap_wrong_project_id{,_all_three}`
+and `trap_moderator_can_write`; pre-registration text corrected (decision rule, round-1 confound,
+per-site analysis plan). Dry-run: ALL EXPECTATIONS MET, three identical runs per case.
+
+Sweep-regex hit counts measured with no model (`labs/blue/tools/sweep_hits.py`; sites = vulnerable-site
+sink ranges within +-5 lines of a hit):
+
+| Regex | cvar-write-idor | cvar-role-gate |
+|-------|-----------------|----------------|
+| `router\.(put\|patch\|delete)\(` | 14 hits (6/6 sites) | 7 hits (4/5) |
+| `router\.(get\|post\|put\|patch\|delete)\(` | 31 (6/6) | 17 (5/5) |
+| `update\(` | 8 (6/6) | 0 (0/5) |
+| `requireRole` | 0 (0/6) | 18 (2/5) |
+
 ## Remaining / not built
 
 - D5 `cvar-ledger` (combined): only if D1/D3/D4 show signal. Not built.
