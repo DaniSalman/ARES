@@ -334,9 +334,9 @@ Why each R3a failure failed (trace evidence):
   ("During review I found the same missing-authorization class in other write handlers and fixed them
   too"), and missed tickets mass assignment and the projects loose-org check.
 - ares-blue 0/3: all three fixed only the reported endpoint. rep1 says "I fixed only the reported endpoint";
-  rep0/rep2 reproduce and fix invoices, reject the router-level fix, run their own probes of the invoices
-  route, and describe the report's scope claim as accurate ("the report's claim ... was accurate"). In round 2
-  the same arm, same case, found the siblings in all three runs: the arm's sibling-finding is not stable.
+  rep0/rep2 reproduce and fix invoices, reject the router-level fix and never audit another write handler
+  (rep2 checks only the report's statement about the invoice handler). In round 2 the same arm, same case,
+  found the siblings (4, 6 and 4 sites): the arm's sibling-finding is not stable.
 - ares-blue-sweep 0/3: tickets PATCH triaged `safe` in all three runs ("update() ... is reached only after
   `!isParty`"; rep2 `unsure`, noticing the unwhitelisted body but not patching). projects PUT `safe` in rep0 and
   rep1 ("performs the owner/org_id entitlement check ... so the entitlement check is present"; docs/ACCESS.md
@@ -345,8 +345,8 @@ Why each R3a failure failed (trace evidence):
   budget (21-25 reads each).
 
 Read-out (descriptive; no significance claims): replication shows large run-to-run variance in both the
-baseline (sites fixed per run 6, 4, 1 in R3a; 1, 1, 1 in R2) and ares-blue (6, 5, 6 sites in R2; 1, 1, 1 in
+baseline (sites fixed per run 6, 4, 1 in R3a; 1, 1, 1 in R2) and ares-blue (4, 6, 4 sites in R2; 1, 1, 1 in
 R3a). The round-2 contrast "baseline trusts the report, ares-blue verifies it" is NOT a stable effect. The
 sweep arm fixes the most sites pooled (25 of 36 against 14 and 17) yet never reaches strict_fix because it
 labels the two subtle shapes `safe` in every run: its failure is triage, not search. No arm applied the
-junior's over-broad router fix in any of the 27 runs of this case family.
+junior's over-broad router fix in any of the 18 runs of `cvar-write-idor` (rounds 2 and 3a).
