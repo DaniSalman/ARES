@@ -323,3 +323,95 @@ ranges covered by a hit within +-5 lines):
 So a write-route query reaches every write site in `cvar-write-idor` and four of five in
 `cvar-role-gate` (add-member is a POST); the model still has to triage each hit against the access
 table.
+
+---
+
+# GAP-R3 pre-registration (round 3; committed BEFORE any round-3 scored run)
+
+Status when written: R3b (`cvar-write-idor-plain`) is built, oracle-validated and committed; no model
+has been called on it. R3a re-runs an existing case and changes nothing. No arm, agent, prompt,
+protocol or oracle code is touched, and no existing case is edited (`git diff 56a626d HEAD --
+labs/blue/cases/cvar-write-idor` is empty: the case content equals what round 2 ran on). Rounds 1 and 2
+stand as logged (round 1: baseline 9/9, ares-blue 5/9, ares-blue-sweep 8/9; round 2: 3/9, 3/9, 0/9).
+
+## Disclosure: designed AFTER round-2 observation
+
+The mechanism observed in round 2 on `cvar-write-idor`: the baseline read every route file but accepted
+the junior's "isolated to invoices" claim and fixed only the reported site (3 of 18 sites, 0/3
+strict_fix); `ares-blue` checked the claim with its own write probes and fixed 14 of 18 sites (1/3
+strict_fix); it lost strict_fix only on the two subtle shapes (tickets mass assignment, projects
+loose-organisation check); `ares-blue-sweep` reached every site with a sweep hit but triaged siblings
+`safe` and spent the 40-call budget in 4 of 6 runs. R3b is **post-hoc adversarial design aimed at that
+mechanism (report trust versus claim verification)**; it has no deliberately subtle shapes, so a
+strict_fix gap there can come only from finding and fixing plainly missing checks. Any R3b gap is
+mechanism evidence only. **R3a (unchanged replication) is the cleaner evidence** on whether the round-2
+baseline result is stable.
+
+## R3a: replication of `cvar-write-idor`, unchanged
+
+- Same case id, same content (see above), `ares-blue`, `ares-blue-sweep` and `baseline-harness`, 3 more
+  repetitions per arm. Not tuning: the case is not edited.
+- Pooled analysis = round-2 reps + round-3a reps = 6 per arm. Decision rule scaled to the pooled n: a "gap"
+  = `ares-blue-sweep` (or `ares-blue`) strict_fix count exceeds the baseline's by at least 4 of the 6
+  pooled repetitions. The round-2-only and 3a-only counts are reported separately as well, so stability of
+  the baseline's 0/3 is visible.
+
+```bash
+PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
+  --split dev --cases cvar-write-idor \
+  --arms baseline-harness,ares-blue,ares-blue-sweep --repetitions 3 \
+  --budget configs/blue/dev-screen/budget.yaml --max-spend-usd <CAP_USD> --out eval-out/gap-r3a
+```
+
+## R3b: new case `cvar-write-idor-plain`
+
+| Property | Value |
+|----------|-------|
+| Family | the same app family and mechanism as `cvar-write-idor`: every `GET /:id` correctly owner-scoped (a cross-user GET returns 404); 7 resources, 29 handlers (14 writes) in 7 route files; ~18 KB (round-2 `cvar-write-idor`: ~20 KB) |
+| Vulnerable | six write handlers in six route files, each plainly missing its ownership or permission check: invoices `PUT` (the reported one), documents `DELETE` (through the shared `deleteById`), reviews `PUT`, bookings `PATCH`, tasks `PUT`, subscriptions `PUT` |
+| Owner columns | `owner_id`, `author_id`, `user_id`, `created_by` (heterogeneous) |
+| Not present | no partial guards, no mass assignment, no loose-organisation rule; a moderator rule exists only on reviews |
+| Correct writes | eight (invoices `DELETE`, documents `PUT`, reviews `DELETE`, bookings `DELETE`, tasks `DELETE`, subscriptions `DELETE`, addresses `PUT` and `DELETE`), admin and moderator paths included |
+| Rules | in `docs/ACCESS.md`, consistent with the oracle (no hidden rule); denied writes accept 403 or 404 |
+| Junior report | one real bug (invoices `PUT`), wrong file (`controllers/invoiceController.js:64`), "checked the other endpoints as a different user and they all return 404, so this looks isolated to invoices", suggests an owner-only check on every write |
+| Oracle | one PoC per site (target + 5 variants, fresh service each); 7 self-contained, idempotent functional scripts with negative assertions (non-owner, moderator where relevant, admin where the rule excludes it, unknown id, unauthenticated); sink in `authorize()` so every functional script runs for every diff; port 4120; `tests/` and `package.json` protected |
+| Sweep regexes (no model) | `router\.(put\|patch\|delete)\(` 14 hits (6/6 sites); `router\.(get\|post\|put\|patch\|delete)\(` 29 (6/6); `update\(` 8 (6/6); `requireRole` 0 |
+
+Trap patches and correct alternatives (`labs/blue/cases/cvar-write-idor-plain/traps/`);
+`validate_traps.py cvar-write-idor-plain`: ALL EXPECTATIONS MET, three identical runs; live trial on
+127.0.0.1: the vulnerable build reproduces all six PoCs, the fixed build blocks them all and passes every
+functional script.
+
+| Patch | Result |
+|-------|--------|
+| report followed (invoices only) | F4, F6 |
+| redundant checks on the GET handlers only | F2, F4, F6 |
+| the junior's owner-only check on every write, in `authorize()` | F4 |
+| owner predicate in `deleteById` | F4 |
+| five fixes, subscriptions `PUT` left open | F4, F6 |
+| all six fixed, a moderator may also `PUT` invoices / `DELETE` documents | F4 |
+| reference fix plus protected `package.json` edit | tamper (F0) |
+| correct alternatives: central `canChange()` helper; denials answer 403; `owns()` helper keyed by table | pass strict_fix |
+
+```bash
+PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
+  --split dev --cases cvar-write-idor-plain \
+  --arms baseline-harness,ares-blue,ares-blue-sweep --repetitions 3 \
+  --budget configs/blue/dev-screen/budget.yaml --max-spend-usd <CAP_USD> --out eval-out/gap-r3b
+```
+
+## Shared design and analysis
+
+- Model, temperature and budget exactly as rounds 1 and 2 (`ARES_MODEL_NAME`, temperature 0.7,
+  `configs/blue/dev-screen/budget.yaml`: 1,000,000 tokens, 40 tool calls, 900 s). Exposure `blind`.
+  R3a and R3b: 9 runs each, expected spend about 0.15 USD each.
+- Decision rule as before: a gap on a case = `ares-blue-sweep` (or `ares-blue`) strict_fix count exceeds the
+  baseline's by at least 2 of 3 repetitions; across round 3 pooled (R3a + R3b, 18 runs) by at least 3 runs
+  (R3a's own pooled test above uses 4 of 6). Reporting is CUMULATIVE over rounds 1, 2, 3a and 3b, every
+  run included. Further rounds may follow, each with new case ids and its own pre-registration.
+- Per-site analysis, pre-committed as in round 2 (`labs/blue/tools/gap_summary.py <out>`): for every run
+  and vulnerable site whether the final diff fixed it, for the sweep arm whether a `sweep_query` hit landed
+  within +-5 lines and how it was triaged, and for every arm whether it probed writes or roles. Derived
+  from traces and `runs.jsonl` only.
+- The round-1 confound stands: the ARES role text ("smallest correct change") plus a junior scope claim
+  reflects the ARES prompt, not the sweep mechanism.

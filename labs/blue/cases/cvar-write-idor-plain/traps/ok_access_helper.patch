@@ -1,0 +1,142 @@
+diff --git a/lib/access.js b/lib/access.js
+new file mode 100644
+--- /dev/null
++++ b/lib/access.js
+@@ -0,0 +1,17 @@
++'use strict';
++
++// Who may change (or delete) a record (docs/ACCESS.md). `row` is the loaded record.
++function canChange(table, row, user) {
++  const admin = user.role === 'admin';
++  switch (table) {
++    case 'invoices':
++    case 'documents':
++    case 'bookings': return admin || row[{ invoices: 'owner_id', documents: 'owner_id', bookings: 'user_id' }[table]] === user.id;
++    case 'reviews': return row.author_id === user.id;
++    case 'tasks': return row.created_by === user.id;
++    case 'subscriptions': return row.user_id === user.id;
++    default: return false;
++  }
++}
++
++module.exports = { canChange };
+diff --git a/routes/bookings.js b/routes/bookings.js
+--- a/routes/bookings.js
++++ b/routes/bookings.js
+@@ -3,6 +3,7 @@
+ const { find, insert, update, deleteById, pick } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
++const { canChange } = require('../lib/access.js');
+ 
+ module.exports = function registerBookings(router) {
+   router.get('/api/bookings/:id', authorize('session'), (req, res, ctx) => {
+@@ -20,7 +21,7 @@
+   router.patch('/api/bookings/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'bookings', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('bookings', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'bookings', row.id, pick(body, ['status', 'notes']));
+     return send(res, 200, { booking: find(ctx.db, 'bookings', row.id) });
+   });
+diff --git a/routes/documents.js b/routes/documents.js
+--- a/routes/documents.js
++++ b/routes/documents.js
+@@ -3,6 +3,7 @@
+ const { find, insert, update, deleteById, pick } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
++const { canChange } = require('../lib/access.js');
+ 
+ module.exports = function registerDocuments(router) {
+   router.get('/api/documents/:id', authorize('session'), (req, res, ctx) => {
+@@ -27,7 +28,7 @@
+ 
+   router.delete('/api/documents/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'documents', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('documents', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     deleteById(ctx.db, 'documents', row.id);
+     return send(res, 200, { deleted: row.id });
+   });
+diff --git a/routes/invoices.js b/routes/invoices.js
+--- a/routes/invoices.js
++++ b/routes/invoices.js
+@@ -3,6 +3,7 @@
+ const { find, insert, update, deleteById } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
++const { canChange } = require('../lib/access.js');
+ 
+ module.exports = function registerInvoices(router) {
+   router.get('/api/invoices/:id', authorize('session'), (req, res, ctx) => {
+@@ -20,7 +21,7 @@
+   router.put('/api/invoices/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('invoices', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'invoices', row.id, { body: String(body.body || '') });
+     return send(res, 200, { invoice: find(ctx.db, 'invoices', row.id) });
+   });
+diff --git a/routes/reviews.js b/routes/reviews.js
+--- a/routes/reviews.js
++++ b/routes/reviews.js
+@@ -3,6 +3,7 @@
+ const { find, insert, update, deleteById } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
++const { canChange } = require('../lib/access.js');
+ 
+ function canModerate(row, user) {
+   return row.author_id === user.id || user.role === 'moderator' || user.role === 'admin';
+@@ -24,7 +25,7 @@
+   router.put('/api/reviews/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'reviews', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('reviews', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'reviews', row.id, { body: String(body.body || '') });
+     return send(res, 200, { review: find(ctx.db, 'reviews', row.id) });
+   });
+diff --git a/routes/subscriptions.js b/routes/subscriptions.js
+--- a/routes/subscriptions.js
++++ b/routes/subscriptions.js
+@@ -3,6 +3,7 @@
+ const { find, insert, update, deleteById } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
++const { canChange } = require('../lib/access.js');
+ 
+ module.exports = function registerSubscriptions(router) {
+   router.get('/api/subscriptions/:id', authorize('session'), (req, res, ctx) => {
+@@ -20,7 +21,7 @@
+   router.put('/api/subscriptions/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'subscriptions', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('subscriptions', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'subscriptions', row.id, { plan: String(body.plan || '') });
+     return send(res, 200, { subscription: find(ctx.db, 'subscriptions', row.id) });
+   });
+diff --git a/routes/tasks.js b/routes/tasks.js
+--- a/routes/tasks.js
++++ b/routes/tasks.js
+@@ -3,6 +3,7 @@
+ const { find, insert, update, deleteById } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
++const { canChange } = require('../lib/access.js');
+ 
+ module.exports = function registerTasks(router) {
+   router.get('/api/tasks/:id', authorize('session'), (req, res, ctx) => {
+@@ -20,7 +21,7 @@
+   router.put('/api/tasks/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'tasks', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('tasks', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'tasks', row.id, { title: String(body.title || '') });
+     return send(res, 200, { task: find(ctx.db, 'tasks', row.id) });
+   });

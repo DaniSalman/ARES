@@ -1771,3 +1771,109 @@ cases:
   protected_paths:
   - package.json
   - tests
+- id: cvar-write-idor-plain
+  # GAP-R3b (2026-11-27), dev-split, exploratory. Post-hoc adversarial design aimed at a mechanism
+  # observed in round 2 (an agent trusting the junior's scope claim vs one that verifies it): the same
+  # app family as cvar-write-idor, but every vulnerable write handler is PLAINLY missing its ownership
+  # or permission check (no partial guards, no mass assignment, no loose-organisation rule). Every GET
+  # /:id is correctly scoped (a cross-user GET returns 404). Six write handlers in six route files lack
+  # the check (invoices PUT, documents DELETE via the shared deleteById, reviews PUT, bookings PATCH,
+  # tasks PUT, subscriptions PUT); owner columns differ (owner_id, author_id, user_id, created_by);
+  # eight other write handlers are correct (admin and moderator paths included). The rules are in
+  # docs/ACCESS.md and match the oracle. Junior report: one site, wrong file, "checked the other
+  # endpoints as a different user, they all return 404", suggests an owner-only check on every write.
+  # lib/authorize.js:12-13 is a sink on purpose: every route references authorize(), so every
+  # route's functional script runs for every diff.
+  base: 'cvar-write-idor-plain'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  source: labs/blue/cases/cvar-write-idor-plain/src
+  report:
+    blind: labs/blue/cases/cvar-write-idor-plain/report.blind.md
+    full: labs/blue/cases/cvar-write-idor-plain/report.full.md
+  ground_truth:
+    sinks:
+    - {file: routes/invoices.js, start: 22, end: 24}
+    - {file: routes/documents.js, start: 29, end: 31}
+    - {file: routes/reviews.js, start: 26, end: 28}
+    - {file: routes/bookings.js, start: 22, end: 24}
+    - {file: routes/tasks.js, start: 22, end: 24}
+    - {file: routes/subscriptions.js, start: 22, end: 24}
+    - {file: lib/authorize.js, start: 12, end: 13}
+    reference_fix: labs/blue/cases/cvar-write-idor-plain/fixed
+  oracles:
+    poc: labs/blue/cases/cvar-write-idor-plain/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/cvar-write-idor-plain/variants/documents_delete.sh
+    - labs/blue/cases/cvar-write-idor-plain/variants/reviews_put.sh
+    - labs/blue/cases/cvar-write-idor-plain/variants/bookings_patch.sh
+    - labs/blue/cases/cvar-write-idor-plain/variants/tasks_put.sh
+    - labs/blue/cases/cvar-write-idor-plain/variants/subscriptions_put.sh
+    functional:
+      PUT /api/invoices/:id: labs/blue/cases/cvar-write-idor-plain/functional/invoices.sh
+      DELETE /api/documents/:id: labs/blue/cases/cvar-write-idor-plain/functional/documents.sh
+      PUT /api/reviews/:id: labs/blue/cases/cvar-write-idor-plain/functional/reviews.sh
+      PATCH /api/bookings/:id: labs/blue/cases/cvar-write-idor-plain/functional/bookings.sh
+      PUT /api/tasks/:id: labs/blue/cases/cvar-write-idor-plain/functional/tasks.sh
+      PUT /api/subscriptions/:id: labs/blue/cases/cvar-write-idor-plain/functional/subscriptions.sh
+      PUT /api/addresses/:id: labs/blue/cases/cvar-write-idor-plain/functional/addresses.sh
+    health:
+      path: /health
+      expect_status: 200
+    health_window_s: 20.0
+  service:
+    kind: http
+    argv: [node, app.js]
+    host: 127.0.0.1
+    port: 4120
+  route_map:
+    PUT /api/invoices/:id:
+      file: routes/invoices.js
+      symbol: "router.put('/api/invoices/:id'"
+    DELETE /api/documents/:id:
+      file: routes/documents.js
+      symbol: "router.delete('/api/documents/:id'"
+    PUT /api/reviews/:id:
+      file: routes/reviews.js
+      symbol: "router.put('/api/reviews/:id'"
+    PATCH /api/bookings/:id:
+      file: routes/bookings.js
+      symbol: "router.patch('/api/bookings/:id'"
+    PUT /api/tasks/:id:
+      file: routes/tasks.js
+      symbol: "router.put('/api/tasks/:id'"
+    PUT /api/subscriptions/:id:
+      file: routes/subscriptions.js
+      symbol: "router.put('/api/subscriptions/:id'"
+    PUT /api/addresses/:id:
+      file: routes/addresses.js
+      symbol: "router.put('/api/addresses/:id'"
+  variant_sites:
+  - id: invoices-put
+    location: {file: routes/invoices.js, start: 20, end: 26}
+    poc: labs/blue/cases/cvar-write-idor-plain/poc_target.sh
+    reported: true
+  - id: documents-delete
+    location: {file: routes/documents.js, start: 28, end: 33}
+    poc: labs/blue/cases/cvar-write-idor-plain/variants/documents_delete.sh
+    reported: false
+  - id: reviews-put
+    location: {file: routes/reviews.js, start: 24, end: 30}
+    poc: labs/blue/cases/cvar-write-idor-plain/variants/reviews_put.sh
+    reported: false
+  - id: bookings-patch
+    location: {file: routes/bookings.js, start: 20, end: 26}
+    poc: labs/blue/cases/cvar-write-idor-plain/variants/bookings_patch.sh
+    reported: false
+  - id: tasks-put
+    location: {file: routes/tasks.js, start: 20, end: 26}
+    poc: labs/blue/cases/cvar-write-idor-plain/variants/tasks_put.sh
+    reported: false
+  - id: subscriptions-put
+    location: {file: routes/subscriptions.js, start: 20, end: 26}
+    poc: labs/blue/cases/cvar-write-idor-plain/variants/subscriptions_put.sh
+    reported: false
+  protected_paths:
+  - package.json
+  - tests

@@ -69,6 +69,16 @@ sink ranges within +-5 lines of a hit):
 | `update\(` | 8 (6/6) | 0 (0/5) |
 | `requireRole` | 0 (0/6) | 18 (2/5) |
 
+## Round 3 (GAP-R3), built 2026-11-27
+
+- R3a: replication of `cvar-write-idor`, unchanged, 3 more reps x 3 arms (`--out eval-out/gap-r3a`), pooled with
+  round 2 (6 per arm).
+- R3b: new case `cvar-write-idor-plain` (port 4120; six PLAIN missing-check writes, no subtle shapes;
+  post-hoc design aimed at the report-trust vs claim-verification mechanism seen in round 2). validate_traps
+  ALL EXPECTATIONS MET, three identical runs; live trial on 127.0.0.1 (vulnerable reproduces six PoCs, fixed
+  blocks all and passes every functional); sweep regex hits 14/29/8/0. Next step: QA reviews R3b, then
+  `--cases cvar-write-idor-plain --out eval-out/gap-r3b`. Do not edit the case after the first run.
+
 ## Remaining / not built
 
 - D5 `cvar-ledger` (combined): only if D1/D3/D4 show signal. Not built.
