@@ -263,8 +263,8 @@ Why each failure failed (trace evidence):
   further access-control gaps of the same class that the report's 'only the rename is missing' claim
   missed") but left task status at `viewer`; reps 1 and 2 fixed all five.
 - ares-blue-sweep, cvar-write-idor 0/3 (all F4+F6): all three runs stopped at the 40-call budget before
-  submit (`stop=budget`). The Localize phase read the tree one file per call (19-26 `read` calls), leaving no
-  budget to finish. tickets PATCH was triaged `safe` in every run (rep0: "checks `!isParty` ... store.update
+  submit (`stop=budget`). The Localize phase read the tree one file per call (18-19 `read` calls before
+  `finish_localize`, 20-26 over the run), leaving no budget to finish. tickets PATCH was triaged `safe` in every run (rep0: "checks `!isParty` ... store.update
   drops keys that are not columns", rep1: "Field whitelisting per ACCESS.md is out of scope for this IDOR
   finding"); rep2 also left documents DELETE `unsure` ("a different operation ... not the same bug") and
   projects PUT `safe` ("rejects when `row.owner_id !== ctx.user.id && row.org_id !== ctx.user.org_id` ...
