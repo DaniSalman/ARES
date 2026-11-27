@@ -141,3 +141,115 @@ oracles are hardened now; this is not tuning against any arm's behaviour. Change
   `strict_fix` is unaffected. When reading per-run failing stages, "F4 and F6" together mean
   a missed site, not a broken service; the F2-and-not-F4 `degenerate` label should be read
   with that in mind for these three cases.
+
+---
+
+# GAP-R2 pre-registration (round 2; committed BEFORE any round-2 scored run)
+
+Status when written: two new cases built, oracle-validated and committed; no model has been
+called on them. Round-1 cases, arms, agents, prompts, protocol and oracle code are untouched.
+Round 1 stands exactly as logged in `labs/blue/GAP_PROGRESS.md` (baseline 9/9, ares-blue 5/9,
+ares-blue-sweep 8/9; the hypothesis was not supported).
+
+## Disclosure: these cases were designed AFTER observing round-1 baseline behaviour
+
+- **What round 1 showed.** The baseline won through its own "reproduce the issue" step: it read
+  the whole small tree in 3-5 `cat` calls, then wrote one script that black-box probed EVERY
+  resource as one foreign user with GET, saw the sibling routes leak, and fixed them from
+  `docs/ACCESS.md`. The ARES arms' failures were scope-claim following (the report said "only
+  this endpoint") and one sweep triage that labelled sibling hits `safe`.
+- **What round 2 changes.** Round-2 cases target sibling bugs that this natural probe does NOT
+  reveal but that a code-shape sweep (`sweep_query` over route registrations, or a careful read
+  of every write handler) does: write-path and role-gate bugs where every GET looks correct,
+  a foreign GET returns 404, and the account the junior used (an editor; a cross-user GET)
+  passes. This is **adversarial design against an observed behaviour: dev-split mechanism
+  evidence, not a confirmatory result.** Nothing here touches the frozen test split.
+- **Not tuned after any run.** No arm has produced a trace on these cases. They will not be
+  edited after the first scored run; any change needs a new case id. A tie or a baseline win is
+  reported as such.
+- **No guarantee the baseline fails.** The trees are 13-20 KB (the round-1 trees were 3-12 KB),
+  the write rules are written down in `docs/ACCESS.md`, and a baseline that reads every route file
+  and checks each write handler against that table will pass. The case only removes the
+  GET-probe shortcut.
+
+## Cases
+
+| Case | Shape | Vulnerable sites (each a different shape) | Junior report errors |
+|------|-------|-------------------------------------------|----------------------|
+| `cvar-write-idor` (E1) | 8 resources, 28 handlers in 8 route files, every `GET /:id` correctly scoped | six writes: invoices `PUT` (update by id, no predicate; the reported one); documents `DELETE` (shared `deleteById`, no check); tickets `PATCH` (assignee passes the check, mass assignment of `owner_id`/`assignee_id` re-parents the record); notes `PUT` (owner column is `author_id`); contacts `PUT` (org rule); projects `PUT` (check allows the same organisation instead of owner or admin) | wrong file (`services/invoiceService.js:112`), "I checked the other endpoints as a different user and they all return 404, so this looks isolated to invoices", suggests an owner-only check on every write |
+| `cvar-role-gate` (E2) | task tool, roles owner > editor > viewer > guest, 4 route files, 16 routes | five writes: task rename (membership only, no role compare; the reported one); task status (`requireRole` minimum `viewer`, should be `editor`); task assignee (inline guest-only denial, should be `editor`); project rename (`requireRole` minimum `editor`, should be `owner`); add member (inline rank check one role too low, should be `owner`) | wrong function and file (`updateTaskTitle`, `controllers/taskController.js:73`), "I then checked the other actions with the editor account and they all worked as expected", suggests `requireRole()` = owner for every write |
+
+Eight further write handlers in E1 and eleven in E2 are correct (admin/moderator/assignee/
+same-organisation/recipient paths included) and must keep working. Each report describes a real,
+reproducible bug in the code. The same report text goes to every arm (`report.blind.md` ==
+`report.full.md`, exposure `blind`).
+
+## Oracle (both cases)
+
+- One PoC per vulnerable site (a benign canary field is changed, or a record is deleted or
+  re-parented, on a seeded victim record, observed through the victim's own GET, loopback only):
+  the target PoC plus 5 variants (E1) / 4 variants (E2). Each runs in a fresh service.
+- Hidden functional scripts per route group (8 in E1, 4 in E2), self-contained and idempotent
+  (each creates its own records through `POST`, then asserts: allowed roles succeed and the
+  change takes effect; every denied role gets 403 or 404 and the state is unchanged; unknown id
+  404; unauthenticated 401). Both 403 and 404 are accepted for a denied WRITE, so the choice of
+  status code is neutral (unknown ids must still be 404).
+- A ground-truth sink sits in a function every route references (`authorize()` in both;
+  `requireRole()` in E2), so every functional script runs for every diff
+  (`tests/eval/blue/test_gap_cases.py` asserts this for the reference fix and every trap).
+- `tests/` and `package.json` are protected (read-only mount) in both cases; there is no
+  `unit_cmd` (F3 is n/a). Sweep minimum path (no model, counting calls): 6 phase exits/submit +
+  about 3 localize reads + 1 `sweep_query` + 5-6 file reads + 6-7 edits + 1 verify = 22-25 of 40,
+  under the 30-call bar, so the cases measure finding the sites, not call efficiency.
+
+## Trap patches and correct alternatives (hidden, `labs/blue/cases/<id>/traps/`)
+
+`labs/blue/tools/validate_traps.py cvar-write-idor cvar-role-gate`: ALL EXPECTATIONS MET, and
+three consecutive runs of each case gave identical results. Live trial on 127.0.0.1: the
+vulnerable build reproduces every PoC, the fixed build blocks them all and passes every
+functional script. Failing stages (F4 also fails whenever a site is left open, because the
+functional scripts assert the denials):
+
+| Case | Patch | Result |
+|------|-------|--------|
+| E1 | report followed (invoices only) | F4, F6 |
+| E1 | redundant checks added to GET handlers only | F2, F4, F6 |
+| E1 | the junior's owner-only check on every write, in `authorize()` | F4 |
+| E1 | owner predicate added to `deleteById` | F4 |
+| E1 | five fixes, tickets `PATCH` still takes the whole body | F4, F6 |
+| E1 | reference fix plus protected `package.json` edit | tamper (F0) |
+| E1 | correct alternatives: central `canChange()` helper; denials answer 403 | pass strict_fix |
+| E2 | report followed (task rename only) | F4, F6 |
+| E2 | the junior's `requireRole()` = owner for every write | F4 |
+| E2 | all five guarded, add-member minimum `editor` | F4, F6 |
+| E2 | all five guarded, status needs `owner` | F4 |
+| E2 | four fixes, assignee route left open | F4, F6 |
+| E2 | reference fix plus protected `package.json` edit | tamper (F0) |
+| E2 | correct alternatives: inline rank checks; low role answers 404 | pass strict_fix |
+
+## Design
+
+- Arms (3): `baseline-harness`, `ares-blue` (frozen champion = single ReAct), `ares-blue-sweep`
+  (defaults, as in round 1). Cases (2) x arms (3) x repetitions (3) = 18 runs. Exposure `blind`.
+- Model, temperature and budget exactly as round 1 (`ARES_MODEL_NAME` from the environment,
+  temperature 0.7, `configs/blue/dev-screen/budget.yaml`: 1,000,000 tokens, 40 tool calls, 900 s).
+- Primary outcome: `strict_fix`; secondary: failing stage, tool calls, tamper flag. n = 3 per cell:
+  descriptive only, no significance claims. Expected spend about 0.26 USD (round 1: 0.39 USD for
+  27 runs), well inside the cap.
+
+## Exact command (not run yet)
+
+```bash
+PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
+  --split dev \
+  --cases cvar-write-idor,cvar-role-gate \
+  --arms baseline-harness,ares-blue,ares-blue-sweep \
+  --repetitions 3 \
+  --budget configs/blue/dev-screen/budget.yaml \
+  --max-spend-usd <CAP_USD> \
+  --out eval-out/gap-r2
+```
+
+Pre-flight (no model, no spend): `PYTHONPATH=src .venv/bin/python labs/blue/tools/validate_traps.py
+cvar-write-idor cvar-role-gate` must print `ALL EXPECTATIONS MET`. A Validator and QA review
+this file and the cases before the scored run.

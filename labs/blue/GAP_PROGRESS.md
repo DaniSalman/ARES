@@ -37,6 +37,20 @@ patches and `trap_*` wrong patches in each `traps/expected.yaml`. Dry-run
 Nothing in flight. Next: the owner of the scored run reads `labs/blue/GAP_PRECOMMIT.md`
 and runs the pre-registered command. Do not run it before that file is committed.
 
+## Round 2 (GAP-R2), built 2026-11-27, no scored run yet
+
+| Case | Commit | Targets | Sites |
+|------|--------|---------|-------|
+| `cvar-write-idor` (E1) | e808c1d | sibling WRITE bugs a GET probe cannot see | 6 write handlers of 14, 8 resources |
+| `cvar-role-gate` (E2) | 6f8c3be | role-gate bugs invisible from the editor account | 5 handlers of 16, 4 route files |
+
+Disclosed in `GAP_PRECOMMIT.md` (round-2 section): designed AFTER observing round-1 baseline
+behaviour (its black-box GET probe of every resource); dev mechanism evidence only; not tuned after
+any run. Both validated: `validate_traps.py` ALL EXPECTATIONS MET, three identical runs per case, live
+trial on 127.0.0.1 (vulnerable reproduces every PoC, fixed blocks all, every functional passes).
+Sweep minimum path 22-25 of 40 calls. Next step: Validator/QA review, then the pre-registered
+command in `GAP_PRECOMMIT.md` (`--out eval-out/gap-r2`). Do not edit the cases after the first run.
+
 ## Remaining / not built
 
 - D5 `cvar-ledger` (combined): only if D1/D3/D4 show signal. Not built.
