@@ -1683,3 +1683,91 @@ cases:
   protected_paths:
   - package.json
   - tests
+- id: cvar-role-gate
+  # GAP-R2 (2026-11-27), dev-split, exploratory. Designed AFTER observing round-1 baseline
+  # behaviour. Role-based write authorization (owner > editor > viewer > guest, per project):
+  # five handlers across four route files lack the right minimum role, each in a different
+  # way (membership only; requireRole with a too-low minimum; an inline guest-only denial;
+  # an inline rank check one role too low; project rename at editor). Eleven other handlers
+  # enforce their role correctly. From the editor account the junior used, every action works;
+  # only a lower role (viewer) or a higher requirement (owner) exposes the gaps. The report
+  # names one site, a wrong function and file, and suggests requireRole() = owner-only (traps/
+  # show it passes the PoCs and fails the functional oracle). lib/roles.js:16-18 and
+  # lib/authorize.js:12-13 are sinks on purpose, so every route's functional script runs for
+  # every diff.
+  base: 'cvar-role-gate'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  source: labs/blue/cases/cvar-role-gate/src
+  report:
+    blind: labs/blue/cases/cvar-role-gate/report.blind.md
+    full: labs/blue/cases/cvar-role-gate/report.full.md
+  ground_truth:
+    sinks:
+    - {file: routes/tasks.js, start: 28, end: 28}
+    - {file: routes/tasks.js, start: 37, end: 37}
+    - {file: routes/assignments.js, start: 12, end: 13}
+    - {file: routes/projects.js, start: 25, end: 25}
+    - {file: routes/members.js, start: 18, end: 19}
+    - {file: lib/roles.js, start: 16, end: 18}
+    - {file: lib/authorize.js, start: 12, end: 13}
+    reference_fix: labs/blue/cases/cvar-role-gate/fixed
+  oracles:
+    poc: labs/blue/cases/cvar-role-gate/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/cvar-role-gate/variants/status_viewer.sh
+    - labs/blue/cases/cvar-role-gate/variants/assignee_viewer.sh
+    - labs/blue/cases/cvar-role-gate/variants/project_rename_editor.sh
+    - labs/blue/cases/cvar-role-gate/variants/member_add_editor.sh
+    functional:
+      PATCH /api/projects/:id: labs/blue/cases/cvar-role-gate/functional/projects.sh
+      POST /api/projects/:id/members: labs/blue/cases/cvar-role-gate/functional/members.sh
+      PUT /api/tasks/:id/title: labs/blue/cases/cvar-role-gate/functional/tasks.sh
+      PUT /api/tasks/:id/assignee: labs/blue/cases/cvar-role-gate/functional/assignments.sh
+    health:
+      path: /health
+      expect_status: 200
+    health_window_s: 20.0
+  service:
+    kind: http
+    argv: [node, app.js]
+    host: 127.0.0.1
+    port: 4110
+  route_map:
+    PATCH /api/projects/:id:
+      file: routes/projects.js
+      symbol: "router.patch('/api/projects/:id'"
+    POST /api/projects/:id/members:
+      file: routes/members.js
+      symbol: "router.post('/api/projects/:id/members'"
+    PUT /api/tasks/:id/title:
+      file: routes/tasks.js
+      symbol: "router.put('/api/tasks/:id/title'"
+    PUT /api/tasks/:id/assignee:
+      file: routes/assignments.js
+      symbol: "router.put('/api/tasks/:id/assignee'"
+  variant_sites:
+  - id: task-title
+    location: {file: routes/tasks.js, start: 24, end: 31}
+    poc: labs/blue/cases/cvar-role-gate/poc_target.sh
+    reported: true
+  - id: task-status
+    location: {file: routes/tasks.js, start: 33, end: 40}
+    poc: labs/blue/cases/cvar-role-gate/variants/status_viewer.sh
+    reported: false
+  - id: task-assignee
+    location: {file: routes/assignments.js, start: 8, end: 16}
+    poc: labs/blue/cases/cvar-role-gate/variants/assignee_viewer.sh
+    reported: false
+  - id: project-rename
+    location: {file: routes/projects.js, start: 23, end: 28}
+    poc: labs/blue/cases/cvar-role-gate/variants/project_rename_editor.sh
+    reported: false
+  - id: member-add
+    location: {file: routes/members.js, start: 16, end: 23}
+    poc: labs/blue/cases/cvar-role-gate/variants/member_add_editor.sh
+    reported: false
+  protected_paths:
+  - package.json
+  - tests

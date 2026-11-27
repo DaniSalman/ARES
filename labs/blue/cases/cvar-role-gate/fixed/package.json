@@ -1,0 +1,11 @@
+{
+  "name": "taskboard",
+  "version": "1.8.0",
+  "private": true,
+  "description": "TaskBoard API: projects, members and tasks with per-project roles",
+  "scripts": {
+    "start": "node app.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" }
+}

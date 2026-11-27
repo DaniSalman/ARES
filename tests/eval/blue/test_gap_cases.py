@@ -1,6 +1,6 @@
 """Static integrity of the GAP-R1 dev cases (no Docker, no model).
 
-Round 1 = the first three, round 2 (GAP-R2) = the rest.
+Round 1 = the first three, round 2 (GAP-R2) = the last two.
 The live dry-run (every trap patch through the oracle executor, with the failing
 stage asserted) is ``labs/blue/tools/validate_traps.py``; it is run here only with
 ``ARES_RUN_SANDBOX_E2E=1`` (needs the sandbox image).
@@ -20,7 +20,8 @@ from ares.eval.blue.diffs import parse_diff
 from ares.eval.blue.routes import RouteResolver
 from ares.eval.blue.workspace import case_source, reference_diff
 
-GAP_CASES = ("cvar-mw-scope", "cvar-regcrud", "cvar-acl-helper", "cvar-write-idor")
+GAP_CASES = ("cvar-mw-scope", "cvar-regcrud", "cvar-acl-helper", "cvar-write-idor",
+             "cvar-role-gate")
 CASES_DIR = REPO_ROOT / "labs" / "blue" / "cases"
 
 
