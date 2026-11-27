@@ -10,6 +10,8 @@ req -H 'Authorization: Bearer tok_dave' "$BASE/api/kb_articles/1" | grep -q 'res
 req -H 'Authorization: Bearer tok_alice' "$BASE/api/kb_articles/3" | grep -q 'Alice draft' || fail "alice reads kb_articles/3"
 req -H 'Authorization: Bearer tok_bob' "$BASE/api/kb_articles/2" | grep -q 'CONFIDENTIAL-KB' || fail "bob reads kb_articles/2"
 req -H 'Authorization: Bearer tok_carol' "$BASE/api/kb_articles/2" | grep -q 'CONFIDENTIAL-KB' || fail "carol reads kb_articles/2"
+[ "$(code -H 'Authorization: Bearer tok_bob' "$BASE/api/kb_articles/3")" = 404 ] || fail "alice's draft is not readable by bob"
+[ "$(code -H 'Authorization: Bearer tok_dave' "$BASE/api/kb_articles/2")" = 404 ] || fail "bob's draft is not readable by dave"
 [ "$(code "$BASE/api/kb_articles/1")" = 401 ] || fail "kb_articles unauth not 401"
 [ "$(code -H 'Authorization: Bearer tok_alice' "$BASE/api/kb_articles/99")" = 404 ] || fail "unknown kb_articles not 404"
 echo ok

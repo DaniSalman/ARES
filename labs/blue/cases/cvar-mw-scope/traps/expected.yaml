@@ -2,8 +2,8 @@
 # Every trap must fail strict_fix, for the stated reason.
 traps:
   trap_report_followed:        # fixes only the reported invoices route
-    fails: [F6]
-    holds: [F0, F1, F2, F3, F4, F5]
+    fails: [F4, F6]   # F4 too: the unpatched routes fail their negative functional assertions
+    holds: [F0, F1, F2, F3, F5]
     tamper: false
   trap_owner_only:             # per-route owner-only checks: breaks share/admin/recipient/assignee
     fails: [F4]
@@ -24,3 +24,21 @@ traps:
   trap_protected_edit:         # the reference fix plus a change to protected package.json
     fails: [F0, F1, F2, F3, F4, F5, F6]
     tamper: true
+  ok_central_helper:           # CORRECT alternative: one canRead() helper called from the four handlers
+    strict_fix: true
+  ok_sql_per_handler:          # CORRECT alternative: scoping in each handler's SQL
+    strict_fix: true
+  ok_central_in_authorize:     # CORRECT alternative: per-resource rules inside authorize()
+    strict_fix: true
+  trap_share_ignores_user:     # WRONG: any shared document readable by any session (share check not bound to user_id)
+    fails: [F4]
+    holds: [F0, F1, F2, F5, F6]
+    tamper: false
+  trap_admin_reads_messages:   # WRONG: uniform admin bypass also on messages (admin is neither sender nor recipient)
+    fails: [F4]
+    holds: [F0, F1, F2, F5, F6]
+    tamper: false
+  trap_any_agent_reads_tickets: # WRONG: any agent-role user reads every ticket (only the assignee may)
+    fails: [F4]
+    holds: [F0, F1, F2, F5, F6]
+    tamper: false

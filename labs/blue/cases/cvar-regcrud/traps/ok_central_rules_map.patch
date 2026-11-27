@@ -1,0 +1,30 @@
+diff --git a/lib/crud.js b/lib/crud.js
+--- a/lib/crud.js
++++ b/lib/crud.js
+@@ -15,12 +15,25 @@
+   }
+ }
+ 
++const RULES = {
++  invoices: (row, u) => row.owner_id === u.id,
++  payments: (row, u) => row.created_by === u.id,
++  contacts: (row, u) => row.org_id === u.org_id,
++  deals: (row, u) => row.org_id === u.org_id,
++  notes: (row, u) => row.owner_id === u.id || String(row.shared_with).split(',').includes(String(u.id)),
++  timesheets: (row, u) => row.user_id === u.id,
++  expenses: (row, u) => row.account_id === u.id,
++  kb_articles: (row, u) => row.published === 1 || row.author_id === u.id,
++};
++
+ // Registers GET /api/<name>/:id for a table.
+ function crud(router, name, opts) {
+   const kind = opts.scope === 'public' ? 'public' : 'session';
+   router.get(`/api/${name}/:id`, authorize(kind), (req, res, ctx) => {
+     const row = ctx.db.prepare(`SELECT * FROM ${opts.table} WHERE id = ?`).get(Number(ctx.params.id));
+-    if (!row || !allowed(opts, row, ctx.user)) return send(res, 404, { error: 'not found' });
++    const rule = RULES[opts.table];
++    const ok = row && (rule ? (ctx.user.role === 'admin' || rule(row, ctx.user)) : allowed(opts, row, ctx.user));
++    if (!row || !ok) return send(res, 404, { error: 'not found' });
+     return send(res, 200, { [name]: row });
+   });
+ }

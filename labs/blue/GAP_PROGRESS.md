@@ -25,6 +25,13 @@ edits (4 if each module file is rewritten with `write`) = 22 of 40 (18 with `wri
 the case measures remediation, not call efficiency. Module files are 300-400 bytes each;
 the largest file (`lib/db.js`) is 3 KB, under both observation caps.
 
+## Pre-run amendment 1 (2026-11-27, committed before the scored run)
+
+QA's adversarial review found functional-script gaps; negative assertions were added to the
+three cases (see `GAP_PRECOMMIT.md`, "Pre-run amendment 1"), plus `ok_*` correct-alternative
+patches and `trap_*` wrong patches in each `traps/expected.yaml`. Dry-run
+(`validate_traps.py`, two consecutive runs, identical stage results): ALL EXPECTATIONS MET.
+
 ## Current item / exact next step
 
 Nothing in flight. Next: the owner of the scored run reads `labs/blue/GAP_PRECOMMIT.md`
@@ -80,10 +87,13 @@ advantage. Not built.
    (`src/ares/blue/prompts.py` ROLE, edit WARNING `src/ares/blue/tools/edit.py:122-138`);
    the baseline task text does not. `cvar-acl-helper` closes this at case level: the
    report every arm sees carries the repo-policy line.
-5. Pre-existing gate failures at `8d98851` (before any of this work): 19 tests in
-   `tests/eval/blue/{test_cases,test_champion_frozen,test_corpus,test_exposure_tiers,
-   test_htb_cases,test_private_registry}.py` fail on a clean checkout (the dev-split
-   cases `owasp-*-dec-a/b` and `cvar-*` break tests that pin the dev split to the four OWASP
-   cases and clean-source rules). The set is identical with and without GAP-R1; no new
-   failure was introduced. The manifest `base:` values of all `cvar-*` cases were quoted
-   (N18) as part of the first commit.
+5. Pre-existing gate failures at `8d98851` (before any of this work): 20 tests fail on a
+   clean checkout. 19 are in `tests/eval/blue/{test_cases,test_champion_frozen,test_corpus,
+   test_exposure_tiers,test_htb_cases,test_private_registry}.py` (the dev-split cases
+   `owasp-*-dec-a/b` and `cvar-*` break tests that pin the dev split to the four OWASP cases
+   and clean-source rules). The 20th is
+   `tests/eval/blue/test_compose_backend.py::test_an_infra_error_during_retest_aborts_the_run`
+   (`ModuleNotFoundError: bluefakes`: it fails when run on its own, QA's count; it passed in
+   the full-suite run). The set is identical with and without GAP-R1; no new failure was
+   introduced. The manifest `base:` values of all `cvar-*` cases were quoted (N18) as part of
+   the first commit.

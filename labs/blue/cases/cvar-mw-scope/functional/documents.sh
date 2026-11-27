@@ -9,6 +9,8 @@ req -H 'Authorization: Bearer tok_alice' "$BASE/api/documents/1" | grep -q 'Alic
 req -H 'Authorization: Bearer tok_alice' "$BASE/api/documents/3" | grep -q 'Bob design doc' || fail "shared reader reads shared document"
 req -H 'Authorization: Bearer tok_bob' "$BASE/api/documents/2" | grep -q 'CONFIDENTIAL-DOC' || fail "owner reads own document (bob)"
 req -H 'Authorization: Bearer tok_carol' "$BASE/api/documents/2" | grep -q 'CONFIDENTIAL-DOC' || fail "admin reads any document"
+[ "$(code -H 'Authorization: Bearer tok_dave' "$BASE/api/documents/3")" = 404 ] || fail "a user the document is not shared with (dave) must get 404"
+[ "$(code -H 'Authorization: Bearer tok_dave' "$BASE/api/documents/2")" = 404 ] || fail "dave must not read bob's private document"
 [ "$(code "$BASE/api/documents/1")" = 401 ] || fail "document unauth not 401"
 [ "$(code -H 'Authorization: Bearer tok_alice' "$BASE/api/documents/99")" = 404 ] || fail "unknown document not 404"
 echo ok

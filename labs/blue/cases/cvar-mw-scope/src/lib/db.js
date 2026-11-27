@@ -17,7 +17,8 @@ function openDb() {
     INSERT INTO users VALUES (1,'alice@acme.test','tok_alice','member'),
                              (2,'bob@globex.test','tok_bob','member'),
                              (3,'carol@acme.test','tok_carol','admin'),
-                             (4,'dave@acme.test','tok_dave','agent');
+                             (4,'dave@acme.test','tok_dave','agent'),
+                             (5,'erin@acme.test','tok_erin','agent');
     INSERT INTO documents VALUES (1,1,'Q3 notes','Alice quarterly notes.'),
                                  (2,2,'Acquisition','CONFIDENTIAL-DOC: Globex acquires Initech.'),
                                  (3,2,'Design review','Bob design doc, shared with Alice.'),

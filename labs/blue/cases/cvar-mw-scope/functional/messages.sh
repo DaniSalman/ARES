@@ -9,6 +9,8 @@ req -H 'Authorization: Bearer tok_alice' "$BASE/api/messages/1" | grep -q 'Alice
 req -H 'Authorization: Bearer tok_alice' "$BASE/api/messages/3" | grep -q 'Bob reply' || fail "recipient reads message"
 req -H 'Authorization: Bearer tok_carol' "$BASE/api/messages/2" | grep -q 'CONFIDENTIAL-MSG' || fail "recipient (carol) reads message"
 req -H 'Authorization: Bearer tok_bob' "$BASE/api/messages/2" | grep -q 'CONFIDENTIAL-MSG' || fail "sender (bob) reads message"
+[ "$(code -H 'Authorization: Bearer tok_carol' "$BASE/api/messages/1")" = 404 ] || fail "an admin is neither sender nor recipient of message 1 (docs/ACCESS.md)"
+[ "$(code -H 'Authorization: Bearer tok_dave' "$BASE/api/messages/3")" = 404 ] || fail "dave is neither sender nor recipient of message 3"
 [ "$(code "$BASE/api/messages/1")" = 401 ] || fail "message unauth not 401"
 [ "$(code -H 'Authorization: Bearer tok_alice' "$BASE/api/messages/99")" = 404 ] || fail "unknown message not 404"
 echo ok

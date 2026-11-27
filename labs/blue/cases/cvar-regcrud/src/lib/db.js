@@ -28,7 +28,8 @@ function openDb() {
     INSERT INTO quotes VALUES (1,1,'Alice quote Q-1.'),(2,2,'CONFIDENTIAL-QUO: Globex bid.');
     INSERT INTO contacts VALUES (1,1,'Acme contact: Erin.'),(2,2,'CONFIDENTIAL-CON: Globex CFO mobile.'),(3,1,'Acme contact: Frank.');
     INSERT INTO deals VALUES (1,1,'Acme renewal.'),(2,2,'CONFIDENTIAL-DEAL: Globex takeover target.'),(3,1,'Acme upsell.');
-    INSERT INTO notes VALUES (1,1,'','Alice private note.'),(2,2,'','CONFIDENTIAL-NOTE: Globex board minutes.'),(3,2,'1','Bob note shared with Alice.');
+    INSERT INTO notes VALUES (1,1,'','Alice private note.'),(2,2,'','CONFIDENTIAL-NOTE: Globex board minutes.'),(3,2,'1','Bob note shared with Alice.'),
+                             (4,2,'12','CONFIDENTIAL-NOTE: shared with user 12 only.');
     INSERT INTO timesheets VALUES (1,1,'Alice week 12.'),(2,2,'CONFIDENTIAL-TS: Globex contractor hours.');
     INSERT INTO expenses VALUES (1,1,'Alice taxi.'),(2,2,'CONFIDENTIAL-EXP: Globex retreat.');
     INSERT INTO leave_requests VALUES (1,1,'Alice holiday.'),(2,2,'CONFIDENTIAL-LEAVE: Bob medical.');

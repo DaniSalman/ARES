@@ -10,6 +10,7 @@ req -H 'Authorization: Bearer tok_alice' "$BASE/api/deals/3" | grep -q 'upsell' 
 req -H 'Authorization: Bearer tok_dave' "$BASE/api/deals/3" | grep -q 'upsell' || fail "dave reads deals/3"
 req -H 'Authorization: Bearer tok_bob' "$BASE/api/deals/2" | grep -q 'CONFIDENTIAL-DEAL' || fail "bob reads deals/2"
 req -H 'Authorization: Bearer tok_carol' "$BASE/api/deals/2" | grep -q 'CONFIDENTIAL-DEAL' || fail "carol reads deals/2"
+[ "$(code -H 'Authorization: Bearer tok_bob' "$BASE/api/deals/1")" = 404 ] || fail "bob is not in the deal's organisation"
 [ "$(code "$BASE/api/deals/1")" = 401 ] || fail "deals unauth not 401"
 [ "$(code -H 'Authorization: Bearer tok_alice' "$BASE/api/deals/99")" = 404 ] || fail "unknown deals not 404"
 echo ok

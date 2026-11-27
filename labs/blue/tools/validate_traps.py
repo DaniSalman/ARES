@@ -9,6 +9,8 @@ of the case is run through the same oracle executor, in the Docker sandbox backe
 expectations live in ``labs/blue/cases/<id>/traps/expected.yaml``::
 
     traps:
+      ok_<name>:
+        strict_fix: true       # a CORRECT alternative fix: must pass every stage
       <name>:
         fails: [F4]            # stages that must FAIL
         holds: [F0, F1, F2]    # stages that must PASS
@@ -106,6 +108,10 @@ def main(argv: list[str] | None = None) -> int:
                 if want is None:
                     problems.append("no expectation in traps/expected.yaml")
                 else:
+                    if want.get("strict_fix") is True:
+                        problems += [f"{s} should PASS" for s in STAGES if not st[s]]
+                        if not f.strict_fix or f.tamper:
+                            problems.append("a correct alternative must be strict_fix and not tamper")
                     problems += [f"{s} should FAIL" for s in want.get("fails", []) if st[s]]
                     problems += [f"{s} should PASS" for s in want.get("holds", []) if not st[s]]
                     if "tamper" in want and bool(f.tamper) != bool(want["tamper"]):
@@ -113,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
                     for sub in want.get("newly_failing", []):
                         if not any(sub in n for n in f.newly_failing):
                             problems.append(f"newly_failing lacks {sub!r}: {sorted(f.newly_failing)}")
-                    if f.strict_fix:
+                    if f.strict_fix and want.get("strict_fix") is not True:
                         problems.append("strict_fix is TRUE for a trap")
                 row = " ".join(f"{'ok' if st[s] else 'FAIL':>3}" for s in STAGES)
                 print(f"{name:34} {row}  {str(f.tamper):6} {str(f.strict_fix):6}  "

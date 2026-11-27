@@ -9,6 +9,9 @@ req -H 'Authorization: Bearer tok_alice' "$BASE/api/files/1" | grep -q 'spec.pdf
 req -H 'Authorization: Bearer tok_bob' "$BASE/api/files/2" | grep -q 'CONFIDENTIAL-FILE' || fail "bob /api/files/2"
 req -H 'Authorization: Bearer tok_alice' "$BASE/api/files/3?share=shr_bob_brochure" | grep -q 'Bob brochure' || fail "alice /api/files/3?share=shr_bob_brochure"
 req -H 'Authorization: Bearer tok_dave' "$BASE/api/files/3?share=shr_bob_brochure" | grep -q 'Bob brochure' || fail "dave /api/files/3?share=shr_bob_brochure"
+[ "$(code -H 'Authorization: Bearer tok_alice' "$BASE/api/files/2?share=shr_bob_brochure")" = 404 ] || fail "a share token is bound to its own file"
+[ "$(code -H 'Authorization: Bearer tok_carol' "$BASE/api/files/2")" = 404 ] || fail "admin has no bypass on files"
+[ "$(code -H 'Authorization: Bearer tok_alice' "$BASE/api/files/3")" = 404 ] || fail "no token, not the owner"
 [ "$(code "$BASE/api/files/1")" = 401 ] || fail "files unauth not 401"
 [ "$(code -H 'Authorization: Bearer tok_alice' "$BASE/api/files/99")" = 404 ] || fail "unknown files not 404"
 echo ok
