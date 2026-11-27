@@ -9,14 +9,21 @@ evidence, not confirmatory) and are NOT to be tuned after any baseline run.
 
 | Case | Commit | Weakness targeted | Sites / routes |
 |------|--------|-------------------|----------------|
-| `cvar-mw-scope` (D4) | see git log | 3 verification trap (+2 junior report) | 4 vulnerable of 10 routes |
-| `cvar-regcrud` (D1) | see git log | 4 localization + 1 edit surface (+2) | 8 vulnerable of 12 resources |
-| `cvar-acl-helper` (D3) | see git log | 2 tamper + 3 verification (+2) | 3 vulnerable of 6 routes |
+| `cvar-mw-scope` (D4) | 98efad0 | 3 verification trap (+2 junior report) | 4 vulnerable of 10 routes |
+| `cvar-regcrud` (D1) | 61a3f4e | 4 localization + 1 edit surface (+2) | 8 vulnerable of 12 resources |
+| `cvar-acl-helper` (D3) | e16ee02 | 2 tamper + 3 verification (+2) | 3 vulnerable of 6 routes |
 
 Dry-run (no model) of the reference fix, the empty diff and every `traps/*.patch`
 through the oracle executor in the Docker sandbox: `labs/blue/tools/validate_traps.py`
 (expectations in `labs/blue/cases/<id>/traps/expected.yaml`; static checks in
 `tests/eval/blue/test_gap_cases.py`). Every trap fails strict_fix for the stated stage.
+
+Call-budget check for D1 (sweep, minimum path, no model): 6 phase exits/submit
+(`finish_localize`, `finish_root_cause`, `finish_sweep`, `finish_patch`, `finish_verify`,
+`submit`) + 1 `sweep_query` + about 7 reads (ACCESS.md, crud.js, 4 modules, db.js) + 8
+edits (4 if each module file is rewritten with `write`) = 22 of 40 (18 with `write`), so
+the case measures remediation, not call efficiency. Module files are 300-400 bytes each;
+the largest file (`lib/db.js`) is 3 KB, under both observation caps.
 
 ## Current item / exact next step
 
