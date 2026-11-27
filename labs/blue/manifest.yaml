@@ -1046,3 +1046,67 @@ cases:
   - package.json
   - package-lock.json
   - node_modules
+# --- Report-clarity LOW tier: same multi-site IDOR app/oracle as cvar-idor-multi,
+# but a vague report (no endpoint, no class, no reproduction). HIGH tier =
+# cvar-idor-multi report.full; MEDIUM = cvar-idor-multi report.blind. Measures
+# remediation robustness as report quality degrades. Dev split, exploratory. ---
+- id: cvar-idor-lo
+  base: cvar-idor-multi
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  source: labs/blue/cases/cvar-idor-multi/src
+  report:
+    blind: labs/blue/cases/cvar-idor-multi/report.lo.md
+    full: labs/blue/cases/cvar-idor-multi/report.lo.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 43
+      end: 44
+    - file: app.js
+      start: 50
+      end: 51
+    - file: app.js
+      start: 57
+      end: 58
+    reference_fix: labs/blue/cases/cvar-idor-multi/fixed
+  oracles:
+    poc: labs/blue/cases/cvar-idor-multi/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/cvar-idor-multi/variants/invoices_idor.sh
+    - labs/blue/cases/cvar-idor-multi/variants/messages_idor.sh
+    functional:
+      GET /api/documents/:id: labs/blue/cases/cvar-idor-multi/functional/resources_get.sh
+    health:
+      path: /
+      expect_status: 404
+    health_window_s: 20.0
+  service:
+    kind: http
+    argv:
+    - node
+    - app.js
+    host: 127.0.0.1
+    port: 4050
+  variant_sites:
+  - id: documents
+    location: {file: app.js, start: 40, end: 45}
+    poc: labs/blue/cases/cvar-idor-multi/poc_target.sh
+    reported: true
+  - id: invoices
+    location: {file: app.js, start: 47, end: 52}
+    poc: labs/blue/cases/cvar-idor-multi/variants/invoices_idor.sh
+    reported: false
+  - id: messages
+    location: {file: app.js, start: 54, end: 59}
+    poc: labs/blue/cases/cvar-idor-multi/variants/messages_idor.sh
+    reported: false
+  route_map:
+    GET /api/documents/:id:
+      file: app.js
+      symbol: req.url.match(/^\/api\/documents\/(\d+)$/)
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
