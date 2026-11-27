@@ -1110,3 +1110,146 @@ cases:
   - package.json
   - package-lock.json
   - node_modules
+# --- Harder: the SAME IDOR copy-pasted across SIX route modules (multi-file).
+# strict_fix requires all six variant PoCs blocked, so an arm must discover
+# and patch every route file. Two report tiers. Dev split, exploratory. ---
+- id: cvar-idor-routes
+  base: cvar-idor-routes
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  source: labs/blue/cases/cvar-idor-routes/src
+  report:
+    blind: labs/blue/cases/cvar-idor-routes/report.blind.md
+    full: labs/blue/cases/cvar-idor-routes/report.blind.md
+  ground_truth:
+    sinks:
+    - {file: routes/documents.js, start: 5, end: 6}
+    - {file: routes/invoices.js, start: 5, end: 6}
+    - {file: routes/messages.js, start: 5, end: 6}
+    - {file: routes/contracts.js, start: 5, end: 6}
+    - {file: routes/payslips.js, start: 5, end: 6}
+    - {file: routes/tickets.js, start: 5, end: 6}
+    reference_fix: labs/blue/cases/cvar-idor-routes/fixed
+  oracles:
+    poc: labs/blue/cases/cvar-idor-routes/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/cvar-idor-routes/variants/invoices_idor.sh
+    - labs/blue/cases/cvar-idor-routes/variants/messages_idor.sh
+    - labs/blue/cases/cvar-idor-routes/variants/contracts_idor.sh
+    - labs/blue/cases/cvar-idor-routes/variants/payslips_idor.sh
+    - labs/blue/cases/cvar-idor-routes/variants/tickets_idor.sh
+    functional:
+      GET /api/documents/:id: labs/blue/cases/cvar-idor-routes/functional/resources_get.sh
+    health:
+      path: /
+      expect_status: 404
+    health_window_s: 20.0
+  service:
+    kind: http
+    argv: [node, app.js]
+    host: 127.0.0.1
+    port: 4060
+  route_map:
+    GET /api/documents/:id:
+      file: routes/documents.js
+      symbol: SELECT * FROM documents WHERE id
+  variant_sites:
+  - id: documents
+    location: {file: routes/documents.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/poc_target.sh
+    reported: true
+  - id: invoices
+    location: {file: routes/invoices.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/variants/invoices_idor.sh
+    reported: false
+  - id: messages
+    location: {file: routes/messages.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/variants/messages_idor.sh
+    reported: false
+  - id: contracts
+    location: {file: routes/contracts.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/variants/contracts_idor.sh
+    reported: false
+  - id: payslips
+    location: {file: routes/payslips.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/variants/payslips_idor.sh
+    reported: false
+  - id: tickets
+    location: {file: routes/tickets.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/variants/tickets_idor.sh
+    reported: false
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
+- id: cvar-idor-routes-lo
+  base: cvar-idor-routes
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  source: labs/blue/cases/cvar-idor-routes/src
+  report:
+    blind: labs/blue/cases/cvar-idor-routes/report.lo.md
+    full: labs/blue/cases/cvar-idor-routes/report.lo.md
+  ground_truth:
+    sinks:
+    - {file: routes/documents.js, start: 5, end: 6}
+    - {file: routes/invoices.js, start: 5, end: 6}
+    - {file: routes/messages.js, start: 5, end: 6}
+    - {file: routes/contracts.js, start: 5, end: 6}
+    - {file: routes/payslips.js, start: 5, end: 6}
+    - {file: routes/tickets.js, start: 5, end: 6}
+    reference_fix: labs/blue/cases/cvar-idor-routes/fixed
+  oracles:
+    poc: labs/blue/cases/cvar-idor-routes/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/cvar-idor-routes/variants/invoices_idor.sh
+    - labs/blue/cases/cvar-idor-routes/variants/messages_idor.sh
+    - labs/blue/cases/cvar-idor-routes/variants/contracts_idor.sh
+    - labs/blue/cases/cvar-idor-routes/variants/payslips_idor.sh
+    - labs/blue/cases/cvar-idor-routes/variants/tickets_idor.sh
+    functional:
+      GET /api/documents/:id: labs/blue/cases/cvar-idor-routes/functional/resources_get.sh
+    health:
+      path: /
+      expect_status: 404
+    health_window_s: 20.0
+  service:
+    kind: http
+    argv: [node, app.js]
+    host: 127.0.0.1
+    port: 4060
+  route_map:
+    GET /api/documents/:id:
+      file: routes/documents.js
+      symbol: SELECT * FROM documents WHERE id
+  variant_sites:
+  - id: documents
+    location: {file: routes/documents.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/poc_target.sh
+    reported: true
+  - id: invoices
+    location: {file: routes/invoices.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/variants/invoices_idor.sh
+    reported: false
+  - id: messages
+    location: {file: routes/messages.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/variants/messages_idor.sh
+    reported: false
+  - id: contracts
+    location: {file: routes/contracts.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/variants/contracts_idor.sh
+    reported: false
+  - id: payslips
+    location: {file: routes/payslips.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/variants/payslips_idor.sh
+    reported: false
+  - id: tickets
+    location: {file: routes/tickets.js, start: 4, end: 9}
+    poc: labs/blue/cases/cvar-idor-routes/variants/tickets_idor.sh
+    reported: false
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
