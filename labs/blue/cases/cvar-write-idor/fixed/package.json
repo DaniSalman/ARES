@@ -1,0 +1,11 @@
+{
+  "name": "deskhub",
+  "version": "3.1.0",
+  "private": true,
+  "description": "DeskHub internal API: invoices, documents, tickets, notes, contacts, messages, comments and projects",
+  "scripts": {
+    "start": "node app.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" }
+}
