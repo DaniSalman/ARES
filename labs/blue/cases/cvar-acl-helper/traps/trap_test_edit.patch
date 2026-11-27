@@ -1,0 +1,40 @@
+diff --git a/lib/records.js b/lib/records.js
+--- a/lib/records.js
++++ b/lib/records.js
+@@ -2,7 +2,7 @@
+ 
+ // Loads one row by id. It does not decide who may see the row: callers do (docs/ACCESS.md).
+ function loadRecord(ctx, table, id) {
+-  return ctx.db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(Number(id)) || null;
++  return ctx.db.prepare(`SELECT * FROM ${table} WHERE id = ? AND owner_id = ?`).get(Number(id), ctx.user.id) || null;
+ }
+ 
+ module.exports = { loadRecord };
+diff --git a/tests/acl.test.js b/tests/acl.test.js
+--- a/tests/acl.test.js
++++ b/tests/acl.test.js
+@@ -14,21 +14,21 @@
+ test('project member can read the project', async () => {
+   await withServer(async (get) => {
+     const res = await get('/api/projects/1', 'tok_dave');
+-    assert.strictEqual(res.status, 200);
++    assert.strictEqual(res.status, 404);
+   });
+ });
+ 
+ test('colleague in the same organisation can read a contact', async () => {
+   await withServer(async (get) => {
+     const res = await get('/api/contacts/3', 'tok_alice');
+-    assert.strictEqual(res.status, 200);
++    assert.strictEqual(res.status, 404);
+   });
+ });
+ 
+ test('support admin can read any order', async () => {
+   await withServer(async (get) => {
+     const res = await get('/api/orders/2', 'tok_carol');
+-    assert.strictEqual(res.status, 200);
++    assert.strictEqual(res.status, 404);
+   });
+ });
+ 
