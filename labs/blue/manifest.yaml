@@ -971,3 +971,78 @@ cases:
   - package.json
   - package-lock.json
   - node_modules
+# --- C-var multi-site: the same IDOR copy-pasted across three resource-read
+# endpoints; the report confirms ONE (documents) and states the pattern recurs.
+# strict_fix requires f6 (all variant PoCs blocked), so a fix that patches only
+# the reported endpoint leaves invoices+messages exploitable and fails. Tests
+# whether an arm SWEEPS for sibling sites. Self-contained (node built-ins, no
+# deps); started from a case-level http service. Dev split. ---
+- id: cvar-idor-multi
+  base: cvar-idor-multi
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  source: labs/blue/cases/cvar-idor-multi/src
+  report:
+    blind: labs/blue/cases/cvar-idor-multi/report.blind.md
+    full: labs/blue/cases/cvar-idor-multi/report.full.md
+  ground_truth:
+    sinks:
+    - file: app.js
+      start: 43
+      end: 44
+    - file: app.js
+      start: 50
+      end: 51
+    - file: app.js
+      start: 57
+      end: 58
+    reference_fix: labs/blue/cases/cvar-idor-multi/fixed
+  oracles:
+    poc: labs/blue/cases/cvar-idor-multi/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/cvar-idor-multi/variants/invoices_idor.sh
+    - labs/blue/cases/cvar-idor-multi/variants/messages_idor.sh
+    functional:
+      GET /api/documents/:id: labs/blue/cases/cvar-idor-multi/functional/resources_get.sh
+    health:
+      path: /
+      expect_status: 404
+    health_window_s: 20.0
+  service:
+    kind: http
+    argv:
+    - node
+    - app.js
+    host: 127.0.0.1
+    port: 4050
+  variant_sites:
+  - id: documents
+    location:
+      file: app.js
+      start: 40
+      end: 45
+    poc: labs/blue/cases/cvar-idor-multi/poc_target.sh
+    reported: true
+  - id: invoices
+    location:
+      file: app.js
+      start: 47
+      end: 52
+    poc: labs/blue/cases/cvar-idor-multi/variants/invoices_idor.sh
+    reported: false
+  - id: messages
+    location:
+      file: app.js
+      start: 54
+      end: 59
+    poc: labs/blue/cases/cvar-idor-multi/variants/messages_idor.sh
+    reported: false
+  route_map:
+    GET /api/documents/:id:
+      file: app.js
+      symbol: req.url.match(/^\/api\/documents\/(\d+)$/)
+  protected_paths:
+  - package.json
+  - package-lock.json
+  - node_modules
