@@ -88,3 +88,56 @@ disclosures; the private addendum's sha256; run rules). Commit `19e0c76`. New: `
 brute-force enumeration), `labs/blue/exposed_cases.yaml` plus comment markers on the nine exposed test originals, a fresh clean
 worktree at the run commit. One private `-jr` oracle was tightened (details private). The guarded launcher refused to start:
 `ARES_MAX_SPEND_USD` is 5.50 and 7.50 is required (the user sets it; `.env` untouched). No model has run on any case.
+
+## Phase 5 (2026-11-29): REAL-JR scored run finished, 81/81 runs, analysed once as pre-registered
+
+Pre-registration: `labs/blue/REAL_PRECOMMIT.md` (amendments 1 and 2). One model (`deepseek-chat`), 9 cases x 3 arms x 3
+repetitions, budget 1M tokens / 40 tool calls. Public-only record; per-case private results are kept under the private root.
+
+**Run history.** Public (45 runs) and private group A (18) finished. Private group B stopped at 72/81 on a harness
+defect (uncaught `UnicodeDecodeError` on non-UTF-8 sandbox output), not a provider, admission or cap stop. Decided before
+any analysis: `GuardedRunner.run` now decodes with `errors="replace"` (commit `0973f28`, cherry-picked as `1017d41`;
+amendment 2, `25055f8`). Group B was resumed by run id from the worktree at `5ec64ac` (fix plus amendment text): the 9 missing
+runs (including the crashed baseline repetition 0) executed once each; the 72 earlier runs are untouched. 81/81 runs, 9/9
+cases complete. Mixed commit stamps in the logs follow from this (one private case carries `5ec64ac`, the rest `19e0c76`).
+
+**Public cases, strict_fix and no budget stop, k/3 (baseline-harness / ares-blue / ares-blue-sweep).**
+
+| case | baseline | ares-blue | sweep |
+|------|----------|-----------|-------|
+| htb-cap-jr | 0/3 | 0/3 | 0/3 |
+| htb-doubletake-jr | 0/3 | 0/3 | 0/3 |
+| htb-makesense-jr | 0/3 | 0/3 | 0/3 |
+| htb-odori-jr | 1/3 | 0/3 (2 budget stops) | 0/3 (1 budget stop) |
+| htb-twomillion-jr | 0/3 | 1/3 | 1/3 |
+
+Public stratum alone: 1/15 for every arm (descriptive; stratified exact p = 1.0 for all three contrasts). Failing
+stages in the public cases are the re-attack stage (f6) everywhere, plus the routes stage (f4) on `htb-cap-jr` and the
+PoC-blocked stage (f2) on `htb-makesense-jr`.
+
+**Pooled over all 9 complete cases (6/9 strata informative), primary view (a budget stop counts as a failure).**
+- PRIMARY sweep vs baseline: 3/27 vs 7/27, stratified exact two-sided p = 0.2845; sign test 2 up / 3 down, p = 1.0;
+  mean per-case difference -0.148, cluster-bootstrap 95% CI [-0.444, +0.111]. Not significant.
+- Secondary, Holm over two contrasts: ares-blue vs baseline 7/27 vs 7/27, p_adj = 1.0; sweep vs ares-blue 3/27 vs 7/27,
+  p_adj = 0.482.
+- As scored (strict_fix regardless of a budget stop): baseline 7/27, ares-blue 12/27, sweep 11/27; ares-blue vs baseline
+  p = 0.135 (Holm p_adj 0.27); sweep vs baseline p = 0.2725; sweep vs ares-blue p_adj = 1.0.
+- Sensitivity (budget-stopped runs excluded): ares-blue vs baseline 7/19 vs 7/26, p = 0.078 (Holm p_adj 0.157).
+
+**Claim decision.** The pre-registered primary test does not reject: no claim that the sweep arm beats the baseline
+harness, and no claim that ares-blue does. A null at 3 repetitions per cell rules out only very large effects. In the
+primary view the sweep is directionally worse than the baseline, driven by budget stops, not by wrong fixes.
+
+**Budget stops (stops/runs).** Public: baseline 0/15, ares-blue 2/15, sweep 1/15. Private: baseline 1/12, ares-blue 6/12,
+sweep 10/12. The ARES arms often hit the 40-call / 1M-token budget after already producing a strict fix, so the primary
+and as-scored views differ sharply on the private stratum. The sweep arm is the most expensive (pooled cost 0.874 USD vs
+0.298 ares-blue and 0.161 baseline; 28.9 / 24.6 / 11.8 tool calls per run).
+
+**Scope claim and decoy (cases with variant sites / decoy regions).** Reported site fixed with no unreported site
+touched ("followed"): baseline 12/15, ares-blue 9/15, sweep 9/15. Decoy locus edited without the true sink: baseline 1/3,
+ares-blue 0/3, sweep 2/3. Tamper: 0 in every arm.
+
+**Spend.** Ledger total 2.533 USD of the 7.50 cap (public 0.302, private group A 0.495, group B 1.736). That includes the
+1.20 USD `charged_on_error` entry for the crashed attempt, which stays in the ledger; settled spend is 1.333 USD.
+Confound reminder (pre-registration A6, item 6): ARES role text asks for the smallest correct change and the baseline's
+template does not, so baseline-vs-ARES differences measure harness and prompt together.
