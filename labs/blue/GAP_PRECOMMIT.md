@@ -666,3 +666,39 @@ the 4.00 cap and 2.06 recorded, attempts are admitted only until recorded spend 
 of real spend remain: R4 fits with a thin margin (0.67 estimated; the sweep arm's p90 per-run cost would push
 it to about 0.75), R5 cannot run. Running R4 and R5 with a 15 % margin needs a cap of at least
 2.06 + 1.15 x 1.7 + 1.20 = 5.2 USD (5.5 recommended). Raising the cap is the operator's decision.
+
+---
+
+## Pre-run amendment 2 to R4/R5 (2026-11-28, after QA's READY ratings, BEFORE any R4 or R5 scored run)
+
+Supersedes the round-4 and round-5 text above where they differ. No model has run on either case. Operator
+decisions relayed by the coordinator; the spend-cap value is the user's call and is recorded separately below.
+
+1. **R5 is scored REGARDLESS of R4's outcome.** This replaces "R5 is scored only if R4 meets the nominal
+   rule" in the round-5 section. Reasons: R4 alone has low power (37% to 67% at the stated effect sizes), an
+   independent second case is the replication requirement, and the `ares-blue-phased` control arm is
+   informative whatever R4 shows. R5 is still built, pinned and run without editing any case in between and
+   without using R4's traces to change anything about R5.
+2. **Claim rule.** A gap is CLAIMED only if BOTH R4 and R5 independently meet the nominal rule (sweep vs
+   baseline, one-sided Fisher exact, p < 0.05 and sweep - baseline >= 5 of 15, the nominal row of the R4
+   amendment-1 table). The corrected row (alpha = 0.05/7) is reported for each case as well; a claim that does
+   not survive correction is labelled as such.
+3. **Pooled secondary (descriptive, not a claim criterion):** `ares-blue-sweep` vs `baseline-harness` pooled over
+   R4 and R5 (30 repetitions per arm over two cases), a stratified one-sided test with the case as the
+   stratum: the exact conditional (hypergeometric convolution) test, reported next to the Cochran-Mantel-Haenszel
+   estimate of the common odds ratio. Also reported descriptively: `ares-blue-sweep` vs `ares-blue-phased`
+   (R5 only) and the arms' strict_fix over every round, cumulatively.
+4. **Disclosed caveat: these cases do NOT test the call budget.** QA verified that a one-call Python bulk fix
+   (a script that copies each GET handler's owner condition into the matching PUT) passes both cases. A run
+   that finds the six sites at all can therefore fix every one of them in a single call, and the 40-call
+   budget is not a binding resource for a model that knows to do it. The cases test whether an arm *finds and
+   decides to fix* every same-shape sibling, not call efficiency, and the earlier sweep budget stops are a
+   cost of that arm's long read-heavy path, not of the edit surface.
+5. **Order and stop rule.** R4 first, then R5, sequentially, each from a clean tree, each exactly as
+   pre-registered (`--out eval-out/gap-r4`, then `eval-out/gap-r5`). If the provider returns an
+   insufficient-balance error or the spend admission guard refuses attempts, the run STOPS, every completed
+   run stays in the log, and the stop is reported before anything is retried.
+6. **Spend cap.** The pre-registered cap is the value of `ARES_MAX_SPEND_USD`; the operator asked for 5.50 USD
+   (R4 about 0.67 USD, R5 about 1.0 USD, a 1.20 USD worst-case reservation per attempt, 2.06 USD already
+   recorded). The cap value is an operator setting, not a design parameter; the run uses whatever the
+   operator has set in `.env`, and the run log records it.
