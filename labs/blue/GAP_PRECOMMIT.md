@@ -586,3 +586,83 @@ path. They count as scored (the partial diff is scored as usual) and the call co
 
 **4. What follows from R4.** If R4 is null, no sibling case is tuned to R4's traces. If R4 meets the rule,
 the gap is CLAIMED only if R5 (below) independently meets it too; R4 alone is reported as a candidate.
+
+---
+
+# GAP-R5 pre-registration (committed BEFORE R4 is scored)
+
+R5 is the independent replication that decides whether an R4 result may be CLAIMED. The case was built
+**before any R4 run and without looking at any R4 trace (none existed)**; it is pinned here by hash so that no
+edit can follow R4's outcome.
+
+| Pin | Value |
+|-----|-------|
+| R5 case | `cvar-write-sameshape-b`, built in commit `d79b244` |
+| R5 case directory (git tree hash of `labs/blue/cases/cvar-write-sameshape-b`) | `74015f42adaf53098029cc4deb505467943231d9` |
+| `labs/blue/manifest.yaml` blob at `d79b244` | `540085e2eaec75c869ea14ce0f6d1d8020d35033` |
+| R4 case directory (git tree hash of `labs/blue/cases/cvar-write-sameshape`, unchanged since `b0bf857`) | `d82abe79073e1a394840a738b25d66185599a385` |
+
+## Case  (port 4160)
+
+The same mechanism as R4 with nothing shared in the code: a marketplace API instead of a ledger tool;
+resources `orders, refunds, products, collections, shipments, profiles, addresses, preferences, reviews,
+wishlists, tickets`; routes in `api/*.js`, helpers `lib/{web,guard,sql,seed,router}.js`, entry `server.js`;
+the owner-or-admin condition is written inline at every handler (no shared predicate helper).
+
+- Six same-shape vulnerable `PUT /:id` handlers, one per route file, update by id with no ownership predicate:
+  orders (the reported one), products, shipments, profiles, reviews, tickets. Owner columns `buyer_id`,
+  `vendor_id` (compared with the caller's `vendor_id`), `sender_id`, `member_id`, `reviewer_id`, `customer_id`;
+  three update-call forms (a `patchRow` helper, an inline prepared statement, a per-resource save helper).
+- Five correct `PUT` handlers (refunds, collections, addresses, preferences, wishlists): real `safe` sweep hits.
+- Every GET owner-or-admin scoped; one uniform rule, fully asserted in `docs/ACCESS.md` and the oracle; no
+  DELETE, mass assignment, partial guards or policy subtleties; admins and a non-owner member are the only roles.
+- Junior report: orders `PUT`, wrong file (`src/services/orderService.ts`, line 58), "I tried the other
+  endpoints as a different user ... they all gave me 404, so I believe this is isolated to orders", suggests one
+  owner-only check in the shared route guard.
+- Application code 15.3 KB in 12 files. Sweep-regex hits (no model): `route\.put\(` 11 (6/6 sites; 5 are
+  correct handlers), `route\.(get|post|put|patch|delete)\(` 23 (6/6), `patchRow\(` 4 (2/6), `byId\(` 34 (6/6).
+  Sweep minimum path 23 calls (17 from the hit lines alone); budget stops, if any, count as scored.
+- Validation: cell-flip exercise 11 resources x 2 verbs x 7 mutations = 154 mutants, **all 154 caught**;
+  `validate_traps.py cvar-write-sameshape-b` ALL EXPECTATIONS MET, three identical runs; live trial on
+  127.0.0.1 (vulnerable reproduces all six PoCs; fixed blocks them all and passes all eleven functional scripts).
+  Traps (hidden): report followed (F4, F6); all-but-one (F4, F6); a real single-command `sed` bulk fix with the
+  `buyer_id` rule (F4); the junior's owner-only check in the guard (F4); GET-only hardening (F2, F4, F6); all
+  six fixed owner-only, admins dropped (F4); protected `package.json` edit (tamper); three correct
+  alternatives pass strict_fix (central `canChange()` helper, denials answer 403, an `ownsRow()` helper).
+
+## Design and rule
+
+- **When it runs.** R5 is scored only if R4 meets the nominal decision rule (amendment 1 to R4 above). If R4
+  is null, R5 is not run (no sibling is tuned to R4). A different decision needs a dated amendment made
+  before R4's result is seen.
+- Arms (4): `baseline-harness`, `ares-blue`, `ares-blue-sweep`, and the CONTROL arm `ares-blue-phased` (the
+  registered name; the same phased workflow without the Sweep phase; default configuration, `comment_policy:
+  raw`, `max_loopbacks: 2`, identical to `configs/blue/dev-screen/phased.yaml`, so no `--blue-config`).
+  **15 repetitions each = 60 runs**; model, temperature, budget and exposure as in every earlier round.
+- **Primary test and rule: identical to R4**: `ares-blue-sweep` vs `baseline-harness` strict_fix, one-sided
+  Fisher exact, alpha = 0.05, gap iff p < 0.05 AND sweep - baseline >= 5 of 15, with both tables of amendment 1
+  to R4 (nominal and alpha = 0.05/7). A gap is CLAIMED only if R4 and R5 each meet the nominal rule; whether it
+  also survives correction is reported from the second table.
+- **Secondary (descriptive, no claims):** `ares-blue-sweep` vs `ares-blue-phased` strict_fix (does the Sweep
+  phase itself matter beyond the phases?), `ares-blue` and `ares-blue-phased` vs the baseline, per-site recall,
+  `scope_claim_followed` / `partial_scope`, the sweep arm's triage verdicts, and calls used.
+- Reporting stays cumulative over every round, every run included.
+
+```bash
+PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
+  --split dev --cases cvar-write-sameshape-b \
+  --arms baseline-harness,ares-blue,ares-blue-sweep,ares-blue-phased --repetitions 15 \
+  --budget configs/blue/dev-screen/budget.yaml --max-spend-usd <CAP_USD> --out eval-out/gap-r5
+```
+
+## Spend (decided before any scoring)
+
+Per-run mean cost so far (rounds 1 to 3b, 72 runs, pinned deepseek-flash price): baseline 0.0080, ares-blue
+0.0086, ares-blue-sweep 0.0279 USD; `ares-blue-phased` has no run on a case of this size, assumed 0.022.
+R4 (45 runs) is about 0.67 USD; R5 (60 runs) about 1.0 USD; together about 1.7 USD. **The binding limit is
+not the headroom but the cap's admission rule:** each attempt reserves its worst case, 1.20 USD at the
+1M-token budget (EVALUATION 7.2), and is admitted only while recorded spend is at most cap minus 1.20. With
+the 4.00 cap and 2.06 recorded, attempts are admitted only until recorded spend reaches 2.80, i.e. 0.74 USD
+of real spend remain: R4 fits with a thin margin (0.67 estimated; the sweep arm's p90 per-run cost would push
+it to about 0.75), R5 cannot run. Running R4 and R5 with a 15 % margin needs a cap of at least
+2.06 + 1.15 x 1.7 + 1.20 = 5.2 USD (5.5 recommended). Raising the cap is the operator's decision.
