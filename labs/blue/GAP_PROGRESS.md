@@ -108,6 +108,15 @@ predicate helper; six same-shape PUT IDORs, five correct PUTs). Built without an
 Validated: 154/154 cell-flip mutants caught, validate_traps ALL EXPECTATIONS MET (three identical runs), live
 trial on 127.0.0.1, sweep minimum path 23 calls (17 from hit lines). Pre-registration: GAP_PRECOMMIT round 5.
 
+### R4/R5 status (2026-11-28): amendment 2 committed (eb96690); NOT yet scored
+
+Pre-run amendment 2 (R5 always runs; a gap is claimed only if both R4 and R5 meet the nominal rule; pooled
+stratified secondary; one-call-bulk-fix caveat) is committed before any scoring. `eval-out/gap-r4` and
+`eval-out/gap-r5` do not exist: no R4 or R5 run was started. Blocker: the spend cap in `.env` is still 4.00; the
+change to 5.50 that the coordinator relayed was refused by the permission layer (a `.env` edit needs the user's
+own approval, which an agent message cannot supply). Under 4.00 only about 0.74 USD of real spend is admitted,
+which fits R4 barely and cannot fit R5, so nothing was run.
+
 ## Remaining / not built
 
 - D5 `cvar-ledger` (combined): only if D1/D3/D4 show signal. Not built.
