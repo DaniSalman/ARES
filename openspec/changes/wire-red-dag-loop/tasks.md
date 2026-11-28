@@ -36,33 +36,33 @@
 
 ## 3. Graph digest (G3b) — read builder
 
-- [ ] 3.1 Add `graph_digest(task_id) -> str` (in `store.py` or `digest.py`): goal + verified
+- [x] 3.1 Add `graph_digest(task_id) -> str` (in `store.py` or `digest.py`): goal + verified
   facts + open/pending intents (with justifying facts) + active hints, StripMeta (no internal
   scores), size-capped. Verify `tests/test_graph_digest.py` asserts the digest names the goal
   and an observed fact, omits a dismissed fact, and respects the cap.
 
 ## 4. Engine integration (G3a + hybrid context)
 
-- [ ] 4.1 In `src/ares/red/sdk_engine.py` open a per-run `Store` (temp path by default,
+- [x] 4.1 In `src/ares/red/sdk_engine.py` open a per-run `Store` (temp path by default,
   configurable), seed an `origin` fact from the briefing + a `goal` node from the objective.
   Verify a test asserts a run creates the store with the seeded origin/goal.
-- [ ] 4.2 Make the tool bodies write to the graph: `run_command` observations → `record_fact`
+- [x] 4.2 Make the tool bodies write to the graph: `run_command` observations → `record_fact`
   (observed, command as evidence); a proposed probe → a grounded `intent` authorized before
   execution; `emit_finding` → `record_finding` (confirmer unchanged). Verify tests (fake model
   scripted to one IDOR flow) assert the graph holds the facts, the intent, and the confirmed
   finding after a run.
-- [ ] 4.3 Replace the per-round context assembly so the model input = `graph_digest(task_id)`
+- [x] 4.3 Replace the per-round context assembly so the model input = `graph_digest(task_id)`
   + a bounded recent-transcript tail (hybrid), not the whole `messages` list. Verify a test
   asserts the assembled input contains the goal + a verified fact and is bounded. Leave
   `CustomReActEngine` transcript-only (the no-graph A/B baseline).
 
 ## 5. Configurable in-scope target (end-to-end enabler)
 
-- [ ] 5.1 In `src/ares/red/targets.py` add a configurable target descriptor (host/base-url +
+- [x] 5.1 In `src/ares/red/targets.py` add a configurable target descriptor (host/base-url +
   identities + health check) beside `start_lab001`, e.g. a Juice-Shop descriptor reachable by
   config, with the health check and teardown. Verify a test (monkeypatched, no real server)
   asserts the descriptor builds a `Target` whose host is passed to the scope guard.
-- [ ] 5.2 In `src/ares/cli.py` let `run-red --target <name>` resolve a configured target (keep
+- [x] 5.2 In `src/ares/cli.py` let `run-red --target <name>` resolve a configured target (keep
   `lab001` working). The target host must be on the allowlist or the first command is refused
   (unchanged). Verify `tests/test_cli.py` asserts an unknown target errors and a configured one
   resolves; a scope test asserts an out-of-allowlist host is refused.
