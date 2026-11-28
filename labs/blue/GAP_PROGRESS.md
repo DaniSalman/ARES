@@ -495,5 +495,5 @@ R4 per-run evidence (trace-derived; nothing about R5 was changed after reading i
 Read-out (descriptive): in this case the sweep arm's enumeration converted into all-site fixes in 15/15 runs
 against 12/15 for the baseline's optional audit, a +3 difference (p = 0.112): below both the pre-registered
 difference (5) and significance, so no gap is declared; the cumulative record continues to include every run.
-The R4 baseline (12/15) is higher than in any earlier round (3/6 on the closest case, `cvar-write-idor-plain`),
-which is why the pre-registered rule could not be met (no gap possible for k >= 11).
+The R4 baseline (12/15, 80%) is far above its rate on the closest earlier case (`cvar-write-idor-plain`: 3/6)
+and with k >= 11 the pre-registered rule cannot be met at all (no gap possible).
