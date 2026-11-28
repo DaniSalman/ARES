@@ -1,0 +1,92 @@
+"""Tests for exploration-node persistence, state/edge legality, and anchors."""
+
+import pytest
+
+from ares.red.graph.lineage import IllegalEdge
+from ares.red.graph.states import IllegalTransition
+from ares.red.graph.store import Store
+from ares.red.graph.types import AssetType, EdgeRelation, NodeKind
+
+
+def test_nodes_persist_by_kind(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        goal = store.add_node("r1", NodeKind.GOAL, state="open", label="prove IDOR")
+        intent = store.add_node("r1", NodeKind.INTENT, state="open")
+        fact = store.add_node("r1", NodeKind.FACT, label="param id reflects")
+
+        assert store.get_node(goal)["kind"] == "goal"
+        assert store.get_node(intent)["kind"] == "intent"
+        assert [n["id"] for n in store.nodes_by_kind("r1", NodeKind.FACT)] == [fact]
+
+
+def test_illegal_state_change_is_rejected(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        intent = store.add_node("r1", NodeKind.INTENT, state="open")
+        store.set_state(intent, "running")
+        store.set_state(intent, "done")  # terminal
+        with pytest.raises(IllegalTransition):
+            store.set_state(intent, "running")  # cannot leave a terminal state
+        assert store.get_node(intent)["state"] == "done"  # unchanged
+
+
+def test_legal_state_change_is_applied(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        intent = store.add_node("r1", NodeKind.INTENT, state="open")
+        assert store.set_state(intent, "running") == "running"
+        assert store.get_node(intent)["state"] == "running"
+
+
+def test_illegal_edge_is_rejected(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        parent = store.add_node("r1", NodeKind.INTENT, state="open")
+        child = store.add_node("r1", NodeKind.INTENT, state="open")
+        # intent derived_from intent -> parent must be fact/finding.
+        with pytest.raises(IllegalEdge):
+            store.add_edge(EdgeRelation.DERIVED_FROM, parent, child)
+
+
+def test_legal_edge_is_stored(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        fact = store.add_node("r1", NodeKind.FACT, label="evidence")
+        intent = store.add_node("r1", NodeKind.INTENT, state="open")
+        edge_id = store.add_edge(EdgeRelation.DERIVED_FROM, fact, intent)
+        assert edge_id > 0
+
+
+def test_anchored_fact_is_returned_for_its_asset(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        asset = store.upsert_asset(
+            AssetType.SERVICE, {"url": "https://svc.lab.test"}, task_id="r1"
+        )
+        fact = store.add_node("r1", NodeKind.FACT, label="service exposes /admin")
+        store.add_anchor(fact, asset)
+
+        anchored = store.nodes_for_asset(asset)
+        assert [n["id"] for n in anchored] == [fact]
+        assert anchored[0]["kind"] == "fact"
+
+
+def test_edge_rejects_self_loop(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        fact = store.add_node("r1", NodeKind.FACT, state="active")
+        with pytest.raises(IllegalEdge):
+            store.add_edge(EdgeRelation.DERIVED_FROM, fact, fact)
+
+
+def test_edge_rejects_cross_run_endpoints(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        fact = store.add_node("r1", NodeKind.FACT, state="active")
+        intent = store.add_node("r2", NodeKind.INTENT, state="open")  # different run
+        with pytest.raises(IllegalEdge):
+            store.add_edge(EdgeRelation.DERIVED_FROM, fact, intent)
+
+
+def test_duplicate_edge_is_idempotent(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        fact = store.add_node("r1", NodeKind.FACT, state="active")
+        intent = store.add_node("r1", NodeKind.INTENT, state="open")
+        e1 = store.add_edge(EdgeRelation.DERIVED_FROM, fact, intent)
+        e2 = store.add_edge(EdgeRelation.DERIVED_FROM, fact, intent)  # same triple
+        assert e1 == e2
+        count = store._conn.execute("SELECT COUNT(*) FROM exploration_edges").fetchone()[0]
+        assert count == 1
