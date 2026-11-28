@@ -1,9 +1,10 @@
 """Edge-legality rules for the exploration graph.
 
 :func:`validate_edge` is the sole guard on a lineage edge. It rejects an edge of
-an unknown relation and enforces the one structural lineage invariant this change
-requires: an intent's justification must be *evidence*, so a ``derived_from``
-edge's parent must be a ``fact`` or a ``finding`` — never another intent or goal.
+an unknown relation and enforces the structural lineage invariants: an intent's
+justification must be *evidence*, so a ``derived_from`` edge's parent must be a
+``fact`` or a ``finding`` — never another intent or goal; and a ``produces``
+(belief-update) edge must go from an ``intent`` to a ``fact`` (ADR-0015).
 """
 
 from __future__ import annotations
@@ -43,5 +44,15 @@ def validate_edge(
         raise IllegalEdge(
             f"a derived_from edge must derive from a fact or finding, "
             f"not a {parent_kind}"
+        )
+
+    # A produces edge is the belief-update back edge: a verified intent produces a
+    # new fact. Parent must be an intent, child must be a fact (ADR-0015 / G1).
+    if rel is EdgeRelation.PRODUCES and (
+        parent_kind is not NodeKind.INTENT or child_kind is not NodeKind.FACT
+    ):
+        raise IllegalEdge(
+            f"a produces edge must go from an intent to a fact, "
+            f"not {parent_kind} -> {child_kind}"
         )
     return rel

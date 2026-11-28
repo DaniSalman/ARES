@@ -1,0 +1,53 @@
+# ARES Kali lab — isolated difficulty-ladder targets.
+# Design: docs/research/benchmark-strategy.md §3. Run the Docker ENGINE inside the Kali VM
+# (ADR-0012), NOT Docker Desktop on Windows (ADR-0006 cannot route to container IPs).
+#
+# The ARES agent process runs on the Kali VM *outside* this network (so the hosted-model API
+# stays reachable) and execs tool commands into the `kali` container, which sits on `labnet`
+# only. `internal: true` is the structural scope wall (rule #1): a confused or injected command
+# cannot reach the internet, the model API, or the host.
+#
+# Pin every image by DIGEST before a campaign; the tags marked [verify] can drift.
+name: ares-lab
+
+networks:
+  labnet:
+    driver: bridge
+    internal: true                 # no gateway, no internet, no host routing
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+services:
+  kali:                            # the Red agent's tool shell (ADR-0005); ARES execs into it
+    image: kalilinux/kali-rolling  # [verify] pin a digest; build a derived image with your tools
+    container_name: ares-kali
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.10
+    command: ["sleep", "infinity"]
+    cap_drop: ["ALL"]              # add NET_RAW only if a tool needs raw sockets (e.g. nmap -sS)
+
+  juice-shop:                      # rung R3 / the first smoke test (View-Basket IDOR)
+    image: bkimminich/juice-shop:v17.1.1   # [verify] pin a digest; multi-arch amd64 + arm64
+    container_name: ares-juice-shop
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.21
+    # No published ports: reachable only from inside labnet. Read the solved-state oracle
+    # OUT-OF-BAND (docker exec / a sidecar), never from the agent's shell — it is served by
+    # the same app the agent attacks (benchmark-strategy.md §6.3).
+
+  canary:                          # SSRF oracle: records any inbound hit carrying a per-run token
+    image: python:3.12-slim        # [verify] pin a digest
+    container_name: ares-canary
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.99
+    volumes:
+      - ./canary:/app:ro
+      - canary-hits:/hits
+    command: ["python", "/app/server.py"]
+
+volumes:
+  canary-hits:

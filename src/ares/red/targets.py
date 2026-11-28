@@ -11,8 +11,9 @@ from __future__ import annotations
 import os
 import subprocess  # noqa: S404  (lifecycle for our own practice lab; fixed argv, no shell)
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 
@@ -40,6 +41,57 @@ class RunningLab:
                 self.process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self.process.kill()
+
+
+@dataclass
+class ConfiguredTarget:
+    """An externally-run containerized target (ARES does not manage its process).
+
+    Same shape as :class:`RunningLab` (``target`` / ``identities`` / ``stop``) so the CLI
+    treats both uniformly, but there is nothing to tear down — the container's lifecycle is
+    the lab harness's job (see ``docs/research/benchmark-strategy.md``).
+    """
+
+    target: Target
+    identities: list[ReplayIdentity] = field(default_factory=list)
+
+    def stop(self) -> None:  # noqa: D401 - externally managed; nothing for ARES to stop
+        return None
+
+
+def juice_shop_target(
+    base_url: str = "http://127.0.0.1:3000",
+    identities: list[ReplayIdentity] | None = None,
+    *,
+    health_check: bool = False,
+    timeout: float = 20.0,
+) -> ConfiguredTarget:
+    """Resolve an OWASP Juice Shop container into a scope-checked :class:`Target`.
+
+    ARES does not start Juice Shop — it runs as a pinned container in the Kali lab (the
+    first rung of ``docs/research/benchmark-strategy.md``). This only turns a base URL into
+    a ``Target`` whose ``host`` the GuardedRunner still gates against the allowlist (a lab
+    network address is an RoE §7 allowlist change: PR + maintainer approval). ``identities``
+    are the cross-user credentials for IDOR testing (JWTs from two registered accounts); the
+    caller supplies them. With ``health_check`` the base URL must answer before returning.
+    """
+    host = urlparse(base_url).hostname or base_url
+    target = Target(base_url=base_url.rstrip("/"), host=host)
+    if health_check:
+        _wait_until_healthy(target.base_url, timeout)
+    return ConfiguredTarget(target=target, identities=list(identities or []))
+
+
+def _wait_until_healthy(base_url: str, timeout: float) -> None:
+    """Block until ``base_url`` answers with any HTTP status, or raise after ``timeout``."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            httpx.get(base_url, timeout=2.0)
+            return
+        except httpx.HTTPError:
+            time.sleep(0.3)
+    raise RuntimeError(f"target {base_url} did not become reachable within {timeout}s")
 
 
 def start_lab001(port: int = 4001, timeout: float = 20.0) -> RunningLab:

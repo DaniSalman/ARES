@@ -14,10 +14,11 @@ and confirmation discipline land in later rounds and will extend these exports.
 
 from __future__ import annotations
 
+from ares.red.graph.digest import build_digest
 from ares.red.graph.identity import InvalidAsset, natural_key, validate_asset
 from ares.red.graph.lineage import IllegalEdge, validate_edge
 from ares.red.graph.states import IllegalTransition, legal_states, transition
-from ares.red.graph.store import FindingDiscipline, Store
+from ares.red.graph.store import FindingDiscipline, Store, UngroundedIntent
 from ares.red.graph.types import (
     AssetType,
     Confidence,
@@ -49,4 +50,7 @@ __all__ = [
     # store (SQLite, I/O edge) + confirmation discipline
     "FindingDiscipline",
     "Store",
+    "UngroundedIntent",
+    # context digest (read-only, for the loop)
+    "build_digest",
 ]

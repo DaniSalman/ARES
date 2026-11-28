@@ -34,38 +34,92 @@ def _build_client():
     return ModelClient()
 
 
-def _cmd_run_red(args: argparse.Namespace) -> int:
-    from ares.findings import VulnClass
-    from ares.red.engine import Objective
-    from ares.red.targets import start_lab001
+def _parse_identities(pairs: list[str] | None) -> list:
+    """Turn ``--identity label=token`` pairs into ReplayIdentity objects.
 
-    if args.engine == "sdk":
-        from ares.red.sdk_engine import SdkReActEngine as Engine
-    else:
-        from ares.red.engine import CustomReActEngine as Engine
+    ``token`` may already start with ``Bearer``; otherwise it is wrapped. A malformed
+    pair (no ``=``) raises ``ValueError`` so the CLI fails loudly rather than running with
+    the wrong credentials.
+    """
+    from ares.findings import ReplayIdentity
 
-    if args.target != "lab001":
-        print(
-            f"unknown target '{args.target}' (only 'lab001' is wired in this skeleton)",
-            file=sys.stderr,
-        )
-        return 2
+    identities = []
+    for pair in pairs or []:
+        if "=" not in pair:
+            raise ValueError(f"--identity must be label=token, got {pair!r}")
+        label, token = pair.split("=", 1)
+        token = token.strip()
+        header = token if token.lower().startswith("bearer ") else f"Bearer {token}"
+        identities.append(ReplayIdentity(label=label.strip(), header_value=header))
+    return identities
 
-    lab = start_lab001()
-    try:
-        engine = Engine(_build_client(), identities=lab.identities, trace_path=args.trace)
+
+def _resolve_target(args: argparse.Namespace):
+    """Resolve ``--target`` to (context, briefing) or (None, "") on an unknown target.
+
+    The context exposes ``.target`` / ``.identities`` / ``.stop`` (both a started lab and an
+    externally-run container share that shape). Scope is unchanged: the target's host must be
+    on the allowlist or the first command is refused by the GuardedRunner.
+    """
+    from ares.red.targets import juice_shop_target, start_lab001
+
+    if args.target == "lab001":
+        lab = start_lab001()
         creds = "; ".join(f"{i.label} -> '{i.header_value}'" for i in lab.identities)
         briefing = (
             "The app exposes GET /api/documents/<id> (integer ids). You hold valid "
             f"credentials for cross-user (IDOR) testing: {creds}. Send the token in the "
             "Authorization header. Prove one identity can read another's document."
         )
+        return lab, briefing
+
+    if args.target == "juice-shop":
+        identities = _parse_identities(args.identity)
+        ctx = juice_shop_target(
+            base_url=args.base_url or "http://127.0.0.1:3000",
+            identities=identities,
+            health_check=args.health_check,
+        )
+        creds = (
+            "; ".join(f"{i.label} -> '{i.header_value}'" for i in identities)
+            or "(none supplied; register two accounts and pass --identity label=JWT)"
+        )
+        briefing = (
+            f"OWASP Juice Shop at {ctx.target.base_url} — a REST + SPA shop with broken "
+            "access control / IDOR (e.g. baskets, feedback and reviews keyed by id). You "
+            f"hold cross-user credentials for IDOR testing: {creds}. Send the token in the "
+            "Authorization header; prove one identity can read or act on another's object."
+        )
+        return ctx, briefing
+
+    print(f"unknown target '{args.target}' (known: lab001, juice-shop)", file=sys.stderr)
+    return None, ""
+
+
+def _cmd_run_red(args: argparse.Namespace) -> int:
+    from ares.findings import VulnClass
+    from ares.red.engine import Objective
+
+    if args.engine == "sdk":
+        from ares.red.sdk_engine import SdkReActEngine as Engine
+    else:
+        from ares.red.engine import CustomReActEngine as Engine
+
+    ctx, briefing = _resolve_target(args)
+    if ctx is None:
+        return 2
+
+    try:
+        kwargs = {"identities": ctx.identities, "trace_path": args.trace}
+        if args.engine == "sdk" and args.graph:
+            kwargs["graph_path"] = args.graph  # persist the DAG for inspection (SDK only)
+        engine = Engine(_build_client(), **kwargs)
         objective = Objective(
             vuln_classes=(VulnClass.IDOR,), max_steps=args.max_steps, briefing=briefing
         )
-        trace = engine.run(lab.target, objective)
+        trace = engine.run(ctx.target, objective)
     finally:
-        lab.stop()
+        ctx.stop()
 
     out = Path(args.out)
     payload = [json.loads(f.model_dump_json()) for f in trace.findings]
@@ -78,6 +132,42 @@ def _cmd_run_red(args: argparse.Namespace) -> int:
     )
     print(f"findings -> {out}")
     print(f"trace    -> {args.trace}")
+    return 0
+
+
+def _cmd_ab(args: argparse.Namespace) -> int:
+    """Run the DAG on/off A/B: the transcript-only (react) vs graph-backed (sdk) engine."""
+    from ares.eval.ab import format_summary, run_ab
+    from ares.findings import VulnClass
+    from ares.red.engine import CustomReActEngine, Objective
+    from ares.red.sdk_engine import SdkReActEngine
+
+    ctx, briefing = _resolve_target(args)
+    if ctx is None:
+        return 2
+
+    objective = Objective(
+        vuln_classes=(VulnClass.IDOR,), max_steps=args.max_steps, briefing=briefing
+    )
+    if args.trace_dir:
+        Path(args.trace_dir).mkdir(parents=True, exist_ok=True)
+
+    def make_engine(engine_name: str, trial: int):
+        kwargs: dict = {"identities": ctx.identities}
+        if args.trace_dir:
+            kwargs["trace_path"] = str(Path(args.trace_dir) / f"{engine_name}-{trial}.jsonl")
+        if engine_name == "sdk":
+            return SdkReActEngine(_build_client(), **kwargs)
+        return CustomReActEngine(_build_client(), **kwargs)
+
+    try:
+        report = run_ab(make_engine, ctx.target, objective, trials=args.trials)
+    finally:
+        ctx.stop()
+
+    Path(args.out).write_text(json.dumps(report.as_dict(), indent=2), encoding="utf-8")
+    print(format_summary(report))
+    print(f"report -> {args.out}")
     return 0
 
 
@@ -102,12 +192,34 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("target", help="URL or host[:port] to check.")
     sc.set_defaults(func=_cmd_scope_check)
 
-    rr = sub.add_parser("run-red", help="Run the Red agent walking skeleton against a lab target.")
+    rr = sub.add_parser("run-red", help="Run the Red agent against a lab or containerized target.")
     rr.add_argument(
-        "--target", default="lab001", help="Target id ('lab001' only in this skeleton)."
+        "--target", default="lab001", help="Target id: 'lab001' or 'juice-shop'."
+    )
+    rr.add_argument(
+        "--base-url",
+        default=None,
+        help="Base URL for 'juice-shop' (default http://127.0.0.1:3000). Its host must be "
+        "on the scope allowlist (a lab address is an RoE §7 change).",
+    )
+    rr.add_argument(
+        "--identity",
+        action="append",
+        metavar="LABEL=TOKEN",
+        help="Cross-user credential for IDOR testing (repeatable), e.g. --identity alice=<JWT>.",
+    )
+    rr.add_argument(
+        "--health-check",
+        action="store_true",
+        help="For 'juice-shop': wait until the target answers before starting.",
     )
     rr.add_argument("--trace", default="trace.jsonl", help="Where to write the JSONL trajectory.")
     rr.add_argument("--out", default="findings.json", help="Where to write the findings JSON.")
+    rr.add_argument(
+        "--graph",
+        default=None,
+        help="Persist the run's knowledge graph to this SQLite path (SDK engine only).",
+    )
     rr.add_argument(
         "--max-steps", type=int, default=25, help="Step budget (provisional default, ADR-0001)."
     )
@@ -118,6 +230,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Red loop engine: hand-rolled 'react' (default) or SDK-based 'sdk' (ADR-0014).",
     )
     rr.set_defaults(func=_cmd_run_red)
+
+    ab = sub.add_parser(
+        "ab", help="DAG on/off A/B: run the no-graph (react) vs DAG (sdk) engine on one target."
+    )
+    ab.add_argument("--target", default="lab001", help="Target id: 'lab001' or 'juice-shop'.")
+    ab.add_argument(
+        "--base-url", default=None, help="Base URL for 'juice-shop' (host must be allowlisted)."
+    )
+    ab.add_argument(
+        "--identity", action="append", metavar="LABEL=TOKEN",
+        help="Cross-user credential for IDOR testing (repeatable).",
+    )
+    ab.add_argument(
+        "--health-check", action="store_true", help="For 'juice-shop': wait until reachable."
+    )
+    ab.add_argument("--trials", type=int, default=3, help="Trials per engine arm.")
+    ab.add_argument("--max-steps", type=int, default=40, help="Step budget per trial.")
+    ab.add_argument(
+        "--trace-dir", default=None, help="Optional directory for per-trial JSONL traces."
+    )
+    ab.add_argument("--out", default="ab-report.json", help="Where to write the A/B report JSON.")
+    ab.set_defaults(func=_cmd_ab)
 
     rb = sub.add_parser("run-blue", help="Run the Blue agent (Iteration 2).")
     rb.set_defaults(func=_not_yet("run-blue", "Iteration 2"))

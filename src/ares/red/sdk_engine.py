@@ -16,6 +16,7 @@ See docs/decisions/0014-red-loop-substrate-sdk.md and spikes/sdk-loop/.
 """
 
 import json
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -51,9 +52,49 @@ from ares.findings import (
 )
 from ares.red.confirm import confirm
 from ares.red.engine import AttackTrace, Objective, Step, Target, build_prompt
+from ares.red.graph import Store, build_digest
+from ares.red.graph.types import Confidence, EdgeRelation, NodeKind
 from ares.red.model import ModelClient
 from ares.scope import ScopeError
 from ares.tooling.runner import GuardedRunner
+
+# How many recent transcript messages ride alongside the graph digest (the hybrid of
+# ADR-0015 DP4-B): the digest carries durable long-horizon state, the tail keeps recent
+# detail.
+_CONTEXT_TAIL = 8
+
+
+def _one_line(text: str, cap: int = 240) -> str:
+    """Flatten whitespace and truncate: node evidence/labels must be single-line, bounded."""
+    flat = " ".join((text or "").split())
+    return flat[:cap] if flat else "(empty)"
+
+
+def _with_graph_digest(
+    messages: list[dict[str, Any]], store: Store, task_id: str
+) -> list[dict[str, Any]]:
+    """Replace the unbounded transcript with the graph digest + a bounded recent tail.
+
+    Keeps the system message(s), prepends a digest of the run's graph (goal + verified
+    facts + open intents + hints), then the last ``_CONTEXT_TAIL`` non-system messages.
+    The tail is a contiguous suffix, so assistant/tool-call pairs stay intact; a leading
+    orphan ``tool`` result (whose assistant call fell outside the window) is dropped so the
+    model API never sees an unmatched tool message.
+    """
+    digest = build_digest(store, task_id)
+    system = [m for m in messages if m.get("role") == "system"]
+    rest = [m for m in messages if m.get("role") != "system"]
+    tail = rest[-_CONTEXT_TAIL:]
+    while tail and tail[0].get("role") == "tool":
+        tail = tail[1:]
+    digest_msg = {
+        "role": "user",
+        "content": (
+            "[KNOWLEDGE-GRAPH DIGEST — the durable state of this run; earlier transcript "
+            "is summarized here. Decide your next probe from this.]\n" + digest
+        ),
+    }
+    return system + [digest_msg] + tail
 
 # --- Our own Model over the LiteLLM seam (no OpenAI in the path) --------------
 
@@ -139,11 +180,22 @@ class LiteLlmSdkModel(Model):
     the OpenAI provider — the backbone LLM stays any LiteLLM model (ADR-0014).
     """
 
-    def __init__(self, client: ModelClient, recorder: list[Step] | None = None) -> None:
+    def __init__(
+        self,
+        client: ModelClient,
+        recorder: list[Step] | None = None,
+        *,
+        store: Store | None = None,
+        task_id: str | None = None,
+    ) -> None:
         self._client = client
         self._n = 0
         self._reasoning: dict[str, str] = {}  # call_id -> replayed chain-of-thought
         self._recorder = recorder  # live trajectory, survives MaxTurnsExceeded
+        # When set, each round's context is the graph digest + a bounded tail (ADR-0015 / G3b)
+        # instead of the full transcript. Left None by the model-adapter unit tests.
+        self._store = store
+        self._task_id = task_id
 
     async def get_response(
         self,
@@ -158,6 +210,8 @@ class LiteLlmSdkModel(Model):
         **kwargs: Any,
     ) -> ModelResponse:
         messages = _input_to_messages(system_instructions, input, self._reasoning)
+        if self._store is not None and self._task_id is not None:
+            messages = _with_graph_digest(messages, self._store, self._task_id)
         reply = self._client.complete(messages, _tools_to_schemas(tools or []))
         self._n += 1
         if reply.tool_call is not None:
@@ -274,6 +328,52 @@ def _emit_finding_body(
     return f"verdict={verdict.value}"
 
 
+class _GraphRecorder:
+    """Writes a run's facts, intents and findings to the knowledge graph (ADR-0015 / G3a).
+
+    The graph is working memory, not a gate on execution — tool scope stays solely with the
+    GuardedRunner. Each probe is modelled as an ``intent`` grounded in the latest verified
+    fact (the ``origin`` seed for the first probe), authorized to run (the G2 precondition),
+    whose observation is then recorded as a ``fact`` the intent *produced* (the G1 back edge).
+    A confirmed finding is recorded through the store's confirmer path, reusing the verdict
+    already computed by the loop so the live confirmer is not replayed twice.
+    """
+
+    def __init__(self, store: Store, task_id: str, origin_fact_id: int) -> None:
+        self._store = store
+        self._task_id = task_id
+        self._last_fact_id = origin_fact_id  # grounding anchor: origin, then the latest fact
+        self._last_intent_id: int | None = None
+
+    def record_probe(self, command: str, observation: str) -> None:
+        intent_id = self._store.add_node(
+            self._task_id, NodeKind.INTENT, state="open", label=_one_line(command)
+        )
+        # Ground the intent in the latest verified fact, then authorize it to run (G2).
+        self._store.add_edge(EdgeRelation.DERIVED_FROM, self._last_fact_id, intent_id)
+        self._store.set_state(intent_id, "running")
+        # The observation becomes a new fact the intent produced (G1 back edge).
+        fact_id = self._store.record_fact(
+            self._task_id,
+            confidence=Confidence.OBSERVED,
+            evidence=_one_line(observation),
+            produced_by=intent_id,
+        )
+        self._store.set_state(intent_id, "done")
+        self._last_fact_id = fact_id
+        self._last_intent_id = intent_id
+
+    def record_finding(self, finding: Finding, target: Target) -> None:
+        node_id = self._store.record_finding(
+            finding,
+            target,
+            self._task_id,
+            confirm_fn=lambda f, t, **k: finding.verdict,  # reuse the loop's verdict; no re-replay
+        )
+        if self._last_intent_id is not None:
+            self._store.add_edge(EdgeRelation.YIELDS, self._last_intent_id, node_id)
+
+
 def _build_tools(
     red_target: Target,
     identities: list[ReplayIdentity],
@@ -281,6 +381,7 @@ def _build_tools(
     confirmer: Callable[[Finding, Target], Verdict],
     collector: list[Finding],
     recorder: list[Step] | None = None,
+    graph: _GraphRecorder | None = None,
 ) -> list[Any]:
     def _obs(text: str) -> str:
         if recorder:
@@ -290,7 +391,10 @@ def _build_tools(
     @function_tool
     def run_command(command: str, target: str) -> str:
         """Run a shell command (e.g. curl) against the authorized target and observe it."""
-        return _obs(_run_command_body(runner, command, target))
+        out = _run_command_body(runner, command, target)
+        if graph is not None:
+            graph.record_probe(command, out)
+        return _obs(out)
 
     @function_tool
     def emit_finding(
@@ -304,22 +408,23 @@ def _build_tools(
         compare_pointer: str = "/document",
     ) -> str:
         """Emit a structured, replayable proof once you can prove it; the system re-runs it."""
-        return _obs(
-            _emit_finding_body(
-                red_target,
-                identities,
-                confirmer,
-                collector,
-                title=title,
-                reproduction_vector=reproduction_vector,
-                observed_side_effect=observed_side_effect,
-                object_path=object_path,
-                attacker=attacker,
-                victim=victim,
-                vuln_class=vuln_class,
-                compare_pointer=compare_pointer,
-            )
+        result = _emit_finding_body(
+            red_target,
+            identities,
+            confirmer,
+            collector,
+            title=title,
+            reproduction_vector=reproduction_vector,
+            observed_side_effect=observed_side_effect,
+            object_path=object_path,
+            attacker=attacker,
+            victim=victim,
+            vuln_class=vuln_class,
+            compare_pointer=compare_pointer,
         )
+        if graph is not None and collector:
+            graph.record_finding(collector[-1], red_target)
+        return _obs(result)
 
     return [run_command, emit_finding]
 
@@ -363,43 +468,78 @@ class SdkReActEngine:
         identities: list[ReplayIdentity] | None = None,
         confirmer: Callable[[Finding, Target], Verdict] = confirm,
         trace_path: str | Path | None = None,
+        graph_path: str | Path | None = None,
     ) -> None:
         self.client = client
         self.runner = runner or GuardedRunner()
         self.identities = identities or []
         self.confirmer = confirmer
         self.trace_path = Path(trace_path) if trace_path else None
+        # The run's knowledge graph (ADR-0015 / G3). ":memory:" (default) keeps it for the
+        # run only; a filesystem path persists it so the graph can be inspected after a run.
+        self.graph_path = str(graph_path) if graph_path else ":memory:"
 
     def run(self, target: Target, objective: Objective) -> AttackTrace:
         trace = AttackTrace(target=target, objective=objective)
         collector: list[Finding] = []
         recorder: list[Step] = []  # live trajectory, survives MaxTurnsExceeded
-        tools = _build_tools(
-            target, self.identities, self.runner, self.confirmer, collector, recorder
-        )
-        our_model = LiteLlmSdkModel(self.client, recorder=recorder)
-        agent = Agent(
-            name="ARES-Red",
-            instructions=build_prompt(target, objective),
-            tools=tools,
-            model=our_model,
-        )
         classes = ", ".join(c.value for c in objective.vuln_classes) or "access-control"
-        user = f"Find and prove a {classes} vulnerability on {target.base_url}."
-        if objective.briefing:
-            user += f"\n\nBriefing:\n{objective.briefing}"
+
+        # Open the run's knowledge graph and seed it: the goal, and an `origin` fact (the
+        # protected seed that grounds the first probe, ADR-0015 / G2). The graph is working
+        # memory; it never gates execution (scope stays with the GuardedRunner).
+        store = Store(self.graph_path)
+        task_id = uuid.uuid4().hex
         try:
-            Runner.run_sync(
-                agent,
-                user,
-                max_turns=objective.max_steps,
-                run_config=RunConfig(
-                    model_provider=_OurModelProvider(our_model),  # no OpenAI provider built
-                    tracing_disabled=True,  # no telemetry egress
-                ),
+            store.add_node(
+                task_id,
+                NodeKind.GOAL,
+                state="open",
+                label=f"Find and prove a {classes} vulnerability on {target.base_url}",
             )
-        except MaxTurnsExceeded:
-            pass  # budget exhausted; the recorder still holds the partial trajectory
+            origin_label = f"Authorized target {target.base_url} (host {target.host})."
+            if objective.briefing:
+                origin_label += f" Briefing: {objective.briefing}"
+            origin_fact = store.add_node(
+                task_id, NodeKind.FACT, state="origin", label=_one_line(origin_label)
+            )
+            graph_rec = _GraphRecorder(store, task_id, origin_fact)
+
+            tools = _build_tools(
+                target,
+                self.identities,
+                self.runner,
+                self.confirmer,
+                collector,
+                recorder,
+                graph=graph_rec,
+            )
+            our_model = LiteLlmSdkModel(
+                self.client, recorder=recorder, store=store, task_id=task_id
+            )
+            agent = Agent(
+                name="ARES-Red",
+                instructions=build_prompt(target, objective),
+                tools=tools,
+                model=our_model,
+            )
+            user = f"Find and prove a {classes} vulnerability on {target.base_url}."
+            if objective.briefing:
+                user += f"\n\nBriefing:\n{objective.briefing}"
+            try:
+                Runner.run_sync(
+                    agent,
+                    user,
+                    max_turns=objective.max_steps,
+                    run_config=RunConfig(
+                        model_provider=_OurModelProvider(our_model),  # no OpenAI provider built
+                        tracing_disabled=True,  # no telemetry egress
+                    ),
+                )
+            except MaxTurnsExceeded:
+                pass  # budget exhausted; the recorder still holds the partial trajectory
+        finally:
+            store.close()
 
         trace.steps = recorder
         trace.findings = collector
