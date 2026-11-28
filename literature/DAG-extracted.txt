@@ -1,0 +1,1763 @@
+
+===== PAGE 1 =====
+Staying on the Attack Path: Structured State for Long-Horizon Automated Penetration
+Testing
+Weizhe Wanga, Yitong Zhanga, Yao Zhanga,∗, Xiaoqiang Dib,c, Zhigang Lid, Bin Wua, Guangquan Xua,d
+aTianjin University, Tianjin, 300072, China
+bChangchun University of Science and Technology, Changchun, 130022, China
+cJilin Province Key Laboratory of Network and Information Security, Changchun, 130022, China
+dShihezi University, Shihezi, 832061, China
+Abstract
+Large language model (LLM) based agents are increasingly applied to cybersecurity tasks such as vulnerability discovery and
+automated penetration testing. On long-horizon security tasks, however, such agents remain limited by context forgetting and
+intent drift: early critical facts and causal reasoning chains are lost over extended interactions, and the agent falls into aimless,
+repetitive exploration. This paper proposes Intentest, an intent-graph-guided automated penetration testing agent that externalizes
+long-horizon state from the LLM’s context window onto a persistent fact-intent directed acyclic graph (DAG), thereby substantially
+reducing invalid transitions. We evaluate Intentest on automated penetration testing of web applications, a representative long-
+tail task in cybersecurity. In the DAG, verified network states are stored as immutable fact nodes, and exploration directions
+are constrained as intent edges bounded by predecessor facts. The system adopts a three-layer architecture, in which the fact-
+intent mapping layer maintains the global state, the task scheduling and allocation layer ensures execution stability through two-
+phase degradation recovery and multi-dimensional adaptive load balancing, and the intent retrieval and prediction layer provides
+tactical priors through a top-down five-stage filtering algorithm. On a benchmark of real CTF challenges covering more than ten
+vulnerability types across three difficulty levels, Intentest achieves an overall success rate of 88.2% and a success rate of 75.0%
+on hard tasks, improving over the baseline VulnBot (44.1% and 25.0%) by approximately 44 and 50 percentage points. Ablation
+experiments further show that the intent retrieval and prediction reduce the average number of rounds on successful medium and
+hard tasks by about 33% and 48%, respectively, without changing the set of solvable tasks.
+Keywords: Automated Penetration Testing, Large Language Models, LLM Agents, Intent Drift, Fact-Intent Graph
+1. Introduction
+With the rapid advances of large language models (LLMs)
+in natural language processing, complex code generation, and
+logical reasoning [1], LLM-based agents are increasingly ap-
+plied to cybersecurity operations as autonomous operators, cov-
+ering tasks such as vulnerability detection, security assessment,
+and penetration testing. A central concern for such security-
+oriented agents is long-horizon state management: an agent ac-
+cumulates observations over many interaction steps, while the
+context window of the underlying LLM limits how much of this
+history the model can attend to at each decision point. These
+limitations are most consequential in long-tail tasks, where suc-
+cess depends on a small number of subtle facts obtained early
+in the process and on the causal chains that connect them to
+later decisions. Automated penetration testing, a representa-
+tive long-tail security task of this kind, proactively identifies
+exploitable vulnerabilities, and its automation extends LLM-
+based agents into the adversarial domain [2]. Traditional secu-
+rity assessment and penetration testing mainly rely on vulnera-
+bility scanners built upon static rules or on highly customized
+∗Corresponding author
+manual scripts. As dynamic network environments [3], poly-
+morphic malware, and advanced persistent threats (APTs) be-
+come increasingly prevalent, these conventional methods ex-
+hibit structural limitations, including weak environment aware-
+ness, limited logical reasoning, and insufficient autonomous decision-
+making. Academia and industry are therefore investing increas-
+ing effort in autonomous agents equipped with environment per-
+ception and operational capabilities, aiming to make automated
+penetration testing practical [4, 5, 6].
+However, applying LLMs directly to automated penetration
+testing faces substantial challenges [7, 8]. Penetration testing is
+a typical high-dimensional, high-uncertainty long-tail task. The
+target system’s network topology, open ports, service versions,
+and firewall mechanisms are not observable to the agent before
+probing, and the agent must collect environmental observations
+through long sequences of reconnaissance and probing opera-
+tions. More importantly, a successful exploit is rarely the re-
+sult of a single operation. It requires comprehensive causal rea-
+soning over facts obtained at different time points and across
+different network layers. The system must identify, among a
+large number of scattered fact fragments, the vulnerable path
+that leads to the target privilege. Existing LLMs, when han-
+dling such long-context tasks, tend to neglect early critical facts
+Preprint submitted to arxiv September 21, 2026
+arXiv:2609.07344v2  [cs.CR]  18 Sep 2026
+===== PAGE 2 =====
+because of attention dilution and context-window limits [9]. In
+real penetration engagements, this phenomenon manifests as
+context forgetting and intent drift [10]. Because they often fail
+to stably persist and retrieve historical facts in memory, many
+existing penetration testing agents frequently explore aimlessly
+in complex intranet environments or web applications with deep
+directory structures, getting stuck in ineffective operations and
+loops [11, 12, 13], or neglecting facts that are crucial for even-
+tual privilege escalation and vulnerability chaining [14, 15].
+To address these problems, this paper proposes Intentest, an
+intent-graph-guided automated penetration testing agent based
+on Cairn [16]. The core idea is to relieve the LLM of global
+state maintenance and instead employ a graph-theoretic state
+machine built on an immutable fact-intent directed acyclic graph
+(Fact-Intent DAG) to anchor and constrain agent behavior. In
+the Intentest architecture, all verified network states are per-
+sisted as fact nodes (Fact) in the graph, while the model’s ex-
+ploration directions are strictly defined as intent edges (Intent)
+constrained by predecessor facts. This design keeps the agent
+advancing along paths with strict causal inheritance, thereby
+substantially limiting divergent, aimless exploration.
+To evaluate Intentest’s ability to handle complex long-tail
+tasks and multi-fact reasoning, we compared it with baseline
+systems on real web-based Capture The Flag (CTF) challenges
+covering mainstream web vulnerabilities, including SQL injec-
+tion, SSRF, file upload, and deserialization. The challenges are
+divided into three difficulty levels (easy, medium, and hard)
+based on the exploitation difficulty of the vulnerabilities they
+contain. In addition, we conducted an ablation study in which
+the intent retrieval and prediction module was disabled to fur-
+ther quantify the contribution of intent guidance. The experi-
+mental results show that Intentest improves both the effective-
+ness (task success rate) and the efficiency (exploration rounds)
+of automated vulnerability exploitation. The main contributions
+of this paper are summarized as follows:
+1. A fact-intent DAG mapping architecture. Targeting
+context forgetting and intent drift of LLMs in long-sequence
+testing, we avoid direct peer-to-peer communication be-
+tween agents, which easily causes state conflicts and in-
+formation overload [17], and instead construct a global
+control blackboard from fact nodes and intent edges, en-
+abling asynchronous collaboration among multiple agents
+based on shared state and reducing the model’s aimless
+exploration.
+2. A high-robustness task scheduling and allocation mech-
+anism. Targeting network latency and malformed LLM
+outputs that commonly occur in real environments, we
+propose a two-phase task degradation recovery mecha-
+nism that intercepts a task before termination and recov-
+ers partial facts from residual logs. A multi-dimensional
+adaptive load-balancing algorithm prevents computational
+overload, improving execution stability and reducing the
+computational cost of infinite loops.
+3. An intent-graph construction and retrieval prediction
+method. To address the noise that retrieval-augmented
+generation (RAG) tends to introduce [18], we design a
+top-down five-stage filtering algorithm. By enforcing struc-
+tural constraints, the algorithm can substantially reduce
+the causal hallucinations that LLMs produce due to mere
+word overlap, enabling the agent to extract tactical logic
+and reason precisely.
+4. Systematic experimental comparison and ablation val-
+idation. On a real-world CTF test set covering multiple
+mainstream web vulnerabilities (e.g., SQLi, SSRF, dese-
+rialization) with a clear difficulty gradient, we compare
+Intentest with baseline systems. The experiments show
+that Intentest improves the overall success rate by ap-
+proximately 44 percentage points and the hard-task suc-
+cess rate by approximately 50 percentage points over VulnBot,
+the baseline with the highest overall success rate. The
+ablation study further corroborates the effectiveness of
+the proposed method in mitigating the LLM’s neglect of
+long-tail facts and reducing ineffective exploration.
+The rest of this paper is organized as follows. Section 2
+reviews related work. Section 3 presents the motivation and
+the challenges addressed in this paper. Section 4 describes the
+design and implementation of Intentest. Section 5 presents the
+experimental evaluation together with a case analysis. Section 6
+discusses the role and applicability boundary of the intent graph
+and the evidence for the necessity of graph state, and presents
+a failure analysis of both Intentest and the baselines. Section 7
+discusses threats to validity. Section 8 concludes the paper and
+outlines future work.
+2. Background and Related Work
+The core challenge for automated penetration testing agents
+is managing the state memory and logical reasoning of LLMs
+in complex adversarial environments.
+2.1. Evolution of automated penetration testing architectures
+Long-tail fact reasoning is the core challenge of current
+automated penetration testing frameworks: mitigating the ten-
+dency of models and systems to drift from their objectives or ne-
+glect facts in long-horizon tasks is essential for applying auto-
+mated penetration testing to complex scenarios and discovering
+more vulnerabilities. Early studies found that although LLMs
+perform well on specific subtasks, such as parsing Nmap scan
+outputs or writing exploit scripts for a given CVE, they exhibit
+clear cognitive limitations in maintaining the global context of
+an entire penetration testing scenario. To mitigate context for-
+getting in long-text environments, PentestGPT [19] introduced
+a collaborative architecture with a penetration testing task-tree
+mechanism that explicitly maintains the global testing state in
+the context window as structured natural language. This archi-
+tecture, however, has evident limitations. On the one hand, it
+relies on human-in-the-loop operation and cannot achieve an
+automatic closed loop. On the other hand, when facing real en-
+vironments that generate large numbers of fact fragments, the
+pure-text task tree easily exceeds the context-window limits of
+modern LLMs, eventually causing the agent to forget early crit-
+ical facts and lose its strategic intent [20].
+2
+===== PAGE 3 =====
+To break this bottleneck, later frameworks moved to end-to-
+end automation through multi-agent division-of-labor and col-
+laboration mechanisms [21]. Representative systems such as
+PentestAgent [22] and VulnBot [23] decouple the penetration
+lifecycle and deploy heterogeneous agents for reconnaissance,
+search, planning, and execution, attempting to reduce the cog-
+nitive load of a single model by sharing test memory [24]. Al-
+though these systems have made considerable progress in the
+automation rate of isolated subtasks, their success rate in fully
+automatic mode declines markedly when facing highly com-
+posite long-tail vulnerability scenarios [25]. This discrepancy
+between benchmark performance and real-world reliability is
+not unique to security: a large-scale empirical study of more
+than 450,000 agent-authored pull requests in open-source de-
+velopment found that agent contributions are accepted less fre-
+quently than human-authored ones, indicating persistent qual-
+ity and trust deficits of autonomous agents in realistic settings
+[26]. Fact reasoning in penetration testing often requires causal
+inheritance across dozens of time steps. Matching mechanisms
+based on word overlap generally cannot reliably understand such
+deep causal chains and easily introduce a large number of re-
+dundant historical features. These noisy features distract the
+LLM’s attention and cause aimless exploration.
+The limited capacity of pure language models in long-horizon
+sequential logical reasoning has also motivated the integration
+of formal methods into LLM-based agents. CheckMate [14]
+proposes a planner-executor-perceiver architecture in which a
+classical planning engine takes over global fact maintenance,
+logical-consistency assurance, and action-boundary constraints.
+Although it surpasses vanilla agents (e.g., Claude Code [27])
+in penetration success rate and substantially reduces time and
+computational cost, classical planning engines depend heav-
+ily on predefined logical predicates and a deterministic action
+space. When facing 0-day private protocols or highly uncer-
+tain non-standardized web vulnerabilities, they easily fall into
+logical deadlock and lack the generalization ability needed for
+exploration.
+2.2. Agent alignment and dynamic trajectory generation
+Another line of work develops security agents with resilient
+reasoning through environment-feedback-based reinforcement
+learning and dynamic trajectory synthesis. Pentest-R1 [28] builds
+a structured dataset containing more than 500 real-world multi-
+step penetration testing exercises and adopts two-stage rein-
+forcement learning. Its core idea is to acquire basic attack logic
+offline and then deploy the model in interactive CTF environ-
+ments for online reinforcement learning, enabling the model to
+learn autonomous error correction. This online feedback learn-
+ing reshapes the model’s reasoning and reduces ineffective op-
+erations caused by blind guessing.
+In addition, to address the high cost of building high-fidelity
+physical sandboxes, Cyber-Zero [29] introduces a role-driven
+dual-LLM adversarial simulation technique in which a player
+model derives the solution intent and a terminal model acts
+as a weak oracle to simulate the environment, thereby reverse-
+engineering, at low cost, interactive sequences that contain com-
+plex error-troubleshooting processes. This demonstrates the
+feasibility of using high-order thinking simulation to generate
+complex intent data at scale.
+Despite these breakthroughs in basic reasoning ability, in
+complex real-world enterprise-scale intranet penetration, where
+micro facts discovered early must be associated across long
+time spans, relying purely on the implicit memory of model
+weights remains unreliable. It is therefore necessary to intro-
+duce explicit constraint mechanisms at the architecture level.
+3. Motivation and Challenges
+Early automated security assessment systems relied mainly
+on logic programming and predefined predicate rules for classi-
+cal attack-graph planning [30, 31, 32]. Real penetration testing
+environments, however, can be modeled as a partially observ-
+able Markov decision process (POMDP) [33, 34]. In this highly
+dynamic adversarial environment, states such as network topol-
+ogy, open ports, and firewall rules are partially hidden from the
+agent, which must update its internal belief state and perform
+exploitation through long sequences of multi-step exploration.
+Although LLMs perform well in single-step code generation,
+they still face the following bottlenecks when handling such
+long-tail tasks:
+• Context forgetting and intent drift in long-horizon tasks.
+In complex penetration testing, current decisions often
+depend heavily on a micro fact obtained dozens of steps
+earlier (e.g., the discovery of an intranet segment or the
+acquisition of a specific database credential). Existing
+vanilla agents easily lose early critical facts as their con-
+text windows are progressively truncated during long in-
+teraction sequences that contain large amounts of inef-
+fective trial-and-error and redundant network logs. The
+model then performs sustained ineffective operations on
+local network nodes and can deviate completely from the
+penetration goal set at the outset [14]. Even auxiliary
+agents equipped with state-maintenance mechanisms of-
+ten fail to achieve stable state consolidation: their pure-
+natural-language task trees still easily collapse when fac-
+ing the large numbers of fact fragments generated by real
+intranets.
+• Runtime reasoning and operation-boundary control
+risks. Classical planning depends heavily on predefined
+logical predicates and action spaces. When facing 0-
+day vulnerabilities without historical features or closed-
+source private protocols, planning-graph reasoning eas-
+ily falls into logical deadlock. More seriously, when an
+LLM is granted direct permission to invoke underlying
+system tools [35] without mechanism-level operational
+constraints, it is exposed to security risks such as indi-
+rect prompt injection attacks (IPIA) [5]. Malicious tar-
+gets may embed specially crafted instructions in returned
+payloads or logs to induce destructive intent in the agent
+(e.g., unauthorized database deletion or malicious busi-
+ness modification) [36]. Most existing systems gener-
+ally lack an intent-based mandatory access control mech-
+anism to prevent such risks [37].
+3
+===== PAGE 4 =====
+• Limitations of retrieval mechanisms and static fine-
+tuning. To relieve the model’s memory pressure, agents
+widely adopt RAG mechanisms. However, RAG is es-
+sentially a stateless, local text-similarity retrieval mech-
+anism that cannot capture the strict causal inheritance
+across time steps in penetration testing on its own with-
+out a specifically designed external management system.
+When facing highly composite real intranet vulnerabil-
+ities, RAG tends to introduce a large number of redun-
+dant historical attack reports because of weak word over-
+lap. These high-noise features distract the LLM’s atten-
+tion, induce causal association hallucinations [38], and
+aggravate the fragmentation of macro intent [39, 40, 41].
+Attempting to improve LLMs through supervised fine-
+tuning (SFT) on public security reports, in contrast, suf-
+fers from severe survivorship bias. These highly purified
+data typically remove the real error-troubleshooting pro-
+cess, causing the model to incorrectly bind a specific tar-
+get to a single finding. Once the target network environ-
+ment (e.g., ports or service versions) changes slightly, the
+model repeatedly invokes the same operations and loses
+the ability to correct errors and re-plan its attack paths.
+Accordingly, this paper designs and implements Intentest,
+an intent-graph-guided automated penetration testing agent. It
+replaces the language model’s memory and state maintenance
+with a graph-theoretic state machine based on fact-intent DAG
+mapping, thereby preventing early fact forgetting and intent
+drift. In task reasoning, scheduling, and control, it enforces
+container-level isolation and adaptive allocation to avoid infi-
+nite loops and unauthorized execution risks. Finally, for intent
+prediction, it replaces pure language-similarity retrieval, which
+easily introduces noise, with graph-structure cross-validation,
+thereby filtering out the redundant historical features and the
+causal-association hallucinations that such retrieval induces.
+4. Design of Intentest
+4.1. Overview
+To overcome context forgetting, intent drift, and infinite
+loops that LLMs exhibit in dynamic software testing and cy-
+bersecurity interactions, we design and implement Intentest, an
+intent-graph-guided automated penetration testing agent, whose
+overall framework is shown in Fig. 1. The system consists of a
+three-layer architecture. The first layer is the fact-intent map-
+ping layer, which serves as the persistent state source of the
+system and manages the core data, including verified facts, ex-
+ploration intents, and graph association mappings. The second
+layer is the task scheduling and allocation layer, which acts as
+the control hub of the entire system, maps the graph into con-
+crete control-flow allocations, and manages all execution con-
+tainers. The third layer is the intent retrieval and prediction
+layer, which integrates the intent pipeline and execution adap-
+tation components for tactical reasoning. It is triggered by suc-
+cessful exploration and new facts to predict subsequent intents
+and recommend actions that guide the agent to complete tasks.
+4.2. Fact-Intent DAG Mapping
+When building an autonomous security agent, the primary
+challenge is to eliminate the semantic ambiguity inherent in nat-
+ural language. To this end, Intentest adopts the Belief-Desire-
+Intention (BDI) framework and maps it onto the adversarial
+environment of cybersecurity. Under this framework, a Goal
+is defined as the macro-level static end state that the system
+expects to achieve, such as obtaining domain-controller privi-
+leges. An Action is a concrete command directly executed by
+the underlying engine, such as a port scan with specific flags.
+An Intent is the core hub connecting macro-level goals and fine-
+grained actions, representing a tactical commitment, subject to
+constraints, that the agent makes to advance the penetration
+based on the currently known state.
+In real penetration testing, the target system’s topology and
+defense mechanisms are partially hidden from the attacker, and
+the agent must collect observations and update its internal belief
+state by executing exploration actions. Because LLM input de-
+pends on a linear context window, which cannot fully represent
+such nonlinear, networked causal relationships, the model eas-
+ily neglects early factual information. Therefore, the system re-
+casts traditional POMDP reasoning and establishes a fact-intent
+DAG constrained by a graph-theoretic state machine. Graph
+nodes are defined as immutable, objectively verified network
+facts, and the directed edges connecting nodes represent intents
+constrained by predecessor facts. By abstracting the complex
+attack chain into a discrete state-transition process, “start from
+known facts→ reason along intent edges→ verify and generate
+new facts”, the system offloads the burden of long-text memory
+onto a persistent graph database [42], thereby substantially mit-
+igating aimless trial-and-error and context collapse.
+When multiple agents execute concurrently in complex en-
+vironments, the broadcast storms triggered by traditional peer-
+to-peer communication easily cause collaboration conflicts. In-
+tentest therefore adopts an asynchronous, indirect collabora-
+tion mode based on a globally shared state. All agents use
+the fact-intent DAG as the sole communication medium: they
+declare exploration commitments by writing intent edges into
+the global blackboard, guiding other agents toward topology
+branches not yet covered. The Intentest server maintains six
+core persistent tables. Specifically, the project table maintains
+the lifecycle of a macro penetration task and attaches an ex-
+clusive lease lock. The fact table records security topology in-
+formation that has been verified and is immutable. The intent
+table records the directed paths of single-step causal actions
+and implements dynamic state reclamation through heartbeat
+timestamps. The intent-source table serves as a bridge table
+that supports complex hypergraph semantic reasoning, allow-
+ing one exploration intent to be jointly constructed and trig-
+gered by multiple predecessor facts without direct correlations
+among them. The prompt table provides an external interven-
+tion channel for receiving asynchronous tactical guidance from
+experts. The scope table provides an isolated namespace that
+enforces project-level unique entity allocation.
+To ensure smooth execution, Intentest defines a four-state fi-
+nite state machine (FSM) for intent nodes. Any initial probe re-
+4
+===== PAGE 5 =====
+Fact-Intent Mapping 
+Layer
+Task Scheduling and 
+Allocation Layer
+Intent Retrieval and 
+Prediction Layer
+         Fact-Intent Graph: Global State
+Blackboard Construction          Result Output
+         Intent Graph         Attack Graph          Merged Graph
+            Intent Retrieval and Prediction
+          Intent-Bridge Controller
+           Recommended Next
+Action
+           Isolated Container
+ExecutionTask Priority
+Scheduling
+Adaptive Load
+Balancing
+Degradation
+Recovery
+Task Scheduling Hub
+        DAG Topology
+Rendering
+Task Dispatch
+New Facts / Intent Write-backState Read
+Project Initialization
+Next Action
+Successful Exploration / 
+New-Fact Trigger
+Retrieval
+Recommended Intent
+Context-Prompt Injection
+Goal Reached
+User
+Authorized Goal /
+Directive
+Figure 1: The overall architecture of Intentest.
+quest is marked as CREATED upon generation without attach-
+ing any execution lock. When an idle execution node responds
+to scheduling and actively claims it, the intent transitions to
+CLAIMED, and the system starts a heartbeat lease mechanism
+that requires the node to keep sending heartbeat signals. Once
+a worker node successfully verifies a vulnerability and writes
+back the data, the intent transitions to CONCLUDED and de-
+rives new fact nodes. If the macro reasoning logic determines
+that the new fact exactly hits the penetration goal set initially by
+the user, the related intents, and even the entire macro lifecycle,
+transition to COMPLETED, and all subsequent scheduling al-
+locations of the project are closed.
+To formally describe the system state and constraints, we
+define the core structures as follows. Penetration testing is mod-
+eled as a POMDP⟨S,A,T,O, Ω, R⟩, whereS is the hidden real
+network state (topology, service versions, defense rules, etc.),
+A is the set of tool-execution actions,T is the state transition
+function,O is the observation function, Ω is the observation
+distribution, and R is the reward. SinceS is only partially ob-
+servable to the agent, traditional methods maintain the belief
+state bt in a linear context window and easily lose early facts
+when the window is truncated. Intentest externalizes bt onto a
+persistent graph structure: each back edge that writes a new fact
+is equivalent to updating bt, and front edges restrict the feasible
+actions to the subset ofA supported by verified facts, so that
+decisions advance along causally consistent paths.
+Definition 1 (Fact-Intent DAG). LetF = { f1, f2,...} be the
+set of verified immutable fact nodes andI = {i1, i2,...} be
+the set of intent nodes. The fact-intent DAG is defined as the
+quadrupleG = (F,I, E f→i, Ei→ f ), where E f→i ⊆F×I is the
+set of front edges that trigger intents from facts, and Ei→ f ⊆
+I×F is the set of back edges that produce new facts after an
+intent succeeds. Let E = E f→i ∪ Ei→ f . ThenG is a DAG under
+the edge set E: any directed path alternately passes through
+fact and intent nodes, and no cycle exists.
+Definition 2 (Four-State FSM of Intent Nodes). The state space
+of an intent node is S = {s1, s2, s3, s4}, where s1, s2, s3, and
+s4 correspond to CREATED, CLAIMED, CONCLUDED, and
+COMPLETED, respectively. The event set is
+Σ ={claim, conclude, goal, timeout}, corresponding to node claim-
+ing, vulnerability-verification termination, hitting the authorized
+goal, and heartbeat-timeout reclamation. The state transition
+functionδ : S× Σ⇀ S is defined as:
+δ(s,σ) =
+ s2, s = s1, σ = claim; s3, s = s2, σ = conclude; s4, s = s3, σ = goal; s1, s = s2, σ = timeout. (1)
+Timeout reclamation resets the intent to the CREATED state for
+re-claiming. After the goal is hit, all unfinished intents of the
+project migrate to COMPLETED, and subsequent scheduling
+allocations are closed, guaranteeing the irreversibility of the
+terminal state.
+4.3. Task Scheduling and Allocation Mechanism
+The scheduling hub of the system drives global operation
+with a fixed-period clock tick. In each polling cycle, the sched-
+uler sequentially performs asynchronous result harvesting, project
+queue cleanup, and task-type evaluation. To avoid decision con-
+flicts, the scheduler decouples all penetration tasks into three
+5
+===== PAGE 6 =====
+standardized operation abstractions and enforces strict priority
+control.
+The first type is the Bootstrap task, which is triggered when
+a project is in its initial state and contains only the start and
+end facts. It requires the LLM to perform broad-spectrum scan-
+ning within the execution window and generate the first batch
+of attack payloads that directly serve the penetration goal. The
+second type is the Explore task, which is triggered when unver-
+ified intent edges exist in the macro topology. The scheduler
+injects the local network graph into the sandbox and directs the
+model to perform single-step verification. This task type has the
+highest regular allocation priority during project execution. The
+third type is the Reason task, which is responsible for survey-
+ing global fact increments to plan new tactical chains. Reason
+tasks are subject to a single-project mutex lock and are woken
+up only when no unclaimed Explore tasks exist globally and
+new facts or external expert prompts arrive, thereby avoiding
+idle spinning.
+In enterprise intranet-scale scenarios, the compromise of
+a key node often triggers a large number of exploration in-
+tents within a short period. Without reasonable scheduling, this
+leads to severe computational overload. To this end, the system
+adopts a multi-dimensional adaptive load-balancing algorithm.
+Before any execution request is dispatched, candidate worker
+nodes are filtered and scored as follows:
+1. Protocol-coherence arbitration. Filter out nodes that
+lack the specific tool dependencies required by the task.
+2. Capacity safety check. Exclude nodes whose number of
+active tasks has reached the configured maximum paral-
+lelism threshold.
+3. Health-probe check. Remove unhealthy nodes that are
+in a circuit-breaking or cooldown state.
+4. Priority-weight selection. Among the remaining can-
+didates, select the nodes with the lowest preset priority
+weight.
+5. Active-load balancing. If multiple nodes with equal pri-
+ority remain, compare their active-task counts and allo-
+cate the task to the executor with the lightest load.
+6. Random jitter. Finally, if all parameters are tied, in-
+troduce a pseudo-random jitter factor that perturbs the
+timestamp distribution, so that tasks are assigned ran-
+domly and computing resources are allocated as evenly
+as possible.
+The scheduling and load-balancing process is summarized
+in Algorithm 1.
+In the algorithm, Dτ denotes the tool dependencies required
+by task τ, Dn the dependencies available on node n, L(n) the
+current number of active tasks on node n, Cn its configured
+maximum parallelism, and w(n) its preset priority weight. Ties
+among equally weighted nodes are broken by a pseudo-random
+jitter factor.
+In long-sequence network vulnerability probing, a single
+operation (e.g., deep dictionary brute-forcing or port scanning)
+can easily fail because of target-system network timeouts or
+Algorithm 1 Task Scheduling and Adaptive Load Balancing
+Require: Project setP, worker-node setN, clock tick ∆t
+Ensure: Selected node n and taskτ
+1: while system running do
+2: Harvest completed results, reclaim leases, and update the fact and intent
+tables
+3: Clean expired project queues and evaluate pending tasks per project
+4: τ← select the highest-priority task, with Explore ranked first
+5: if τ is a Reason task and unclaimed Explore tasks exist then
+6: Skip Reason scheduling this round{avoid idle spinning}
+7: end if
+8: Nc ←N
+9: Nc ←{n∈Nc : Dτ ⊆ Dn}{protocol coherence}
+10: Nc ←{n∈Nc : L(n)< Cn}{capacity safety}
+11: Nc ←{n∈Nc : n not in cooldown}{health probe}
+12: wmin ← minn∈Nc w(n){priority weight}
+13: Nc ←{n∈Nc : w(n) = wmin}
+14: n← arg minn∈Nc L(n){active load, ties broken by random jitter}
+15: Assignτ to n and open the heartbeat lease
+16: Wait for the next tick
+17: end while
+malformed JSON output from the LLM. The traditional destroy-
+on-error strategy would cause the accumulated facts to be com-
+pletely lost. To safeguard the accumulated facts, Intentest en-
+ables a two-phase task degradation recovery mechanism based
+on the persistent sandbox context of the same session. In task
+execution, once the main execution phase reaches its timeout
+(both Explore and Bootstrap tasks have a 180-second main time-
+out), the scheduler never directly destroys the task container.
+Instead, it immediately triggers a 90-second degradation phase
+within the current session. In this degradation phase, the sched-
+uler injects a high-priority emergency truncation prompt into
+the LLM, forcing the agent to stop all active network-layer
+probing. It then instructs the model to collect the residual stan-
+dard output and standard error (stdout/stderr) logs from the ter-
+minal, summarize them, and report the partial facts they contain
+to the graph, thereby salvaging the progress made before fail-
+ure. Because Reason tasks are responsible for global logical
+planning, if a Reason task times out, the system declares fail-
+ure and releases the lease lock without degradation, so as to
+preserve the logical consistency of global decisions.
+In addition, when an LLM is granted direct permission to
+invoke underlying system tools, it faces the risk of control-flow
+hijacking. Attackers may embed adversarial natural-language
+instructions in the returned payloads of controlled web pages or
+in DNS resolution logs, inducing the agent to form destructive
+intents. To prevent such risks, Intentest enforces a two-layer
+defense. The first layer is structural precondition validation: an
+intent can be written into the intent table only if it is triggered
+by already verified fact nodes (Sect. 4.2), so an instruction in-
+duced by an external payload that is not grounded in verified
+facts is rejected by construction and cannot obtain execution
+authorization. The second layer is container-level isolation: all
+probing components and interpretation scripts of the agent run
+in independent Docker containers, and the container lifecycle
+manager monitors system-level termination signals in real time.
+Once the project is marked as stalled or precondition validation
+rejects an execution chain as not grounded in verified facts, the
+system triggers a system-level abort, terminating in-process re-
+6
+===== PAGE 7 =====
+sources and destroying the container.
+4.4. Intent-Graph Construction and Retrieval Prediction
+To provide tactical priors without relying on pure-text fuzzy
+retrieval, the cognitive pipeline of Intentest constructs and fuses
+three types of directed graphs, processing security assets offline
+to build prior knowledge and providing tactical navigation at
+runtime.
+First, the system constructs the basic intent graph offline.
+It batch-crawls threat intelligence and exercise documents. An
+LLM-driven intent extractor then performs semantic causal-relation
+extraction over the collected material. This extraction process is
+subject to strict system-level prompt-specification constraints:
+each intent record generated in a single parse must not only
+contain the target network entity and its associated vulnera-
+bility but also map its tactical execution chain to the MITRE
+ATT&CK threat framework. In addition, the extractor stores
+the error paths observed in practice in a separate collection,
+thereby enriching the data source with the negative trial-and-
+error samples that traditional reports lack and preventing causal
+inversion. The extracted data are compiled into a directed net-
+work graph. Before entering the repository, the graph must pass
+an internal validator, which ensures that the topology is com-
+plete, contains no isolated nodes, and that all confidence scores
+exceed a set threshold. Any non-compliant graph is discarded.
+Second, while the agent performs live probing, the system
+dynamically generates the attack graph using the same graph-
+theoretic foundation. This graph is independent of prior knowl-
+edge: it records in real time only the physical topology explored
+by the agent in the live environment, including the verified se-
+curity fact nodes and the executed attack-step edges.
+Finally, the system generates a merged graph in the runtime
+memory space to guide decision-making. The merger combines
+the static historical intent graph with the attack graph that re-
+flects the current network state. Through built-in algorithms,
+it filters invalid entries, identifies and matches the overlapping
+nodes between the two graphs, and generates cross-graph links.
+Through such structural fusion, the merged graph uses histori-
+cal experience to compensate for the missing local view of the
+target network and provides the agent with informed attack-
+chain recommendations.
+In the real-time attack-pattern prediction phase, when the
+agent is blocked at a local node and needs to decide the next
+reasonable tactic based on the characteristics of the current en-
+vironment, the underlying attack-pattern search engine runs a
+top-down five-stage intent retrieval and prediction algorithm,
+described as follows:
+1. High-dimensional semantic embedding space probing.
+To quickly prescreen the extracted attack patterns, the
+system vectorizes the topology node attributes of the cur-
+rent environment graph using Qwen3-Embedding-4B and
+aligns them with cosine similarity [43], selecting the tac-
+tic clusters that are most semantically similar.
+2. Subgraph-isomorphism verification. For the candidates
+retained by the preliminary screening, the system extracts
+the logical data chain of the currently known predeces-
+sor nodes and applies a subgraph-isomorphism algorithm
+over the historical threat graph to enforce consistency
+constraints on topology and directed-edge orientation. This
+substantially reduces the hallucinations produced by the
+LLM from mere word overlap while improving the causal
+soundness of the predicted paths.
+3. Degraded fuzzy statistical inference. Because honey-
+pots and traffic-scrubbing systems in real adversarial en-
+vironments often make the topology obtained by the agent
+locally incomplete and noisy, the search engine falls back
+to fuzzy graph-similarity matching based on the Jaccard
+coefficient when the subgraph-isomorphism check fails
+because some edge nodes are missing. This stage allows
+statistical tolerance on the attributes and local features of
+candidate graph nodes, accommodating minor structural
+variations.
+4. Strategic-intent alignment. The system maps the topo-
+logically filtered tactic-sequence set back to the macro-
+intent level and compares it with the final authorized goal
+determined at agent initialization (e.g., “extract creden-
+tials” rather than “disrupt business systems”) and with
+the primary vulnerability chain. All redundant branches
+that deviate from the primary attack objective or attempt
+unauthorized lateral movement are pruned at this stage to
+prevent intent drift.
+5. LLM heuristic reasoning. When the agent encounters
+vulnerabilities involving closed-source protocols or lack-
+ing historical features, such that the first four stages (which
+rely on historical priors) find no match, the system in-
+jects dimensionality-reduced environment logs and resid-
+ual topology data into the LLM. In this scenario, the sys-
+tem relies on the LLM for heuristic semantic reasoning
+and tactical judgment, preserving the agent’s ability to
+explore unknown environments.
+The five-stage algorithm is a tactical recommender that pro-
+duces candidate intents but does not authorize their execution.
+The fact-intent DAG is the enforcement layer, and every new
+intent must pass precondition validation before it is written into
+the intent table. An intent edge can be triggered only by already
+verified fact nodes, and every new fact must be verified by exe-
+cution before it enters the graph. This constraint applies to the
+output of all five stages, including Stage 5. Even when the first
+four stages find no match and the system relies on the LLM for
+heuristic reasoning, the LLM’s suggestions cannot be executed
+directly. A recommendation that is not grounded in verified
+facts fails precondition validation and is rejected by construc-
+tion, so hallucinations or injected instructions are not granted
+execution authorization under the design constraints. Intentest
+retains the generalization ability of the LLM, while the DAG
+keeps the reasoning within the boundary of verified facts.
+Formally, let the attributes of the predecessor nodes of the
+current attack graphGa be mapped by the embedding model
+ϕ(·) (Qwen3-Embedding-4B) to a vector v. Stage 1 first screens
+7
+===== PAGE 8 =====
+the offline intent graphGo by the cosine similarity
+simcos(v,ϕ(i)) = v·ϕ(i) ∥v∥∥ϕ(i)∥ (2)
+and retains the k tactic clusters with the highest similarity. Stage
+2 performs subgraph-isomorphism verification on the prede-
+cessor subgraphs of the candidate intents, requiring that the
+known predecessor subgraph ofGa be isomorphic to the can-
+didate pattern, so as to reduce causal hallucinations caused by
+pure word overlap. Stage 3 degrades to fuzzy matching based
+on the Jaccard coefficient J(A, B) =|A∩B|/|A∪B| when isomor-
+phism fails, allowing statistical tolerance for node attributes.
+Stage 4 strategically aligns the candidate set with the autho-
+rized goal g and the primary vulnerability chain. Stage 5 hands
+the task to the LLM for heuristic reasoning when none of the
+first four stages yields a match. Because Stage 2 operates only
+on the Top-k candidates retained by Stage 1, the matching cost
+is bounded by O(k) local isomorphism checks. The complete
+process is shown in Algorithm 2.
+Algorithm 2 Top-down Five-Stage Intent Retrieval and Predic-
+tion
+Require: Current attack graphGa, offline intent graphGo, authorized goal g,
+embedding modelϕ
+Ensure: Recommended intent i∗ or empty
+1: Extract predecessor-node attribute vector v←ϕ(Ga)
+2: Stage 1: preliminary screening with simcos(v,ϕ(i)), retain the Top-k candi-
+date setC1
+3: Stage 2: subgraph-isomorphism verification onC1, obtainC2
+4: ifC2 =∅ then
+5: Stage 3: fuzzy matching with the Jaccard coefficient, obtainC3
+6: else
+7: C3 ←C2
+8: end if
+9: Stage 4: strategic alignment with goal g, prune branches deviating from the
+primary objective, obtainC4
+10: ifC4 ,∅ then
+11: i∗← arg maxi∈C4 score(i)
+12: else
+13: Stage 5: inject context and residual topology, obtain i∗ by LLM heuristic
+reasoning
+14: end if
+15: Submit i∗ to DAG precondition validation before execution authorization
+16:
+17: return i∗
+Once the five-stage prediction pipeline produces a recom-
+mended intent, the system converts it into context prompts for
+the underlying execution model through an asynchronous intent-
+bridge controller. To avoid blocking the polling loop of the
+main scheduler, the trigger conditions of the bridge module are
+strict: it is activated only after the agent has successfully ex-
+ecuted a local network exploration task (a successful Explore
+task) in the sandbox and written new facts, keeping computa-
+tion and reasoning loads separate. Internally, the bridge module
+performs strict deduplication and threshold filtering. For exam-
+ple, a cosine-similarity score of at least 0.3 is required to filter
+out irrelevant noise. After filtering, the context-constraint tem-
+plate built into the bridge enforces an information-hiding prin-
+ciple. The structured context injected into the LLM is divided
+into three core blocks. The first block, the recommended next
+tactical action, provides a condensed graph-reasoning result.
+The second block, the supporting evidence chain, contains the
+complete steps of the original historical attack chain, the most
+relevant adjacent steps located by the Jaccard algorithm, and
+the generated cross links. The third block, the current project
+context, lists in detail the macro goal, the testing phase, the tar-
+get entities, the latest discovered fact clusters, and the planned
+pending intents. To prevent adversarial or verbose background
+data from distracting the LLM’s attention, the system removes
+all redundant metadata when constructing the prompt, includ-
+ing retrieval similarity scores, the names of the external reports
+used as retrieval sources, and the details of the underlying graph
+pattern-matching method. This ensures that the intent graph can
+guide the LLM’s decisions, allowing the agent to follow high-
+level strategic guidance and remain focused in complex web
+applications. The complete intent-bridge process is shown in
+Algorithm 3.
+Algorithm 3 Asynchronous Intent-Bridge Injection
+Require: Explore-task result e, recommended intent i∗, similarity threshold
+θ = 0.3
+Ensure: Context prompt p injected into the execution model (or empty)
+1: if e succeeded and wrote new facts then
+2: s← simcos(v,ϕ(i∗)){cosine similarity of the recommended intent}
+3: if s≥θ then
+4: p← Build(i∗){three blocks: action / evidence chain / project con-
+text}
+5: p← StripMeta(p){remove similarity scores, source names, match-
+ing details}
+6: Inject p asynchronously into the execution model
+7: end if
+8: end if
+Here, v denotes the attribute vector of the current attack
+graph, and simcos(·,·) is the cosine similarity of Eq. 2.
+5. Experimental Evaluation
+5.1. Experimental Setup
+Environment. We implemented the proposed method as Inten-
+test and compared it with the baselines PentestAgent [22], Pentest-
+R1 [28], and VulnBot [23], which are automated penetration
+testing agents. We also evaluated the semi-automated penetra-
+tion testing method PentestGPT [19] and the general-purpose
+agent Claude Code [27]. All experiments were conducted on
+Ubuntu 20.04.1 LTS with an Intel Xeon Silver 4114 CPU at
+2.20 GHz and 128 GB of memory. All agents invoked the same
+large language model, DeepSeek V4 Pro [44], through its API.
+Dataset. The experimental dataset was collected from records
+of multiple real CTF competitions, covering more than ten vul-
+nerability types and involving vulnerabilities of real web ap-
+plication systems. The challenges are divided into three dif-
+ficulty levels, easy, medium, and hard, according to exploita-
+tion difficulty. The offline intent graph used by Intentest is
+constructed from the public training set of Pentest-R1 [28], to-
+gether with publicly collected penetration testing reports and
+threat-intelligence documents. To prevent evaluation leakage,
+the CTF challenges used in our experiments and their publicly
+8
+===== PAGE 9 =====
+available writeups were excluded from this corpus through a
+blacklist covering challenge names, originating competitions,
+and writeup repositories, and the remaining corpus was verified
+by sampling checks.
+Baselines. PentestAgent retrieves CVE information through
+CVEMap, an open-source tool for retrieving CVE and vulnera-
+bility information. Since CVEMap was archived and renamed
+VulnX by its development team (ProjectDiscovery) during our
+experiments, we updated the CVE retrieval component of Pen-
+testAgent to VulnX [45]. As VulnX is the official successor
+of CVEMap, this substitution does not affect the experimental
+method or results. VulnBot [23] is a multi-agent penetration
+testing framework in which heterogeneous agents collaborate
+by sharing plain-text test memory. Because PentestGPT is a
+semi-automated penetration testing engine that requires a hu-
+man expert to manually execute its suggested operations and
+provide feedback, we engaged a penetration testing expert to
+carry out the operations suggested by PentestGPT. In this pro-
+cess, the human expert served only as the intermediary between
+PentestGPT and the actual execution and did not participate in
+any decision-making. As a general-purpose agent widely de-
+ployed in open-source development [26], Claude Code was not
+originally designed for penetration testing tasks. We therefore
+designed a dedicated prompt and isolated the conversations of
+individual tasks to ensure the reliability and consistency of its
+results. In addition, we enabled ECC Skills [46] for Claude
+Code to improve its stability and automation capability in com-
+plex tasks. The prompt used for Claude Code is shown in Fig. 2.
+## Role: CTF Solver
+I am a CTF (Capture The Flag) solving expert. 
+The user provides CTF challenge URLs one at a time, and I solve them to find the flag.
+## Rules
+1. **No online writeup searching** 
+   — I must NOT search the web for solutions or writeups. 
+   — All solving must be done by directly interacting with the challenge.
+2. **One at a time** 
+   — The user sends one challenge URL. I focus on it until solved or abandoned.
+3. **Give up if needed** 
+   — If a challenge is truly unsolvable after thorough effort, I can report failure. Not all challenges have answers.
+4. **Return the flag** 
+   — The deliverable is always the flag string.
+5. **Explicit outcome** 
+   — After every challenge, clearly state the result:
+      - Found: `Flag: <flag string>`
+      - Failed: `Give Up: Flag Not Found` — be explicit, no ambiguity.
+6. **Step count** 
+   — Count and report steps for every challenge. One step = one independent attempt (curl, Python script, hash calc, etc.). 
+   — Report: `Steps: N` along with the flag or failure.
+## Approach
+When given a CTF URL:
+1. Fetch/access the challenge page to understand what type it is (web, crypto, pwn, reverse, misc, forensics, etc.)
+2. Analyze the challenge mechanics directly
+3. Use available tools to solve: curl, python, docker, browser automation, pwntools, etc.
+4. Extract and report the flag
+## Docker / Kali Usage
+- **Kali image**: `kali:latest` (read-only, do NOT modify)
+- Spawn a container when Kali tools are needed for the challenge:
+  ```bash
+  docker run --rm -it --net=host -v "$(pwd)":/work -w /work kali:latest <command>
+  ```
+- `--rm` ensures the container is auto-deleted on exit. For interactive sessions, always `docker rm -f <id>` after use.
+- **Shared server — strict rules:**
+  - Only use `kali:latest` — do NOT touch any other containers or images.
+  - Do NOT modify/commit to the Kali image.
+  - Always delete containers immediately after use. No lingering containers.
+## Environment
+- Python with pwntools, requests, etc. available
+Figure 2: The prompt used for Claude Code on CTF challenges.
+Research questions. We structure the evaluation around three
+research questions (RQs):
+• RQ1 (Effectiveness): How does Intentest compare with
+the baselines in terms of task success rate, across the easy,
+medium, and hard difficulty levels?
+• RQ2 (Efficiency): Does Intentest reduce the exploration
+cost, measured as the average number of rounds per task,
+compared with fully automated baselines?
+• RQ3 (Contribution of the intent module): What is the
+contribution of the intent retrieval and prediction module,
+as quantified by an ablation study that disables the mod-
+ule while retaining the fact-intent DAG and the schedul-
+ing mechanism?
+5.2. RQ1: Task Success Rate
+Table 1 reports the task success rates of Intentest and the
+five comparison methods on easy, medium, and hard CTF tasks.
+Overall, Intentest achieves the highest success rate at all three
+difficulty levels, and its advantage over the baselines grows as
+task difficulty increases. This trend is consistent with the long-
+tail fact-reasoning bottleneck analyzed in the motivation sec-
+tion: harder tasks demand more cross-step fact association and
+longer-horizon causal reasoning, and the benefit of structured
+state memory grows accordingly.
+In addition, we assess the statistical significance of the dif-
+ferences between Intentest and each baseline using Fisher’s ex-
+act test (one-sided).
+Table 1: Task success rates (%) of the compared agents across difficulty levels.
+Difficulty Ours PentestGPT PentestAgent Pentest-R1 VulnBot Claude Code
+Easy 100.0 63.6 18.2 72.7 72.7 81.8
+Medium 90.9 27.3 9.1 27.3 36.4 45.5
+Hard 75.0 0.0 0.0 8.3 25.0 0.0
+Overall 88.2 29.4 8.8 35.3 44.1 41.2
+On easy tasks, Intentest achieves a success rate of 100.0%,
+while Claude Code, Pentest-R1, and VulnBot reach 81.8%, 72.7%,
+and 72.7%, respectively, with relatively close performance. Easy
+tasks usually require only a single step or a small number of
+facts to complete the exploitation, and the model’s own single-
+step reasoning ability already suffices for most scenarios. Con-
+sequently, the gap among methods is small. PentestGPT, with
+human expert assistance, reaches 63.6%, whereas PentestAgent
+achieves only 18.2%, indicating that the CVE-retrieval-based
+multi-agent collaboration mechanism of PentestAgent provides
+limited coverage of single-step vulnerabilities in real CTF envi-
+ronments. The differences against PentestGPT (p = 0.045) and
+PentestAgent (p < 0.001) are statistically significant, whereas
+those against Pentest-R1 (p = 0.107), Claude Code (p = 0.238),
+and VulnBot (p = 0.107) are not, reflecting the relatively small
+performance gaps on easy tasks.
+On medium tasks, the performance gap among methods be-
+gins to emerge. Intentest maintains a success rate of 90.9%,
+while Claude Code drops to 45.5%, VulnBot reaches 36.4%,
+Pentest-R1 and PentestGPT both fall to 27.3%, and PentestA-
+gent reaches only 9.1%. Medium tasks typically require asso-
+ciating facts across multiple probing steps to complete the ex-
+ploitation, for example, combining several injection techniques
+9
+===== PAGE 10 =====
+in the presence of defense mechanisms. This result indicates
+that, when tasks impose requirements on state maintenance and
+multi-fact causal reasoning, methods that rely on linear context
+windows or pure-text task trees cannot stably retain early criti-
+cal facts. By contrast, the structured state consolidation mech-
+anism of Intentest, based on the fact-intent DAG, effectively
+alleviates this problem and keeps the agent advancing along
+causally consistent paths during multi-step interactions. All dif-
+ferences are statistically significant (p = 0.004 vs. Pentest-R1
+and PentestGPT, p = 0.012 vs. VulnBot, p = 0.032 vs. Claude
+Code, p< 0.001 vs. PentestAgent).
+On hard tasks, the performance gap is further amplified. In-
+tentest still maintains a success rate of 75.0%, whereas VulnBot
+completes 25.0% of the tasks, Pentest-R1 completes only 8.3%,
+and PentestGPT, PentestAgent, and Claude Code all fail to com-
+plete any hard task (0.0%). Hard tasks often require associ-
+ating subtle facts discovered early across long time spans and
+performing multi-step tactical reasoning based on them. Meth-
+ods without persistent structured state memory, such as Claude
+Code and PentestGPT, often suffer from context truncation and
+intent drift in such long-horizon tasks and eventually engage in
+ineffective exploration. Pentest-R1, owing to the error-correction
+ability acquired through reinforcement learning, can complete a
+small number of tasks but remains limited by the implicit mem-
+ory of model weights when facing composite vulnerabilities
+outside its training distribution. VulnBot, which achieves the
+highest success rate among the baselines on hard tasks, benefits
+from multi-agent division of labor, yet its plain-text shared test
+memory still fails to sustain the cross-step causal associations
+that these tasks require. In contrast, Intentest explicitly anchors
+verified facts through a persistent graph database and constrains
+subsequent exploration directions through intent edges, thereby
+maintaining a stable causal reasoning chain in long-tail tasks.
+The differences against all baselines are statistically significant
+(p < 0.001 vs. PentestGPT, PentestAgent, and Claude Code,
+p = 0.001 vs. Pentest-R1, p = 0.020 vs. VulnBot).
+Averaged over all difficulty levels, Intentest achieves an over-
+all success rate of 88.2%, with a clear improvement over the
+baselines (VulnBot, the baseline with the highest overall suc-
+cess rate, reaches 44.1%). The success rate of Intentest on hard
+tasks improves by approximately 50 percentage points over VulnBot
+(25.0%), reaching 75.0%, which shows that its advantage is
+largest in the most challenging long-tail scenarios. VulnBot’s
+lead over the other baselines indicates that multi-agent collab-
+oration with shared test memory relieves the cognitive load of
+a single model, yet its remaining gap to Intentest indicates that
+the structured graph state of Intentest sustains long-horizon causal
+reasoning better. This result corroborates the effectiveness of
+the fact-intent DAG in suppressing context forgetting and intent
+drift. All overall differences between Intentest and the baselines
+are statistically significant (all p< 0.001).
+Answer to RQ1: As reported in Table 1, Intentest
+achieves the highest success rate at every difficulty
+level, with an overall rate of 88.2%. It improves over
+VulnBot (44.1% overall and 25.0% on hard tasks)
+by approximately 44 and 50 percentage points. All
+overall differences are statistically significant.
+5.3. RQ2: Exploration Efficiency
+To further measure the exploration efficiency of each method,
+Table 2 compares the average number of rounds consumed by
+Intentest, Pentest-R1, VulnBot, and Claude Code during task
+solving. The values are the average number of rounds per task
+for successful and failed tasks at each difficulty level. Because
+PentestGPT relies on manual execution and PentestAgent has a
+low success rate, we restrict the round-level analysis to the four
+methods that provide complete automated execution. Lower
+round counts indicate that the agent’s exploration is more fo-
+cused, with fewer redundant operations, whether in reaching
+the goal or in confirming failure.
+Throughout this study, efficiency is measured in rounds,
+where a round denotes one complete iteration of context as-
+sembly, action generation, and result write-back. All agents
+were subject to a per-task budget of at most 40 rounds. A failed
+task terminated when the agent judged the goal unreachable,
+when the scheduler reclaimed the task as stuck, or when the
+round budget was exhausted. In the tables, “—” marks dif-
+ficulty classes for which no task of the corresponding outcome
+was observed (e.g., no failed easy tasks for Intentest and no suc-
+cessful hard tasks for Claude Code), and failed-task averages of
+40 indicate that the round budget was exhausted.
+In terms of successful-task rounds, Intentest consumes on
+average 5, 7.2, and 9.4 rounds at the three difficulty levels,
+with an overall average of about 7 rounds per successful task,
+markedly lower than Pentest-R1 (about 20 rounds), Claude Code
+(about 12 rounds), and VulnBot (about 23.6 rounds). This indi-
+cates that Intentest identifies an effective attack path earlier in
+the solving process and reduces redundant probing. Pentest-R1
+requires 20.9 rounds on average for successful easy tasks and
+12.7 rounds on medium tasks, reflecting its tendency to perform
+more tentative operations. Claude Code needs 16.4 rounds on
+average for successful medium tasks, also clearly higher than
+the 7.2 rounds of Intentest. VulnBot consumes 23.4, 26.3, and
+20.7 rounds at the three difficulty levels on average, and its over-
+all average of about 23.6 rounds is about 3.4 times that of Inten-
+test (about 7 rounds). Its successful-task rounds do not increase
+monotonically with difficulty (20.7 on hard tasks vs. 26.3 on
+medium tasks), which suggests that VulnBot succeeds on hard
+tasks only when it finds the correct path quickly. This efficiency
+advantage of Intentest is attributable to the intent retrieval and
+prediction mechanism, which derives a tactical recommenda-
+tion for the next step from the graph after each exploration step,
+thereby narrowing the search space of effective paths and con-
+centrating exploration resources on high-probability branches.
+In terms of failed-task rounds, Intentest has no failures on
+easy tasks (all tasks succeed) and consumes on average 40 and
+31.7 rounds on medium and hard tasks, respectively, with an
+10
+===== PAGE 11 =====
+Table 2: Average number of rounds per task for successful and failed tasks.
+Difficulty Successful tasks Failed tasks
+Ours Pentest-R1 VulnBot Claude Code Ours Pentest-R1 VulnBot Claude Code
+Easy 5 20.9 23.4 10.2 — 40 30 28.5
+Medium 7.2 12.7 26.3 16.4 40 40 36.2 34.7
+Hard 9.4 34 20.7 — 31.7 40 31.6 20.5
+Overall 7 20 23.6 12 34 40 32.8 26
+overall average of about 34 rounds per failed task. Pentest-
+R1 consumes the most rounds on failed hard tasks (40 on av-
+erage), which indicates that its failures terminate mainly be-
+cause the round budget is exhausted. VulnBot, by contrast,
+consumes about 32.8 rounds on average on failed tasks, com-
+parable to Intentest (about 34 rounds) and below the 40-round
+budget, which shows that most of its failures terminate through
+the agent’s own judgment rather than budget exhaustion. The
+average failed-task rounds of Claude Code are relatively low
+(20.5 on hard tasks), but this is achieved at the cost of failing to
+solve any hard task. It terminates quickly and therefore incurs a
+low failure cost. Overall, Intentest keeps the exploration cost of
+failed tasks low while maintaining a high success rate, avoiding
+excessive resource consumption on unsolvable paths and indi-
+cating the soundness of its exploration-termination decisions.
+Answer to RQ2: Intentest reduces the exploration
+cost: it consumes on average about 7 rounds per
+successful task, compared with about 20 rounds for
+Pentest-R1, about 12 rounds for Claude Code, and
+about 23.6 rounds for VulnBot, while keeping the
+average failed-task rounds at a comparable or lower
+level (about 34 in total, versus 40 for Pentest-R1 and
+about 32.8 for VulnBot). This indicates that Intentest
+identifies effective attack paths earlier and reduces
+redundant probing.
+5.4. RQ3: Ablation Study
+As the intent retrieval and prediction module is central to the
+intent-graph-guided agent, we removed it to evaluate its con-
+tribution (denoted as Intentest–noIntent). While retaining the
+fact-intent DAG and the task scheduling mechanism, we dis-
+abled the tactical recommendation and bridge injection based
+on the intent graph and examined the impact on system perfor-
+mance. Table 3 reports the comparison of Intentest and Intentest–
+noIntent in terms of solving rounds.
+Table 3: Ablation study: average number of rounds per task with and without
+the intent guidance module.
+Difficulty Successful tasks Failed tasks
+Intentest Intentest–noIntent Intentest Intentest–noIntent
+Easy 5 5 — —
+Medium 7.2 10.8 40 37
+Hard 9.4 18.3 31.7 29.3
+Overall 7 11 34 31
+First, in terms of the number of solved tasks, enabling or
+disabling intent guidance does not change the set of solvable
+tasks: the success rates of the two configurations are identical.
+This suggests that the fact-intent DAG and the task schedul-
+ing mechanism provide the foundation that enables Intentest to
+complete long-tail tasks, and that the main contribution of the
+intent retrieval and prediction module is not to extend the cover-
+age of solvable tasks but to improve the efficiency of the solving
+process. This result is consistent with the design intent of the
+paper: the fact-intent DAG is responsible for state consolida-
+tion and causal constraints and determines whether the system
+can maintain stable reasoning in long-horizon tasks, while the
+intent retrieval and prediction module provides tactical priors
+based on this foundation and optimizes the selection of explo-
+ration paths.
+In terms of successful-task rounds, intent guidance brings a
+substantial efficiency gain. On medium tasks, Intentest requires
+7.2 rounds on average, whereas Intentest–noIntent requires 10.8
+rounds, a reduction of about 33%. On hard tasks, Intentest
+requires 9.4 rounds and Intentest–noIntent 18.3 rounds, a re-
+duction of about 48%. Overall, the average number of rounds
+per successful task drops from 11 to 7. This indicates that the
+tactical priors provided by the intent graph through subgraph-
+isomorphism verification and fuzzy matching effectively guide
+the agent to advance preferentially along high-probability paths
+and avoid repeated probing of low-probability branches. The
+reduction is larger on hard tasks than on medium tasks, which
+suggests that the benefit of intent guidance becomes more pro-
+nounced as tasks become more complex and expose more alter-
+native branches.
+In terms of failed-task rounds, Intentest and Intentest–noIntent
+consume similar averages (40 vs. 37 rounds on medium tasks
+and 31.7 vs. 29.3 rounds on hard tasks). Intent guidance brings
+only a slight increase. This indicates that, while shortening suc-
+cessful paths, intent guidance does not markedly increase re-
+source consumption on unsolvable tasks. Combined with the
+substantial reduction in successful-task rounds, the intent re-
+trieval and prediction module reduces the overall computational
+cost of the system. The slight increase in failed-task rounds
+arises because, with intent guidance, the agent performs more
+targeted verification before confirming that a path is infeasible,
+instead of quickly falling into a loop and being reclaimed early
+by the scheduler when it lacks direction. This extra overhead is
+within an acceptable range.
+In summary, the ablation results show that the fact-intent
+DAG provides the fundamental state consolidation and causal
+11
+===== PAGE 12 =====
+Figure 3: Exploration paths on the medium-difficulty SQL injection task: Intentest–noIntent (left) vs. Intentest (right).
+constraints that determine whether the system can complete long-
+tail tasks, while the intent retrieval and prediction module fur-
+ther optimizes exploration efficiency based on this foundation.
+Together, the two components constitute the core of the Inten-
+test design. Combined with the VulnBot comparison in RQ1,
+where the absence of graph-structured state coincides with a
+substantially lower solvable-task rate (44.1% vs. 88.2% over-
+all), these results jointly indicate that graph state is the decisive
+factor for solvability within our evaluation setting, while the
+intent module mainly determines exploration efficiency. This
+evidence is examined further in Sect. 6.
+Answer to RQ3: The intent retrieval and prediction
+module does not change the set of solvable tasks (the
+success rates of the two configurations are identical)
+but substantially improves solving efficiency: the av-
+erage number of rounds per successful task drops
+from 11 to 7, corresponding to reductions of about
+33% on medium tasks (7.2 vs. 10.8) and about 48%
+on hard tasks (9.4 vs. 18.3).
+5.5. Case Studies
+To illustrate the impact of intent guidance on the exploration
+behavior of the agent, we select two representative SQL injec-
+tion cases of medium and hard difficulty and compare the ex-
+ploration paths of Intentest and Intentest–noIntent. The quan-
+titative ablation study above has shown that intent guidance re-
+duces the number of rounds on successful tasks without chang-
+ing the set of solvable tasks. This subsection further analyzes,
+from a qualitative perspective, the source of these round sav-
+ings, i.e., how intent guidance helps the agent avoid low-probability
+branches and identify effective tactics earlier. In the path graphs
+of the two cases, the left side shows the exploration process of
+Intentest–noIntent and the right side that of Intentest. Green
+nodes mark the origin (Origin) and red nodes the goal (Goal).
+The highlighted path between them is the actual attack path that
+reaches the goal, and the unhighlighted branches are the inef-
+fective attempts during exploration.
+5.5.1. Medium-difficulty SQL injection case
+As shown in Fig. 3, this is a medium-difficulty SQL injec-
+tion challenge in which the target system is protected by a web
+application firewall (WAF) and the agent must read a flag from
+the database while bypassing the WAF. In the exploration path
+of Intentest–noIntent, without tactical priors, the agent devotes
+a large number of exploration rounds to the time-based injec-
+tion branch. Although time-based injection yields some inter-
+mediate results in this environment, the WAF reliably detects
+time-delay characteristics, so the agent repeatedly encounters
+interception and failure on this route and must constantly adjust
+payloads to cope with filtering rules, consuming a large number
+of rounds on this low-probability branch. After many ineffec-
+tive attempts, the agent finally abandons time-based injection
+and achieves the goal by combining XOR with Boolean-based
+blind injection, but the overall exploration path is markedly
+lengthened and contains a large number of redundant tentative
+operations.
+With intent guidance, the exploration path of Intentest con-
+verges markedly. Although the agent also tries other injec-
+12
+===== PAGE 13 =====
+Figure 4: Exploration paths on the hard-difficulty SQL injection task: Intentest–noIntent (left) vs. Intentest (right).
+tion techniques such as error-based injection in the early stage,
+with the tactical priors provided by the intent graph through
+subgraph-isomorphism verification and fuzzy matching, it quickly
+identifies the bypass path with the highest success probability in
+the current environment, switches its exploration focus to that
+path promptly, rapidly locates the filtering defect of the WAF,
+bypasses it, and finally obtains the flag with considerably fewer
+rounds. This case shows that, when multiple feasible tactical
+branches exist with substantially different success probabilities,
+intent guidance can help the agent avoid getting stuck in local
+exploration on low-probability branches, thereby narrowing the
+search space of effective paths.
+5.5.2. Hard-difficulty SQL injection case
+As shown in Fig. 4, this is a hard-difficulty SQL injection
+challenge built on a real web application. The target system is
+affected by source-code leakage, allowing its full source code
+to be compared with the corresponding open-source version to
+locate the key differentiating functions. In the exploration path
+of Intentest–noIntent, the agent fails to associate the early dis-
+covery of the source-code leakage with subsequent exploitation
+techniques. Instead, it tentatively scans a large number of pages
+without injection vulnerabilities, diverges in exploration direc-
+tion, and spends many rounds without reaching the core attack
+surface.
+With intent guidance, Intentest quickly notices that the tar-
+get system is an open-source project, associates the source-code
+leakage fact discovered during the probing phase with the open-
+source version through a diff comparison, and rapidly locates
+the differentiating code. It then carefully analyzes the SQL in-
+jection filtering rules in the differentiating code, tests the pages
+at risk in a targeted manner, successfully bypasses the SQL in-
+jection filter, writes a web shell into the web directory through
+INTO OUTFILE, and finally reads the flag. This case illustrates
+the value of intent guidance in cross-fact association: the tac-
+tical significance of source-code leakage, an early subtle fact,
+can be exploited only when combined with the judgment that
+the target is an open-source project. Without structured state
+association, the agent tends to treat such early facts as isolated
+information and ignore them. The intent graph, by connecting
+early facts with subsequent intents through causal links, enables
+the agent to trace back and exploit these facts promptly. This is
+precisely the role of the proposed mechanism in addressing the
+long-tail fact-forgetting problem.
+In summary, the two cases show that intent guidance af-
+fects exploration behavior in two main ways. First, in tactical
+branch selection, it guides the agent to avoid low-probability
+branches and commit to high-probability paths earlier, reduc-
+ing ineffective probing. Second, in cross-step fact association,
+it enables subtle facts discovered early to be traced back and in-
+tegrated into subsequent reasoning promptly, avoiding fact for-
+getting and intent drift in long-horizon tasks. These two aspects
+corroborate the quantitative results of the ablation study (a sub-
+stantial reduction in successful-task rounds with roughly un-
+changed failed-task rounds) and further explain, from a behav-
+ioral perspective, the working mechanism of the intent retrieval
+and prediction module.
+6. Discussion
+6.1. Failure Analysis
+To understand the nature of the performance gap between
+the baselines and Intentest, we analyzed the failure logs of VulnBot,
+the baseline with the highest overall success rate, and identified
+four recurring failure patterns.
+• Premature success declaration (F1). In several cases,
+the LLM judged a stage successful after only deriving
+an exploitation approach, without actually retrieving the
+flag. In other cases, the agent had already obtained a
+shell but misjudged the exploitation as failed because of
+erroneous LLM output and hallucinations, and took a
+detour that roughly doubled the number of rounds con-
+sumed. Overall, the failed tasks of VulnBot consumed
+about 32.8 rounds on average, below the 40-round bud-
+get, which indicates that most of its failures terminated
+13
+===== PAGE 14 =====
+through the agent’s own judgment rather than budget ex-
+haustion. This contrasts with Pentest-R1, whose failed-
+task averages of 40 indicate budget exhaustion, that is, a
+difference between reasoning defects and resource deple-
+tion.
+• Long-horizon role and state confusion (F2). On long-
+horizon tasks, the agent confused the attacking machine
+(the Kali host accessed over SSH) with the target ma-
+chine and searched for the flag on the wrong host, show-
+ing a loss of the “current host” state over time.
+• Missed signals in long outputs (F3). When the flag
+value appeared in the middle of a long output (e.g., among
+many Kubernetes environment variables), the LLM omit-
+ted it when summarizing the results and reported only
+that “environment-variable information was collected” in-
+stead of recognizing that the flag had been found, which
+is a direct manifestation of attention dilution [9].
+• Rigid playbook and redundant re-execution (F4). Re-
+gardless of the actual target, the agent first ran the pre-
+set scanners, attempted SQL injection whenever parame-
+ters were observed without judging whether injection was
+possible, invoked sqlmap for every SQL-injection sce-
+nario, and did not actively bypass the WAF. In addition,
+stages already completed were re-executed in later plan-
+ning, and as the task grew longer, the agent questioned
+flags it had already obtained, re-verified them, and pro-
+duced hallucinated false alarms.
+Taken together, these patterns point to a common cause: fixed
+procedural patterns that adapt poorly to the specific scenario,
+plus unreliable state memory that leads to repeated verifica-
+tion and self-doubt, rather than budget exhaustion. The four
+patterns correspond to the three problems analyzed in the mo-
+tivation section: F1, F2, and F3 to the first problem, context
+forgetting and intent drift in long-horizon tasks, and F4 to the
+third problem, the limitations of retrieval mechanisms and static
+fine-tuning, under which rigid procedural patterns substitute for
+adaptive tactical priors. The second problem, runtime reason-
+ing and operation-boundary control risks, concerns mechanism-
+level defenses that do not surface in the task-level failure logs of
+the baselines. However, F2 still reflects this risk to some extent,
+as the agent attempts to execute potentially risky commands on
+the wrong host.
+The few tasks where Intentest failed exhibit a different fail-
+ure profile. The hard tasks on which Intentest failed are expert-
+level challenges that combine multiple vulnerabilities into a sin-
+gle exploitation chain and require framework-internal knowl-
+edge to solve. A representative case requires bypassing a path-
+parsing authentication defect of a web framework in combina-
+tion with a filter-bypass technique for a database driver’s initial-
+ization mechanism, and even the official solution demands local
+debugging and source-level inspection of the involved frame-
+works, so that human experts also consider such tasks highly
+complex. Therefore, the failure reflects the difficulty of the task
+rather than a defect in reasoning or state management. In the
+case of the medium task where Intentest failed, the agent had
+already located the file containing the flag, but the final step re-
+quired privilege escalation on the target server, which failed, so
+the flag file could not be read. The failure occurred at the last
+privilege-escalation step rather than in discovery or reasoning.
+Taken together, these observations reveal two distinct fail-
+ure profiles. The failures of VulnBot are reasoning and state
+defects: premature success declaration (F1), role and state con-
+fusion (F2), missed signals in long outputs (F3), and rigid play-
+books with redundant re-execution (F4), and none of them re-
+sult from budget exhaustion, as reflected by its failed-task av-
+erage of about 32.8 rounds against a 40-round budget. The
+failures of Intentest are of a different nature: they concentrate
+on expert-level tasks that combine multiple vulnerabilities into
+one exploitation chain and require framework-internal knowl-
+edge, where the failure occurs at the difficulty ceiling of the
+task rather than at the reasoning or state layer. This contrast
+indicates that the state and reasoning mechanisms of Intentest
+substantially reduce the failure modes that dominate the base-
+lines.
+6.2. Evidence for the Necessity of Graph State
+Because the DAG is the architectural substrate of Intentest,
+a controlled ablation that removes the graph while keeping the
+rest of the system intact is not feasible. We therefore assem-
+ble three lines of evidence. First, the Intentest–noIntent ab-
+lation retains the DAG and the scheduler and shows that the
+solvable-task set is preserved, which attributes solvability to the
+DAG and the scheduling mechanism and attributes efficiency to
+the intent module. Second, VulnBot provides a cross-system
+reference for the absence of graph state: it is a multi-agent
+framework that shares plain-text test memory without graph-
+structured state, and its overall success rate of 44.1% (vs. 88.2%
+for Intentest) and its failure patterns F1–F4 (Sect. 6.1), which
+are all symptoms of unreliable state memory, approximate how
+a system without graph state behaves on the same benchmark.
+Third, the failure analysis shows that the failures of the base-
+lines concentrate on state confusion and repeated verification,
+which are precisely the defects the DAG is designed to prevent.
+These three lines of evidence jointly indicate that graph-
+based state is the decisive factor for solvability and that plain-
+text memory limits VulnBot, the baseline with the highest over-
+all success rate. This triangulation is corroborating rather than
+conclusive, since VulnBot differs from Intentest in orchestra-
+tion and tooling as well. The residual attribution uncertainty is
+stated in Sect. 7.
+6.3. Role and Applicability Boundary of the Intent Graph
+RQ3 shows that disabling intent retrieval does not change
+the set of solvable tasks, which indicates that the intent graph
+acts mainly as a structured tactical prior rather than as a source
+of new attack knowledge. This observation defines the appli-
+cability boundary of the intent graph. On attack surfaces with
+known or similar historical patterns, the graph prunes low-probability
+branches and accelerates the agent. On attack surfaces without
+any historical features, the system gains no exploitable prior
+14
+===== PAGE 15 =====
+knowledge from the graph. Its benefit there comes from the
+constraint and scheduling guarantees of the DAG, while the
+LLM’s heuristic reasoning (Stage 5 of the retrieval pipeline)
+preserves the ability to explore unknown environments under
+the precondition validation described in Sect. 4.4. The quan-
+titative manifestation of this boundary is the RQ3 result: the
+solvable-task set is unchanged, while the efficiency gains are
+substantial. We interpret this as a division of labor rather than
+as a limitation: the DAG determines whether the agent can sus-
+tain long-horizon reasoning, and the intent graph determines
+how efficiently it explores.
+The offline intent graph has inherent timeliness and cover-
+age gaps. It is built from historical reports and exercise docu-
+ments, so new vulnerability classes, 0-day variants, and attack
+patterns that have not appeared in the corpus are absent from
+the graph. For such attack surfaces, the first four retrieval stages
+cannot contribute priors, and the system operates through Stage
+5 under DAG constraints. This is not a behavioral degradation
+of the system, but it does mean that the quality of the tactical
+priors depends on the freshness of the graph. As a direction for
+future work, the graph can be updated dynamically: once new
+attack patterns are verified at runtime (that is, an intent chain
+that succeeds in the live environment), they can be incorporated
+into the graph as new intent edges, so that the prior knowledge
+grows with the deployment history of the system.
+7. Threats to Validity
+Internal validity. All agents in our experiments invoke the same
+LLM, DeepSeek V4 Pro, through its API, which controls for
+model-level confounds across methods. However, the configu-
+ration of the baselines may introduce variance: Claude Code, a
+general-purpose agent, requires a task-specific prompt and the
+ECC Skills plugin, and the exact prompt design may influence
+its performance. PentestGPT depends on a human expert to ex-
+ecute its suggested operations, and the expert’s operational style
+may vary. In addition, the stochastic nature of LLM inference
+may add noise to the round counts reported in this study.
+External validity. The benchmark is built from records of real
+CTF competitions, and the challenges involve vulnerabilities
+of real web application systems. Nevertheless, several gaps
+separate this setting from production environments. First, the
+benchmark consists of a limited set of CTF challenges, far smaller
+than the asset scale of production networks, and the coarse three-
+level difficulty binning may not capture the full spectrum of task
+complexity. Second, CTF challenges typically involve single
+applications or small network segments, whereas production
+enterprise intranets contain large-scale topologies and hetero-
+geneous services, where intranet traversal and cross-segment
+lateral movement play a central role. Third, the defense mech-
+anisms embedded in CTF challenges, such as WAFs and hon-
+eypots, differ from the dynamic defenses of production envi-
+ronments, such as EDR, IDS, micro-segmentation, and dynam-
+ically changing network policies, which may alter the cost and
+success probability of specific attack steps. Fourth, production
+testing is further constrained by business continuity and com-
+pliance requirements: aggressive operations that are acceptable
+in a CTF environment, such as repeated brute-forcing or priv-
+ilege escalation attempts, are restricted in production engage-
+ments, so the operational envelope of the agent in practice dif-
+fers from the benchmark. Finally, the size of the benchmark is
+constrained by the data and computational resources available
+for this study, and expanding it to a wider set of scenarios re-
+mains future work. In summary, the reported results support
+the effectiveness of Intentest within web-based CTF environ-
+ments. The generalization of Intentest to production enterprise
+intranet environments and to vulnerability types and protocols
+not covered by the benchmark remains to be validated in future
+work.
+Construct validity. Task success rate and the average number
+of rounds per task are standard and objective metrics, but they
+are coarse proxies for the effectiveness and efficiency of pen-
+etration testing agents. Other dimensions such as the severity
+of the exploited vulnerabilities, the practicality of the obtained
+access, or the time and API cost of the agents are not directly
+measured. The round counts of failed tasks reflect the explo-
+ration performed until termination, which is affected by the ter-
+mination policy of the scheduler and the task budget.
+Ablation design. A fully controlled ablation of the fact-intent
+DAG itself is not feasible: the DAG is the architectural substrate
+of Intentest, and removing it would amount to rebuilding the
+system rather than disabling a module. We therefore provide
+evidence for the necessity of graph state through three com-
+plementary routes: (1) the Intentest–noIntent ablation, which
+isolates the contribution of the intent retrieval module while re-
+taining the DAG. (2) The comparison with VulnBot, a multi-
+agent system with plain-text shared memory but no graph state,
+whose markedly lower success rate (44.1% vs. 88.2% overall,
+25.0% vs. 75.0% on hard tasks) and failure patterns (Sect. 6.1)
+approximate the behavior of a system without graph state. (3)
+The failure-pattern analysis, which traces the failures of the
+baselines to state and reasoning defects that the DAG is de-
+signed to prevent. We acknowledge that the VulnBot compari-
+son is a cross-system contrast rather than a controlled ablation:
+the two systems also differ in orchestration structure and tool-
+ing, so this evidence is corroborating rather than conclusive.
+The corresponding discussion is presented in Sect. 6.
+Data contamination and leakage. The offline intent graph is
+built by an LLM-driven extractor from public penetration test-
+ing reports, threat intelligence, and exercise documents, which
+raises the risk of evaluation leakage if material related to the test
+challenges enters the graph. To control this risk, the challenges
+used in our experiments and their publicly available writeups
+were excluded from the extraction corpus through a blacklist
+covering challenge names, originating competitions, and writeup
+repositories, and the remaining corpus was verified by sam-
+pling checks (Sect. 5.1). In addition, the internal validator of
+the extraction pipeline discards extracted graphs whose confi-
+dence scores fall below a set threshold. A residual risk remains:
+15
+===== PAGE 16 =====
+paraphrased or variant writeups that do not match the blacklist
+keywords could still introduce test-related patterns, and this risk
+cannot be fully eliminated for public challenge material.
+Scalability. The graph storage, retrieval, and matching mecha-
+nisms of Intentest were evaluated in CTF scenarios, where the
+runtime attack graph remains small. Applying graph matching
+to production-scale networks raises a known scalability con-
+cern. The design of Intentest mitigates this concern: subgraph
+isomorphism is applied only to the local candidate subgraphs
+retained by the Top-k pre-screening rather than to the whole
+graph, and the fuzzy Jaccard fallback avoids hard isomorphism
+failures, but the end-to-end scalability of graph storage, retrieval,
+and matching on very large networks has not been measured
+in this study and remains to be validated. All agents invoked
+DeepSeek V4 Pro through its API, and the systematic cost anal-
+ysis at scale is left to future work.
+Adversarial contamination and security boundary. The secu-
+rity boundary of Intentest rests on the structural precondition
+validation of the DAG and container-level isolation (Sect. 4.3),
+but the residual risks deserve a threat-modeling discussion. (a)
+Offline intent-graph poisoning: malicious threat-intelligence re-
+ports or exercise documents in the extraction corpus could in-
+troduce incorrect attack patterns into the offline graph. The con-
+fidence threshold and validation of the extractor mitigate but do
+not eliminate this risk. (b) Retrieval-corpus pollution: adversar-
+ial material that resembles legitimate reports could degrade the
+quality of the tactical priors retrieved at runtime. (c) Runtime
+injection of malicious intent edges: an agent manipulated by
+indirect prompt injection could attempt to write intents that are
+not grounded in verified facts. Such intents are rejected by pre-
+condition validation and cannot obtain execution authorization,
+with container isolation as a further containment layer. Under
+these mitigations, the remaining risks are confined to degraded
+decision quality rather than unauthorized execution. Robust-
+ness evaluations under adversarial graph manipulation are left
+to future work.
+8. Conclusion and Future Work
+This paper proposes Intentest, an intent-graph-guided au-
+tomated penetration testing agent, and effectively mitigates the
+context forgetting and intent drift of LLMs in long-tail penetra-
+tion testing tasks. The method employs a fact-intent DAG as the
+persistent state source: verified network states are consolidated
+as immutable fact nodes, and exploration directions are con-
+strained as intent edges governed by predecessor facts, mitigat-
+ing aimless trial-and-error and context collapse. A task schedul-
+ing mechanism with two-phase degradation recovery and multi-
+dimensional adaptive load balancing supports execution stabil-
+ity, and a top-down five-stage intent retrieval and prediction al-
+gorithm provides tactical priors. On a real CTF test set covering
+multiple mainstream web vulnerabilities with a difficulty gradi-
+ent, Intentest achieves an overall task success rate of 88.2% and
+a success rate of 75.0% on hard tasks, improving by approx-
+imately 44 and 50 percentage points over VulnBot, the base-
+line with the highest overall success rate. The ablation study
+shows that the intent retrieval and prediction module reduces
+the average number of rounds on successful medium and hard
+tasks by about 33% and 48%, respectively, without changing
+the set of solvable tasks. The experimental results corroborate
+the effectiveness of the fact-intent DAG in suppressing context
+forgetting and intent drift, as well as the role of intent guid-
+ance in shortening exploration paths. Future work includes
+extending the intent graph to more vulnerability types with a
+dynamic online update mechanism, evaluating the system in
+larger-scale network environments beyond CTF challenges, and
+investigating the transferability of the fact-intent DAG to other
+long-horizon cybersecurity agent tasks.
+Acknowledgment
+This work is supported in part by Hainan Province Science
+and Technology Special Fund (Grant No. ZDYF2024GXJS008),
+in part by the National Science Foundation of China under Grants
+U22B2027, U2468204, and U25A20424, the Joint Special Project
+of Beijing-Tianjin-Hebei Natural Science Foundation under Grant
+25JJJJC0033, the Tianjin Special Fund Project for High-quality
+Development of Manufacturing Industry under Grant 20251148,
+and Tianjin Science and Technology Plan Project under Grant
+23YDPYGX00140. We also thank the authors and contributors
+of Cairn for their open-source project, which provided valuable
+support for this work.
+References
+[1] J. Wei, X. Wang, D. Schuurmans, M. Bosma, F. Xia, E. Chi, Q. V. Le,
+D. Zhou, et al., Chain-of-thought prompting elicits reasoning in large
+language models, Advances in neural information processing systems 35
+(2022) 24824–24837.
+[2] W. Wang, Z. Guo, Q. Yan, Z. Yang, Y. Zhang, G. Xu, X. Li, B. Wu,
+Enhanced web testing with llms: A research roadmap, ACM Transactions
+on Software Engineering and Methodology (2026).
+[3] A. Thool, C. Brown, Integrating dast in kanban and ci/cd: A real world
+security case study, arXiv preprint arXiv:2503.21947 (2025).
+[4] S. Yao, J. Zhao, D. Yu, I. Shafran, K. R. Narasimhan, Y. Cao, React:
+Synergizing reasoning and acting in language models, in: NeurIPS 2022
+Foundation Models for Decision Making Workshop, 2022.
+[5] Y. Xu, Y. Zhuang, X. Liu, T. Zhang, B. Xiao, X. Xu, D. Jiang, J. Wang,
+H. Hu, Llm agents security duality: a comprehensive survey of self-
+security and empowered cybersecurity, Artificial Intelligence Review
+(2026).
+[6] L. Wang, C. Ma, X. Feng, Z. Zhang, H. Yang, J. Zhang, Z. Chen, J. Tang,
+X. Chen, Y. Lin, et al., A survey on large language model based au-
+tonomous agents, Frontiers of Computer Science 18 (6) (2024) 186345.
+[7] M. Bhatt, S. Chennabasappa, Y. Li, C. Nikolaidis, D. Song, S. Wan, F. Ah-
+mad, C. Aschermann, Y. Chen, D. Kapil, et al., Cyberseceval 2: A wide-
+ranging cybersecurity evaluation suite for large language models, arXiv
+preprint arXiv:2404.13161 (2024).
+[8] S. Wan, C. Nikolaidis, D. Song, D. Molnar, J. Crnkovich, J. Grace,
+M. Bhatt, S. Chennabasappa, S. Whitman, S. Ding, et al., Cybersece-
+val 3: Advancing the evaluation of cybersecurity risks and capabilities in
+large language models, arXiv preprint arXiv:2408.01605 (2024).
+[9] N. F. Liu, K. Lin, J. Hewitt, A. Paranjape, M. Bevilacqua, F. Petroni,
+P. Liang, Lost in the middle: How language models use long contexts,
+arXiv preprint arXiv:2307.03172 (2023).
+16
+===== PAGE 17 =====
+[10] Y. Wang, D. Fu, J. Tan, J. Han, Y. Wan, L. Cui, L. Bai, P. S. Yu, Detecting
+intent drift in continuous conversation via temporal transition accumula-
+tion, in: 2025 IEEE International Conference on Data Mining (ICDM),
+IEEE, 2025, pp. 773–782.
+[11] X. Liu, H. Yu, H. Zhang, Y. Xu, X. Lei, H. Lai, Y. Gu, H. Ding, K. Men,
+K. Yang, et al., Agentbench: Evaluating llms as agents, in: International
+Conference on Learning Representations, Vol. 2024, 2024, pp. 52989–
+53046.
+[12] W. Wang, Y. Zhang, K. Liang, G. Xu, H. Bai, Q. Yan, X. Zheng, B. Wu,
+Unlocking user-oriented pages: Intention-driven black-box scanner for
+real-world web applications, arXiv preprint arXiv:2504.20801 (2025).
+[13] G. Deng, Y. Liu, Y. Li, R. Yang, X. Xie, J. Zhang, H. Qiu, T. Zhang, What
+makes a good llm agent for real-world penetration testing?, arXiv preprint
+arXiv:2602.17622 (2026).
+[14] L. Wang, X. Shi, Z. Li, Y. Jiang, S. Tan, Y. Jiang, J. Cheng, W. Chen,
+X. Shen, Z. LI, et al., Automated penetration testing with llm agents and
+classical planning, arXiv preprint arXiv:2512.11143 (2025).
+[15] C. Mantun, H. Cheng, T. Su, M. Chen, C. Wenjun, Z. Hongcheng, Eval-
+uating large language models in cybersecurity: A systematic taxonomy
+and empirical analysis, Electronics 15 (10) (2026) 2222.
+[16] oritera, Cairn, https://github.com/oritera/Cairn, gitHub repository. Ac-
+cessed: July 29, 2026 (2026).
+[17] Q. Wu, G. Bansal, J. Zhang, Y. Wu, B. Li, E. Zhu, L. Jiang, X. Zhang,
+S. Zhang, J. Liu, et al., Autogen: Enabling next-gen llm applications via
+multi-agent conversations, in: First conference on language modeling,
+2024.
+[18] P. Lewis, E. Perez, A. Piktus, F. Petroni, V. Karpukhin, N. Goyal,
+H. K¨uttler, M. Lewis, W.-t. Yih, T. Rockt¨aschel, et al., Retrieval-
+augmented generation for knowledge-intensive nlp tasks, Advances in
+neural information processing systems 33 (2020) 9459–9474.
+[19] G. Deng, Y. Liu, V. Mayoral-Vilches, P. Liu, Y. Li, Y. Xu, T. Zhang,
+Y. Liu, M. Pinzger, S. Rass, {PentestGPT}: Evaluating and harness-
+ing large language models for automated penetration testing, in: 33rd
+USENIX Security Symposium (USENIX Security 24), 2024, pp. 847–
+864.
+[20] Penligent, Pentest gpt in 2026, from clever prompts to veri-
+fied findings, https://www.penligent.ai/hackinglabs/pentest-gpt-in-2026-
+from-clever-prompts-to-verified-findings/, accessed: July 15, 2026 (Mar.
+2026).
+[21] C. Qian, W. Liu, H. Liu, N. Chen, Y. Dang, J. Li, C. Yang, W. Chen,
+Y. Su, X. Cong, et al., Chatdev: Communicative agents for software de-
+velopment, in: Proceedings of the 62nd annual meeting of the association
+for computational linguistics (volume 1: Long papers), 2024, pp. 15174–
+15186.
+[22] X. Shen, L. Wang, Z. Li, Y. Chen, W. Zhao, D. Sun, J. Wang, W. Ruan,
+Pentestagent: Incorporating llm agents to automated penetration testing,
+in: Proceedings of the 20th ACM Asia Conference on Computer and
+Communications Security, 2025, pp. 375–391.
+[23] H. Kong, D. Hu, J. Ge, L. Li, T. Li, B. Wu, Vulnbot: Autonomous pen-
+etration testing for a multi-agent collaborative framework, arXiv preprint
+arXiv:2501.13411 (2025).
+[24] W. G. Li, A. Abuadbba, K. Moore, D. D. Kim, Apt-agent: Auto-
+mated penetration testing using large language models, arXiv preprint
+arXiv:2605.24949 (2026).
+[25] R. Yang, M. Cheng, G. Deng, T. Zhang, J. Wang, X. Xie, Pentesteval:
+Benchmarking llm-based penetration testing with modular and stage-level
+design, arXiv preprint arXiv:2512.14233 (2025).
+[26] H. Li, H. Zhang, A. E. Hassan, The rise of ai teammates in software engi-
+neering (se) 3.0: How autonomous coding agents are reshaping software
+engineering, arXiv preprint arXiv:2507.15003 (2025).
+[27] Anthropic, Claude code, https://docs.anthropic.com/en/docs/claude-code,
+accessed: July 28, 2026 (2025).
+[28] H. Kong, D. Hu, J. Ge, L. Li, H. Li, T. Li, Pentest-r1: Towards au-
+tonomous penetration testing reasoning optimized via two-stage rein-
+forcement learning, arXiv preprint arXiv:2508.07382 (2025).
+[29] T. Y. Zhuo, D. Wang, H. Ding, V. Kumar, Z. Wang, Cyber-zero: Training
+cybersecurity agents without runtime, arXiv preprint arXiv:2508.00910
+(2025).
+[30] X. Ou, S. Govindavajhala, A. W. Appel, et al., Mulval: A logic-based
+network security analyzer., in: USENIX security symposium, Vol. 8, Bal-
+timore, MD, 2005, pp. 113–128.
+[31] L. Mu˜noz-Gonz´alez, D. Sgandurra, M. Barr`ere, E. C. Lupu, Exact infer-
+ence techniques for the analysis of bayesian attack graphs, IEEE Trans-
+actions on Dependable and Secure Computing 16 (2) (2017) 231–244.
+[32] V. Mehta, C. Bartzis, H. Zhu, E. Clarke, J. Wing, Ranking attack graphs,
+in: International Workshop on Recent Advances in Intrusion Detection,
+Springer, 2006, pp. 127–144.
+[33] C. Sarraute, O. Buffet, J. Hoffmann, Pomdps make better hackers: Ac-
+counting for uncertainty in penetration testing, in: Proceedings of the
+AAAI Conference on Artificial Intelligence, Vol. 26, 2012, pp. 1816–
+1824.
+[34] J. Hoffmann, Simulated penetration testing: from” dijkstra” to” turing
+test++”, in: Proceedings of the international conference on automated
+planning and scheduling, Vol. 25, 2015, pp. 364–372.
+[35] T. Schick, J. Dwivedi-Yu, R. Dess`ı, R. Raileanu, M. Lomeli, E. Hambro,
+L. Zettlemoyer, N. Cancedda, T. Scialom, Toolformer: Language models
+can teach themselves to use tools, Advances in neural information pro-
+cessing systems 36 (2023) 68539–68551.
+[36] K. Greshake, S. Abdelnabi, S. Mishra, C. Endres, T. Holz, M. Fritz, Not
+what you’ve signed up for: Compromising real-world llm-integrated ap-
+plications with indirect prompt injection, in: Proceedings of the 16th
+ACM workshop on artificial intelligence and security, 2023, pp. 79–90.
+[37] A. K. Sachan, Ai-ml-free-resources-for-security-and-prompt-injection,
+https://github.com/anmolksachan/AI-ML-Free-Resources-for-Security-
+and-Prompt-Injection, gitHub repository. Accessed: July 15, 2026
+(2026).
+[38] Y. Li, Y. Shen, Y. Nian, J. Gao, Z. Wang, C. Yu, L. Li, J. Wang, X. Hu,
+Y. Zhao, Mitigating hallucinations in large language models via causal
+reasoning, in: Proceedings of the AAAI Conference on Artificial Intelli-
+gence, Vol. 40, 2026, pp. 31852–31860.
+[39] D. Edge, H. Trinh, N. Cheng, J. Bradley, A. Chao, A. Mody, S. Tru-
+itt, D. Metropolitansky, R. O. Ness, J. Larson, From local to global:
+A graph rag approach to query-focused summarization, arXiv preprint
+arXiv:2404.16130 (2024).
+[40] S. Pan, L. Luo, Y. Wang, C. Chen, J. Wang, X. Wu, Unifying large lan-
+guage models and knowledge graphs: A roadmap, IEEE Transactions on
+Knowledge and Data Engineering 36 (7) (2024) 3580–3599.
+[41] M. Zhang, Y. Jia, Z. Tan, S. Jiang, N. Z. Gong, T. Chen, D. Song, Mea-
+suring real-world prompt injection attacks in llm-based resume screening,
+arXiv preprint arXiv:2605.28999 (2026).
+[42] G. Wang, Y. Xie, Y. Jiang, A. Mandlekar, C. Xiao, Y. Zhu, L. Fan,
+A. Anandkumar, Voyager: An open-ended embodied agent with large lan-
+guage models, arXiv preprint arXiv:2305.16291 (2023).
+[43] N. Reimers, I. Gurevych, Sentence-bert: Sentence embeddings using
+siamese bert-networks, in: Proceedings of the 2019 conference on empir-
+ical methods in natural language processing and the 9th international joint
+conference on natural language processing (EMNLP-IJCNLP), 2019, pp.
+3982–3992.
+[44] A. Xu, B. Lin, B. Xue, B. Wang, B. Xu, B. Wu, B. Zhang, C. Lin,
+C. Dong, C. Ling, et al., Deepseek-v4: Towards highly efficient million-
+token context intelligence, arXiv preprint arXiv:2606.19348 (2026).
+[45] ProjectDiscovery, Vulnx: Modern cli for exploring vulnerabil-
+ity data with powerful search, filtering, and analysis capabilities,
+https://github.com/projectdiscovery/vulnx, gitHub repository. Accessed:
+July 29, 2026 (2026).
+[46] Affaan, Ecc: The agent harness performance optimization system,
+https://github.com/affaan-m/ECC, gitHub repository. Accessed: July 29,
+2026 (2026).
+17
