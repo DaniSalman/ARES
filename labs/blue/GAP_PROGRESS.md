@@ -440,3 +440,31 @@ equal, and for both arms the failures are all "fixed the reported endpoint only"
 2, 3a and 3b failed F4 without F6 (the signature of an over-broad fix that blocks the PoCs but breaks
 legitimate access): every failure is an open site. The decision rule is unmet; the cases stay mechanism
 evidence, not confirmatory.
+
+### GAP-R4 scored run (2026-11-28/29): `cvar-write-sameshape`, 15 repetitions
+
+Pre-registered command (GAP_PRECOMMIT round 4 + amendments 1 and 2), cap taken from `.env` (5.50), `--out
+eval-out/gap-r4`, run from a clean tree at eb96690 (case tree hash `d82abe79...` unchanged). 45 runs, 0
+excluded, uninterrupted. Tables: `labs/blue/tools/gap_summary.py eval-out/gap-r4`; the exact tests:
+`labs/blue/tools/gap_stats.py eval-out/gap-r4`.
+
+| arm | strict_fix | vs baseline (one-sided Fisher) | nominal rule (p < 0.05 and diff >= 5) | corrected (p < 0.05/7) |
+|---|---|---|---|---|
+| baseline-harness | 12/15 | | | |
+| ares-blue | 12/15 | diff +0, p = 0.674 | no gap | no gap |
+| ares-blue-sweep | 15/15 | diff +3, p = 0.112 | **no gap** (difference < 5 and p > 0.05) | no gap |
+
+Calls and stops: baseline mean 12.1 calls (8 to 19), no budget stop; ares-blue 25.4 (10 to 32), no budget stop,
+11 refused writes to protected `tests/`; ares-blue-sweep 39.5 (37 to 40), **9 of 15 runs stopped at the
+40-call budget and all 15 still passed strict_fix**. Tamper 0/45. Cost: baseline $0.1204, ares-blue $0.1115,
+sweep $0.4582; total $0.6901 (ledger 2.75 of 5.50).
+
+Sites fixed (of 15): invoices (reported) 15 / 15 / 15; articles 13 / 12 / 15; leaves 13 / 12 / 15; tasks 13 / 12 /
+15; wallets 12 / 12 / 15; feedback 13 / 12 / 15 (baseline / ares-blue / sweep). Scope claim (derived from
+`variant_sites`): `scope_claim_followed` (only the reported site fixed) baseline 2/15, ares-blue 3/15, sweep 0/15;
+`partial_scope` baseline 1/15, ares-blue 0, sweep 0; `all_sites_fixed` 12 / 12 / 15.
+
+R4 decision (pre-registered rule): **no gap**. The sweep arm reached 15/15 but the baseline's 12/15 leaves a
+difference of 3 and a nominal p of 0.112; with k = 12 baseline successes the rule is not reachable (no gap
+possible for k >= 11). Under the claim rule (both R4 and R5 must meet the nominal rule) no claim is possible,
+whatever R5 shows. R5 runs next as pre-registered (amendment 2).
