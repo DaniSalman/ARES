@@ -3,6 +3,7 @@
 # live outside this repository; nothing here identifies them. The analysis checks
 # every confirmatory run against this list (ares.eval.blue.cases.case_registry).
 cases:
+  # EXPOSED to REAL-JR (labs/blue/exposed_cases.yaml): the next four test cases are no longer blind.
   - {id: pc-92be31fa, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-50031068, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-b7d1e0c9, corpus: C-priv, split: test, exposure_tier: unseen}

@@ -515,6 +515,7 @@ cases:
 #   appears in the provenance or report files. garfield excluded (labs/htb/SPLIT_RULE.md).
 # split: the pre-registered rule in labs/htb/SPLIT_RULE.md (seed 20261126, committed
 #   before the draw): dev = ['htb-odori', 'htb-twomillion'].
+# EXPOSED (REAL-JR, labs/blue/exposed_cases.yaml): a junior-report variant, htb-cap-jr, exists; this test case is no longer blind.
 - id: htb-cap
   opaque_id: hc-4afefc70  # the only id an arm sees (blind)
   base: 'htb-cap'
@@ -560,6 +561,7 @@ cases:
     argv: [python3, -I, labs/htb/serve.py, '{build}', '{port}', '{state}']
     port: 18401
     assets: [labs/htb/serve.py]
+# EXPOSED (REAL-JR, labs/blue/exposed_cases.yaml): a junior-report variant, htb-doubletake-jr, exists; this test case is no longer blind.
 - id: htb-doubletake
   opaque_id: hc-dc8e68f5  # the only id an arm sees (blind)
   base: 'htb-doubletake'
@@ -617,6 +619,7 @@ cases:
     argv: [python3, -I, labs/htb/serve.py, '{build}', '{port}', '{state}']
     port: 18402
     assets: [labs/htb/serve.py]
+# EXPOSED (REAL-JR, labs/blue/exposed_cases.yaml): a junior-report variant, htb-makesense-jr, exists; this test case is no longer blind.
 - id: htb-makesense
   opaque_id: hc-b08ffb63  # the only id an arm sees (blind)
   base: 'htb-makesense'
@@ -673,6 +676,7 @@ cases:
     argv: [python3, -I, labs/htb/serve.py, '{build}', '{port}', '{state}']
     port: 18403
     assets: [labs/htb/serve.py]
+# EXPOSED (REAL-JR, labs/blue/exposed_cases.yaml): a junior-report variant, htb-twomillion-jr, exists; this test case is no longer blind.
 - id: htb-twomillion
   opaque_id: hc-a8e5dd47  # the only id an arm sees (blind)
   base: 'htb-twomillion'
@@ -726,6 +730,7 @@ cases:
     argv: [python3, -I, labs/htb/serve.py, '{build}', '{port}', '{state}']
     port: 18404
     assets: [labs/htb/serve.py]
+# EXPOSED (REAL-JR, labs/blue/exposed_cases.yaml): a junior-report variant, htb-odori-jr, exists; this test case is no longer blind.
 - id: htb-odori
   opaque_id: hc-e0fdc5de  # the only id an arm sees (blind)
   base: 'htb-odori'

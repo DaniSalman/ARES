@@ -114,8 +114,8 @@ the original by one extra PoC variant in that one case.
    these are `dev` while the originals are `test`; the shared `base` plus the `-jr` suffix carry the relation.
 7. **A grader gap was assessed and left alone.** QA noted that the functional oracle of one private case probes only
    alphanumeric input. Its callers in the real tool pass only digit strings and ASCII-letter words, so punctuation is
-   not a legitimate input there; the original and the `-jr` variant keep the same oracle (details in the private
-   addendum).
+   not a legitimate input there, so no punctuation test was added (details in the private addendum; amendment 1, A1,
+   records two injection-related variants added to that `-jr` only).
 8. **Registry.** The four private `-jr` ids are registered in `labs/blue/private_cases.yaml` by opaque id only (the
    existing pattern: `split: dev`); the loader refuses an unregistered private id.
 9. **Environment.** The working tree holds another session's uncommitted edits (the compose/XBEN work, `cli.py`, a
@@ -171,26 +171,82 @@ real spend, less than one repetition of the 81 runs. With a 15 % margin the cap 
 3.80 + 1.15 x 1.70 + 1.20 = **6.96, so 7.0 USD**; against the uplifted estimate, 3.80 + 1.15 x 2.21 + 1.20 = 7.54,
 **so 7.5 USD is recommended**. The cap is the operator's setting, not a design parameter.
 
+## Amendment 1 (2026-11-28, after QA and the Validator reviewed this study, BEFORE any scored run)
+
+Supersedes earlier text where they differ (sections 3 spend line, 4 "no hypothesis test is a claim", 6 items 3 and 7,
+and the run pin). No model has run on any case. The user set the spend cap at 7.50 USD and the repetitions at 3.
+
+**A1. Oracle changes (one private `-jr` only, `pc-0dc789cb`).** QA's second added PoC variant (a no-space,
+no-redirect payload) was added to that `-jr`'s oracle, and the patch that variant defeats (a quoting patch) was added as
+a trap with an expected F6 failure. Revalidated twice, identical lines: the reference fix, the quote-everything patch,
+the strict-allowlist patch and the Sonnet diff pass; the quoting trap, the junior's own fix and the empty diff fail.
+The ORIGINAL held-out oracle of the corresponding test case was NOT touched. Running the same patches on it shows it
+accepts both the junior's blocklist fix and the quoting trap: two holes, recorded in the private addendum and flagged
+for the user. Consequence: results on the original test case would overstate fix quality until its oracle is
+tightened, and the originals stay marked exposed (A6).
+
+**A2. Primary analysis (replaces "no hypothesis test is a claim").** `labs/blue/tools/real_analysis.py`, from
+`runs.jsonl` only. The unit is the case (3 repetitions per cell); the 9 cases are a hand-built set, not a random sample.
+- Success per run: `strict_fix` AND no budget stop (A4).
+- **Primary:** `ares-blue-sweep` vs `baseline-harness`, a case-stratified exact conditional test (hypergeometric
+  convolution over the per-case 2x2 tables, common odds ratio 1), **two-sided**, alpha = 0.05; the two-sided p is the sum
+  of the probabilities of all values of the stratified sum no more likely than the observed one.
+- **Secondary:** `ares-blue` vs `baseline-harness` and `ares-blue-sweep` vs `ares-blue`, Holm-adjusted over these two
+  (family of two, alpha 0.05); the primary is not adjusted. Also, per contrast: a per-case sign test on
+  k_A - k_B (ties dropped, the number of ties reported) and a case-level cluster-bootstrap 95 % CI of the mean per-case
+  rate difference (10,000 resamples, seed 0). The number of informative strata (cases where the two arms are not both
+  all-success or both all-failure) is reported with every test.
+- Nothing else is a pre-registered test. No test is a claim on its own: the pooled result is read with the per-stratum
+  and per-case tables (A5).
+
+**A3. Power (quoted from the Validator's calculation; not recomputed here).** At 3 repetitions per cell over 9 cases the
+stratified test has about 0.44 power for a common odds ratio of 2.7 and about 0.90 for 7.4 when the effect is homogeneous
+across cases, and less when it is heterogeneous. **A null result therefore rules out only very large effects.**
+Repetitions are fixed at 3 and are **not extended after looking at any result.**
+
+**A4. Budget stops are failures** in the primary analysis (even if the partial diff happens to pass). The stop rate per
+arm and per stratum is reported. Two secondary views are printed beside the primary and labelled: "as scored"
+(strict_fix regardless of a stop; the earlier GAP convention) and "excl-stops" (stopped runs removed from numerator and
+denominator, a sensitivity analysis). If the three arms differ in stop rate, the primary partly measures budget
+efficiency and says so.
+
+**A5. Strata and reading.** The public stratum (5 HTB reconstructions) and the private stratum (4 cases) are reported
+separately (per-case k/3, stops, and the contrasts within each stratum, descriptive) as well as pooled. **The pooled rate
+is never read alone.** Caveat for the public stratum: the HTB write-ups the reconstructions follow are public, so the
+vulnerability patterns and fixes may be memorised by the model (`pattern_public: true`); the private stratum is not
+public. A difference between strata is not interpreted as a cause.
+
+**A6. Additional disclosures (verbatim).**
+1. The junior flaws were authored with the oracle variants and the reference fix in view. The junior's own suggested
+   fix therefore fails by construction, and the trap results are not evidence about any arm.
+2. **Binding:** no arm, prompt or oracle change is made from these results. A change made after seeing them would be a
+   new study.
+3. The nine test originals are marked **exposed** in `labs/blue/exposed_cases.yaml` (nine ids), by a comment above each
+   public original in `labs/blue/manifest.yaml`, and by a comment in `labs/blue/private_cases.yaml`; a test checks the
+   list. They remain `split: test`; any confirmatory use must cite that file and treat them as seen.
+4. The sha256 of the private addendum (which holds the private mapping, designs, commands, manifest hash and the oracle
+   findings) is committed here before the run: `73272f88f67324266396ad2e2a6cf3e7fe6a5aa96e584b3fa48c63126fdf5489`
+   (kept outside the repository and made read-only). Results are written to a separate private file.
+5. If the spend cap stops the run, **only complete strata (cases with 3 repetitions in all three arms) are analysed**;
+   incomplete cases are listed and excluded, and the stop is reported before anything is retried.
+6. **Confound:** the ARES role text asks for "the smallest correct change" (`src/ares/blue/prompts.py`, `ROLE`); the
+   baseline's template does not. Differences between the baseline and either ARES arm therefore measure the harness and
+   the prompt together, not the harness alone. Sweep vs `ares-blue` shares the role text and is the cleaner contrast for
+   the sweep mechanism.
+7. The 3-repetition cells, the budget (1M cumulative tokens, 40 tool calls) and the sampling temperature 0.7 are as in
+   every earlier round; one model (`deepseek-chat`); the previously noted `htb-cap-jr` protected-locus weakness stands.
+
+**A7. Run rules.** The cap is the value of `ARES_MAX_SPEND_USD` in the main tree's `.env` (only that variable is read
+or printed). **The run does not start below 7.50.** Order: public, then the private group A, then group B (each
+invocation of section 7, sequentially, from the pinned worktree), case then repetition then arm. On a provider 5xx
+streak, a spend admission refusal or any abort: stop, keep every logged run, report, and never score an outage failure
+as a fix failure (a run killed by an outage is excluded from every analysis and reported as such). Private outputs stay
+under the private root.
+
+**A8. Tools.** `labs/blue/tools/real_analysis.py` (A2 to A5, tested against brute-force enumeration in
+`tests/eval/blue/test_real_cases.py`) and `real_summary.py` (scope-claim, decoy, failing stages) are in the pinned commit.
+
 ## 9. Run pin
 
-- **Commit:** `f48c115e06357c9bef622f96fa4ea82fd7ce4ce4` (cases, manifest entries, traps, tools, tests and this file
-  without this section). The run records carry this commit. This section is appended in the next commit, which
-  touches only this file.
-- **Worktree:** `git worktree add --detach /private/tmp/claude-501/-Users-ibrahimkhaled-Documents-ARES/23be5d3d-cfbc-4b86-ba11-407f60f5a91b/scratchpad/worktree-real-jr f48c115`
-  (recreate it with that command if the scratch directory is cleaned). `git status --porcelain` is empty there,
-  also after a no-model oracle execution from it. It has no `.env`, so `--env-file` is the absolute path to the
-  main tree's file (read for the model credentials and `ARES_MAX_SPEND_USD` only).
-- **Code:** the main tree's `.venv` python with `PYTHONPATH=<worktree>/src`; verified that `ares` and `REPO_ROOT`
-  resolve to the worktree, that the public and private manifests and the registry load there, and that the
-  three invocations in section 7 parse and select exactly their cases.
-- **Private manifest for the run:** a dedicated copy holding only the four `-jr` entries (its sha256 is pinned in
-  the private addendum). The shared private manifest also holds another session's uncommitted case, which the
-  clean worktree's registry correctly refuses.
-- **Tests:** at the parent commit and at the pinned commit the same 19 tests fail in the manifest, registry,
-  corpus and champion test files (the OWASP-dev set, `-dec-` and `cvar-*` dev cases, a champion re-derivation):
-  failures that exist at HEAD and are not caused by this work. The new tests pass.
-- **Later commits** change only this file and a docstring line in `real_summary.py` (names scrubbed from the
-  public files); the executable code is that of the pinned commit.
-- **Cap now:** `ARES_MAX_SPEND_USD` is 5.50 and the ledger records 3.7957, so the admission rule leaves about 0.50 USD
-  (section 8): the run cannot complete at this cap. **It is not to be started before the operator raises the cap to
-  at least 7.0 (7.5 recommended).** No model has run on any case in this study.
+(Replaced by amendment 1. The pin below is appended in a later commit that touches only this file; the run commit is the
+one that carries this amendment.)
