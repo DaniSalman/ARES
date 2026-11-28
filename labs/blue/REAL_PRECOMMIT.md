@@ -246,7 +246,17 @@ under the private root.
 **A8. Tools.** `labs/blue/tools/real_analysis.py` (A2 to A5, tested against brute-force enumeration in
 `tests/eval/blue/test_real_cases.py`) and `real_summary.py` (scope-claim, decoy, failing stages) are in the pinned commit.
 
-## 9. Run pin
+## 9. Run pin (amendment 1)
 
-(Replaced by amendment 1. The pin below is appended in a later commit that touches only this file; the run commit is the
-one that carries this amendment.)
+- **Run commit:** `19e0c7663a5ca66e61239da812ce5300b6b9222f` (carries amendment 1, the scrubbed pre-registration, the
+  analysis tool and the exposure markers). Run records carry this commit.
+- **Worktree:** `git worktree add --detach /private/tmp/claude-501/-Users-ibrahimkhaled-Documents-ARES/23be5d3d-cfbc-4b86-ba11-407f60f5a91b/scratchpad/worktree-real-jr-a1 19e0c76`
+  (a fresh worktree; the earlier one was removed). `git status --porcelain` is empty there. It has no `.env`, so
+  `--env-file` is the absolute path to the main tree's file.
+- **Verified from the worktree before the run (no model):** `ares` and `REPO_ROOT` resolve to the worktree; the public
+  manifest, the dedicated private manifest and the registry load; the three invocations of section 7 parse and select
+  exactly their cases (5, 2 and 2); the new tests pass; the private addendum's sha256 equals the one in A6.
+- **Launcher:** a guarded launcher outside the repository runs the three invocations in sequence from that worktree and
+  refuses to start if `ARES_MAX_SPEND_USD` is below 7.50, if the worktree is not at the run commit, or if it is not clean.
+- **Status when this pin was written:** NOT STARTED. `ARES_MAX_SPEND_USD` in `.env` is 5.50 (below the required 7.50;
+  `.env` was not changed) and the ledger records 3.7957 USD. No model has run on any case in this study.

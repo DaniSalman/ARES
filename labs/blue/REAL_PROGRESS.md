@@ -78,3 +78,13 @@ Details and the pre-registration are in `labs/blue/REAL_PRECOMMIT.md`. What exis
 
 Next (not done): the operator sets the cap; the run is executed from the pinned worktree exactly as in
 REAL_PRECOMMIT.md section 7.
+
+## Phase 4 (2026-11-28): pre-run amendment 1 applied; run NOT started (cap 5.50 < 7.50)
+
+QA and the Validator reviewed REAL-JR; `labs/blue/REAL_PRECOMMIT.md` now carries "Amendment 1" (primary analysis: case-stratified
+exact conditional test, two-sided, sweep vs baseline, Holm over the two other contrasts, sign test, cluster bootstrap, informative
+strata; power quoted from the Validator; budget stops are failures; public and private strata reported separately; extra
+disclosures; the private addendum's sha256; run rules). Commit `19e0c76`. New: `labs/blue/tools/real_analysis.py` (tested against
+brute-force enumeration), `labs/blue/exposed_cases.yaml` plus comment markers on the nine exposed test originals, a fresh clean
+worktree at the run commit. One private `-jr` oracle was tightened (details private). The guarded launcher refused to start:
+`ARES_MAX_SPEND_USD` is 5.50 and 7.50 is required (the user sets it; `.env` untouched). No model has run on any case.
