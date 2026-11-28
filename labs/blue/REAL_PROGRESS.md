@@ -2,7 +2,7 @@
 
 Goal: see whether the agents can solve REAL cases (not toy ones) under an inaccurate
 "junior analyst" report. Step 1 = isolated Sonnet solver subagents, spawned by the
-orchestrator. This file records the preparation; private (oa / ClassMate) notes live
+orchestrator. This file records the preparation; private notes live
 outside the repository.
 
 ## Phase 1: inventory (2026-11-28)
@@ -33,7 +33,7 @@ The scored eval cannot run them (no manifest entry, no oracle).
 ## Phase 2 (2026-11-28): junior-report solver workspaces, first batch
 
 Scope: 5 HTB cases + 4 private unit cases (private content lives outside this repo). XBEN and the
-ClassMate service case are deferred. Nothing here was committed as a case; the junior variants will become
+private service case are deferred. Nothing here was committed as a case; the junior variants will become
 `<id>-jr` case ids later with the same oracle.
 
 | id | junior report (what is wrong with it) |
