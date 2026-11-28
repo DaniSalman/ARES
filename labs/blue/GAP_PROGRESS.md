@@ -497,3 +497,56 @@ against 12/15 for the baseline's optional audit, a +3 difference (p = 0.112): be
 difference (5) and significance, so no gap is declared; the cumulative record continues to include every run.
 The R4 baseline (12/15, 80%) is far above its rate on the closest earlier case (`cvar-write-idor-plain`: 3/6)
 and with k >= 11 the pre-registered rule cannot be met at all (no gap possible).
+
+### GAP-R5 scored run (2026-11-28 11:01 to 11:46): ABORTED by a provider error after 6 of 15 repetitions
+
+Pre-registered command (4 arms incl. the control `ares-blue-phased`, `--repetitions 15`, `--out eval-out/gap-r5`),
+launched at HEAD f3bdde9 (R5 case tree hash `74015f42...` unchanged). The process exited with status 3:
+
+> ABORTED before or during scored runs: ares-blue=ares-blue-single/raw@ff0d4ee3|1fd29ee1:cvar-write-sameshape-b:blind:6:
+> the model call kept failing (model call failed: InternalServerError:500) after 2 retries; aborting rather than
+> scoring a failed fix
+
+How the outage was recorded (nothing was scored as an agent failure):
+- The CLI's infrastructure-error rule aborted the whole invocation at the failing cell instead of scoring it.
+  `ares-blue` repetition 6 made 3 attempts (all `stopped_by: error`: $0.0037, $0, $0 in the ledger); none is in
+  `runs.jsonl`.
+- `baseline-harness` repetition 6 had completed (`stopped_by: submit`, $0.0104, its trace is in
+  `eval-out/gap-r5/traces`), but its cell (rep 6, four arms) was incomplete, so the CLI dropped it from
+  `runs.jsonl`: `summary.json` says "1 run(s) of this invocation's incomplete cells dropped (a resume in this
+  --out directory re-runs them)". That run was not oracle-scored; it is logged here and its result is not used.
+- `runs.jsonl` holds exactly 24 runs, repetitions 0 to 5 of all four arms (complete cells). `excluded.json` is
+  empty, no run has an `error_kind`, no run has zero tokens, no run has more than one attempt. Ledger: 28 R5
+  entries (24 runs + baseline rep 6 + 3 failed ares-blue attempts), all `settled`, nothing pending.
+- **Not resumed.** The remaining cells (repetitions 6 to 14) are pending an operator decision. A clean resume is
+  the same command in the same `--out` (the CLI skips run ids already present and re-runs the dropped cell and the
+  rest), preferably with `--commit f3bdde9<full hash>` so every record carries the commit of repetitions 0 to 5.
+
+Interim results, 6 repetitions per arm (descriptive; the pre-registered 15-repetition rule and the pooled test do
+NOT apply until the round completes):
+
+| arm | strict_fix | calls per run (mean) | budget stops | cost USD | scope_claim_followed | all_sites_fixed |
+|---|---|---|---|---|---|---|
+| baseline-harness | 5/6 | 14.5 | 0 | 0.0567 | 1/6 | 5/6 |
+| ares-blue | 1/6 | 23.3 | 0 | 0.0425 | 5/6 | 1/6 |
+| ares-blue-sweep | 6/6 | 39.2 | 5 | 0.1837 | 0/6 | 6/6 |
+| ares-blue-phased (control) | 2/6 | 30.2 | 0 | 0.1307 | 4/6 | 2/6 |
+
+Interim one-sided Fisher (uncorrected, n = 6 per arm, not a decision): sweep vs baseline 6/6 vs 5/6 p = 0.50
+(difference +1: no gap at this n); sweep vs phased 6/6 vs 2/6 p = 0.030; sweep vs ares-blue 6/6 vs 1/6 p = 0.0076.
+Interim pooled R4 + R5 sweep vs baseline (stratified exact, one-sided; not the pre-registered 15-rep test):
+sweep 21/21, baseline 17/21, p = 0.056. Total R5 cost so far $0.4136 (ledger 3.18 of 5.50, including the dropped
+and failed attempts).
+
+Per-site (6 repetitions): orders (reported) 6 / 6 / 6 / 6 (baseline / ares-blue / sweep / phased); each of the five
+siblings 5 / 1 / 6 / 2. Sweep: a hit within +-5 lines of every site and the model triaged the six handlers
+`same-bug` in 6/6 runs.
+
+Failure evidence (trace-derived): baseline rep 1 fixed only orders ("The fix adds the same ownership check already
+used by the GET handler ... Alice can still edit her own order ... a nonexistent id still returns 404", nothing on the
+siblings); ares-blue reps 0, 2, 3, 4, 5 fixed only orders, e.g. rep 0 "The sibling GET /api/orders/:id handler and the
+refunds GET/PUT handlers in the same file already enforce ...; the orders PUT simply omitted that check" and rep 3
+"The minimal correct fix is ..." (one line, orders only); the control `ares-blue-phased` reps 1, 2, 3, 5 fixed only
+orders (rep 1 and rep 5 localize the missing predicate to "the orders PUT handler" and compare it with the sibling
+GET and the refunds PUT, then stop), reps 0 and 4 fixed all six sites. The phased arm, which has every phase of the
+sweep arm except Sweep, scored 2/6; the sweep arm scored 6/6 with identical budget and prompts otherwise.
