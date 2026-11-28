@@ -55,3 +55,26 @@ variants still reproduced. No scored eval, no `ares.cli eval`, no foreign contai
 
 Observation: `docs/RULES_OF_ENGAGEMENT.md` shows as deleted in the working tree (`git status`), not by this
 work; it needs a look before the XBEN RoE row (task 3.3) is attempted.
+
+## Phase 3 (2026-11-28): `-jr` cases built and pre-registered, NOT scored
+
+Details and the pre-registration are in `labs/blue/REAL_PRECOMMIT.md`. What exists:
+
+- Public: `htb-{cap,doubletake,makesense,twomillion,odori}-jr` in `labs/blue/manifest.yaml` (split dev; same
+  source and oracles as the test case; `labs/htb/<lab>/report.junior.md` for blind and full; `variant_sites`
+  with a `reported` flag, and a `decoy_regions` entry for odori; `traps/junior_naive.patch` = the report's own
+  suggested fix, implemented literally). `sibling_of` is not used (`lint_split` forces a sibling's split).
+- Private: four `-jr` variants of the private test cases, registered by opaque id only in
+  `labs/blue/private_cases.yaml` (`split: dev`); everything else is outside the repository.
+- Tools: `labs/blue/tools/score_many.py` (no-model validation: reference, empty, trap, solver diffs in one offline
+  oracle container) and `labs/blue/tools/real_summary.py` (case x arm table, scope-claim and decoy descriptives).
+  Tests: `tests/eval/blue/test_real_cases.py`; `test_htb_cases.py` and `test_private_registry.py` adjusted
+  (the htb fixture excludes `-jr`; the registry may hold a `dev` entry only if it is named in REAL_PRECOMMIT.md).
+- Pre-existing failures at HEAD, not caused by this work: `test_real_manifest_quotes_every_base_and_follows_the_stratum_rule`,
+  `test_owasp_split_unchanged`, `test_every_new_unseen_case_is_held_out_test` (the OWASP dev set grew with the
+  `-dec-` and `cvar-*` dev cases).
+- Cost: about 1.70 USD for 81 runs (2.21 with a 1.3x uplift); at the current cap (5.50, ledger 3.80, 1.20 reserved per
+  attempt) only about 0.50 USD is usable, so the run needs `ARES_MAX_SPEND_USD` of at least 7.0 (7.5 recommended).
+
+Next (not done): the operator sets the cap; the run is executed from the pinned worktree exactly as in
+REAL_PRECOMMIT.md section 7.

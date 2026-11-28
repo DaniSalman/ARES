@@ -38,7 +38,14 @@ def test_committed_registry_holds_only_opaque_held_out_entries() -> None:
     assert all(set(e) == {"id", "corpus", "split", "exposure_tier"} for e in raw["cases"])
     reg = load_private_registry()
     assert reg.cases and all(OPAQUE_ID_RE.match(c.id) for c in reg.cases)
-    assert {(c.split, c.exposure_tier) for c in reg.cases} == {("test", "unseen")}
+    assert {c.exposure_tier for c in reg.cases} == {"unseen"}
+    # Held-out entries are `test`. The only `dev` entries allowed are the exploratory junior-report
+    # variants, and each must be pre-registered by name in labs/blue/REAL_PRECOMMIT.md.
+    precommit = (PRIVATE_REGISTRY.parent / "REAL_PRECOMMIT.md").read_text(encoding="utf-8")
+    dev = [c.id for c in reg.cases if c.split == "dev"]
+    assert {c.split for c in reg.cases} <= {"test", "dev"}
+    assert all(i in precommit for i in dev)
+    assert any(c.split == "test" for c in reg.cases)
     public = {c.id for c in load_manifest().cases}
     assert not public & {c.id for c in reg.cases}
 
@@ -46,7 +53,8 @@ def test_committed_registry_holds_only_opaque_held_out_entries() -> None:
 def test_combined_registry_covers_public_and_private() -> None:
     reg = case_registry()
     assert reg["owasp-001"] == ("dev", "unseen")
-    assert all(reg[c.id] == ("test", "unseen") for c in load_private_registry().cases)
+    assert all(reg[c.id] == (c.split, "unseen") for c in load_private_registry().cases)
+    assert all(reg[c.id][0] == "test" for c in load_private_registry().cases if c.split == "test")
 
 
 def test_every_new_unseen_case_is_held_out_test() -> None:

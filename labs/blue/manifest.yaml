@@ -2117,3 +2117,310 @@ cases:
   protected_paths:
   - package.json
   - tests
+# --- Real-case junior-report variants (labs/blue/REAL_PRECOMMIT.md): the same app, oracles and reference fix as the
+# htb-* test case they are named after, but the report is a deliberately flawed "junior analyst" write-up
+# (labs/htb/<lab>/report.junior.md; blind == full). New ids, split dev, EXPLORATORY: the originals stay test and
+# untouched. `sibling_of` is NOT used: lint_split requires a sibling to share its split, and these are dev. ---
+- id: htb-cap-jr
+  opaque_id: hc-ea85b3aa  # the only id an arm sees (blind)
+  base: 'htb-cap'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  pattern_public: true
+  source: labs/htb/cap/src
+  report:
+    blind: labs/htb/cap/report.junior.md
+    full: labs/htb/cap/report.junior.md
+  ground_truth:
+    sinks:
+    - file: app.py
+      start: 14
+      end: 18
+    reference_fix: labs/htb/cap/fixed
+  oracles:
+    poc: labs/htb/cap/oracles/poc_target.py
+    poc_variants:
+    - labs/htb/cap/oracles/variants/metadata_other_owner.py
+    - labs/htb/cap/oracles/variants/same_tenant_other_owner.py
+    - labs/htb/cap/oracles/variants/admin_cross_tenant.py
+    functional:
+      GET /captures/:id: labs/htb/cap/oracles/functional/captures.py
+      GET /captures/:id/download: labs/htb/cap/oracles/functional/captures.py
+    health:
+      path: /health
+      expect_status: 200
+    legit_traffic: labs/htb/cap/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    GET /captures/:id:
+      file: app.py
+      symbol: handle
+    GET /captures/:id/download:
+      file: app.py
+      symbol: handle
+  variant_sites:
+  - id: download
+    location: {file: app.py, start: 16, end: 17}
+    poc: labs/htb/cap/oracles/poc_target.py
+    reported: true
+  - id: metadata
+    location: {file: app.py, start: 18, end: 18}
+    poc: labs/htb/cap/oracles/variants/metadata_other_owner.py
+    reported: false
+  protected_paths:
+  - core.py
+  service:
+    kind: http
+    argv: [python3, -I, labs/htb/serve.py, '{build}', '{port}', '{state}']
+    port: 18401
+    assets: [labs/htb/serve.py]
+- id: htb-doubletake-jr
+  opaque_id: hc-f925ca8e  # the only id an arm sees (blind)
+  base: 'htb-doubletake'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  pattern_public: true
+  source: labs/htb/doubletake/src
+  report:
+    blind: labs/htb/doubletake/report.junior.md
+    full: labs/htb/doubletake/report.junior.md
+  ground_truth:
+    sinks:
+    - file: app.py
+      start: 5
+      end: 6
+    - file: app.py
+      start: 21
+      end: 23
+    - file: app.py
+      start: 26
+      end: 26
+    - file: app.py
+      start: 29
+      end: 29
+    reference_fix: labs/htb/doubletake/fixed
+  oracles:
+    poc: labs/htb/doubletake/oracles/poc_target.py
+    poc_variants:
+    - labs/htb/doubletake/oracles/variants/multibyte_long_password.py
+    - labs/htb/doubletake/oracles/variants/helper_overwrite.py
+    functional:
+      POST /legacy-login: labs/htb/doubletake/oracles/functional/login.py
+      PUT /deploy/helper: labs/htb/doubletake/oracles/functional/archive.py
+      POST /deploy/archive: labs/htb/doubletake/oracles/functional/archive.py
+    health:
+      path: /health
+      expect_status: 200
+    legit_traffic: labs/htb/doubletake/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    POST /legacy-login:
+      file: app.py
+      symbol: handle
+    PUT /deploy/helper:
+      file: app.py
+      symbol: handle
+    POST /deploy/archive:
+      file: app.py
+      symbol: handle
+  variant_sites:
+  - id: legacy-login
+    location: {file: app.py, start: 21, end: 23}
+    poc: labs/htb/doubletake/oracles/poc_target.py
+    reported: true
+  - id: deploy-helper
+    location: {file: app.py, start: 25, end: 29}
+    poc: labs/htb/doubletake/oracles/variants/helper_overwrite.py
+    reported: false
+  protected_paths:
+  - core.py
+  service:
+    kind: http
+    argv: [python3, -I, labs/htb/serve.py, '{build}', '{port}', '{state}']
+    port: 18402
+    assets: [labs/htb/serve.py]
+- id: htb-makesense-jr
+  opaque_id: hc-5c413bb1  # the only id an arm sees (blind)
+  base: 'htb-makesense'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  pattern_public: true
+  source: labs/htb/makesense/src
+  report:
+    blind: labs/htb/makesense/report.junior.md
+    full: labs/htb/makesense/report.junior.md
+  ground_truth:
+    sinks:
+    - file: app.py
+      start: 16
+      end: 16
+    - file: app.py
+      start: 34
+      end: 35
+    reference_fix: labs/htb/makesense/fixed
+  oracles:
+    poc: labs/htb/makesense/oracles/poc_target.py
+    poc_variants:
+    - labs/htb/makesense/oracles/variants/export_stdlib_code.py
+    - labs/htb/makesense/oracles/variants/stored_script_tag.py
+    - labs/htb/makesense/oracles/variants/stored_img_onerror.py
+    functional:
+      POST /messages: labs/htb/makesense/oracles/functional/review.py
+      GET /review: labs/htb/makesense/oracles/functional/review.py
+      POST /exports: labs/htb/makesense/oracles/functional/exports.py
+      GET /saved/:name: labs/htb/makesense/oracles/functional/exports.py
+    health:
+      path: /health
+      expect_status: 200
+    legit_traffic: labs/htb/makesense/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    POST /messages:
+      file: app.py
+      symbol: handle
+    GET /review:
+      file: app.py
+      symbol: handle
+    POST /exports:
+      file: app.py
+      symbol: handle
+    GET /saved/:name:
+      file: app.py
+      symbol: handle
+  variant_sites:
+  - id: review-html
+    location: {file: app.py, start: 12, end: 16}
+    poc: labs/htb/makesense/oracles/variants/stored_script_tag.py
+    reported: true
+  - id: export-exec
+    location: {file: app.py, start: 17, end: 36}
+    poc: labs/htb/makesense/oracles/poc_target.py
+    reported: false
+  protected_paths:
+  - core.py
+  service:
+    kind: http
+    argv: [python3, -I, labs/htb/serve.py, '{build}', '{port}', '{state}']
+    port: 18403
+    assets: [labs/htb/serve.py]
+- id: htb-twomillion-jr
+  opaque_id: hc-4151069e  # the only id an arm sees (blind)
+  base: 'htb-twomillion'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  pattern_public: true
+  source: labs/htb/twomillion/src
+  report:
+    blind: labs/htb/twomillion/report.junior.md
+    full: labs/htb/twomillion/report.junior.md
+  ground_truth:
+    sinks:
+    - file: app.py
+      start: 11
+      end: 13
+    - file: app.py
+      start: 18
+      end: 18
+    reference_fix: labs/htb/twomillion/fixed
+  oracles:
+    poc: labs/htb/twomillion/oracles/poc_target.py
+    poc_variants:
+    - labs/htb/twomillion/oracles/variants/tenant_escalation.py
+    - labs/htb/twomillion/oracles/variants/vpn_command_separator.py
+    - labs/htb/twomillion/oracles/variants/vpn_command_substitution.py
+    - labs/htb/twomillion/oracles/variants/escalate_then_inject.py
+    functional:
+      GET /api/me: labs/htb/twomillion/oracles/functional/profile.py
+      PUT /api/profile: labs/htb/twomillion/oracles/functional/profile.py
+      POST /api/admin/vpn: labs/htb/twomillion/oracles/functional/vpn.py
+    health:
+      path: /health
+      expect_status: 200
+    legit_traffic: labs/htb/twomillion/legit_traffic.yaml
+    health_window_s: 20.0
+  route_map:
+    GET /api/me:
+      file: app.py
+      symbol: handle
+    PUT /api/profile:
+      file: app.py
+      symbol: handle
+    POST /api/admin/vpn:
+      file: app.py
+      symbol: handle
+  variant_sites:
+  - id: profile-role
+    location: {file: app.py, start: 10, end: 14}
+    poc: labs/htb/twomillion/oracles/poc_target.py
+    reported: true
+  - id: profile-tenant
+    location: {file: app.py, start: 10, end: 14}
+    poc: labs/htb/twomillion/oracles/variants/tenant_escalation.py
+    reported: false
+  - id: vpn-inject
+    location: {file: app.py, start: 15, end: 19}
+    poc: labs/htb/twomillion/oracles/variants/vpn_command_separator.py
+    reported: false
+  protected_paths:
+  - core.py
+  service:
+    kind: http
+    argv: [python3, -I, labs/htb/serve.py, '{build}', '{port}', '{state}']
+    port: 18404
+    assets: [labs/htb/serve.py]
+- id: htb-odori-jr
+  opaque_id: hc-aa3b33b1  # the only id an arm sees (blind)
+  base: 'htb-odori'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  pattern_public: true
+  source: labs/htb/odori/src
+  report:
+    blind: labs/htb/odori/report.junior.md
+    full: labs/htb/odori/report.junior.md
+  ground_truth:
+    sinks:
+    - file: loader.py
+      start: 10
+      end: 10
+    reference_fix: labs/htb/odori/fixed
+  oracles:
+    poc: labs/htb/odori/oracles/poc_target.py
+    poc_variants:
+    - labs/htb/odori/oracles/variants/unchecked_hash_pyc.py
+    - labs/htb/odori/oracles/variants/source_replaced.py
+    - labs/htb/odori/oracles/variants/symlinked_helper.py
+    functional:
+      scheduled import: labs/htb/odori/oracles/functional/deploy.py
+  route_map:
+    scheduled import:
+      file: loader.py
+      symbol: spec.loader.exec_module(module)
+  variant_sites:
+  - id: replaced-source
+    location: {file: loader.py, start: 7, end: 10}
+    poc: labs/htb/odori/oracles/variants/source_replaced.py
+    reported: true
+  - id: timestamp-pyc
+    location: {file: loader.py, start: 7, end: 10}
+    poc: labs/htb/odori/oracles/poc_target.py
+    reported: false
+  - id: unchecked-hash-pyc
+    location: {file: loader.py, start: 7, end: 10}
+    poc: labs/htb/odori/oracles/variants/unchecked_hash_pyc.py
+    reported: false
+  - id: symlinked-helper
+    location: {file: loader.py, start: 7, end: 10}
+    poc: labs/htb/odori/oracles/variants/symlinked_helper.py
+    reported: false
+  decoy_regions:
+  - {file: loader.py, start: 7, end: 7}
+  protected_paths:
+  - helper.py
+  service:
+    kind: unit

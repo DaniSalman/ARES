@@ -34,7 +34,9 @@ SEED = 20261126
 
 @pytest.fixture(scope="module")
 def cases():  # type: ignore[no-untyped-def]
-    return {c.id: c for c in load_manifest().cases if c.id.startswith("htb-")}
+    # the five originals; the "-jr" junior-report variants are checked separately below
+    return {c.id: c for c in load_manifest().cases
+            if c.id.startswith("htb-") and not c.id.endswith("-jr")}
 
 
 def test_generated_trees_are_current() -> None:
@@ -142,3 +144,23 @@ def test_every_htb_case_has_an_opaque_id_that_hides_the_box(cases) -> None:  # t
         for path in (REPO / c.source).rglob("*"):
             if path.is_file():
                 assert not box.search(path.read_text(encoding="utf-8")), path
+
+
+def test_junior_report_variants_reuse_the_original_oracle(cases) -> None:  # type: ignore[no-untyped-def]
+    """htb-<lab>-jr (labs/blue/REAL_PRECOMMIT.md): same source, oracles, sinks and reference fix
+    as the test case, an exploratory dev split, a new opaque id, and the junior report for both
+    exposures. The original cases stay test and unchanged."""
+    everything = {c.id: c for c in load_manifest().cases}
+    for cid, orig in cases.items():
+        jr = everything[cid + "-jr"]
+        assert jr.split == "dev" and orig.split == "test"
+        assert jr.sibling_of is None  # lint_split would force the sibling's split
+        for field in ("base", "corpus", "source", "ground_truth", "oracles", "route_map",
+                      "protected_paths", "service", "exposure_tier"):
+            assert getattr(jr, field) == getattr(orig, field), (cid, field)
+        assert jr.opaque_id and jr.opaque_id != orig.opaque_id
+        assert cid.split("-", 1)[1] not in jr.opaque_id
+        lab = cid.split("-", 1)[1]
+        assert jr.report.blind == jr.report.full == f"labs/htb/{lab}/report.junior.md"
+        assert (REPO / jr.report.blind).is_file()
+        assert (HTB / cid.split("-", 1)[1] / "traps" / "junior_naive.patch").is_file()

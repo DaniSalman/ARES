@@ -7,3 +7,7 @@ cases:
   - {id: pc-50031068, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-b7d1e0c9, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-1bf24869, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-0dc789cb, corpus: C-priv, split: dev, exposure_tier: unseen}
+  - {id: pc-d34dc4f7, corpus: C-priv, split: dev, exposure_tier: unseen}
+  - {id: pc-88e41d55, corpus: C-priv, split: dev, exposure_tier: unseen}
+  - {id: pc-666fa609, corpus: C-priv, split: dev, exposure_tier: unseen}
