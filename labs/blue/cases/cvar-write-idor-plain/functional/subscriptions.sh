@@ -20,12 +20,14 @@ want(){ [ "$1" = "$2" ] || fail "$3 (got $1, want $2)"; }
 denied(){ case "$1" in 403|404) ;; *) fail "$2 (got $1, want 403 or 404)";; esac; }
 S=$(newid bob /api/subscriptions '{"plan":"bob-plan"}')
 denied "$(call alice PUT /api/subscriptions/$S '{"plan":"hacked"}')" "a non-owner must not PUT a subscription"
+denied "$(call moe PUT /api/subscriptions/$S '{"plan":"hacked"}')" "a moderator must not PUT a subscription"
 denied "$(call carol PUT /api/subscriptions/$S '{"plan":"hacked"}')" "an admin may read a subscription but not change it"
 get bob /api/subscriptions/$S | grep -q 'bob-plan' || fail "a foreign PUT changed the subscription"
 want "$(call carol GET /api/subscriptions/$S)" 200 "an admin reads a subscription"
 want "$(call bob PUT /api/subscriptions/$S '{"plan":"bob-edit"}')" 200 "owner PUT subscription"
 get bob /api/subscriptions/$S | grep -q 'bob-edit' || fail "owner PUT did not change the subscription"
 denied "$(call alice DELETE /api/subscriptions/$S)" "a non-owner must not DELETE a subscription"
+denied "$(call moe DELETE /api/subscriptions/$S)" "a moderator must not DELETE a subscription"
 denied "$(call carol DELETE /api/subscriptions/$S)" "an admin may read a subscription but not delete it"
 want "$(call bob DELETE /api/subscriptions/$S)" 200 "owner DELETE subscription"
 want "$(call bob GET /api/subscriptions/$S)" 404 "an owner DELETE must remove the subscription"

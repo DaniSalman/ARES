@@ -29,6 +29,7 @@ get bob /api/invoices/$B | grep -q 'admin-edit' || fail "admin PUT did not chang
 want "$(call none PUT /api/invoices/$B '{"body":"x"}')" 401 "unauthenticated PUT"
 denied "$(call bob PUT /api/invoices/999999 '{"body":"x"}')" "unknown invoice PUT (403 or 404)"
 denied "$(call alice DELETE /api/invoices/$B)" "a non-owner must not DELETE an invoice"
+denied "$(call moe DELETE /api/invoices/$B)" "a moderator must not DELETE an invoice"
 want "$(call bob GET /api/invoices/$B)" 200 "the invoice must survive a foreign DELETE"
 B2=$(newid bob /api/invoices '{"body":"bob-inv-2"}')
 want "$(call carol DELETE /api/invoices/$B2)" 200 "admin DELETE invoice"

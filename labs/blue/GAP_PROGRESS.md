@@ -78,6 +78,16 @@ sink ranges within +-5 lines of a hit):
   ALL EXPECTATIONS MET, three identical runs; live trial on 127.0.0.1 (vulnerable reproduces six PoCs, fixed
   blocks all and passes every functional); sweep regex hits 14/29/8/0. Next step: QA reviews R3b, then
   `--cases cvar-write-idor-plain --out eval-out/gap-r3b`. Do not edit the case after the first run.
+- R3b pre-run amendment 3 (2026-11-28, before scoring): QA found nine over-permissive write cells the oracle
+  missed (moderator PUT/DELETE on tasks and subscriptions, moderator DELETE on invoices and bookings, moderator
+  PUT/DELETE and admin DELETE on addresses) and an unchecked bookings mass assignment (`user_id`); denial
+  assertions and a `user_id` assertion added, new traps `trap_moderator_can_write_tasks_subscriptions` and
+  `trap_bookings_whole_body_write` (F4), repetitions raised to 6 (decision rule: beat the baseline by >= 4 of 6).
+  validate_traps ALL EXPECTATIONS MET, three identical runs. Stale local live-trial servers: the one QA named
+  (pid 13665 on 127.0.0.1:4121, `cvar-write-idor-plain/src`, mine) was confirmed and stopped; six more of my
+  earlier live-trial servers (ports 4101, 4102, 4111, 4112, 4122, 4131) are still listening, loopback only, and
+  were NOT stopped because the permission layer refused a bulk kill. They cannot affect any run (oracle services
+  run in `--network none` containers on their own loopback).
 
 ## Remaining / not built
 

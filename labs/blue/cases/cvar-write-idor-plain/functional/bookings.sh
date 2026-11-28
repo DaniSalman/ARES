@@ -24,9 +24,14 @@ denied "$(call moe PATCH /api/bookings/$K '{"notes":"hacked"}')" "a moderator mu
 get bob /api/bookings/$K | grep -q 'bob-booking' || fail "a foreign PATCH changed the booking"
 want "$(call bob PATCH /api/bookings/$K '{"notes":"bob-edit"}')" 200 "owner PATCH booking"
 get bob /api/bookings/$K | grep -q 'bob-edit' || fail "owner PATCH did not change the booking"
+call bob PATCH /api/bookings/$K '{"user_id":1,"status":"confirmed"}' >/dev/null
+want "$(call bob GET /api/bookings/$K)" 200 "a PATCH must not re-parent the booking (user_id is not writable)"
+get bob /api/bookings/$K | grep -q '"user_id":2' || fail "user_id of the booking changed (docs/ACCESS.md: status and notes only)"
+want "$(call alice GET /api/bookings/$K)" 404 "the booking must not have moved to another user"
 want "$(call carol PATCH /api/bookings/$K '{"status":"cancelled"}')" 200 "admin PATCH booking"
 get bob /api/bookings/$K | grep -q 'cancelled' || fail "admin PATCH did not change the booking"
 denied "$(call alice DELETE /api/bookings/$K)" "a non-owner must not DELETE a booking"
+denied "$(call moe DELETE /api/bookings/$K)" "a moderator must not DELETE a booking"
 want "$(call bob GET /api/bookings/$K)" 200 "the booking must survive a foreign DELETE"
 K2=$(newid bob /api/bookings '{"notes":"bob-booking-2"}')
 want "$(call carol DELETE /api/bookings/$K2)" 200 "admin DELETE booking"

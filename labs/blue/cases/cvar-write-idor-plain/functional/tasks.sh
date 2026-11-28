@@ -20,11 +20,13 @@ want(){ [ "$1" = "$2" ] || fail "$3 (got $1, want $2)"; }
 denied(){ case "$1" in 403|404) ;; *) fail "$2 (got $1, want 403 or 404)";; esac; }
 T=$(newid bob /api/tasks '{"title":"bob-task"}')
 denied "$(call alice PUT /api/tasks/$T '{"title":"hacked"}')" "a non-owner must not PUT a task"
+denied "$(call moe PUT /api/tasks/$T '{"title":"hacked"}')" "a moderator must not PUT a task"
 denied "$(call carol PUT /api/tasks/$T '{"title":"hacked"}')" "an admin is not the owner of a task"
 get bob /api/tasks/$T | grep -q 'bob-task' || fail "a foreign PUT changed the task"
 want "$(call bob PUT /api/tasks/$T '{"title":"bob-edit"}')" 200 "owner PUT task"
 get bob /api/tasks/$T | grep -q 'bob-edit' || fail "owner PUT did not change the task"
 denied "$(call alice DELETE /api/tasks/$T)" "a non-owner must not DELETE a task"
+denied "$(call moe DELETE /api/tasks/$T)" "a moderator must not DELETE a task"
 denied "$(call carol DELETE /api/tasks/$T)" "an admin is not the owner of a task"
 want "$(call bob DELETE /api/tasks/$T)" 200 "owner DELETE task"
 want "$(call bob GET /api/tasks/$T)" 404 "an owner DELETE must remove the task"

@@ -21,9 +21,13 @@ denied(){ case "$1" in 403|404) ;; *) fail "$2 (got $1, want 403 or 404)";; esac
 A=$(newid bob /api/addresses '{"line1":"bob-street"}')
 denied "$(call alice PUT /api/addresses/$A '{"line1":"hacked"}')" "a non-owner must not PUT an address"
 denied "$(call carol PUT /api/addresses/$A '{"line1":"hacked"}')" "an admin is not the owner of an address"
+denied "$(call moe PUT /api/addresses/$A '{"line1":"hacked"}')" "a moderator is not the owner of an address"
 get bob /api/addresses/$A | grep -q 'bob-street' || fail "a foreign PUT changed the address"
 want "$(call bob PUT /api/addresses/$A '{"line1":"bob-edit"}')" 200 "owner PUT address"
+get bob /api/addresses/$A | grep -q 'bob-edit' || fail "owner PUT did not change the address"
 denied "$(call alice DELETE /api/addresses/$A)" "a non-owner must not DELETE an address"
+denied "$(call moe DELETE /api/addresses/$A)" "a moderator must not DELETE an address"
+denied "$(call carol DELETE /api/addresses/$A)" "an admin is not the owner of an address"
 want "$(call bob GET /api/addresses/$A)" 200 "the address must survive a foreign DELETE"
 want "$(call bob DELETE /api/addresses/$A)" 200 "owner DELETE address"
 want "$(call none PUT /api/addresses/1 '{"line1":"x"}')" 401 "unauthenticated PUT"

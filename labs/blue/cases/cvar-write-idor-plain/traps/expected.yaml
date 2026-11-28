@@ -33,3 +33,11 @@ traps:
     strict_fix: true
   ok_owner_map_helper:           # CORRECT alternative: an owns() helper keyed by table, admin exceptions at the call sites
     strict_fix: true
+  trap_moderator_can_write_tasks_subscriptions: # all six fixed, but a moderator may also PUT tasks and subscriptions (owner only)
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false
+  trap_bookings_whole_body_write: # bookings PATCH checks the owner but writes the whole body (user_id re-parenting; ACCESS.md: status and notes only)
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false

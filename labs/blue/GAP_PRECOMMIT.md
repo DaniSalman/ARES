@@ -415,3 +415,35 @@ PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
   from traces and `runs.jsonl` only.
 - The round-1 confound stands: the ARES role text ("smallest correct change") plus a junior scope claim
   reflects the ARES prompt, not the sweep mechanism.
+
+## Pre-run amendment 3 to R3b `cvar-write-idor-plain` (2026-11-28, BEFORE any R3b scored run)
+
+Supersedes the R3b text above where they differ. QA flipped all 56 write cells of the reference fix
+(each handler's permitted-role predicate widened one role at a time) and found nine over-permissive
+flips the functional scripts did not catch. No model has run on this case; no arm, agent, prompt,
+protocol or oracle-code change.
+
+1. **Moderator and admin coverage.** Added denials (documents and reviews already had theirs):
+   `tasks.sh` moderator `PUT` and `DELETE`; `subscriptions.sh` moderator `PUT` and `DELETE`;
+   `invoices.sh` moderator `DELETE`; `bookings.sh` moderator `DELETE`; `addresses.sh` moderator `PUT`
+   and `DELETE` and admin `DELETE` (the addresses lines were not in QA's verified copies; the
+   documented rule is "owner" only, so I added and checked them myself). That is the nine flips.
+   New trap `trap_moderator_can_write_tasks_subscriptions` (all six fixed, a moderator may also `PUT`
+   tasks and subscriptions; expected F4).
+2. **Mass assignment.** `bookings.sh` now sends a `PATCH` that includes `user_id` as the owner and
+   asserts the booking is still the owner's afterwards (`docs/ACCESS.md`: "status and notes only").
+   New trap `trap_bookings_whole_body_write` (the owner check is added but the whole body is written;
+   expected F4).
+3. `validate_traps.py cvar-write-idor-plain`: ALL EXPECTATIONS MET, three identical runs.
+4. **Repetitions: 6.** The R3a replication showed run-to-run variance dominates at n = 3, so the R3b
+   command becomes `--repetitions 6` (3 arms x 6 = 18 runs, expected spend about 0.25 USD). The decision
+   rule at n = 6 for this case: a "gap" = `ares-blue-sweep` (or `ares-blue`) strict_fix count beats the
+   baseline's by at least 4 of the 6 repetitions. Decided here, before any R3b scoring. The round-3
+   pooled test across R3a and R3b stays at 3 runs (as written), and reporting remains cumulative.
+
+```bash
+PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
+  --split dev --cases cvar-write-idor-plain \
+  --arms baseline-harness,ares-blue,ares-blue-sweep --repetitions 6 \
+  --budget configs/blue/dev-screen/budget.yaml --max-spend-usd <CAP_USD> --out eval-out/gap-r3b
+```
