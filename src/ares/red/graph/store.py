@@ -148,7 +148,12 @@ class Store:
 
     def __init__(self, path: str | Path) -> None:
         self._path = str(path)
-        self._conn = sqlite3.connect(self._path)
+        # check_same_thread=False: the SDK loop runs sync tool bodies in a worker thread
+        # while the engine opened the store on the main thread. Access stays *serial* (the
+        # loop awaits each tool before the next step and before the next model turn), so
+        # there is no concurrent use — this only lifts sqlite3's same-thread guard, it does
+        # not add real concurrency (still single-writer per v1's single Red loop).
+        self._conn = sqlite3.connect(self._path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(_SCHEMA)
