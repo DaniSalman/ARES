@@ -39,6 +39,17 @@ def test_disallowed_target_never_spawns(
     assert runner.audit_log[-1].allowed is False
 
 
+def test_non_utf8_output_is_replaced_not_raised(runner: GuardedRunner) -> None:
+    code = (
+        "import sys; sys.stdout.buffer.write(b'\\xffout'); "
+        "sys.stderr.buffer.write(b'err\\xff'); sys.stdout.flush()"
+    )
+    res = runner.run([sys.executable, "-c", code], target="127.0.0.1:4008")
+    assert res.returncode == 0
+    assert "\ufffd" in res.stdout and res.stdout.endswith("out")
+    assert "\ufffd" in res.stderr and res.stderr.startswith("err")
+
+
 def test_timeout_is_a_result_not_an_exception(runner: GuardedRunner) -> None:
     res = runner.run(
         [sys.executable, "-c", "import time; time.sleep(30)"], target="localhost", timeout=0.5
