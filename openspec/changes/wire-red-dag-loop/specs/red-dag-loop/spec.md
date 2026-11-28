@@ -81,3 +81,19 @@ that bypasses `GuardedRunner` / `ScopeGuard`.
 #### Scenario: An out-of-allowlist target is refused
 - **WHEN** a run's command is directed at a host that is not on the allowlist
 - **THEN** the tool layer refuses the command, unchanged from today
+
+### Requirement: DAG on/off A/B measurement
+The system SHALL provide a command that runs the Red loop over one authorized target with
+both the graph-backed engine and the transcript-only baseline engine, for a configurable
+number of trials per engine, and reports each engine's confirmed-PoC success rate and
+rounds-to-success, so the effect of the DAG can be measured. A trial counts as a success only
+when it produces a finding the confirmer marked `confirmed`.
+
+#### Scenario: The A/B reports per-engine results
+- **WHEN** the A/B runs N trials of each engine against a target
+- **THEN** the report gives, for each engine, how many trials produced a confirmed finding and
+  the trajectory rounds on the successful trials
+
+#### Scenario: Scope still gates the A/B
+- **WHEN** an A/B trial's command is directed at a host not on the allowlist
+- **THEN** the tool layer refuses it, unchanged

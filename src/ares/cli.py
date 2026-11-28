@@ -135,6 +135,42 @@ def _cmd_run_red(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_ab(args: argparse.Namespace) -> int:
+    """Run the DAG on/off A/B: the transcript-only (react) vs graph-backed (sdk) engine."""
+    from ares.eval.ab import format_summary, run_ab
+    from ares.findings import VulnClass
+    from ares.red.engine import CustomReActEngine, Objective
+    from ares.red.sdk_engine import SdkReActEngine
+
+    ctx, briefing = _resolve_target(args)
+    if ctx is None:
+        return 2
+
+    objective = Objective(
+        vuln_classes=(VulnClass.IDOR,), max_steps=args.max_steps, briefing=briefing
+    )
+    if args.trace_dir:
+        Path(args.trace_dir).mkdir(parents=True, exist_ok=True)
+
+    def make_engine(engine_name: str, trial: int):
+        kwargs: dict = {"identities": ctx.identities}
+        if args.trace_dir:
+            kwargs["trace_path"] = str(Path(args.trace_dir) / f"{engine_name}-{trial}.jsonl")
+        if engine_name == "sdk":
+            return SdkReActEngine(_build_client(), **kwargs)
+        return CustomReActEngine(_build_client(), **kwargs)
+
+    try:
+        report = run_ab(make_engine, ctx.target, objective, trials=args.trials)
+    finally:
+        ctx.stop()
+
+    Path(args.out).write_text(json.dumps(report.as_dict(), indent=2), encoding="utf-8")
+    print(format_summary(report))
+    print(f"report -> {args.out}")
+    return 0
+
+
 def _not_yet(name: str, iteration: str):
     def _run(_args: argparse.Namespace) -> int:
         print(
@@ -194,6 +230,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Red loop engine: hand-rolled 'react' (default) or SDK-based 'sdk' (ADR-0014).",
     )
     rr.set_defaults(func=_cmd_run_red)
+
+    ab = sub.add_parser(
+        "ab", help="DAG on/off A/B: run the no-graph (react) vs DAG (sdk) engine on one target."
+    )
+    ab.add_argument("--target", default="lab001", help="Target id: 'lab001' or 'juice-shop'.")
+    ab.add_argument(
+        "--base-url", default=None, help="Base URL for 'juice-shop' (host must be allowlisted)."
+    )
+    ab.add_argument(
+        "--identity", action="append", metavar="LABEL=TOKEN",
+        help="Cross-user credential for IDOR testing (repeatable).",
+    )
+    ab.add_argument(
+        "--health-check", action="store_true", help="For 'juice-shop': wait until reachable."
+    )
+    ab.add_argument("--trials", type=int, default=3, help="Trials per engine arm.")
+    ab.add_argument("--max-steps", type=int, default=40, help="Step budget per trial.")
+    ab.add_argument(
+        "--trace-dir", default=None, help="Optional directory for per-trial JSONL traces."
+    )
+    ab.add_argument("--out", default="ab-report.json", help="Where to write the A/B report JSON.")
+    ab.set_defaults(func=_cmd_ab)
 
     rb = sub.add_parser("run-blue", help="Run the Blue agent (Iteration 2).")
     rb.set_defaults(func=_not_yet("run-blue", "Iteration 2"))

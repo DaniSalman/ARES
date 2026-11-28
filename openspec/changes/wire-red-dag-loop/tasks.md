@@ -77,9 +77,21 @@
   NOT edit the allowlist here. Verify: the compose file is lint-valid and the README's smoke
   sequence (reachability, isolation, guard-refusal, oracle read) is written out.
 
-## 7. End-to-end verification (local, deterministic)
+## 7. DAG on/off A/B (ADR-0015 benchmark enabler)
 
-- [x] 7.1 A deterministic integration test (`tests/test_dag_loop_integration.py`, fake model +
+- [x] 7.1 `src/ares/eval/ab.py`: `run_ab(make_engine, target, objective, *, engines, trials)` runs
+  each engine arm N times and tallies per-arm confirmed-PoC success rate and rounds-to-success;
+  a trial is a success only on a `confirmed` finding (rule #2). Engine-agnostic (a factory builds
+  each engine), so it is unit-testable with fakes. Verify `tests/test_eval_ab.py` asserts the
+  tallies and the report shape.
+- [x] 7.2 `ares ab` CLI subcommand resolves a target (reusing `run-red`'s resolver), runs the
+  `react` (no-graph) and `sdk` (DAG) engines for `--trials` each, writes a JSON report and prints
+  a summary. Scope unchanged. Verify `tests/test_eval_ab.py` drives the CLI with a stop-client and
+  asserts the per-arm report.
+
+## 8. End-to-end verification (local, deterministic)
+
+- [x] 8.1 A deterministic integration test (`tests/test_dag_loop_integration.py`, fake model +
   fake confirmer + temp store, no network): run the SDK engine against a stubbed target through
   one grounded-intent → observed-fact → confirmed-finding cycle; assert the graph holds the
   lineage, the finding is `confirmed` only via the confirmer, an ungrounded intent was refused
