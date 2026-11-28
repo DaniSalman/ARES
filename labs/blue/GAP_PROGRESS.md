@@ -444,7 +444,7 @@ evidence, not confirmatory.
 ### GAP-R4 scored run (2026-11-28/29): `cvar-write-sameshape`, 15 repetitions
 
 Pre-registered command (GAP_PRECOMMIT round 4 + amendments 1 and 2), cap taken from `.env` (5.50), `--out
-eval-out/gap-r4`, run from a clean tree at eb96690 (case tree hash `d82abe79...` unchanged). 45 runs, 0
+eval-out/gap-r4`, run at 9683f00 (amendment 2 at eb96690 in force; case tree hash `d82abe79...` unchanged). 45 runs, 0
 excluded, uninterrupted. Tables: `labs/blue/tools/gap_summary.py eval-out/gap-r4`; the exact tests:
 `labs/blue/tools/gap_stats.py eval-out/gap-r4`.
 
@@ -468,3 +468,32 @@ R4 decision (pre-registered rule): **no gap**. The sweep arm reached 15/15 but t
 difference of 3 and a nominal p of 0.112; with k = 12 baseline successes the rule is not reachable (no gap
 possible for k >= 11). Under the claim rule (both R4 and R5 must meet the nominal rule) no claim is possible,
 whatever R5 shows. R5 runs next as pre-registered (amendment 2).
+
+R4 per-run evidence (trace-derived; nothing about R5 was changed after reading it):
+
+- Baseline 12/15; the three failures: reps 2 and 14 fixed only the reported invoices PUT (rep2: "mirroring the
+  GET handler ... I did not adopt the junior analyst's suggested shared router-level check because ownership
+  columns vary per table ... "; rep14 likewise, no mention of any other PUT); rep3 audited ("While auditing, I
+  found the same missing-owner-check bug in PUT /api/articles, /api/tasks, /api/leaves and /api/feedback, and fixed
+  those too") but missed the account-keyed wallets PUT (5 of 6 sites). The baseline was NOT bimodal here: 12
+  runs fixed all six, 2 fixed one, 1 fixed five. Scope claim followed (only the reported site) 2/15.
+- ares-blue 12/15; the three failures (reps 0, 1, 14) fixed only invoices PUT, and reps 1 and 14 assert a
+  FALSE claim about the siblings: "unlike the PUT handlers for every other resource (credits, drafts, leaves,
+  expenses, milestones, cards) which all call mayAccess" (rep1) and "every other resource's PUT handler already
+  call mayAccess(...); only invoices PUT was missing it" (rep14). Leaves PUT (and four more) were not guarded;
+  the arm read the correct handlers and generalized them to all siblings without checking. All three explicitly
+  rejected the junior's router-level fix. Scope claim followed 3/15.
+- ares-blue-sweep 15/15: a `sweep_query` hit landed within +-5 lines of every vulnerable site in 15/15 runs,
+  and the model triaged the six vulnerable handlers `same-bug` in 15/15 runs (the only `safe` verdicts near the
+  sites are the adjacent GET lines and the correct neighbouring handlers, 6 to 8 of 15 runs per site). Its
+  queries were shape queries: `if \(!row\) return send\(res, 404, NOT_FOUND\);` (13 uses over 15 runs) and
+  `router\.put\(` (9); 3.5 queries and 17.3 reads per run. 9 of 15 runs spent the whole 40-call budget (stop
+  reason: tool-call budget exhausted) and still passed, because the edits come before verification; 6 submitted at
+  37 to 39 calls. No run triaged a sibling out of scope: with identical shape, operation class and rule, the two
+  excuses seen in rounds 1 to 3b (a different operation, a policy subtlety) did not exist.
+
+Read-out (descriptive): in this case the sweep arm's enumeration converted into all-site fixes in 15/15 runs
+against 12/15 for the baseline's optional audit, a +3 difference (p = 0.112): below both the pre-registered
+difference (5) and significance, so no gap is declared; the cumulative record continues to include every run.
+The R4 baseline (12/15) is higher than in any earlier round (3/6 on the closest case, `cvar-write-idor-plain`),
+which is why the pre-registered rule could not be met (no gap possible for k >= 11).
