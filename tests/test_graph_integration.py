@@ -81,11 +81,13 @@ def _run_full_flow(db, verdict: Verdict) -> dict[str, int]:
         )
         store.add_anchor(fact_id, endpoint_id)
 
-        # An intent derived from the fact, walked open -> running -> done.
+        # An intent derived from the fact, walked open -> running -> done. The
+        # grounding edge is drawn BEFORE authorizing it to run: the precondition
+        # (ADR-0015 / G2) requires an intent be grounded in a verified fact to run.
         intent_id = store.add_node("r1", NodeKind.INTENT, state="open")
+        store.add_edge(EdgeRelation.DERIVED_FROM, fact_id, intent_id)
         store.set_state(intent_id, "running")
         store.set_state(intent_id, "done")
-        store.add_edge(EdgeRelation.DERIVED_FROM, fact_id, intent_id)
 
         # A finding the intent yields; verdict comes ONLY from the confirmer.
         finding_id = store.record_finding(

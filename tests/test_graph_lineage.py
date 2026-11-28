@@ -41,3 +41,21 @@ def test_non_derived_from_relations_ignore_parent_kind() -> None:
     assert (
         validate_edge("spawns", NodeKind.BEGIN, NodeKind.GOAL) is EdgeRelation.SPAWNS
     )
+
+
+def test_produces_intent_to_fact_is_accepted() -> None:
+    # The belief-update back edge: a verified intent produces a new fact (G1).
+    assert (
+        validate_edge(EdgeRelation.PRODUCES, NodeKind.INTENT, NodeKind.FACT)
+        is EdgeRelation.PRODUCES
+    )
+
+
+def test_produces_with_non_intent_parent_is_rejected() -> None:
+    with pytest.raises(IllegalEdge):
+        validate_edge(EdgeRelation.PRODUCES, NodeKind.FACT, NodeKind.FACT)
+
+
+def test_produces_with_non_fact_child_is_rejected() -> None:
+    with pytest.raises(IllegalEdge):
+        validate_edge(EdgeRelation.PRODUCES, NodeKind.INTENT, NodeKind.FINDING)

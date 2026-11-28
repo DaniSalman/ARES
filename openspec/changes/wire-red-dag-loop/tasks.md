@@ -10,30 +10,29 @@
 
 ## 1. Back edge (G1) — graph core
 
-- [ ] 1.1 In `src/ares/red/graph/types.py` add `EdgeRelation.PRODUCES = "produces"`. Verify
+- [x] 1.1 In `src/ares/red/graph/types.py` add `EdgeRelation.PRODUCES = "produces"`. Verify
   `tests/test_graph_types.py` asserts the new member and that the member set is exact.
-- [ ] 1.2 In `src/ares/red/graph/lineage.py` extend `validate_edge`: a `produces` edge is legal
+- [x] 1.2 In `src/ares/red/graph/lineage.py` extend `validate_edge`: a `produces` edge is legal
   only when `parent_kind is INTENT` and `child_kind is FACT`; reject otherwise. Verify
   `tests/test_graph_lineage.py` asserts `intent produces fact` is accepted and
   `fact produces fact` / `intent produces intent` are rejected.
-- [ ] 1.3 In `src/ares/red/graph/store.py` add `record_fact(..., produced_by: int | None = None)`
+- [x] 1.3 In `src/ares/red/graph/store.py` add `record_fact(..., produced_by: int | None = None)`
   so a fact can be recorded and linked to the producing intent by a `produces` edge in one
-  transaction (append-only: always a new fact row). Add `facts_produced_by(intent_id)` /
-  reuse `neighbors(...)`. Verify `tests/test_graph_store_exploration.py` asserts the fact is
-  reachable from the intent along `produces`, and a `produces` edge whose parent is a fact is
-  rejected.
+  transaction (append-only: always a new fact row), reusing `neighbors(...)` to read it back.
+  Verify `tests/test_graph_store_exploration.py` asserts the fact is reachable from the intent
+  along `produces`, and a `produces` edge whose parent is a fact is rejected.
 
 ## 2. Grounded-intent precondition (G2) — graph core
 
-- [ ] 2.1 In `src/ares/red/graph/store.py` (or a small `authorize.py`) add a pure
-  `is_grounded(store, intent_id) -> bool`: true iff the intent has ≥1 incoming `derived_from`
-  edge from a `fact` with `confidence == observed` or `state == origin`, or from a
-  `confirmed` finding. Verify a focused unit test covers grounded / ungrounded / inferred-only.
-- [ ] 2.2 Hook the gate into `Store.set_state`: moving an `intent` to `running` when
-  `not is_grounded(...)` raises `UngroundedIntent` (new error) and leaves the node unchanged;
-  all other transitions are unaffected. Verify `tests/test_graph_precondition.py` asserts: a
-  grounded intent authorizes; an ungrounded one is rejected and stays `open`; an inferred-only
-  one is rejected.
+- [x] 2.1 In `src/ares/red/graph/store.py` add a pure `Store.is_grounded(intent_id) -> bool`:
+  true iff the intent has ≥1 incoming `derived_from` edge from a `fact` with
+  `confidence == observed` or `state == origin`, or from a `confirmed` finding. Covered by
+  `tests/test_graph_precondition.py` (grounded / ungrounded / inferred-only / origin / finding).
+- [x] 2.2 Hook the gate into `Store.set_state`: moving an `intent` to `running` when
+  `not is_grounded(...)` raises `UngroundedIntent` (subclass of `IllegalTransition`) and leaves
+  the node unchanged; all other transitions are unaffected. Verify `tests/test_graph_precondition.py`
+  asserts: a grounded intent authorizes; an ungrounded one is rejected and stays `open`; an
+  inferred-only one is rejected; only the `running` transition is gated.
 
 ## 3. Graph digest (G3b) — read builder
 

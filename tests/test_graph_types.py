@@ -41,6 +41,7 @@ def test_edge_relation_members() -> None:
         "derived_from",
         "yields",
         "proves",
+        "produces",
     }
 
 

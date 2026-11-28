@@ -19,9 +19,17 @@ def test_nodes_persist_by_kind(tmp_path) -> None:
         assert [n["id"] for n in store.nodes_by_kind("r1", NodeKind.FACT)] == [fact]
 
 
+def _grounded_intent(store: Store, run: str = "r1") -> int:
+    """An intent grounded in an observed fact, so it may be authorized to run (G2)."""
+    fact = store.record_fact(run, confidence="observed", evidence="GET /doc/2 leaked")
+    intent = store.add_node(run, NodeKind.INTENT, state="open")
+    store.add_edge(EdgeRelation.DERIVED_FROM, fact, intent)
+    return intent
+
+
 def test_illegal_state_change_is_rejected(tmp_path) -> None:
     with Store(tmp_path / "g.db") as store:
-        intent = store.add_node("r1", NodeKind.INTENT, state="open")
+        intent = _grounded_intent(store)
         store.set_state(intent, "running")
         store.set_state(intent, "done")  # terminal
         with pytest.raises(IllegalTransition):
@@ -31,7 +39,7 @@ def test_illegal_state_change_is_rejected(tmp_path) -> None:
 
 def test_legal_state_change_is_applied(tmp_path) -> None:
     with Store(tmp_path / "g.db") as store:
-        intent = store.add_node("r1", NodeKind.INTENT, state="open")
+        intent = _grounded_intent(store)
         assert store.set_state(intent, "running") == "running"
         assert store.get_node(intent)["state"] == "running"
 
@@ -90,3 +98,26 @@ def test_duplicate_edge_is_idempotent(tmp_path) -> None:
         assert e1 == e2
         count = store._conn.execute("SELECT COUNT(*) FROM exploration_edges").fetchone()[0]
         assert count == 1
+
+
+def test_record_fact_links_producing_intent(tmp_path) -> None:
+    # G1 back edge: a verified intent produces a new fact; the fact is reachable
+    # from the intent along `produces`.
+    with Store(tmp_path / "g.db") as store:
+        intent = store.add_node("r1", NodeKind.INTENT, state="open")
+        fact = store.record_fact(
+            "r1", confidence="observed", evidence="GET /doc/2 leaked", produced_by=intent
+        )
+        produced = store.neighbors(intent, EdgeRelation.PRODUCES, direction="out")
+        assert [n["id"] for n in produced] == [fact]
+        assert produced[0]["kind"] == "fact"
+
+
+def test_record_fact_produced_by_non_intent_is_rejected(tmp_path) -> None:
+    # produced_by must be an intent: a fact cannot produce a fact.
+    with Store(tmp_path / "g.db") as store:
+        parent_fact = store.add_node("r1", NodeKind.FACT, state="active")
+        with pytest.raises(IllegalEdge):
+            store.record_fact(
+                "r1", confidence="observed", evidence="x", produced_by=parent_fact
+            )

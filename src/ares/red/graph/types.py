@@ -57,6 +57,10 @@ class EdgeRelation(StrEnum):
     DERIVED_FROM = "derived_from"
     YIELDS = "yields"
     PROVES = "proves"
+    # The belief-update back edge (Intentest parity, ADR-0015): a verified intent
+    # produces a new fact. Parent = intent, child = fact; closes the
+    # fact -> intent -> fact cycle. See lineage.validate_edge.
+    PRODUCES = "produces"
 
 
 class Confidence(StrEnum):

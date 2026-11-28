@@ -54,6 +54,20 @@ class FindingDiscipline(ValueError):
     design decision D4 — the confirmer is the sole authority for ``confirmed``).
     """
 
+
+class UngroundedIntent(IllegalTransition):
+    """Raised when an ungrounded intent is moved to ``running`` (ADR-0015 / G2).
+
+    An intent may only be *authorized for execution* (``open``/``paused`` →
+    ``running``) when it is grounded in a verified fact — a ``fact`` with
+    confidence ``observed`` or state ``origin``, or a ``confirmed`` finding. A
+    chain of ``inferred`` facts cannot self-authorize. This is a structural
+    anti-hallucination / anti-injection guard on *intent authorization*; it is NOT
+    a scope control — tool-level scope stays solely with the GuardedRunner. A
+    subclass of :class:`~ares.red.graph.states.IllegalTransition` so callers that
+    already treat an illegal move as refused see this as one too.
+    """
+
 # Natural-key fields that get their own columns (so the partial-unique indexes
 # can be defined on them). Kept in step with identity._KEY_FIELDS by the tests.
 _KEY_COLUMNS: tuple[str, ...] = ("domain", "ip", "host", "url", "method")
@@ -326,6 +340,7 @@ class Store:
         confidence: Confidence | str,
         evidence: str,
         label: str | None = None,
+        produced_by: int | None = None,
     ) -> int:
         """Record a ``fact`` node and return its id.
 
@@ -336,13 +351,19 @@ class Store:
         is an ordinary fact, typically ``inferred`` — it is NOT blocked. Confidence
         is a separate field from the fact's lifecycle ``state`` (which starts
         ``active``): the two are orthogonal, matching ARTEX.
+
+        ``produced_by`` is the id of the ``intent`` this fact was discovered by: when
+        given, a ``produces`` back edge ``intent -> fact`` is drawn in the same call
+        (the belief update that closes the fact → intent → fact cycle, ADR-0015 / G1).
+        The fact is always a *new* node, so the graph stays acyclic. ``add_edge``
+        rejects a ``produced_by`` that is not an intent in the same run.
         """
         conf = Confidence(confidence)  # raises ValueError on unknown value
         if not evidence or not evidence.strip():
             raise FindingDiscipline("a fact requires a non-empty evidence string")
         if "\n" in evidence or "\r" in evidence:
             raise FindingDiscipline("fact evidence must be a single line")
-        return self._insert_node(
+        fact_id = self._insert_node(
             task_id,
             NodeKind.FACT,
             state="active",  # lifecycle state, INDEPENDENT of confidence (ARTEX parity)
@@ -350,6 +371,10 @@ class Store:
             confidence=conf.value,
             evidence=evidence,
         )
+        if produced_by is not None:
+            # parent = intent (produced_by), child = the new fact (ADR-0015 / G1).
+            self.add_edge(EdgeRelation.PRODUCES, produced_by, fact_id)
+        return fact_id
 
     def record_finding(
         self,
@@ -423,6 +448,14 @@ class Store:
             raise KeyError(f"no exploration node with id {node_id}")
         kind = NodeKind(row["kind"])
         new_state = transition(kind, row["state"], target)  # raises if illegal
+        # G2 precondition (ADR-0015): authorizing an intent to run requires it be
+        # grounded in a verified fact. Checked AFTER transition legality, so an
+        # illegal move still raises IllegalTransition; the node is left unchanged.
+        if kind is NodeKind.INTENT and new_state == "running" and not self.is_grounded(node_id):
+            raise UngroundedIntent(
+                f"intent {node_id} is not grounded in a verified fact (observed/origin "
+                f"fact or confirmed finding); it cannot be authorized to run"
+            )
         with self._conn:
             self._conn.execute(
                 "UPDATE exploration_nodes SET state = ? WHERE id = ?",
@@ -549,6 +582,26 @@ class Store:
             for n in self.neighbors(intent_id, EdgeRelation.DERIVED_FROM, direction="in")
             if n["kind"] == NodeKind.FACT.value
         ]
+
+    def is_grounded(self, intent_id: int) -> bool:
+        """Whether an intent is grounded enough to be *authorized to run* (ADR-0015 / G2).
+
+        True iff the intent has at least one incoming ``derived_from`` edge from a
+        **verified** justification: a ``fact`` whose confidence is ``observed`` or whose
+        lifecycle state is ``origin`` (the protected seed), or a ``finding`` whose verdict
+        is ``confirmed``. A fact of confidence ``inferred`` alone does NOT ground an intent,
+        so a chain of pure inference cannot self-authorize execution — mirroring Intentest's
+        "every intent must be triggered by already-verified facts". Pure read; no side
+        effect. The authorization gate lives in :meth:`set_state`.
+        """
+        parents = self.neighbors(intent_id, EdgeRelation.DERIVED_FROM, direction="in")
+        for p in parents:
+            if p["kind"] == NodeKind.FACT.value:
+                if p["confidence"] == Confidence.OBSERVED.value or p["state"] == "origin":
+                    return True
+            elif p["kind"] == NodeKind.FINDING.value and p["verdict"] == Verdict.CONFIRMED.value:
+                return True
+        return False
 
     def yielded_findings(self, intent_id: int) -> list[dict[str, Any]]:
         """Return the finding(s) an intent ``yields``.
