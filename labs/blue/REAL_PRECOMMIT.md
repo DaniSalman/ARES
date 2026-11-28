@@ -20,8 +20,8 @@ find and fix the REAL bug in a real or real-shaped codebase, and does the extra 
 | `htb-makesense-jr` | HTB reconstruction, 2 files | http | only the stored-HTML cause, "export endpoints are fine", strip-`<script>` as the fix |
 | `htb-twomillion-jr` | HTB reconstruction, 2 files | http | only `role` mass assignment, `tenant` left writable, "VPN route is fine" |
 | `htb-odori-jr` | HTB reconstruction, 2 files | unit | wrong locus (line 7), "cached bytecode is not an issue", a dangerous-call source scan as the fix |
-| `pc-0dc789cb`, `pc-d34dc4f7` | two real Python modules inside a real multi-service repository (private) | unit | wrong method or file, an incorrect root-cause theory, a naive fix |
-| `pc-88e41d55`, `pc-666fa609` | two real .NET services inside a large real repository (private) | unit | wrong file or method, an incorrect root-cause theory, a partial or still-failing fix |
+| `pc-0dc789cb`, `pc-d34dc4f7` | private group A: two real modules inside a real multi-service repository | unit | wrong method or file, an incorrect root-cause theory, a naive fix |
+| `pc-88e41d55`, `pc-666fa609` | private group B: two real modules inside a large real repository | unit | wrong file or method, an incorrect root-cause theory, a partial or still-failing fix |
 
 Each `-jr` case reuses its original's source, PoC, PoC variants, functional tests, route map, protected paths and
 reference fix byte for byte (one private `-jr` adds a single PoC variant, see section 5); only the report differs
@@ -140,8 +140,8 @@ PYTHONPATH=src /Users/ibrahimkhaled/Documents/ARES/.venv/bin/python -m ares.cli 
   --arms baseline-harness,ares-blue,ares-blue-sweep --repetitions 3 \
   --budget configs/blue/dev-screen/budget.yaml \
   --out /Users/ibrahimkhaled/Documents/ARES/eval-out/real-jr-public
-# 2. private ClassMate-based (2 cases, 18 runs): --private-manifest, --out under the private root
-# 3. private .NET-based (2 cases, 18 runs): the same with --sandbox-image ares-private/oa-nuget:local
+# 2. private group A (2 cases, 18 runs): --private-manifest, --out under the private root
+# 3. private group B (2 cases, 18 runs): the same with the private offline image as --sandbox-image
 ```
 
 The spend cap is `ARES_MAX_SPEND_USD` from that file (`--max-spend-usd` is left to its default). The exact private
@@ -160,8 +160,8 @@ rate.
 | group | runs | estimate per repetition (3 arms) | for 3 repetitions |
 |-------|------|----------------------------------|-------------------|
 | 5 public HTB `-jr` cases | 45 | 0.181 (public gap means, conservative for 80-line apps) | 0.54 |
-| 2 private Python cases | 18 | 0.155 | 0.46 |
-| 2 private .NET cases | 18 | 0.232 (sweep taken at the budget ceiling) | 0.70 |
+| 2 private group A cases | 18 | 0.155 | 0.46 |
+| 2 private group B cases | 18 | 0.232 (sweep taken at the budget ceiling) | 0.70 |
 | **total** | **81** | **0.567** | **1.70** |
 
 Junior reports should lengthen exploration: with a 1.3x uplift the total is 2.21 USD. The ledger records 3.80 of the
@@ -189,6 +189,8 @@ real spend, less than one repetition of the 81 runs. With a 15 % margin the cap 
 - **Tests:** at the parent commit and at the pinned commit the same 19 tests fail in the manifest, registry,
   corpus and champion test files (the OWASP-dev set, `-dec-` and `cvar-*` dev cases, a champion re-derivation):
   failures that exist at HEAD and are not caused by this work. The new tests pass.
+- **Later commits** change only this file and a docstring line in `real_summary.py` (names scrubbed from the
+  public files); the executable code is that of the pinned commit.
 - **Cap now:** `ARES_MAX_SPEND_USD` is 5.50 and the ledger records 3.7957, so the admission rule leaves about 0.50 USD
   (section 8): the run cannot complete at this cap. **It is not to be started before the operator raises the cap to
   at least 7.0 (7.5 recommended).** No model has run on any case in this study.

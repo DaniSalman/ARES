@@ -2,7 +2,7 @@
 (labs/blue/REAL_PRECOMMIT.md), from runs.jsonl only. No model is called; nothing is written.
 
     PYTHONPATH=src .venv/bin/python labs/blue/tools/real_summary.py RUNS_DIR [RUNS_DIR ...]
-    PRIVATE_MANIFEST=~/Documents/ARES-private/manifest.yaml  (to resolve private -jr case ids)
+    PRIVATE_MANIFEST=<path to the private manifest>  (set it to resolve private -jr case ids)
 
 Prints: strict_fix k/n per case and arm and pooled per arm (also available_fix and secure_fix),
 the failing funnel stages per failing run, the EVALUATION 7.7.2 scope-claim figures
