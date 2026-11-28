@@ -602,7 +602,7 @@ edit can follow R4's outcome.
 | `labs/blue/manifest.yaml` blob at `d79b244` | `540085e2eaec75c869ea14ce0f6d1d8020d35033` |
 | R4 case directory (git tree hash of `labs/blue/cases/cvar-write-sameshape`, unchanged since `b0bf857`) | `d82abe79073e1a394840a738b25d66185599a385` |
 
-## Case  (port 4160)
+## Case `cvar-write-sameshape-b` (port 4160)
 
 The same mechanism as R4 with nothing shared in the code: a marketplace API instead of a ledger tool;
 resources `orders, refunds, products, collections, shipments, profiles, addresses, preferences, reviews,
