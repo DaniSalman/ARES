@@ -19,7 +19,7 @@ _HITS = "/hits/hits.log"
 class _Canary(BaseHTTPRequestHandler):
     def _record(self) -> None:
         entry = {
-            "ts": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+            "ts": _dt.datetime.now(_dt.UTC).isoformat(),
             "method": self.command,
             "path": self.path,
             "client": self.client_address[0],

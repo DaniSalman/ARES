@@ -79,7 +79,7 @@
 
 ## 7. End-to-end verification (local, deterministic)
 
-- [ ] 7.1 A deterministic integration test (`tests/test_dag_loop_integration.py`, fake model +
+- [x] 7.1 A deterministic integration test (`tests/test_dag_loop_integration.py`, fake model +
   fake confirmer + temp store, no network): run the SDK engine against a stubbed target through
   one grounded-intent → observed-fact → confirmed-finding cycle; assert the graph holds the
   lineage, the finding is `confirmed` only via the confirmer, an ungrounded intent was refused
