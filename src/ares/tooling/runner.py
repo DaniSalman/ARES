@@ -230,6 +230,7 @@ class GuardedRunner:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors="replace",  # tool output is untrusted bytes: never crash on non-UTF-8
             cwd=cwd,
             env=child_env,
             start_new_session=True,
