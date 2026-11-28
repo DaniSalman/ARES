@@ -550,3 +550,63 @@ refunds GET/PUT handlers in the same file already enforce ...; the orders PUT si
 orders (rep 1 and rep 5 localize the missing predicate to "the orders PUT handler" and compare it with the sibling
 GET and the refunds PUT, then stop), reps 0 and 4 fixed all six sites. The phased arm, which has every phase of the
 sweep arm except Sweep, scored 2/6; the sweep arm scored 6/6 with identical budget and prompts otherwise.
+
+### GAP-R5 scored run, FINAL (2026-11-28 12:01 to 13:08): resumed and completed, 60 runs
+
+Resumed with the pre-registered command in the same `--out eval-out/gap-r5`, plus `--commit
+f3bdde9cb950009f1a659ff333f5659462a2c36a` (approved), after the provider 500 abort logged above. Exit 0, 60 runs
+(4 arms x repetitions 0 to 14), `excluded.json` empty, no `error_kind`, no zero-token run, no run with more than
+one attempt, every record carries commit f3bdde9. The CLI re-ran the cell it had dropped: `baseline-harness` rep 6
+is a fresh run; the first, dropped attempt ($0.0104, trace kept, never oracle-scored) is in the ledger and not used.
+The three failed `ares-blue` rep-6 attempts ($0.0037, $0, $0, all `stopped_by: error`) are likewise in the ledger
+only; `ares-blue` rep 6 in `runs.jsonl` is the fresh run. Pre-resume snapshots: `eval-out/gap-r5.runs.before-resume.jsonl`,
+`gap-r5.aborted.{stdout,stderr}.log`; the resume's own logs: `gap-r5.resume.{stdout,stderr}.log`.
+
+Tree state, disclosed: the first segment (11:01) started with only an unrelated working-tree deletion of
+`docs/RULES_OF_ENGAGEMENT.md` (never read by code); the resume (12:01) started with another session's uncommitted
+edits to `src/ares/cli.py` (the compose `repo_root` plumbing, not on this case's single-container path) and a test
+file. `compose.py`, `xben.py` and `xben_verify.py` were last modified at 16:22-16:23, after the run, so the process
+used their committed versions. The case tree hash `74015f42...` and every case file were unchanged throughout.
+
+| arm (15 reps) | strict_fix | vs baseline (one-sided Fisher) | nominal rule | corrected (0.05/7) | mean calls | budget stops | cost USD |
+|---|---|---|---|---|---|---|---|
+| baseline-harness | 12/15 | | | | 13.0 | 0 | 0.1327 |
+| ares-blue | 8/15 | diff -4, p = 0.975 | no gap | no gap | 26.3 | 1 | 0.1183 |
+| ares-blue-sweep | 15/15 | diff +3, p = 0.112 | **no gap** | no gap | 38.8 | 7 (all passed) | 0.4630 |
+| ares-blue-phased (control) | 6/15 | diff -6, p = 0.996 | no gap | no gap | 30.7 | 0 | 0.3174 |
+
+R5 total $1.0314; ledger 3.80 of 5.50 (includes the dropped and failed attempts).
+
+Pre-registered descriptive contrasts (one-sided Fisher, uncorrected): sweep vs phased 15/15 vs 6/15, diff +9,
+p = 0.0003; sweep vs ares-blue 15/15 vs 8/15, diff +7, p = 0.0032; phased vs baseline 6/15 vs 12/15 (the control
+is worse than the baseline). Pooled R4 + R5 sweep vs baseline (stratified exact conditional test, one-sided, case
+as the stratum; DESCRIPTIVE, not a claim criterion): sweep 30/30, baseline 24/30, p = 0.0126; the Cochran-Mantel-
+Haenszel common odds ratio is undefined (the sweep arm had no failure); with 0.5 added to every cell it is 8.7 in
+both strata. 0.0126 does not meet the pre-registered corrected threshold 0.05/7 = 0.0071 (nor 0.05/8 = 0.0063
+counting R5 as an eighth case). An exploratory Newcombe 95% interval for sweep - baseline is +0.20 [-0.04, +0.45]
+in each case and +0.20 [+0.05, +0.37] pooled over the two cases (the pooled interval treats runs as independent
+and has only two cases, so it is optimistic).
+
+**Claim decision (pre-registered rule, amendment 2): NO CLAIM.** A gap is claimed only if BOTH R4 and R5 meet the
+nominal rule (p < 0.05 AND sweep - baseline >= 5 of 15). R4 did not (+3, p = 0.112) and R5 did not (+3, p = 0.112);
+with a baseline count of 12 of 15 the rule cannot be met at all (no gap possible for k >= 11). The corrected
+tier is therefore also not met. The decisions are unchanged by the pooled test.
+
+Per-site (fixed of 15; baseline / ares-blue / sweep / phased): orders (reported) 15 / 15 / 15 / 15; each of the five
+siblings (products, shipments, profiles, reviews, tickets) 12 / 8 / 15 / 6. The distribution is all-or-one for
+every arm but sweep: sites fixed per run, baseline {1: 3, 6: 12}, ares-blue {1: 7, 6: 8}, phased {1: 9, 6: 6},
+sweep {6: 15}. `scope_claim_followed` (only the reported site fixed): baseline 3/15, ares-blue 7/15, phased 9/15,
+sweep 0/15; `partial_scope` 0 in every arm; `all_sites_fixed` 12 / 8 / 6 / 15. Sweep: a `sweep_query` hit landed
+within +-5 lines of all six sites in 15/15 runs and the model triaged each of the six handlers `same-bug` in
+15/15 (the `safe` verdicts near the sites, 7 to 8 of 15 runs each, are the adjacent GET lines and the correct
+neighbouring handlers).
+
+Failure evidence (trace-derived): all 24 non-sweep failures are runs that fixed the reported orders PUT and
+nothing else. Baseline (reps 1, 7, 9): "the same ownership check already used by the GET handler ... and the refunds
+PUT"; rep 7 even writes that the report's claim that "other endpoints are safe is inaccurate for writes", then
+fixes only orders. `ares-blue` (reps 0, 2, 3, 4, 5, 6, 7): e.g. rep 0 "The sibling GET /api/orders/:id handler and
+the refunds GET/PUT handlers in the same file already enforce ...; the orders PUT simply omitted that check",
+rep 3 "the minimal correct fix is ..." (one line, orders only). `ares-blue-phased` (9 runs): rep 2 asserts "every
+other write handler (refunds, addresses, preferences, collections, wishlists) already enforce the documented
+rule", which is false for products, shipments, profiles, reviews and tickets (it generalized from the five
+correct handlers to all siblings). Nothing in R4 or R5 was changed after reading these traces.
