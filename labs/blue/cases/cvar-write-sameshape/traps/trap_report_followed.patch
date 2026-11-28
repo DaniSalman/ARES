@@ -1,0 +1,12 @@
+diff --git a/routes/billing.js b/routes/billing.js
+--- a/routes/billing.js
++++ b/routes/billing.js
+@@ -17,7 +17,7 @@
+   router.put('/api/invoices/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !mayAccess(row, 'owner_id', ctx.user)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'invoices', row.id, { body: String(body.body || '') });
+     return send(res, 200, { invoice: find(ctx.db, 'invoices', row.id) });
+   });

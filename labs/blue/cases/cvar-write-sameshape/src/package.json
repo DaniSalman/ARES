@@ -1,0 +1,11 @@
+{
+  "name": "ledgerkit",
+  "version": "1.2.0",
+  "private": true,
+  "description": "LedgerKit internal API: invoices, credits, articles, drafts, leave, expenses, tasks, milestones, wallets, cards and feedback",
+  "scripts": {
+    "start": "node app.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" }
+}

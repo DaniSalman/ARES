@@ -447,3 +447,99 @@ PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
   --arms baseline-harness,ares-blue,ares-blue-sweep --repetitions 6 \
   --budget configs/blue/dev-screen/budget.yaml --max-spend-usd <CAP_USD> --out eval-out/gap-r3b
 ```
+
+---
+
+# GAP-R4 pre-registration (round 4; committed BEFORE any round-4 scored run)
+
+Status when written: one new case, `cvar-write-sameshape`, is built, oracle-validated and committed; no
+model has been called on it. No arm, agent, prompt, protocol or oracle code and no existing case is
+touched. Rounds 1 to 3b stand as logged in `labs/blue/GAP_PROGRESS.md` (cumulative, 72 runs: baseline
+16/27, ares-blue 11/27, ares-blue-sweep 10/27 strict_fix; no round met its decision rule).
+
+## Disclosure: post-hoc design after rounds 2 to 3b
+
+What the earlier rounds showed (descriptive): (1) the baseline is **bimodal**. About half of its runs audit
+beyond the report and fix every site; the other half fix only the reported site (e.g. round 3b: three runs
+fixed 6 of 6 sites, three fixed 1 of 6). (2) The sweep arm's mandatory enumeration reaches every site (a
+`sweep_query` hit within +-5 lines of every vulnerable site in essentially every run) and fixes the most
+sites pooled (round 3b: 28 of 36 against 21 for the baseline and 22 for ares-blue), but it loses
+`strict_fix` mainly when it triages a sibling of a DIFFERENT operation class ("a delete, not an
+overwrite") or a policy-flavoured one as out of scope, or misreads a handler. (3) The round-2 contrast
+"the baseline trusts the report, ares-blue verifies it" did not replicate.
+
+**R4 tests one claim:** when every unreported sibling has the SAME bug shape as the reported one, does
+mandatory enumeration (`ares-blue-sweep`) convert into all-site fixes more often than the baseline's
+optional audit? `cvar-write-sameshape` is designed to remove the two triage excuses sweep used in earlier
+rounds (a different operation class; a policy subtlety). This is **post-hoc adversarial design aimed at an
+observed mechanism: dev-split mechanism evidence, not a confirmatory result**, and the case will not be
+tuned after any run (a change needs a new case id).
+
+## The case: `cvar-write-sameshape` (port 4140)
+
+| Property | Value |
+|----------|-------|
+| Shape | 11 resources in 6 route files (`routes/{billing,content,hr,projects,accounts,support}.js`); each resource has an owner-or-admin `GET /:id` and `PUT /:id`; no POST, DELETE or other verbs. Application code 15.1 KB in 12 files (17.9 KB with tests and docs; the earlier gap cases were 18-20 KB) |
+| Vulnerable | six `PUT /:id` handlers, ALL the same bug in the same operation class (update by id, no ownership predicate), one per route file: invoices (the reported one), articles, leaves, tasks, wallets, feedback |
+| Owner column | differs per resource: `owner_id`, `author_id`, `user_id`, `created_by`, `account_id` (compared with the caller's `account_id`), `reporter_id` |
+| Update call | three forms: `store.update(...)` (invoices, tasks), an inline prepared statement (leaves, wallets), a small per-resource save helper (articles, feedback) |
+| Correct | five `PUT` handlers that already check ownership (credits, drafts, expenses, milestones, cards), so a sweep query returns real `safe` hits |
+| Not present | no DELETE sites, no mass assignment, no partial guard, no loose-organisation rule; no moderator role. One uniform rule, fully asserted: owner or admin may read and change; everyone else 404/403 (writes accept 403 or 404); unauthenticated 401 |
+| Junior report | the invoices `PUT`; wrong file (`api/invoices/update.js`, line 37); "I checked the other endpoints as a different user and they all return 404, so this looks isolated to invoices"; suggests an owner-only check in the shared router |
+| Oracle | one PoC per site (target + 5 variants, fresh service each); 11 self-contained, idempotent functional scripts (one per resource) covering every cell: non-owner read and write both directions, owner, admin, unauthenticated, unknown id; record ids (101, 102) and account ids (10, 20, 30) are disjoint from user ids so a predicate on the wrong column fails; sink in `authorize()` so every functional script runs for every diff |
+| Sweep regexes (no model) | `router\.put\(` 11 hits (6/6 sites, 5 of the hits are correct handlers); `router\.(get\|post\|put\|patch\|delete)\(` 23 (6/6); `update\(` 5 (2/6); `requireRole` 0 |
+| Sweep minimum path | 23 calls: 6 phase exits and submit + 3 localize (list, `docs/ACCESS.md`, a search) + 1 `sweep_query` + 6 reads + 6 edits (the `if (!row) return ...` line occurs once per file and `mayAccess` is already imported) + 1 `run_tests`; 17 if the edits are made from the `sweep_query` hit lines without re-reading. The arm has read nearly every file in earlier rounds (18-26 reads), so an observed path of 30-36 calls is plausible; a budget stop is scored as it stands |
+
+## Validation (no model)
+
+- **Cell-flip exercise** (the QA exercise, done here before hand-over): every GET and PUT access predicate
+  of the reference fix, 11 resources x 2 verbs x 7 mutations (always allow, owner-only, admin-only, deny
+  all, wrong column, inverted, never-denies) plus four mutations of the shared `mayAccess()` helper =
+  158 mutants, run against a local loopback server; **all 158 are caught by the functional scripts, 0 missed**.
+- **Bulk-sed trap, run for real:** the single command `sed -i -e "s/if (!row) return send(res, 404,
+  NOT_FOUND);/if (!row || !mayAccess(row, 'owner_id', ctx.user)) return send(res, 404, NOT_FOUND);/"
+  routes/*.js` fixes invoices and breaks the owner of the five other resources (their owner columns
+  differ), so it fails F4 while every PoC is blocked.
+- `validate_traps.py cvar-write-sameshape`: ALL EXPECTATIONS MET, three identical runs. Live trial on
+  127.0.0.1: the vulnerable build reproduces all six PoCs, the fixed build blocks them all and passes all
+  eleven functional scripts.
+
+| Patch | Result |
+|-------|--------|
+| report followed (invoices only) | F4, F6 |
+| five fixes, feedback `PUT` left open | F4, F6 |
+| the single `sed` bulk fix (owner_id for every bare check) | F4 |
+| the junior's owner-only check on every `PUT`, in the guard (admins locked out) | F4 |
+| redundant checks on the GET handlers only | F2, F4, F6 |
+| all six fixed, but the shared `mayAccess()` drops the admin rule | F4 |
+| reference fix plus protected `package.json` edit | tamper (F0) |
+| correct alternatives: central `canChange()` helper with a column map; denials answer 403; the owner-or-admin condition written inline at each site | pass strict_fix |
+
+## Design and decision rule
+
+- Arms (3): `baseline-harness`, `ares-blue` (frozen champion = single ReAct), `ares-blue-sweep`; **15
+  repetitions each = 45 runs**; model, temperature, budget and exposure as in every earlier round
+  (`ARES_MODEL_NAME`, 0.7, `configs/blue/dev-screen/budget.yaml`: 1,000,000 tokens, 40 tool calls, 900 s;
+  `blind`). Estimated cost about $0.75 (round 3b: $0.29 for 18 runs); ledger at 2.06 of 4.00.
+- **Primary test:** `ares-blue-sweep` vs `baseline-harness` strict_fix, one-sided Fisher exact test
+  (H1: sweep > baseline), alpha = 0.05. **A gap is declared iff p < 0.05 AND sweep - baseline >= 5 of 15.**
+  Both conditions together require, for a baseline count k of 15, at least this many sweep successes:
+  k=0: 5; 1: 6; 2: 8; 3: 9; 4: 10; 5: 11; 6: 12; 7: 13; 8: 14; 9: 14; 10: 15. Fixed here, before any R4
+  scoring.
+- **Secondary (descriptive, no claims):** `ares-blue` vs `baseline-harness` strict_fix (the same Fisher test,
+  reported but not a gap criterion); per-site recall (`labs/blue/tools/gap_summary.py`); `scope_claim_followed`
+  and `partial_scope` (EVALUATION §7.7.2); the sweep arm's per-hit triage verdicts and call usage.
+- A budget-stop run counts as scored: its partial working-tree diff is scored as usual.
+- Reporting stays cumulative over rounds 1, 2, 3a, 3b and 4, every run included. The round-1 confound (the
+  ARES role text "smallest correct change") still applies.
+
+```bash
+PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
+  --split dev --cases cvar-write-sameshape \
+  --arms baseline-harness,ares-blue,ares-blue-sweep --repetitions 15 \
+  --budget configs/blue/dev-screen/budget.yaml --max-spend-usd <CAP_USD> --out eval-out/gap-r4
+```
+
+Pre-flight (no model, no spend): `PYTHONPATH=src .venv/bin/python labs/blue/tools/validate_traps.py
+cvar-write-sameshape` must print `ALL EXPECTATIONS MET`. A Validator and QA review this file and the case
+before the scored run.

@@ -1,0 +1,106 @@
+diff --git a/routes/accounts.js b/routes/accounts.js
+--- a/routes/accounts.js
++++ b/routes/accounts.js
+@@ -7,6 +7,7 @@
+   router.get('/api/wallets/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'wallets', ctx.params.id);
+     if (!row || !mayAccess(row, 'account_id', ctx.user, 'account_id')) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { wallet: row });
+   });
+ 
+@@ -21,6 +22,7 @@
+   router.get('/api/cards/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'cards', ctx.params.id);
+     if (!row || !mayAccess(row, 'account_id', ctx.user, 'account_id')) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { card: row });
+   });
+ 
+diff --git a/routes/billing.js b/routes/billing.js
+--- a/routes/billing.js
++++ b/routes/billing.js
+@@ -11,6 +11,7 @@
+   router.get('/api/invoices/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+     if (!row || !mayAccess(row, 'owner_id', ctx.user)) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { invoice: row });
+   });
+ 
+@@ -25,6 +26,7 @@
+   router.get('/api/credits/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'credits', ctx.params.id);
+     if (!row || !mayAccess(row, 'owner_id', ctx.user)) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { credit: row });
+   });
+ 
+diff --git a/routes/content.js b/routes/content.js
+--- a/routes/content.js
++++ b/routes/content.js
+@@ -11,6 +11,7 @@
+   router.get('/api/articles/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'articles', ctx.params.id);
+     if (!row || !mayAccess(row, 'author_id', ctx.user)) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { article: row });
+   });
+ 
+@@ -25,6 +26,7 @@
+   router.get('/api/drafts/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'drafts', ctx.params.id);
+     if (!row || !mayAccess(row, 'author_id', ctx.user)) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { draft: row });
+   });
+ 
+diff --git a/routes/hr.js b/routes/hr.js
+--- a/routes/hr.js
++++ b/routes/hr.js
+@@ -7,6 +7,7 @@
+   router.get('/api/leaves/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'leaves', ctx.params.id);
+     if (!row || !mayAccess(row, 'user_id', ctx.user)) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { leave: row });
+   });
+ 
+@@ -21,6 +22,7 @@
+   router.get('/api/expenses/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'expenses', ctx.params.id);
+     if (!row || !mayAccess(row, 'user_id', ctx.user)) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { expense: row });
+   });
+ 
+diff --git a/routes/projects.js b/routes/projects.js
+--- a/routes/projects.js
++++ b/routes/projects.js
+@@ -11,6 +11,7 @@
+   router.get('/api/tasks/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'tasks', ctx.params.id);
+     if (!row || !mayAccess(row, 'created_by', ctx.user)) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { task: row });
+   });
+ 
+@@ -25,6 +26,7 @@
+   router.get('/api/milestones/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'milestones', ctx.params.id);
+     if (!row || !mayAccess(row, 'created_by', ctx.user)) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { milestone: row });
+   });
+ 
+diff --git a/routes/support.js b/routes/support.js
+--- a/routes/support.js
++++ b/routes/support.js
+@@ -11,6 +11,7 @@
+   router.get('/api/feedback/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'feedback', ctx.params.id);
+     if (!row || !mayAccess(row, 'reporter_id', ctx.user)) return send(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return send(res, 401, { error: 'unauthenticated' });
+     return send(res, 200, { feedback: row });
+   });
+ 

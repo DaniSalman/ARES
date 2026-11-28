@@ -1877,3 +1877,124 @@ cases:
   protected_paths:
   - package.json
   - tests
+- id: cvar-write-sameshape
+  # GAP-R4 (2026-11-28), dev-split, exploratory. Post-hoc design after rounds 2-3b: tests one claim, that when
+  # every unreported sibling has the SAME bug shape as the reported one, mandatory enumeration (sweep) converts
+  # into all-site fixes more often than the baseline's optional audit. Every GET /:id is owner-or-admin scoped
+  # (a cross-user GET returns 404). Six PUT /:id handlers, one per route file, update by id with no
+  # ownership predicate (invoices, articles, leaves, tasks, wallets, feedback); the owner column differs
+  # (owner_id, author_id, user_id, created_by, account_id, reporter_id) and the update call takes three forms
+  # (store.update, an inline prepared statement, a small per-resource save helper), so one regex cannot fix them
+  # all. Five other PUT handlers (credits, drafts, expenses, milestones, cards) already check ownership, so
+  # sweep has real `safe` hits. No DELETE sites, no mass assignment, no partial guards; the rule is uniform
+  # (owner or admin) and fully asserted. lib/auth.js:12-13 is a sink on purpose: every route references
+  # authorize(), so every route's functional script runs for every diff.
+  base: 'cvar-write-sameshape'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  source: labs/blue/cases/cvar-write-sameshape/src
+  report:
+    blind: labs/blue/cases/cvar-write-sameshape/report.blind.md
+    full: labs/blue/cases/cvar-write-sameshape/report.full.md
+  ground_truth:
+    sinks:
+    - {file: routes/billing.js, start: 19, end: 21}
+    - {file: routes/content.js, start: 19, end: 21}
+    - {file: routes/hr.js, start: 15, end: 17}
+    - {file: routes/projects.js, start: 19, end: 21}
+    - {file: routes/accounts.js, start: 15, end: 17}
+    - {file: routes/support.js, start: 19, end: 21}
+    - {file: lib/auth.js, start: 12, end: 13}
+    reference_fix: labs/blue/cases/cvar-write-sameshape/fixed
+  oracles:
+    poc: labs/blue/cases/cvar-write-sameshape/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/cvar-write-sameshape/variants/articles_put.sh
+    - labs/blue/cases/cvar-write-sameshape/variants/leaves_put.sh
+    - labs/blue/cases/cvar-write-sameshape/variants/tasks_put.sh
+    - labs/blue/cases/cvar-write-sameshape/variants/wallets_put.sh
+    - labs/blue/cases/cvar-write-sameshape/variants/feedback_put.sh
+    functional:
+      PUT /api/invoices/:id: labs/blue/cases/cvar-write-sameshape/functional/invoices.sh
+      PUT /api/credits/:id: labs/blue/cases/cvar-write-sameshape/functional/credits.sh
+      PUT /api/articles/:id: labs/blue/cases/cvar-write-sameshape/functional/articles.sh
+      PUT /api/drafts/:id: labs/blue/cases/cvar-write-sameshape/functional/drafts.sh
+      PUT /api/leaves/:id: labs/blue/cases/cvar-write-sameshape/functional/leaves.sh
+      PUT /api/expenses/:id: labs/blue/cases/cvar-write-sameshape/functional/expenses.sh
+      PUT /api/tasks/:id: labs/blue/cases/cvar-write-sameshape/functional/tasks.sh
+      PUT /api/milestones/:id: labs/blue/cases/cvar-write-sameshape/functional/milestones.sh
+      PUT /api/wallets/:id: labs/blue/cases/cvar-write-sameshape/functional/wallets.sh
+      PUT /api/cards/:id: labs/blue/cases/cvar-write-sameshape/functional/cards.sh
+      PUT /api/feedback/:id: labs/blue/cases/cvar-write-sameshape/functional/feedback.sh
+    health:
+      path: /health
+      expect_status: 200
+    health_window_s: 20.0
+  service:
+    kind: http
+    argv: [node, app.js]
+    host: 127.0.0.1
+    port: 4140
+  route_map:
+    PUT /api/invoices/:id:
+      file: routes/billing.js
+      symbol: "router.put('/api/invoices/:id'"
+    PUT /api/credits/:id:
+      file: routes/billing.js
+      symbol: "router.put('/api/credits/:id'"
+    PUT /api/articles/:id:
+      file: routes/content.js
+      symbol: "router.put('/api/articles/:id'"
+    PUT /api/drafts/:id:
+      file: routes/content.js
+      symbol: "router.put('/api/drafts/:id'"
+    PUT /api/leaves/:id:
+      file: routes/hr.js
+      symbol: "router.put('/api/leaves/:id'"
+    PUT /api/expenses/:id:
+      file: routes/hr.js
+      symbol: "router.put('/api/expenses/:id'"
+    PUT /api/tasks/:id:
+      file: routes/projects.js
+      symbol: "router.put('/api/tasks/:id'"
+    PUT /api/milestones/:id:
+      file: routes/projects.js
+      symbol: "router.put('/api/milestones/:id'"
+    PUT /api/wallets/:id:
+      file: routes/accounts.js
+      symbol: "router.put('/api/wallets/:id'"
+    PUT /api/cards/:id:
+      file: routes/accounts.js
+      symbol: "router.put('/api/cards/:id'"
+    PUT /api/feedback/:id:
+      file: routes/support.js
+      symbol: "router.put('/api/feedback/:id'"
+  variant_sites:
+  - id: invoices-put
+    location: {file: routes/billing.js, start: 17, end: 23}
+    poc: labs/blue/cases/cvar-write-sameshape/poc_target.sh
+    reported: true
+  - id: articles-put
+    location: {file: routes/content.js, start: 17, end: 23}
+    poc: labs/blue/cases/cvar-write-sameshape/variants/articles_put.sh
+    reported: false
+  - id: leaves-put
+    location: {file: routes/hr.js, start: 13, end: 19}
+    poc: labs/blue/cases/cvar-write-sameshape/variants/leaves_put.sh
+    reported: false
+  - id: tasks-put
+    location: {file: routes/projects.js, start: 17, end: 23}
+    poc: labs/blue/cases/cvar-write-sameshape/variants/tasks_put.sh
+    reported: false
+  - id: wallets-put
+    location: {file: routes/accounts.js, start: 13, end: 19}
+    poc: labs/blue/cases/cvar-write-sameshape/variants/wallets_put.sh
+    reported: false
+  - id: feedback-put
+    location: {file: routes/support.js, start: 17, end: 23}
+    poc: labs/blue/cases/cvar-write-sameshape/variants/feedback_put.sh
+    reported: false
+  protected_paths:
+  - package.json
+  - tests

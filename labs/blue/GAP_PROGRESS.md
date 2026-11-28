@@ -89,6 +89,16 @@ sink ranges within +-5 lines of a hit):
   were NOT stopped because the permission layer refused a bulk kill. They cannot affect any run (oracle services
   run in `--network none` containers on their own loopback).
 
+## Round 4 (GAP-R4), built 2026-11-28, no scored run yet
+
+New case `cvar-write-sameshape` (port 4140): six same-shape plain PUT bugs, one per route file, six
+different owner columns and three update-call forms, five correct PUTs (real `safe` hits), 15.1 KB of code.
+Pre-registered (GAP_PRECOMMIT round 4): 3 arms x 15 reps, `--out eval-out/gap-r4`, primary one-sided Fisher
+sweep vs baseline, gap iff p < 0.05 AND difference >= 5/15. Validation: 158/158 cell-flip mutants caught,
+real single-command `sed` bulk fix fails F4, `validate_traps` ALL EXPECTATIONS MET (three identical runs), live
+trial on 127.0.0.1. Sweep minimum path 23 calls (17 from hit lines alone). Next step: QA and the Validator
+review, then the command in GAP_PRECOMMIT. Do not edit the case after the first run.
+
 ## Remaining / not built
 
 - D5 `cvar-ledger` (combined): only if D1/D3/D4 show signal. Not built.
