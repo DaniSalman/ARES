@@ -543,3 +543,46 @@ PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
 Pre-flight (no model, no spend): `PYTHONPATH=src .venv/bin/python labs/blue/tools/validate_traps.py
 cvar-write-sameshape` must print `ALL EXPECTATIONS MET`. A Validator and QA review this file and the case
 before the scored run.
+
+## Pre-run amendment 1 to R4 (2026-11-28, after the Validator's review, BEFORE any R4 scored run)
+
+Supersedes the round-4 text above where they differ. No model has run on `cvar-write-sameshape`.
+
+**1. Multiplicity disclosure (verbatim).**
+
+> Sweep vs baseline was tested on seven cases (eight designed; one dropped unrun) over five pre-registered
+> rounds. Every case after round 1 was designed post hoc from earlier results, and round 4 specifically to
+> remove the failure modes observed for the sweep arm. P-values are nominal; a Bonferroni threshold for seven
+> comparisons is p<0.007. Fifteen repetitions measure run-to-run variance on one case, not generalisation
+> across cases. A positive result shows that a case exists where sweep beats the baseline, not that it does so
+> generally. The cumulative record (baseline 16/27, ares-blue 11/27, sweep 10/27 before round 4) is reported
+> alongside.
+
+**2. Decision tables (exact one-sided Fisher, 15 repetitions per arm; computed from the exact
+hypergeometric distribution, no approximation).** For a baseline count `k` of 15, the minimum number of sweep
+successes `s` for the rule "p < alpha AND s - k >= 5":
+
+| baseline k | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | >= 11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| nominal, alpha = 0.05 (the pre-registered rule) | 5 | 6 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 14 | 15 | no gap possible |
+| survives correction, alpha = 0.05/7 = 0.00714 | 7 | 8 | 10 | 11 | 12 | 13 | 14 | 14 | 15 | impossible | impossible | impossible |
+
+The nominal row replaces the one in the round-4 text (it adds "k >= 11: no gap possible"; with `s <= 15` the
+5-run difference is unreachable). A result is reported against both rows. "Meets the rule" below means the
+nominal row; "survives correction" means the second row as well.
+
+**3. Power, stated in advance** (probability that the nominal rule is met, exact over the two binomial
+outcomes with the true success rates given; the corrected rule in brackets):
+
+| true baseline vs sweep success rate | power, nominal | power, corrected |
+|---|---|---|
+| 0.5 vs 0.9 | 67% | (36%) |
+| 0.5 vs 0.8 | 37% | (14%) |
+| 0.6 vs 0.9 | 44% | (16%) |
+
+A null R4 is therefore **weakly informative** and will be reported together with this power. Sweep
+budget stops are likely: 36 to 40 calls were observed in earlier rounds against this case's 23-call minimum
+path. They count as scored (the partial diff is scored as usual) and the call counts are reported.
+
+**4. What follows from R4.** If R4 is null, no sibling case is tuned to R4's traces. If R4 meets the rule,
+the gap is CLAIMED only if R5 (below) independently meets it too; R4 alone is reported as a candidate.
