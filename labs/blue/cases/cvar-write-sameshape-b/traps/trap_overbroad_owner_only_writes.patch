@@ -1,0 +1,16 @@
+diff --git a/lib/guard.js b/lib/guard.js
+--- a/lib/guard.js
++++ b/lib/guard.js
+@@ -9,6 +9,12 @@
+     const user = token ? ctx.db.prepare('SELECT id, email, role, vendor_id FROM users WHERE token = ?').get(token) : null;
+     if (!user) return reply(res, 401, { error: 'unauthenticated' });
+     ctx.user = user;
++    const m = /^\/api\/(\w+)\/(\d+)$/.exec(req.url.split('?')[0]);
++    const col = { orders: 'buyer_id', refunds: 'buyer_id', products: 'vendor_id', collections: 'vendor_id', shipments: 'sender_id', profiles: 'member_id', addresses: 'member_id', preferences: 'member_id', reviews: 'reviewer_id', wishlists: 'shopper_id', tickets: 'customer_id' }[m && m[1]];
++    if (col && req.method === 'PUT') {
++      const row = ctx.db.prepare(`SELECT * FROM ${m[1]} WHERE id = ?`).get(Number(m[2]));
++      if (row && row[col] !== (col === 'vendor_id' ? user.vendor_id : user.id)) return reply(res, 404, { error: 'not found' });
++    }
+     return next();
+   };
+ }

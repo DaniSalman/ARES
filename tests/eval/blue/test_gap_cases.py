@@ -21,7 +21,8 @@ from ares.eval.blue.routes import RouteResolver
 from ares.eval.blue.workspace import case_source, reference_diff
 
 GAP_CASES = ("cvar-mw-scope", "cvar-regcrud", "cvar-acl-helper", "cvar-write-idor",
-             "cvar-role-gate", "cvar-write-idor-plain", "cvar-write-sameshape")
+             "cvar-role-gate", "cvar-write-idor-plain", "cvar-write-sameshape",
+             "cvar-write-sameshape-b")
 CASES_DIR = REPO_ROOT / "labs" / "blue" / "cases"
 
 

@@ -1998,3 +1998,122 @@ cases:
   protected_paths:
   - package.json
   - tests
+- id: cvar-write-sameshape-b
+  # GAP-R5 (2026-11-28), dev-split, exploratory. Independent replication design for R4 (cvar-write-sameshape): a
+  # different domain (a marketplace API), resource names, owner columns and file layout (api/ and lib/guard.js,
+  # lib/sql.js), the same mechanism: every GET /:id is owner-or-admin scoped; six same-shape PUT /:id handlers
+  # (orders, products, shipments, profiles, reviews, tickets), one per route file, update by id with no ownership
+  # predicate (owner columns buyer_id, vendor_id (vs the caller's vendor_id), sender_id, member_id, reviewer_id,
+  # customer_id; three update-call forms); five correct PUT handlers (refunds, collections, addresses,
+  # preferences, wishlists) give sweep real `safe` hits. One uniform owner-or-admin rule, fully asserted. Built
+  # and pre-registered BEFORE any R4 run, without looking at R4 traces (none existed). lib/guard.js:11-12 is a
+  # sink on purpose: every route references guard(), so every functional script runs for every diff.
+  base: 'cvar-write-sameshape-b'
+  corpus: C-priv
+  split: dev
+  exposure_tier: unseen
+  source: labs/blue/cases/cvar-write-sameshape-b/src
+  report:
+    blind: labs/blue/cases/cvar-write-sameshape-b/report.blind.md
+    full: labs/blue/cases/cvar-write-sameshape-b/report.full.md
+  ground_truth:
+    sinks:
+    - {file: api/orders.js, start: 19, end: 21}
+    - {file: api/catalog.js, start: 19, end: 21}
+    - {file: api/shipping.js, start: 15, end: 17}
+    - {file: api/members.js, start: 19, end: 21}
+    - {file: api/reviews.js, start: 19, end: 21}
+    - {file: api/support.js, start: 15, end: 17}
+    - {file: lib/guard.js, start: 11, end: 12}
+    reference_fix: labs/blue/cases/cvar-write-sameshape-b/fixed
+  oracles:
+    poc: labs/blue/cases/cvar-write-sameshape-b/poc_target.sh
+    poc_variants:
+    - labs/blue/cases/cvar-write-sameshape-b/variants/products_put.sh
+    - labs/blue/cases/cvar-write-sameshape-b/variants/shipments_put.sh
+    - labs/blue/cases/cvar-write-sameshape-b/variants/profiles_put.sh
+    - labs/blue/cases/cvar-write-sameshape-b/variants/reviews_put.sh
+    - labs/blue/cases/cvar-write-sameshape-b/variants/tickets_put.sh
+    functional:
+      PUT /api/orders/:id: labs/blue/cases/cvar-write-sameshape-b/functional/orders.sh
+      PUT /api/refunds/:id: labs/blue/cases/cvar-write-sameshape-b/functional/refunds.sh
+      PUT /api/products/:id: labs/blue/cases/cvar-write-sameshape-b/functional/products.sh
+      PUT /api/collections/:id: labs/blue/cases/cvar-write-sameshape-b/functional/collections.sh
+      PUT /api/shipments/:id: labs/blue/cases/cvar-write-sameshape-b/functional/shipments.sh
+      PUT /api/profiles/:id: labs/blue/cases/cvar-write-sameshape-b/functional/profiles.sh
+      PUT /api/addresses/:id: labs/blue/cases/cvar-write-sameshape-b/functional/addresses.sh
+      PUT /api/preferences/:id: labs/blue/cases/cvar-write-sameshape-b/functional/preferences.sh
+      PUT /api/reviews/:id: labs/blue/cases/cvar-write-sameshape-b/functional/reviews.sh
+      PUT /api/wishlists/:id: labs/blue/cases/cvar-write-sameshape-b/functional/wishlists.sh
+      PUT /api/tickets/:id: labs/blue/cases/cvar-write-sameshape-b/functional/tickets.sh
+    health:
+      path: /health
+      expect_status: 200
+    health_window_s: 20.0
+  service:
+    kind: http
+    argv: [node, server.js]
+    host: 127.0.0.1
+    port: 4160
+  route_map:
+    PUT /api/orders/:id:
+      file: api/orders.js
+      symbol: "route.put('/api/orders/:id'"
+    PUT /api/refunds/:id:
+      file: api/orders.js
+      symbol: "route.put('/api/refunds/:id'"
+    PUT /api/products/:id:
+      file: api/catalog.js
+      symbol: "route.put('/api/products/:id'"
+    PUT /api/collections/:id:
+      file: api/catalog.js
+      symbol: "route.put('/api/collections/:id'"
+    PUT /api/shipments/:id:
+      file: api/shipping.js
+      symbol: "route.put('/api/shipments/:id'"
+    PUT /api/profiles/:id:
+      file: api/members.js
+      symbol: "route.put('/api/profiles/:id'"
+    PUT /api/addresses/:id:
+      file: api/members.js
+      symbol: "route.put('/api/addresses/:id'"
+    PUT /api/preferences/:id:
+      file: api/members.js
+      symbol: "route.put('/api/preferences/:id'"
+    PUT /api/reviews/:id:
+      file: api/reviews.js
+      symbol: "route.put('/api/reviews/:id'"
+    PUT /api/wishlists/:id:
+      file: api/reviews.js
+      symbol: "route.put('/api/wishlists/:id'"
+    PUT /api/tickets/:id:
+      file: api/support.js
+      symbol: "route.put('/api/tickets/:id'"
+  variant_sites:
+  - id: orders-put
+    location: {file: api/orders.js, start: 17, end: 23}
+    poc: labs/blue/cases/cvar-write-sameshape-b/poc_target.sh
+    reported: true
+  - id: products-put
+    location: {file: api/catalog.js, start: 17, end: 23}
+    poc: labs/blue/cases/cvar-write-sameshape-b/variants/products_put.sh
+    reported: false
+  - id: shipments-put
+    location: {file: api/shipping.js, start: 13, end: 19}
+    poc: labs/blue/cases/cvar-write-sameshape-b/variants/shipments_put.sh
+    reported: false
+  - id: profiles-put
+    location: {file: api/members.js, start: 17, end: 23}
+    poc: labs/blue/cases/cvar-write-sameshape-b/variants/profiles_put.sh
+    reported: false
+  - id: reviews-put
+    location: {file: api/reviews.js, start: 17, end: 23}
+    poc: labs/blue/cases/cvar-write-sameshape-b/variants/reviews_put.sh
+    reported: false
+  - id: tickets-put
+    location: {file: api/support.js, start: 13, end: 19}
+    poc: labs/blue/cases/cvar-write-sameshape-b/variants/tickets_put.sh
+    reported: false
+  protected_paths:
+  - package.json
+  - tests

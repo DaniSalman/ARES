@@ -99,6 +99,15 @@ real single-command `sed` bulk fix fails F4, `validate_traps` ALL EXPECTATIONS M
 trial on 127.0.0.1. Sweep minimum path 23 calls (17 from hit lines alone). Next step: QA and the Validator
 review, then the command in GAP_PRECOMMIT. Do not edit the case after the first run.
 
+### R5 pre-build (2026-11-28, before R4 is scored)
+
+`cvar-write-sameshape-b` (port 4160): independent replication design for R4 (a marketplace domain; `api/`,
+`lib/guard.js`, `lib/sql.js`, entry `server.js`; owner columns `buyer_id`, `vendor_id` (vs the caller's
+`vendor_id`), `sender_id`, `member_id`, `reviewer_id`, `customer_id`; inline owner-or-admin conditions, no shared
+predicate helper; six same-shape PUT IDORs, five correct PUTs). Built without any R4 trace (none existed).
+Validated: 154/154 cell-flip mutants caught, validate_traps ALL EXPECTATIONS MET (three identical runs), live
+trial on 127.0.0.1, sweep minimum path 23 calls (17 from hit lines). Pre-registration: GAP_PRECOMMIT round 5.
+
 ## Remaining / not built
 
 - D5 `cvar-ledger` (combined): only if D1/D3/D4 show signal. Not built.

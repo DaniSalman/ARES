@@ -36,13 +36,16 @@ WINDOW = 5  # the sweep arm's PATCH_WINDOW
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("cases", nargs="+")
+    ap.add_argument("--regex", action="append", default=None,
+                    help="regex to run (repeatable); default: router.* / update( / requireRole")
     args = ap.parse_args(argv)
+    regexes = tuple(args.regex) if args.regex else REGEXES
     manifest = load_manifest(REPO_ROOT / "labs/blue/manifest.yaml")
     for cid in args.cases:
         case = manifest.get(cid)
         src = case_source(case, REPO_ROOT)
-        sites = [s for s in case.ground_truth.sinks if s.file.startswith("routes/")]
-        print(f"\n== {cid}: {len(sites)} vulnerable-site sink ranges in routes/")
+        sites = [s for s in case.ground_truth.sinks if not s.file.startswith("lib/")]
+        print(f"\n== {cid}: {len(sites)} vulnerable-site sink ranges (outside lib/)")
         with tempfile.TemporaryDirectory(prefix="sweep-hits-") as tmp:
             ws = Path(tmp) / "ws"
             shutil.copytree(src, ws)
@@ -53,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
                                    protected_paths=(), budget=budget)
             ctx = ToolContext(workspace=ws, pristine=pristine, task=task,
                               meter=BudgetMeter(Allowance.of(budget)))
-            for rx in REGEXES:
+            for rx in regexes:
                 query = SearchArgs(pattern=rx, glob=None, view="raw")
                 out = search_files(ctx, query, complete=True)
                 hits = [(str(h["path"]), int(h["line"])) for h in (out.data or ())]
