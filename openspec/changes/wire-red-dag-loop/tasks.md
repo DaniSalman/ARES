@@ -69,7 +69,7 @@
 
 ## 6. Kali lab harness (supporting files — exercise the flow)
 
-- [ ] 6.1 Add `lab/` supporting files (not runtime `src/` code): a pinned `docker-compose`
+- [x] 6.1 Add `lab/` supporting files (not runtime `src/` code): a pinned `docker-compose`
   sketch (isolated `internal: true` network + attacker container + a target such as Juice
   Shop + a canary listener) and a `README`/run script, from
   [benchmark-strategy](../../../docs/research/benchmark-strategy.md) §3/§5. Document the
