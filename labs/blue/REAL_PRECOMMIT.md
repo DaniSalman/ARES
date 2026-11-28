@@ -173,4 +173,22 @@ real spend, less than one repetition of the 81 runs. With a 15 % margin the cap 
 
 ## 9. Run pin
 
-(appended after the commit is made; section intentionally empty in the commit that the worktree is built from)
+- **Commit:** `f48c115e06357c9bef622f96fa4ea82fd7ce4ce4` (cases, manifest entries, traps, tools, tests and this file
+  without this section). The run records carry this commit. This section is appended in the next commit, which
+  touches only this file.
+- **Worktree:** `git worktree add --detach /private/tmp/claude-501/-Users-ibrahimkhaled-Documents-ARES/23be5d3d-cfbc-4b86-ba11-407f60f5a91b/scratchpad/worktree-real-jr f48c115`
+  (recreate it with that command if the scratch directory is cleaned). `git status --porcelain` is empty there,
+  also after a no-model oracle execution from it. It has no `.env`, so `--env-file` is the absolute path to the
+  main tree's file (read for the model credentials and `ARES_MAX_SPEND_USD` only).
+- **Code:** the main tree's `.venv` python with `PYTHONPATH=<worktree>/src`; verified that `ares` and `REPO_ROOT`
+  resolve to the worktree, that the public and private manifests and the registry load there, and that the
+  three invocations in section 7 parse and select exactly their cases.
+- **Private manifest for the run:** a dedicated copy holding only the four `-jr` entries (its sha256 is pinned in
+  the private addendum). The shared private manifest also holds another session's uncommitted case, which the
+  clean worktree's registry correctly refuses.
+- **Tests:** at the parent commit and at the pinned commit the same 19 tests fail in the manifest, registry,
+  corpus and champion test files (the OWASP-dev set, `-dec-` and `cvar-*` dev cases, a champion re-derivation):
+  failures that exist at HEAD and are not caused by this work. The new tests pass.
+- **Cap now:** `ARES_MAX_SPEND_USD` is 5.50 and the ledger records 3.7957, so the admission rule leaves about 0.50 USD
+  (section 8): the run cannot complete at this cap. **It is not to be started before the operator raises the cap to
+  at least 7.0 (7.5 recommended).** No model has run on any case in this study.
