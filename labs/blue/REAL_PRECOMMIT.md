@@ -250,3 +250,33 @@ under the private root.
 
 (Replaced by amendment 1. The pin below is appended in a later commit that touches only this file; the run commit is the
 one that carries this amendment.)
+
+## Amendment 2 (2026-11-28, after a harness crash at 72 of 81 runs, decided BEFORE any analysis of any result)
+
+**B1. The stop.** The run started under the pins of section 9 (amendment 1). The public invocation (45 runs) and private
+group A (18 runs) finished. In private group B, the first case (`pc-88e41d55`) finished all 18 runs; the second case
+(`pc-666fa609`) crashed on its first run (baseline-harness, repetition 0) and the invocation exited with code 1, so 9 runs
+(`pc-666fa609`, 3 arms x 3 repetitions) were never executed. 72 of 81 runs are logged. No result had been analysed
+(`real_analysis.py` and `real_summary.py` were not run); the stop was reported before anything was retried (A6, item 5).
+
+**B2. Cause.** A sandbox command returned a non-UTF-8 byte (0xff). `GuardedRunner.run` opens the child with `text=True`
+and strict decoding, so `proc.communicate` raised `UnicodeDecodeError`, which nothing catches. It is a harness defect, not a
+provider outage, a spend refusal or a model outcome. The crashed attempt is recorded in the spend ledger as
+`charged_on_error` at 1.20 USD; **that charge stays in the ledger** and is not refunded or edited.
+
+**B3. Fix.** One commit, `0973f282ae2658d65f4e3e00fb2777d51d08c975` (branch `real-jr-pin2`, child of the run commit
+`19e0c7663a5ca66e61239da812ce5300b6b9222f`): `GuardedRunner.run` now passes `errors="replace"` to `subprocess.Popen`, so
+undecodable bytes become U+FFFD and a command's output can never crash a run. One unit test feeds 0xff bytes on stdout and
+stderr and asserts no exception and a replacement character. The same commit is cherry-picked onto the main branch.
+Nothing else in the harness differs from `19e0c76`. Checked: the runner tests pass, `ruff check` and `mypy` are clean on
+the changed files.
+
+**B4. Why the completed runs stand.** The 72 logged runs decoded without error (a run that hit a bad byte could not have
+been logged), so for them the old and new decoders return the same text; the fix cannot change any completed run, and
+those runs are kept as they are.
+
+**B5. Resume.** Only private group B is resumed, with the same invocation as section 7 item 3, the same `--out`
+directory, the same cap rule, the same stop rules, from the worktree at the fix commit (plus this amendment text, which
+touches no code). The runs are resumed by run id, so only the 9 missing `pc-666fa609` runs should execute. The analysis
+of A2 to A5 is then run once over all three output directories, exactly as pre-registered; it is not run on the partial
+data.
