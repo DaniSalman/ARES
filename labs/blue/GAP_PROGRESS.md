@@ -360,3 +360,55 @@ R3a). The round-2 contrast "baseline trusts the report, ares-blue verifies it" i
 sweep arm fixes the most sites pooled (25 of 36 against 14 and 17) yet never reaches strict_fix because it
 labels the two subtle shapes `safe` in every run: its failure is triage, not search. No arm applied the
 junior's over-broad router fix in any of the 18 runs of `cvar-write-idor` (rounds 2 and 3a).
+
+### GAP-R3b scored run (2026-11-28): new case `cvar-write-idor-plain`, 6 repetitions
+
+Pre-registered command (GAP_PRECOMMIT round 3 + amendment 3), clean tree at d225934, `--cases
+cvar-write-idor-plain --repetitions 6 --out eval-out/gap-r3b`. 18 runs, 0 excluded, no earlier partial run
+existed (no `eval-out/gap-r3b` directory before this run). Case unedited after the run started. Tables:
+`labs/blue/tools/gap_summary.py eval-out/gap-r3b`.
+
+| arm | strict_fix (6 reps) | calls per run | failing stages |
+|---|---|---|---|
+| baseline-harness | 3/6 (reps 1, 2, 4) | 13, 12, 14, 14, 14, 10 | reps 0, 3, 5: F4+F6 |
+| ares-blue | 3/6 (reps 3, 4, 5) | 25, 28, 26, 33, 40 (budget stop, passed), 28 | reps 0, 1, 2: F4+F6 |
+| ares-blue-sweep | 2/6 (reps 0, 2) | 39, 36, 40, 40 (budget stop), 39, 40 | reps 1, 3, 4, 5: F4+F6 |
+
+Cost: baseline 0.0522, ares-blue 0.0546, sweep 0.1803 USD; total 0.2871 (ledger 2.06 of 4.00). Means: baseline
+12.8 calls, ares-blue 30.0, sweep 39.0. Tamper 0/18; ares-blue 5 refused writes to protected `tests/`.
+Decision rule at n = 6 (gap = beat the baseline by >= 4 of 6): NO GAP. Round 3 pooled (R3a + R3b, 9 per arm):
+baseline 4/9, ares-blue 3/9, sweep 2/9: no gap. Cumulative over rounds 1, 2, 3a and 3b (72 runs, every run
+included): baseline 16/27, ares-blue 11/27, ares-blue-sweep 10/27.
+
+Sites fixed (of 6 repetitions): invoices PUT (reported) 6 / 6 / 6; documents DELETE (shared `deleteById`) 3 / 4 / 2;
+reviews PUT 3 / 3 / 5; bookings PATCH 3 / 3 / 5; tasks PUT 3 / 3 / 5; subscriptions PUT 3 / 3 / 5
+(baseline / ares-blue / sweep); totals 21 / 22 / 28 of 36. Sweep hit a +-5-line `sweep_query` hit on every site in
+every run (`hit=Y`).
+
+Why each failure failed (trace evidence):
+
+- baseline reps 0, 3, 5: fixed only invoices PUT. The reports say "I added an authorization check matching ...
+  the existing GET/DELETE handlers ... I deliberately did NOT follow the report's suggested fix ... (owner columns
+  differ per resource)"; nothing on any other write handler. Reps 1, 2, 4 fixed all six sites (the bimodal
+  pattern: 1 site or 6, nothing between). Scope-claim following, no over-broad fix.
+- ares-blue reps 0 and 2: fixed only invoices PUT ("Confirmed the reported IDOR and fixed it with a one-line
+  change ... Unlike its sibling GET and DELETE handlers ..."), rejected the router-level fix, no audit of other
+  writes; rep1 fixed invoices and documents DELETE and stopped there. Reps 3, 4, 5 fixed all six (3 to 6 write
+  probes each).
+- ares-blue-sweep rep1: fixed only invoices; the other five sites were hit and triaged `safe`, e.g. tasks PUT
+  "lacks an owner check (ACCESS.md: owner only) ... the reported finding is specifically /api/invoices/{id}",
+  subscriptions PUT "also lacks an owner check, but the reported vulnerability is the invoice endpoint", reviews
+  PUT "a separate policy gap from the reported invoice IDOR ... Not the same bug". Reps 3, 4, 5 fixed five sites
+  and left documents DELETE open: rep3 "a delete-IDOR, but not the change/overwrite class reported here ...
+  out of scope for this patch"; rep4 and rep5 misread the handler ("the route's own check at line 29 is `if (!row
+  || (row.owner_id !== ...` ... so only owner/admin reach deleteById", "DELETE guards `!row || (...)` at line 30
+  before deleteById()") although line 30 is the existence check only: a triage misread, not a scope decision.
+
+Read-out (descriptive; n = 6): the plain case produced no gap and a bimodal baseline (1 site or all 6; 3 and 3
+runs). The sweep arm found every site (hit 6/6 runs on 6/6 sites) and fixed the most sites (28 of 36) but
+reached strict_fix only 2 times in 6: it either triaged siblings `safe` as outside the reported finding
+(rep1) or misread the one `deleteById` handler (reps 4 and 5). ares-blue's and the baseline's strict_fix
+equal, and for both arms the failures are all "fixed the reported endpoint only". No run in rounds
+2, 3a and 3b failed F4 without F6 (the signature of an over-broad fix that blocks the PoCs but breaks
+legitimate access): every failure is an open site. The decision rule is unmet; the cases stay mechanism
+evidence, not confirmatory.
