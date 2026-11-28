@@ -702,3 +702,20 @@ decisions relayed by the coordinator; the spend-cap value is the user's call and
    (R4 about 0.67 USD, R5 about 1.0 USD, a 1.20 USD worst-case reservation per attempt, 2.06 USD already
    recorded). The cap value is an operator setting, not a design parameter; the run uses whatever the
    operator has set in `.env`, and the run log records it.
+
+---
+
+## Erratum (2026-11-28, after R5): per-arm denominators in earlier cumulative figures
+
+Found while writing `labs/blue/GAP_REPORT.md`. The text above is left as committed; the corrected figures are
+here. The denominators are arithmetic slips; none changes a per-round decision (every decision used the per-round
+counts, which are right).
+
+| Where | Committed text | Correct |
+|-------|----------------|---------|
+| GAP-R3 section, "Rounds 1 and 2 stand as logged" | round 2: baseline 3/9, ares-blue 3/9, sweep 0/9 | round 2 has 2 cases x 3 reps = 6 runs per arm: 3/6, 3/6, 0/6 |
+| GAP-R4 section, status line | "cumulative, 72 runs: baseline 16/27, ares-blue 11/27, ares-blue-sweep 10/27" | 72 runs = 24 per arm (9 + 6 + 3 + 6): 16/24, 11/24, 10/24 |
+| R4 amendment 1, multiplicity disclosure (verbatim from the operator) | "baseline 16/27, ares-blue 11/27, sweep 10/27 before round 4" | 16/24, 11/24, 10/24 |
+
+The rest of the disclosure is unchanged. The cumulative record after R5 is baseline 40/54, ares-blue 31/54,
+ares-blue-sweep 40/54 (R4 and R5 add 15 per arm).

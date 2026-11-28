@@ -610,3 +610,12 @@ rep 3 "the minimal correct fix is ..." (one line, orders only). `ares-blue-phase
 other write handler (refunds, addresses, preferences, collections, wishlists) already enforce the documented
 rule", which is false for products, shipments, profiles, reviews and tickets (it generalized from the five
 correct handlers to all siblings). Nothing in R4 or R5 was changed after reading these traces.
+
+### Erratum (2026-11-28): denominators in earlier cumulative figures
+
+Round 2's total row (`3/9, 3/9, 0/9`, above) should read `3/6, 3/6, 0/6` (two cases x three repetitions). The R3a
+log's "Cumulative over rounds 1, 2 and 3a (54 runs): baseline 13/21, ares-blue 8/21, ares-blue-sweep 8/21" should
+read 13/18, 8/18, 8/18 (9 + 6 + 3 runs per arm); the R3b log's "Cumulative over rounds 1, 2, 3a and 3b (72 runs):
+baseline 16/27, ares-blue 11/27, ares-blue-sweep 10/27" should read 16/24, 11/24, 10/24. The same slips appear in
+`GAP_PRECOMMIT.md` (see its erratum). No per-round count or decision changes. After R5 the cumulative record is
+baseline 40/54, ares-blue 31/54, ares-blue-sweep 40/54 (177 scored runs including the R5 control arm).
