@@ -520,7 +520,7 @@ How the outage was recorded (nothing was scored as an agent failure):
   entries (24 runs + baseline rep 6 + 3 failed ares-blue attempts), all `settled`, nothing pending.
 - **Not resumed.** The remaining cells (repetitions 6 to 14) are pending an operator decision. A clean resume is
   the same command in the same `--out` (the CLI skips run ids already present and re-runs the dropped cell and the
-  rest), preferably with `--commit f3bdde9<full hash>` so every record carries the commit of repetitions 0 to 5.
+  rest), preferably with `--commit f3bdde9cb950009f1a659ff333f5659462a2c36a` so every record carries the commit of repetitions 0 to 5.
 
 Interim results, 6 repetitions per arm (descriptive; the pre-registered 15-repetition rule and the pooled test do
 NOT apply until the round completes):
