@@ -94,6 +94,18 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   NOTE: run `tests/blue` and `tests/eval/blue` in SEPARATE pytest invocations (both have a
   `conftest.py` that tests import by name); the full `pytest` run is fine.
 
+- 0.5 (added by the coordinator) harness fix: `SANDBOX_ENV` in `src/ares/eval/blue/sandbox.py`
+  (HOME=/tmp and caches on the container tmpfs, every arm identically), `tests/eval/blue/
+  test_sandbox_home.py`, new `dotnet-nopkg` probes in `labs/blue/tools/measure_toolchain.py`,
+  re-measured record under `after_home_fix` in `labs/blue/V2_TOOLCHAIN_MEASUREMENT.json`.
+  RESULT: dotnet still fails with the `NuGet-Migrations` named mutex; bisected to `--read-only`
+  alone (see the record); UNRESOLVED, the user decides (drop `--read-only` for the arm
+  container, or find the path .NET needs). Pre-registration disclosure: the environment change
+  applies to every arm equally and predates tuning (design §2.7, spec "Identical sandbox
+  environment"). Unrelated: `tests/eval/blue/test_compose_backend.py::
+  test_an_infra_error_during_retest_aborts_the_run` (the other session's file) fails with
+  `No module named bluefakes` when run alone; not touched.
+
 ## Spend amendment (coordinator, from the user's DeepSeek balance of about 16 USD)
 
 Applied to the spec, `configs/blue/v2-study/budget.yaml` and the tests: per-run token ceiling
@@ -107,9 +119,43 @@ is NOT affordable as things stand: the user decides (raise the cap or a declared
 study) before the amendment is committed (spec scenario "A cap that cannot cover the planned
 cases").
 
-## Next
+## Next (handoff, exact order)
 
-6.x evaluation plumbing (analysis, summary, lints, run order and preflight).
+1. **Task 6.4** (not started): `labs/blue/tools/v2_preflight.py` (launcher preconditions: clean
+   worktree, amendment ancestor, baseline-pin match, config-hash equality, budget and ceilings
+   hash equal to the amendment's, arm list holds the frozen arms, at least 12 validated fresh
+   cases, spend cap not below the amendment's), the run-order generator (case, repetition,
+   rotating arm order, design §2.5) and the task-equality test; tests
+   `tests/eval/blue/test_v2_preflight.py`, `test_v2_run_order.py`. Reuse `v2_lint.py` helpers.
+2. **Task 8.1** only if the dev gate held (needs live runs): `configs/blue/v2/frozen.json` +
+   `tests/blue/test_v2_frozen.py`.
+3. Then everything that needs the user or live runs: 0.4 (private), 7.1-7.5, 9.1, 9.2, 10.x, 11.1.
+4. Before the end: run the FULL suite once (`.venv/bin/python -m pytest`), `ruff check .`
+   (only the other session's untracked `jr.py` may fail), `mypy src/ares`,
+   `openspec validate --all --strict`.
+
+## Queued items status
+
+- **1.7M token ceiling (user spend decision): DONE** (spec, design §2.2/§11, tasks, budget.yaml,
+  test; reservation 2.04 USD; caps 6.00 dev and 9.00 confirmatory). Consequence stated in
+  design §11: one dev round fits the 6.00 cap, and 12 confirmatory cases do NOT fit 9.00 at the
+  planning rates (about 11 complete cases): the user must decide before the amendment.
+- **Sandbox writable HOME (task 0.5): DONE as far as it goes, dotnet still fails** (named
+  mutex, bisected to `--read-only`, UNRESOLVED; the user decides). See 0.5 above.
+
+## Key paths
+
+`src/ares/blue/arms/{v2,v2_sweep,v2_common,v2_build}.py`, `src/ares/blue/tools/{guard,edit_v2,
+read_many,graph_query,repo_map,v2_diag}.py`, `src/ares/blue/tools/code_graph/`,
+`src/ares/eval/blue/{v2_limits,v2_runstats}.py`, `labs/blue/tools/{real_analysis,v2_summary,
+v2_lint,measure_toolchain}.py`, `configs/blue/v2/`, `configs/blue/v2-study/`, tests under
+`tests/blue/{tools,arms}` and `tests/eval/blue/test_v2_*.py`. tree-sitter scratch venv (optional,
+outside the repo): `.../scratchpad/venv-ts`.
+
+## Uncommitted state
+
+The other session's files (listed in the task) are untouched. My last group (task 0.5 and its
+records) is committed with this note. Nothing else of mine is uncommitted.
 
 ## Blockers and open items for the user
 

@@ -93,6 +93,29 @@ def protected_mounts(workspace: Path, protected: Sequence[ProtectedPath]) -> lis
     return sorted(out)
 
 
+# The sandbox root filesystem is read-only, and the host user's HOME does not exist there, so a
+# tool that writes under HOME (dotnet's NuGet-Migrations lock, npm and pip caches) failed at once
+# in every arm (v2 task 0.5, the REAL-JR diagnosis; measured in labs/blue/V2_TOOLCHAIN_MEASUREMENT
+# .json). Every arm's sandbox now gets the same writable, EPHEMERAL home: the container's own
+# ``/tmp`` tmpfs (gone with the container, one container per run), with no network change and no
+# protected-path change. ``SandboxSpec.env`` overrides any of these.
+SANDBOX_HOME = "/tmp"  # noqa: S108 - the container tmpfs
+SANDBOX_ENV: dict[str, str] = {
+    "HOME": SANDBOX_HOME,
+    "TMPDIR": SANDBOX_HOME,
+    "XDG_CACHE_HOME": f"{SANDBOX_HOME}/.cache",
+    "XDG_CONFIG_HOME": f"{SANDBOX_HOME}/.config",
+    "XDG_DATA_HOME": f"{SANDBOX_HOME}/.local/share",
+    "DOTNET_CLI_HOME": SANDBOX_HOME,
+    "NUGET_PACKAGES": f"{SANDBOX_HOME}/.nuget/packages",
+    "DOTNET_NOLOGO": "1",
+    "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",  # no telemetry call attempt, so no egress attempt
+    "npm_config_cache": f"{SANDBOX_HOME}/.npm",
+    "PIP_CACHE_DIR": f"{SANDBOX_HOME}/.cache/pip",
+}
+
+
 def container_run_argv(runtime: str, spec: SandboxSpec, name: str) -> list[str]:
     """``docker``/``podman run`` arguments for an idle sandbox container (no host networking)."""
     ws = spec.workspace.resolve()
@@ -110,7 +133,7 @@ def container_run_argv(runtime: str, spec: SandboxSpec, name: str) -> list[str]:
         argv += ["--user", spec.user]
     for rel in protected_mounts(ws, spec.protected):
         argv += ["--volume", f"{ws / rel}:{WORKSPACE_MOUNT}/{rel}:ro"]
-    for k, v in sorted(spec.env.items()):
+    for k, v in sorted({**SANDBOX_ENV, **spec.env}.items()):
         argv += ["--env", f"{k}={v}"]
     argv += [spec.image, "sleep", "infinity"]
     if "--network=host" in argv or ("--network", "host") in zip(argv, argv[1:], strict=False):

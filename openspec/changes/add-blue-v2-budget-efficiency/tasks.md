@@ -66,6 +66,16 @@
       the study will be descriptive (design §10.3 item 2) and tell the user. Repeat
       before task 9.1; the confirmatory run starts only at 12 or more.
 
+- [x] 0.5 Harness environment fix (added 2026-11-29 from the 0.2 measurement; applies to ALL
+      arms identically, must be in place BEFORE tuning): the arm sandbox gets a writable,
+      EPHEMERAL HOME and cache directories on its own `/tmp` tmpfs (`SANDBOX_ENV` in
+      `src/ares/eval/blue/sandbox.py`), no network change, no protected-path change. Test:
+      `tests/eval/blue/test_sandbox_home.py`. Re-measured: dotnet STILL fails (the named mutex
+      `NuGet-Migrations`); the cause was bisected to the container's `--read-only` root alone and
+      is UNRESOLVED (record in `labs/blue/V2_TOOLCHAIN_MEASUREMENT.json`, `after_home_fix`). The
+      user decides: drop `--read-only` for the arm container (a hardening change, every arm), or
+      find the path .NET needs. It is a disclosure item for `V2_PRECOMMIT.md` (task 9.1).
+
 ## 1. Scaffolding
 
 - [x] 1.1 Add `V2Config` in `src/ares/blue/config.py` (additive; `BlueConfig` and

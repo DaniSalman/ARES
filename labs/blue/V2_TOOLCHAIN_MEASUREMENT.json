@@ -1,4 +1,311 @@
 {
+  "after_home_fix": {
+    "change": "SANDBOX_ENV in src/ares/eval/blue/sandbox.py (HOME=/tmp, DOTNET_CLI_HOME, NUGET_PACKAGES, XDG_*, npm/pip caches under the container tmpfs; telemetry opt-out), applied to every arm's sandbox",
+    "date": "2026-11-29",
+    "families": {
+      "dotnet": {
+        "exit_codes": [
+          1
+        ],
+        "failures": 8,
+        "family": "dotnet",
+        "fast_failures": 8,
+        "max_s": 0.288,
+        "median_s": 0.1135,
+        "min_s": 0.107,
+        "prefix_repeats": true,
+        "runs": 8,
+        "timeouts": 0
+      },
+      "dotnet-nopkg": {
+        "exit_codes": [
+          1
+        ],
+        "failures": 6,
+        "family": "dotnet-nopkg",
+        "fast_failures": 6,
+        "max_s": 0.124,
+        "median_s": 0.118,
+        "min_s": 0.102,
+        "prefix_repeats": true,
+        "runs": 6,
+        "timeouts": 0
+      },
+      "npm": {
+        "exit_codes": [
+          0,
+          1
+        ],
+        "failures": 4,
+        "family": "npm",
+        "fast_failures": 4,
+        "max_s": 0.581,
+        "median_s": 0.1325,
+        "min_s": 0.117,
+        "prefix_repeats": true,
+        "runs": 6,
+        "timeouts": 0
+      },
+      "pytest": {
+        "exit_codes": [
+          0,
+          2
+        ],
+        "failures": 2,
+        "family": "pytest",
+        "fast_failures": 2,
+        "max_s": 0.247,
+        "median_s": 0.17149999999999999,
+        "min_s": 0.15,
+        "prefix_repeats": true,
+        "runs": 4,
+        "timeouts": 0
+      }
+    },
+    "finding": "dotnet restore, build, test and run STILL fail in 0.1 to 0.3 s with the same IOException on the named mutex 'NuGet-Migrations', with or without package references. Bisected by hand with docker run: the cause is the container's --read-only root filesystem alone. Eliminated: HOME, DOTNET_CLI_HOME, TMPDIR, XDG_*, NUGET_PACKAGES, the tmpfs flags (noexec removed), --cap-drop ALL, no-new-privileges, --user, tmpfs on /run, /var/run, /var/lock, /var/tmp, /dev/shm and /usr/share/dotnet/metadata, DOTNET_SKIP_FIRST_TIME_EXPERIENCE, telemetry opt-out. Without --read-only (tmpfs /tmp only) dotnet restore and build succeed offline for a project with no package reference. A project with PackageReference (xunit, Newtonsoft.Json) cannot restore offline in any case: the image has no NuGet cache. UNRESOLVED: which read-only path .NET's named-mutex implementation needs is unknown (no strace in the image); options for the user: drop --read-only for the arm container (a hardening change for every arm), or find the path. The guard's family rule for dotnet therefore stays useful.",
+    "measurements": [
+      {
+        "attempt": 1,
+        "cmd": "dotnet restore App.sln",
+        "duration_s": 0.288,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "dotnet restore App.sln",
+        "duration_s": 0.15,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "dotnet build App.sln --no-restore",
+        "duration_s": 0.143,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "dotnet build App.sln --no-restore",
+        "duration_s": 0.115,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "dotnet build App.sln",
+        "duration_s": 0.107,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "dotnet build App.sln",
+        "duration_s": 0.112,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "dotnet test App.sln",
+        "duration_s": 0.11,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "dotnet test App.sln",
+        "duration_s": 0.112,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "cd nopkg && dotnet restore App.sln",
+        "duration_s": 0.116,
+        "exit_code": 1,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "cd nopkg && dotnet restore App.sln",
+        "duration_s": 0.12,
+        "exit_code": 1,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "cd nopkg && dotnet build App.sln",
+        "duration_s": 0.113,
+        "exit_code": 1,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "cd nopkg && dotnet build App.sln",
+        "duration_s": 0.124,
+        "exit_code": 1,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "cd nopkg && dotnet run --project src/App",
+        "duration_s": 0.124,
+        "exit_code": 1,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "cd nopkg && dotnet run --project src/App",
+        "duration_s": 0.102,
+        "exit_code": 1,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "pytest -q -p no:cacheprovider",
+        "duration_s": 0.247,
+        "exit_code": 2,
+        "family": "pytest",
+        "fixture": "python",
+        "head": "==================================== ERRORS ====================================\n______________________ ERROR collecting tests/test_app.py ______________________\nImportError while importing test modul",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "pytest -q -p no:cacheprovider",
+        "duration_s": 0.176,
+        "exit_code": 2,
+        "family": "pytest",
+        "fixture": "python",
+        "head": "==================================== ERRORS ====================================\n______________________ ERROR collecting tests/test_app.py ______________________\nImportError while importing test modul",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "python -m pytest -q -p no:cacheprovider",
+        "duration_s": 0.15,
+        "exit_code": 0,
+        "family": "pytest",
+        "fixture": "python",
+        "head": ".                                                                        [100%]\n1 passed in 0.01s",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "python -m pytest -q -p no:cacheprovider",
+        "duration_s": 0.167,
+        "exit_code": 0,
+        "family": "pytest",
+        "fixture": "python",
+        "head": ".                                                                        [100%]\n1 passed in 0.01s",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "npm install",
+        "duration_s": 0.581,
+        "exit_code": 1,
+        "family": "npm",
+        "fixture": "node",
+        "head": "npm error code ENOTCACHED\nnpm error request to https://registry.npmjs.org/left-pad failed: cache mode is 'only-if-cached' but no cached response is available.\nnpm error A complete log of this run can ",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "npm install",
+        "duration_s": 0.181,
+        "exit_code": 1,
+        "family": "npm",
+        "fixture": "node",
+        "head": "npm error code ENOTCACHED\nnpm error request to https://registry.npmjs.org/left-pad failed: cache mode is 'only-if-cached' but no cached response is available.\nnpm error A complete log of this run can ",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "npm test",
+        "duration_s": 0.135,
+        "exit_code": 0,
+        "family": "npm",
+        "fixture": "node",
+        "head": "> synthetic@1.0.0 test\n> node test.js\n\nok",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "npm test",
+        "duration_s": 0.117,
+        "exit_code": 0,
+        "family": "npm",
+        "fixture": "node",
+        "head": "> synthetic@1.0.0 test\n> node test.js\n\nok",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "npm run build",
+        "duration_s": 0.13,
+        "exit_code": 1,
+        "family": "npm",
+        "fixture": "node",
+        "head": "> synthetic@1.0.0 build\n> node build.js\n\n\nnode:internal/modules/cjs/loader:1568\n  throw err;\n  ^\n\nError: Cannot find module 'left-pad'\nRequire stack:\n- /workspace/build.js\n    at Module._resolveFilena",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "npm run build",
+        "duration_s": 0.124,
+        "exit_code": 1,
+        "family": "npm",
+        "fixture": "node",
+        "head": "> synthetic@1.0.0 build\n> node build.js\n\n\nnode:internal/modules/cjs/loader:1568\n  throw err;\n  ^\n\nError: Cannot find module 'left-pad'\nRequire stack:\n- /workspace/build.js\n    at Module._resolveFilena",
+        "timed_out": false
+      }
+    ]
+  },
   "families": {
     "cargo": {
       "exit_codes": [

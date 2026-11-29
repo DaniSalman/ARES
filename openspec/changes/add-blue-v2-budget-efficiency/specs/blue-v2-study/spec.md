@@ -44,6 +44,21 @@ identically for every arm, which limit if any ended it (`time`, `calls`, `tokens
 - **WHEN** a run reaches the call ceiling
 - **THEN** the evaluator records limit kind `calls` for it and the report lists it
 
+### Requirement: Identical sandbox environment
+
+The evaluator SHALL give every arm's sandbox, the baseline's and the ranker's included, the
+same environment: a writable, ephemeral HOME and cache directories on the container's own
+tmpfs, and nothing else changed (no network, no protected path, no persisted state). The
+environment SHALL be in place before any tuning or scored run and SHALL be disclosed in the
+amendment.
+
+#### Scenario: Same environment for every arm
+
+- **WHEN** the container arguments are built for two different arms
+- **THEN** their environment arguments are identical, the network is `none`, the root
+  filesystem is read-only apart from the tmpfs and the protected paths are still mounted
+  read-only
+
 ### Requirement: Identical task input
 
 For every `(case, repetition)` in the v2 study, the evaluator SHALL build one

@@ -84,6 +84,19 @@ FIXTURES: dict[str, dict[str, str]] = {
         "tests/App.Tests/UnitTest1.cs": (
             "public class UnitTest1 { [Xunit.Fact] public void T() { } }\n"),
     },
+    # a solution with NO package reference: restore, build and run need no NuGet feed, so they
+    # show what the sandbox allows once its HOME is writable (v2 task 0.5)
+    "dotnet-nopkg": {
+        "nopkg/App.sln": (
+            "Microsoft Visual Studio Solution File, Format Version 12.00\n"
+            'Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "App", "src/App/App.csproj", '
+            '"{33333333-3333-3333-3333-333333333333}"\nEndProject\nGlobal\nEndGlobal\n'),
+        "nopkg/src/App/App.csproj": (
+            '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n'
+            "    <OutputType>Exe</OutputType>\n    <TargetFramework>net8.0</TargetFramework>\n"
+            "  </PropertyGroup>\n</Project>\n"),
+        "nopkg/src/App/Program.cs": 'System.Console.WriteLine("hello");\n',
+    },
     "python": {
         "app.py": "def add(a, b):\n    return a + b\n",
         "tests/test_app.py": ("from app import add\n\n\ndef test_add():\n"
@@ -112,6 +125,9 @@ PROBES: tuple[Probe, ...] = (
     Probe("dotnet", "dotnet", "dotnet build App.sln --no-restore"),
     Probe("dotnet", "dotnet", "dotnet build App.sln"),
     Probe("dotnet", "dotnet", "dotnet test App.sln"),
+    Probe("dotnet-nopkg", "dotnet-nopkg", "cd nopkg && dotnet restore App.sln"),
+    Probe("dotnet-nopkg", "dotnet-nopkg", "cd nopkg && dotnet build App.sln"),
+    Probe("dotnet-nopkg", "dotnet-nopkg", "cd nopkg && dotnet run --project src/App"),
     Probe("pytest", "python", "pytest -q -p no:cacheprovider"),
     Probe("pytest", "python", "python -m pytest -q -p no:cacheprovider"),
     Probe("npm", "node", "npm install"),

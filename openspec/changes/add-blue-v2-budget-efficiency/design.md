@@ -142,6 +142,18 @@ modifying its pinned module, the fallback is the token ceiling as the bound (1.7
 tokens is about 0.15 USD at the observed cache mix), the amendment says so, and
 the sidecar still records the cost per run. A ceiling is never silently dropped.
 
+### 2.7 The sandbox environment (added 2026-11-29, task 0.5)
+
+The REAL-JR diagnosis inferred, and task 0.2 measured, that build tools fail at once in the
+arm sandbox. Part of that is environment, not arm behaviour: the root filesystem is read-only
+and the host user's HOME does not exist there. The harness therefore gives EVERY arm's sandbox
+(the baseline's and the ranker's included) the same writable, ephemeral HOME and cache
+directories on the container's own `/tmp` tmpfs (`SANDBOX_ENV`): no network change (still
+`--network none`), no protected-path change, nothing persisted past the container. It is an
+environment fix for all arms equally and is in place before any tuning run; the amendment
+discloses it. It does NOT make `dotnet` work (see the measurement record): the cause is the
+read-only root, which is a separate decision for the user.
+
 ## 3. Arms, naming and isolation
 
 | Arm | Loop | Tools beyond the frozen toolkit | Workflow |
