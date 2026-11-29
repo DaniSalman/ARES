@@ -150,8 +150,7 @@ class V2Config(BaseModel):
     repo_map: bool = False  # pre-seed the repo map (decided in dev)
     read_many_max_items: int = Field(8, ge=1, le=8)
     sweep_query_cap: int = Field(4, ge=1, le=20)  # ares-blue-v2-sweep only
-    fast_fail_s: float = Field(1.0, gt=0.0, le=10.0)
-    family_threshold: int = Field(2, ge=2, le=5)
+    family_threshold: int = Field(2, ge=2, le=5)  # identical environment errors that close a family
 
     @model_validator(mode="before")
     @classmethod

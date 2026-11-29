@@ -10,5 +10,4 @@ graph: true              # semantic application graph + graph_query (ablation on
 graph_extractor: auto    # auto: tree-sitter when the "graph" extra is installed, else regex
 repo_map: false          # pre-seed the repo map: decided in dev (tunable)
 read_many_max_items: 8
-fast_fail_s: 1.0         # guard family rule: a "fast" failure (measured max 0.24 s, task 0.2)
-family_threshold: 2      # fast identical failures that close a toolchain family
+family_threshold: 2      # identical environment errors (an error signature, not a duration) that close a toolchain family

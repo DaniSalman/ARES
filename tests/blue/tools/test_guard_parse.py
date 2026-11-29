@@ -11,9 +11,12 @@ import pytest
 from ares.blue.tools.guard import (
     FAMILIES,
     command_families,
+    env_signature,
     is_read_only,
+    masks_exit_status,
     normalise_command,
     normalise_selector,
+    output_reports_failure,
     parse_shell,
     single_family,
 )
@@ -110,11 +113,11 @@ def test_a_quoted_operator_is_not_an_operator() -> None:
     ("bash -lc 'cd x && cargo build'", ["cargo"]),
     ("cargo fetch && cargo build", ["cargo", "cargo"]),
     ("go build ./... | tail -5", ["go"]), ("cargo build", ["cargo"]), ("make test", ["make"]),
-    ("ls", []), ("cd src", []), ("pytest -q", []), ("npm test", []), ("echo cargo", []),
-    ("python -m cargo", []),
-    # since task 0.5b dotnet RUNS in the sandbox: its fast failures are compile errors in the
-    # model's code, never an environment fault, so it is not a family (QA live finding)
-    ("dotnet build App.sln", []), ("cd src && dotnet test", []), ("dotnet restore", []),
+    ("ls", []), ("cd src", []), ("echo cargo", []), ("python -m cargo", []),
+    # a family is only a candidate: an error SIGNATURE in the output closes it (never a duration)
+    ("pytest -q", ["pytest"]), ("npm test", ["npm"]), ("pip3 install x", ["pip"]),
+    ("dotnet build App.sln", ["dotnet"]), ("cd src && dotnet test", ["dotnet"]),
+    ("dotnet restore", ["dotnet"]),
 ])
 def test_family_detection(cmd: str, want: list[str]) -> None:
     assert command_families(cmd) == want
@@ -126,9 +129,43 @@ def test_a_command_with_two_families_is_ambiguous() -> None:
     assert single_family("ls") is None
 
 
-def test_the_family_list_follows_the_measurement() -> None:
-    assert set(FAMILIES) == {"msbuild", "mvn", "gradle", "go", "cargo", "make"}
-    assert not {"pytest", "npm", "tox", "pnpm", "yarn", "dotnet"} & set(FAMILIES)
+def test_the_family_list_is_the_toolchains_a_signature_can_close() -> None:
+    assert {"dotnet", "msbuild", "mvn", "gradle", "go", "cargo", "make", "npm", "pnpm", "yarn",
+            "pip", "pytest"} <= set(FAMILIES)
+    assert not {"ls", "cat", "python", "bash", "git", "grep"} & set(FAMILIES)
+
+
+# --- exit status hidden by a pipe, and failure text in the output --------------------------
+
+
+@pytest.mark.parametrize("cmd,want", [
+    ("dotnet build 2>&1 | tail -5", True), ("dotnet build | head", True),
+    ("dotnet build || true", True), ("dotnet build; echo done", True),
+    ("dotnet build\necho done", True), ("make 2>&1 |& tail", True),
+    ("dotnet build", False), ("dotnet build 2>&1", False), ("cd src && dotnet build", False),
+    ("dotnet build &", False), ("echo 'a | b; c'", False), ('echo "a || b"', False),
+    ("dotnet build\n", False), ("python - <<'EOF'\nprint(1)\nprint(2)\nEOF", False),
+    ("grep -r 'x' . | wc -l", True), ("", False),
+])
+def test_masks_exit_status(cmd: str, want: bool) -> None:
+    assert masks_exit_status(cmd) is want
+
+
+@pytest.mark.parametrize("body,want", [
+    ("Build FAILED.\n    1 Error(s)\n", True),
+    ("/w/P.cs(1,31): error CS1002: ; expected [/w/A.csproj]\n", True),
+    ("bash: line 1: mvn: command not found\n", True),
+    ("Traceback (most recent call last):\n  File x\nValueError\n", True),
+    ("npm ERR! code ENOTFOUND\n", True), ("error[E0308]: mismatched types\n", True),
+    ("make: *** [all] Error 2\n", True), ("FAILED tests/test_a.py::test_x - assert\n", True),
+    ("=== 2 failed, 5 passed in 0.3s ===\n", True), ("SyntaxError: invalid syntax\n", True),
+    ("FAIL\texample.com/pkg\t0.01s\n", True), ("ENOTFOUND registry.npmjs.org\n", True),
+    ("Build succeeded.\n    0 Warning(s)\n    0 Error(s)\n", False),
+    ("=== 7 passed, 0 failed in 0.3s ===\n", False), ("", False),
+    ("the word failed alone, and an error: mid-line\n", False),
+])
+def test_output_reports_failure(body: str, want: bool) -> None:
+    assert output_reports_failure(body) is want
 
 
 def test_indentation_is_part_of_a_multi_line_signature() -> None:
@@ -161,6 +198,9 @@ def test_a_fuzz_of_random_commands_never_raises() -> None:
         command_families(cmd)
         single_family(cmd)
         parse_shell(cmd)
+        masks_exit_status(cmd)
+        output_reports_failure(cmd)
+        env_signature("cargo", cmd, 127, cmd)
 
 
 @pytest.mark.parametrize("cmd", ["", " ", "\n", "|", "&&", ";;", ">", "\\", "'", '"', "$(", "`"])

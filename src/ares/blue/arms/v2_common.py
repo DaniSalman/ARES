@@ -136,8 +136,7 @@ def open_v2_run(
         tools = toolkit(ctx, retest)
         guard: Guard | None = None
         if config.guard:
-            guard = Guard(ctx, diag, fast_fail_s=config.fast_fail_s,
-                          family_threshold=config.family_threshold)
+            guard = Guard(ctx, diag, family_threshold=config.family_threshold)
             tools = noop_guard_edit_tools(ctx, guard_exec_tools(ctx, tools, guard), guard)
         tools["read_many"] = replace(
             read_many_tool(ctx, max_items=config.read_many_max_items, diag=diag), context=ctx)

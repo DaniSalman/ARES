@@ -27,7 +27,7 @@ def test_the_two_shipped_files_load_with_the_design_defaults() -> None:
     assert (plain.arm, sweep.arm) == ("ares-blue-v2", "ares-blue-v2-sweep")
     for c in (plain, sweep):
         assert c.guard and c.graph and c.graph_extractor == "auto" and not c.repo_map
-        assert c.read_many_max_items == 8 and c.fast_fail_s == 1.0 and c.family_threshold == 2
+        assert c.read_many_max_items == 8 and c.family_threshold == 2
         assert c.comment_policy == "raw"
     assert sweep.sweep_query_cap == 4
 
@@ -61,7 +61,7 @@ def test_unknown_keys_and_bad_values_are_rejected() -> None:
                 {"arm": "ares-blue-v2", "read_many_max_items": 0},
                 {"arm": "ares-blue-v2", "graph_extractor": "magic"},
                 {"arm": "ares-blue-v2", "family_threshold": 1},
-                {"arm": "ares-blue-v2", "fast_fail_s": 0},
+                {"arm": "ares-blue-v2", "fast_fail_s": 1.0},  # a duration knob no longer exists
                 {"arm": "ares-blue-v2", "comment_policy": "x"},
                 {"arm": "ares-blue-sweep"}):
         with pytest.raises(ValueError):

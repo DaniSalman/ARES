@@ -87,7 +87,7 @@ class Rig:
 
 def make_rig(root: Path, files: dict[str, str] | None = None, *,
              replies: dict[str, Reply] | None = None, default: Reply | None = None,
-             fast_fail_s: float = 1.0, family_threshold: int = 2, policy: str = "raw",
+             family_threshold: int = 2, policy: str = "raw",
              protected: Sequence[Any] = (), guard_on: bool = True) -> Rig:
     clock = FakeClock()
     sandbox = ScriptedSandbox(clock, dict(replies or {}), default or Reply())
@@ -95,7 +95,7 @@ def make_rig(root: Path, files: dict[str, str] | None = None, *,
                    sandbox=sandbox, policy=policy, protected=protected)
     ctx.meter.clock = clock
     diag = V2Diagnostics()
-    guard = Guard(ctx, diag, fast_fail_s=fast_fail_s, family_threshold=family_threshold)
+    guard = Guard(ctx, diag, family_threshold=family_threshold)
     tools = {t.name: t for t in (*exec_tools(ctx), *edit_tools(ctx))}
     if guard_on:
         tools = guard_exec_tools(ctx, tools, guard)

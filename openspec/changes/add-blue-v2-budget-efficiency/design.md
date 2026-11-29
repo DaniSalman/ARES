@@ -205,7 +205,7 @@ the arms are measured in, unchanged.
   | `repo_map` | pre-seed the repo map | decided in dev | yes |
   | `read_many_max_items` | items per `read_many` | 8 | no |
   | `sweep_query_cap` | `sweep_query` calls per run (v2-sweep) | 4 | no |
-  | `fast_fail_s`, `family_threshold` | guard §4.3 | 1.0 s, 2 | from task 0.2 |
+  | `family_threshold` | identical environment error signatures that close a family (guard §4.3) | 2 | from task 0.2 |
 
   The knobs exist so that the dev ablation can switch one feature off; the
   confirmatory config has every feature on and is frozen (§10).
@@ -238,6 +238,16 @@ A guarded call is a `shell` or `run_tests` call. The guard keeps, per run, an
 - **A repeat.** A call whose signature was already run in the current epoch and
   **failed** (exit code nonzero; a timeout is NOT a failure for this purpose,
   because it can be load-related).
+- **Failures hidden by a pipe.** `cmd | tail -5` exits with `tail`'s status, 0,
+  whatever the build did, so the exit code alone misses it (QA, 2026-11-29: two
+  `dotnet build 2>&1 | tail -5` calls both ran). For a command whose status can
+  be hidden (an unquoted `|`, `;` or line break, outside a here-document) the
+  guard also reads the OUTPUT: a failure signature in it (`Build FAILED`,
+  `error CS1002`, `command not found`, a traceback, `N failed`, an `npm ERR!`
+  line) makes the call a failure for the repeat rule and the family rule. The
+  guard does not rewrite the command (no `set -o pipefail`, no `PIPESTATUS`), so the
+  exit status and output the model sees are unchanged. Limit: a failure whose
+  text is not on the signature list stays invisible behind a pipe.
 
 ### 4.2 What it answers
 
@@ -252,31 +262,45 @@ It is charged as one call, like any call. The first output line comes from the
 earlier result and goes through the same untrusted-data envelope as tool
 results, truncated.
 
-### 4.3 Family rule (fast-failing toolchains)
+### 4.3 Family rule (environment errors)
 
-For the build-tool families in a fixed list (`dotnet`, `msbuild`, `mvn`,
-`gradle`, `go`, `cargo`, `npm`, `pnpm`, `yarn`, `make`, `pytest`, `tox`; the first
-word of a pipeline stage, after `cd x &&` and `env VAR=...` prefixes), the guard
-counts failures that returned in under `fast_fail_s` with the same first 200
-characters of output. After `family_threshold` (2) such failures, the next call
-of that family is answered, whatever its arguments and whatever the epoch:
+Keyed on an error SIGNATURE, never on duration (a duration rule closed `dotnet` on
+two fast `CS1002` compile errors and then refused a build that would have passed;
+QA, 2026-11-29). For the toolchains in a fixed list (`dotnet`, `msbuild`, `mvn`,
+`gradle`, `go`, `cargo`, `make`, `npm`, `pnpm`, `yarn`, `npx`, `pip`, `pytest`, `tox`,
+`node`, `java`, `javac`, `php`, `composer`; the first word of a pipeline stage,
+after `cd x &&` and `env VAR=...` prefixes), the guard counts failures whose output
+carries an **environment error signature**:
+
+| Signature | Output | Depends on the project |
+|---|---|---|
+| `command-not-found` | exit 127 with `cmd: command not found` naming the toolchain itself, or a bare 127 when it was the only command | no |
+| `NU1301` | `error NU1301` (NuGet cannot reach a source; no network, no cache) | yes |
+| `NETSDK1004` | `error NETSDK1004` (no restored assets file) | yes |
+| `missing-sdk` | no .NET SDK found, no Java runtime, `JAVA_HOME` unset | no |
+| `read-only-filesystem` | `Read-only file system` | no |
+| `no-network` | `ENOTFOUND`, `EAI_AGAIN`, name resolution, `Network is unreachable`, `dial tcp: lookup` | yes |
+
+After `family_threshold` (2) failures of ONE family with the SAME signature, the next
+call of that family is answered, whatever its arguments and whatever the epoch:
 
 ```
-[ARES guard] `dotnet` failed instantly at calls 12 and 15 with the same error. This toolchain does not run in this sandbox. Do not retry it; verify by reading the code or with a small self-contained script.
+[ARES guard] `cargo` failed with the same environment error (command-not-found) at calls 12 and 15. This toolchain does not run in this sandbox. Do not retry it; verify by reading the code or with a small self-contained script.
 ```
 
-The family memory survives edits: an edit cannot make an absent or offline
-toolchain run. The values (`fast_fail_s`, `family_threshold`) come from task 0.2.
-If task 0.2 finds that the real failures are not instant or not identical, this
-rule is dropped or re-specified BEFORE the dev phase (open question 3).
+(For a signature that depends on the project the second sentence reads: "The
+sandbox has no network and no package cache, so this cannot succeed as the project
+stands. Do not retry it unless you change what the project depends on or targets".)
 
-As implemented: the list is `msbuild`, `mvn`, `gradle`, `go`, `cargo`, `make` (absent from the
-images, or failing on a read-only repository: exit 127 or an instant, identical error).
-`npm`, `pnpm`, `yarn`, `pytest` and `tox` are out (task 0.2: they run and an edit can change
-their failures). `dotnet` is out too (QA, 2026-11-29): it failed instantly only until task
-0.5b; since then it runs, and two fast builds with the same compile error closed the family
-and then refused a build that would have passed. A slow, certain environment failure (`dotnet`
-restore of a package, NU1301, 6 to 12 s) is covered by the repeat rule only.
+A model-caused error (a compile error such as `CS1002`, a failing test, a missing
+import, a `make` recipe calling an absent `gcc`) has no signature for its toolchain
+and never counts, however fast. An absent toolchain stays closed across edits (an
+edit cannot make it run). A signature that depends on the project reopens the family
+once after the next successful `edit` or `write` (the failure counts stay, so the
+same signature closes it again at once; a fix lets the command run and succeed).
+Residual false positive: `dotnet build --no-restore` twice (`NETSDK1004`) closes
+`dotnet`, and `dotnet restore` of a package-free project is refused until an edit.
+The signatures are from task 0.2 and the QA live runs; `fast_fail_s` is gone.
 
 ### 4.4 `run_tests` that cannot run
 
@@ -956,9 +980,10 @@ amendment's, or if `ARES_MAX_SPEND_USD` is below the amendment's cap. Only
 2. The USD ceiling route (§2.6): an evaluator-side cost watch, with the token
    ceiling as the documented fallback if the baseline cannot be metered
    identically. Confirm.
-3. The family rule is specified from inferred (duration-based) evidence. Task 0.2
-   may show the failures are not instant or not identical; the rule is then
-   changed before dev.
+3. The family rule was first specified from inferred (duration-based) evidence. Task
+   0.2 and the QA live runs showed the environment failures are not all instant
+   (NuGet, 6 to 12 s) and that fast model errors are common, so the rule is keyed on
+   an error signature (§4.3) and there is no duration knob.
 4. tree-sitter: the exact grammar pins, and where "PHP where cheap" stops (full
    tree-sitter extractor versus regex only). Decided in task 3.7 after the other
    extractors exist.

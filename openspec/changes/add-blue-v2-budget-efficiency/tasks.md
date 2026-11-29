@@ -87,7 +87,8 @@
 - [x] 1.1 Add `V2Config` in `src/ares/blue/config.py` (additive; `BlueConfig` and
       `ArmName` untouched) with the knobs of design §3 (`guard`, `graph`,
       `graph_extractor`, `repo_map`, `read_many_max_items`, `sweep_query_cap`,
-      `fast_fail_s`, `family_threshold`; no budget field), and
+      `family_threshold`; no budget field; `fast_fail_s` was dropped when the family rule
+      moved to error signatures, design §4.3), and
       `configs/blue/v2/ares-blue-v2.yaml`, `ares-blue-v2-sweep.yaml`. Reject `model`,
       `temperature` and any budget field. Tests in `tests/blue/test_v2_config.py`.
 - [x] 1.2 Add `ROLE_V2` and `system_prompt_v2(...)` to `src/ares/blue/prompts.py`
@@ -131,10 +132,13 @@
       identical to the frozen tools.
 - [x] 2.3 Add the family rule and the unsupported-`run_tests` rule (design §4.3,
       §4.4) with values from task 0.2. Tests in
-      `tests/blue/tools/test_guard_family.py`: two instant identical failures close
-      the family across edits and across arguments; a slow failure does not count; a
-      different family is unaffected; first `run_tests` refusal is shown in full,
-      second is short; appearing test config resets it.
+      `tests/blue/tools/test_guard_family.py`: two identical environment error
+      signatures (exit 127, `NU1301`, `NETSDK1004`, missing SDK) close the family across
+      edits and across arguments whatever their duration; a model-caused error such as
+      `CS1002` never counts; a signature that depends on the project reopens after an
+      edit; a failure hidden by `| tail` is still seen (output signatures); a different
+      family is unaffected; first `run_tests` refusal is shown in full, second is short;
+      appearing test config resets it.
 - [x] 2.4 Add `src/ares/blue/tools/edit_v2.py`: the no-op edit and write
       rejection in front of the frozen `edit`/`write` (design §4.5). Tests in
       `tests/blue/tools/test_edit_v2.py`: `old == new`, byte-identical `write`, CRLF

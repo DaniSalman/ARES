@@ -9,5 +9,4 @@ graph_extractor: auto
 repo_map: false
 read_many_max_items: 8
 sweep_query_cap: 4
-fast_fail_s: 1.0
 family_threshold: 2

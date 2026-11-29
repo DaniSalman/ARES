@@ -124,7 +124,8 @@ Two new capabilities, both ADDED (no existing requirement is modified):
   1. **Fail-fast guard** (an efficiency feature). A repeated identical failing
      build, test or PoC command is answered with a short "same failure as call N,
      change something" observation instead of re-running; it still counts as a
-     call. A family rule answers a build tool that has failed instantly twice.
+     call. A family rule answers a build tool that has failed twice with the same
+     environment error signature (not a duration).
      `edit`/`write` calls that change nothing are rejected.
   2. **Locating tools.** `read_many` (several files or ranges in ONE call) and
      `graph_query` over a **semantic application graph**: nodes are routes

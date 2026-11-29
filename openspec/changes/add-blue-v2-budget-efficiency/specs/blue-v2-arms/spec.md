@@ -54,7 +54,7 @@ be built from the same `ArmDeps` as every other arm, SHALL return the same
 under its name and SHALL be selectable by `ares eval blue --arms`. Their
 configuration (`configs/blue/v2/`) SHALL expose switches for `guard`, `graph` and
 `repo_map`, and the values `graph_extractor`, `read_many_max_items`,
-`sweep_query_cap`, `fast_fail_s` and `family_threshold`. The configuration SHALL
+`sweep_query_cap` and `family_threshold`. The configuration SHALL
 carry no budget, reserve or limit setting, and SHALL reject a model name or a
 sampling temperature, as `BlueConfig` does. v2 code SHALL wrap or compose the
 frozen tools and SHALL NOT reimplement `shell`, `run_tests`, `edit`, `write`, `read`
@@ -95,13 +95,30 @@ charged as one tool call. The guard SHALL NOT execute, rewrite or reorder a
 command, SHALL NOT read oracle, `retest` or case information, and on an internal
 error SHALL let the call run and record the error in the diagnostics note.
 
-For the build-tool families in the guard's fixed list, after
-`family_threshold` failures that each returned in under `fast_fail_s` with the
-same output prefix, the guard SHALL answer every later call of that family
-(whatever its arguments, whatever the epoch) with a message that the toolchain
-does not run in this sandbox. A `run_tests` refusal for an unsupported
-repository SHALL be reported in full once, and a second such refusal SHALL be
-answered with the short observation.
+A command whose exit status can be hidden by a pipe (an unquoted `|`, `;` or line
+break, outside a here-document), such as `cmd | tail -5`, exits with the status of
+its last stage. For such a command the guard SHALL also read the output: a failure
+signature in it (a build, test or runtime error line, `command not found`) SHALL
+count as a failure for the repeat rule and the family rule. The guard SHALL NOT
+rewrite the command, and the exit status and output returned to the model SHALL be
+unchanged.
+
+For the toolchains in the guard's fixed list, a failure counts toward the family
+rule only when its output carries an **environment error signature**: exit code 127
+or `command not found` naming the toolchain itself, NuGet `NU1301`, `NETSDK1004`,
+a missing .NET SDK or JDK, a read-only filesystem, or a name-resolution failure.
+Duration SHALL NOT decide it, and a model-caused error (a compile error such as
+`CS1002`, a failing test, a missing import) has no signature and SHALL NOT count.
+After `family_threshold` failures of one family with the same signature, the guard
+SHALL answer every later call of that family (whatever its arguments, whatever the
+epoch) with a message that names the signature and the calls, and says the
+toolchain cannot work in this sandbox. When the signature depends on what the
+project asks for (a package, a target framework: `NU1301`, `NETSDK1004`, no
+network), the family SHALL run again once after the next successful `edit` or
+`write` and SHALL close again at once if the same signature recurs; an absent
+toolchain stays closed. A `run_tests` refusal for an unsupported repository SHALL
+be reported in full once, and a second such refusal SHALL be answered with the
+short observation.
 
 #### Scenario: Identical failing build is not re-run
 
@@ -125,13 +142,33 @@ answered with the short observation.
 - **WHEN** a command times out and is sent again unchanged
 - **THEN** it runs
 
-#### Scenario: A fast-failing toolchain is closed after two failures
+#### Scenario: A toolchain with an environment error is closed after two identical signatures
 
-- **WHEN** two calls of one build-tool family return nonzero in under
-  `fast_fail_s` with the same output prefix, an edit follows, and a third call of
-  the family with different arguments is sent
-- **THEN** the guard answers it with the "does not run in this sandbox" message
-  and the sandbox is not invoked
+- **WHEN** two calls of one build-tool family fail with the same environment error
+  signature (for example `command not found` for `cargo`, or `NU1301` for
+  `dotnet`, however long they took), an edit follows, and a third call of the
+  family with different arguments is sent
+- **THEN** the guard answers it with a message naming the signature and the two
+  calls, and the sandbox is not invoked
+
+#### Scenario: A model-caused error never closes a toolchain
+
+- **WHEN** two `dotnet build` calls fail in under a second with `error CS1002`
+  and the model then fixes the code and builds again
+- **THEN** the third build runs
+
+#### Scenario: A signature that depends on the project reopens after an edit
+
+- **WHEN** `dotnet` was closed by `NU1301`, the model edits the project file, and
+  sends a `dotnet` command
+- **THEN** the command runs; if it fails with `NU1301` again, the family closes again
+
+#### Scenario: A failure hidden by a pipe is still a repeat
+
+- **WHEN** `dotnet build 2>&1 | tail -5` exits 0 with `Build FAILED.` in its output
+  and the same command is sent again with no edit in between
+- **THEN** the guard answers the second call, and the first call's exit status and
+  output reached the model unchanged
 
 #### Scenario: Guard error fails open
 

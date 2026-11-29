@@ -26,15 +26,24 @@ epoch AFTER its own advance, so the identical command sent again with nothing in
 repeat, and anything in between that may change files makes it run again (conservative: when
 in doubt the epoch advances and the command runs).
 
-The family rule closes a toolchain whose failures are environmental. Task 0.2 measured the
-real sandbox (``labs/blue/V2_TOOLCHAIN_MEASUREMENT.json``): ``mvn``, ``gradle``, ``go``, ``cargo``
-and ``make`` are absent from the images (exit 127), and Maven in the jdk17 image fails at once on
-its read-only repository. ``dotnet`` is NOT in the list: it failed instantly only before task
-0.5b (``XDG_RUNTIME_DIR``), and since then it RUNS, so a fast failure of it is a compile or test
-error in the model's code (measured live: two ``error CS1002`` builds at 0.5 s with one output
-prefix closed the family and then refused a build that would have passed; QA, 2026-11-29).
-``pytest`` and ``npm`` also run and their fast failures depend on the code, so they are NOT in
-:data:`FAMILIES` either (design §4.3 listed them; the measurement decides, open question 3).
+The family rule closes a toolchain whose failures are ENVIRONMENTAL, recognised by an error
+SIGNATURE in the output (never by how long the command took): exit 127 or ``command not
+found`` for the toolchain itself, NuGet ``NU1301`` (no network for a package), ``NETSDK1004``
+(no restore), a missing SDK or JDK, a read-only filesystem, no network. After
+``family_threshold`` (2) failures of ONE family with the SAME signature, every later call of that
+family is answered. A signature that depends on what the project asks for (a package, a target)
+lets the family run again after the next successful ``edit``/``write``, once, and closes it again
+if the same signature recurs; one that does not (an absent toolchain) stays closed. A
+model-caused error (a compile error such as ``CS1002``, a failing test, a missing import) has no
+signature, so it never counts (QA, 2026-11-29: a duration rule closed ``dotnet`` on two fast
+compile errors and then refused a build that would have passed).
+
+A command piped into ``tail`` or ``head`` exits with the pipe's last status, 0, whatever the
+build did. The guard never rewrites a command (no ``set -o pipefail``), so for a command whose
+exit status can be masked (``|``, ``;`` or a line break outside quotes, no here-document) it also
+reads the OUTPUT: a failure signature in it (``Build FAILED``, ``error CS1002``, ``command not
+found``, a traceback, ``N failed``) counts as a failure for the repeat rule and the family rule.
+The call, its output and its exit code reach the model unchanged.
 """
 
 from __future__ import annotations
@@ -53,10 +62,12 @@ from ares.blue.tools.base import ToolContext
 from ares.blue.tools.exec import detect_runner
 from ares.blue.tools.v2_diag import V2Diagnostics
 
-# Environment-bound toolchains (task 0.2 measurement); first word of a pipeline stage.
-FAMILIES: tuple[str, ...] = ("msbuild", "mvn", "gradle", "go", "cargo", "make")
-_FAMILY_ALIASES = {"mvnw": "mvn", "gradlew": "gradle", "gmake": "make"}
-PREFIX_CHARS = 200
+# Toolchains the family rule can close (the first word of a pipeline stage). Membership alone
+# closes nothing: only an environment SIGNATURE (ENV_SIGNATURES) in the output does.
+FAMILIES: tuple[str, ...] = (
+    "dotnet", "msbuild", "mvn", "gradle", "go", "cargo", "make", "npm", "pnpm", "yarn", "npx",
+    "pip", "pytest", "tox", "node", "java", "javac", "php", "composer")
+_FAMILY_ALIASES = {"mvnw": "mvn", "gradlew": "gradle", "gmake": "make", "pip3": "pip"}
 QUOTED_LINE_CHARS = 160
 UNSUPPORTED_MARK = "no test runner detected"
 
@@ -390,6 +401,122 @@ def single_family(cmd: str) -> str | None:
 
 
 # --------------------------------------------------------------------------- #
+# Error signatures: environment failures and failures hidden by a pipe
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class EnvSignature:
+    """One kind of ENVIRONMENT failure (the sandbox, not the model's code, is the cause).
+
+    ``reopen_on_edit``: the failure depends on what the project asks for (a package to
+    restore, a target framework), so an edit can change it and the closed family runs once
+    again after the next successful ``edit``/``write``. False for an absent toolchain.
+    """
+
+    name: str
+    pattern: re.Pattern[str]
+    reopen_on_edit: bool
+    advice: str
+
+
+_NO_TOOL = "This toolchain does not run in this sandbox. Do not retry it"
+_NO_NET = ("The sandbox has no network and no package cache, so this cannot succeed as the "
+           "project stands. Do not retry it unless you change what the project depends on "
+           "or targets")
+# `bash: line 1: mvn: command not found`, `sh: 1: mvn: not found`, `/bin/bash: mvn: ...`
+_NOT_FOUND = re.compile(
+    r"(?m)^(?:[\w./-]+: )?(?:line \d+: |\d+: )?(?P<tool>[^\s:]+): (?:command )?not found\s*$")
+NOT_FOUND = EnvSignature("command-not-found", _NOT_FOUND, False, _NO_TOOL)
+ENV_SIGNATURES: tuple[EnvSignature, ...] = (
+    EnvSignature("NU1301", re.compile(r"\berror NU1301\b"), True, _NO_NET),
+    EnvSignature("NETSDK1004", re.compile(r"\berror NETSDK1004\b"), True, _NO_NET),
+    EnvSignature("missing-sdk", re.compile(
+        r"(?i)no \.net sdks were found|not possible to find any installed \.net sdk"
+        r"|a compatible \.net sdk was not found|unable to locate a java runtime"
+        r"|java_home is (?:not set|set to an invalid)|no java runtime"), False, _NO_TOOL),
+    EnvSignature("read-only-filesystem", re.compile(r"Read-only file system"), False, _NO_TOOL),
+    EnvSignature("no-network", re.compile(
+        r"(?i)\bENOTFOUND\b|\bEAI_AGAIN\b|temporary failure in name resolution"
+        r"|could not resolve host|network is unreachable|name or service not known"
+        r"|dial tcp: lookup|unknown host"), True, _NO_NET),
+)
+
+
+def _canonical(tool: str) -> str:
+    name = os.path.basename(tool).lower().removesuffix(".exe")
+    return _FAMILY_ALIASES.get(name, name)
+
+
+def _sole_command(cmd: str) -> bool:
+    """True when ``cmd`` runs exactly one command besides ``cd`` (so an exit code 127 is that
+    command's, not a later one's)."""
+    try:
+        heads = [_strip_prefix(st) for st in parse_shell(cmd).stages]
+        return sum(1 for ws in heads if ws and os.path.basename(ws[0]) != "cd") == 1
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def env_signature(family: str, command: str, rc: int, body: str) -> EnvSignature | None:
+    """The environment signature of a failed ``family`` call, or None (a model-caused failure
+    has none). ``command not found`` counts only when the missing command IS the family
+    (``make`` calling an absent ``gcc`` is not make's absence); a bare exit 127 counts when the
+    family's command is the only one the line ran."""
+    found = _NOT_FOUND.search(body)
+    if found is not None:
+        if _canonical(found.group("tool")) == family:
+            return NOT_FOUND
+    elif rc == 127 and _sole_command(command):
+        return NOT_FOUND
+    return next((sig for sig in ENV_SIGNATURES if sig.pattern.search(body)), None)
+
+
+def masks_exit_status(cmd: str) -> bool:
+    """True when the exit status of ``cmd`` may not be its main command's: an unquoted ``|``
+    (``| tail -5``, ``|| true``), ``;`` or line break, outside a here-document."""
+    quote = ""
+    i, n = 0, len(cmd)
+    try:
+        if parse_shell(cmd).heredoc:
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    while i < n:
+        ch = cmd[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch == "\\":
+            i += 1
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "|;":
+            return True
+        elif ch == "\n" and cmd[i + 1:].strip():
+            return True
+        i += 1
+    return False
+
+
+# Output that reports a failed build, test or run, whatever the exit status says.
+_FAILURE_OUTPUT = re.compile("|".join((
+    r"\bBuild FAILED\b", r"\bBUILD FAILURE\b", r"\berror (?:CS|NU|NETSDK|MSB|FS|BC)\d+\b",
+    r"Traceback \(most recent call last\)", r"^npm (?:ERR!|error)\b",
+    r"^error(?:\[\w+\])?: ", r"^make: \*\*\* ", r"^FAIL\b", r"^FAILED\b",
+    r"\b[1-9]\d* failed\b", r"^\w*(?:Syntax|Type|Reference)Error: ")), re.MULTILINE)
+
+
+def output_reports_failure(body: str) -> bool:
+    """True when ``body`` carries a failure signature: an environment one, a ``command not
+    found`` line, or a build, test or runtime error line."""
+    return (_NOT_FOUND.search(body) is not None or _FAILURE_OUTPUT.search(body) is not None
+            or any(sig.pattern.search(body) for sig in ENV_SIGNATURES))
+
+
+# --------------------------------------------------------------------------- #
 # The guard
 # --------------------------------------------------------------------------- #
 
@@ -425,6 +552,13 @@ class _Seen:
     failed: bool
     rc: int
     first_line: str
+    masked: bool = False  # exit 0 hidden by a pipe; the output reports the failure
+
+
+@dataclass
+class _Closed:
+    sig: EnvSignature
+    calls: list[int]
 
 
 def first_output_line(body: str) -> str:
@@ -438,17 +572,16 @@ def first_output_line(body: str) -> str:
 class Guard:
     """One run's guard state. Not thread-safe (a run is one sequential conversation)."""
 
-    def __init__(self, ctx: ToolContext, diag: V2Diagnostics, *, fast_fail_s: float = 1.0,
+    def __init__(self, ctx: ToolContext, diag: V2Diagnostics, *,
                  family_threshold: int = 2) -> None:
         self.ctx = ctx
         self.diag = diag
-        self.fast_fail_s = fast_fail_s
         self.family_threshold = family_threshold
         self.epoch = 0
         self._seen: dict[tuple[str, str], _Seen] = {}
-        # family -> output prefix -> call numbers of the fast failures with that prefix
-        self._fast: dict[str, dict[str, list[int]]] = {}
-        self._closed: dict[str, list[int]] = {}  # family -> the calls that closed it
+        # (family, signature name) -> call numbers of the failures with that signature
+        self._env: dict[tuple[str, str], list[int]] = {}
+        self._closed: dict[str, _Closed] = {}  # family -> the signature and calls that closed it
         self._unsupported_at: int | None = None  # call number of the first run_tests refusal
 
     # -- state ----------------------------------------------------------------------
@@ -459,31 +592,43 @@ class Guard:
         return self.ctx.meter.usage.tool_calls
 
     def note_write(self) -> None:
-        """A successful ``edit``/``write``: what a command would do may have changed."""
+        """A successful ``edit``/``write``: what a command would do may have changed. A family
+        closed by a signature that depends on the project (a package, a target) runs again
+        once; the failure counts stay, so the same signature closes it again at once."""
         self.epoch += 1
+        for fam in [f for f, c in self._closed.items() if c.sig.reopen_on_edit]:
+            del self._closed[fam]
 
     def closed_families(self) -> dict[str, list[int]]:
-        return {k: list(v) for k, v in self._closed.items()}
+        """Family -> the calls whose shared error signature closed it."""
+        return {k: list(v.calls) for k, v in self._closed.items()}
+
+    def closed_signatures(self) -> dict[str, str]:
+        """Family -> the name of the environment signature that closed it."""
+        return {k: v.sig.name for k, v in self._closed.items()}
 
     # -- before a call --------------------------------------------------------------
 
     def check(self, tool: str, key: str, command: str) -> tuple[str, str] | None:
         """``(kind, observation)`` when the call must be answered instead of executed."""
         fam = single_family(command) if tool == "shell" else None
-        if fam is not None and fam in self._closed:
-            calls = self._closed[fam]
+        closed = self._closed.get(fam) if fam is not None else None
+        if closed is not None:
+            calls = closed.calls
             where = (f"{', '.join(str(c) for c in calls[:-1])} and {calls[-1]}"
                      if len(calls) > 1 else str(calls[0]))
             return "family", (
-                f"[ARES guard] `{fam}` failed instantly at calls {where} with the same "
-                "error. This toolchain does not run in this sandbox. Do not retry it; verify "
-                "by reading the code or with a small self-contained script.")
+                f"[ARES guard] `{fam}` failed with the same environment error "
+                f"({closed.sig.name}) at calls {where}. {closed.sig.advice}; verify by reading "
+                "the code or with a small self-contained script.")
         seen = self._seen.get((tool, key))
         if seen is not None and seen.failed and seen.epoch == self.epoch:
             line = (f"\n  first output line of call {seen.call_no}: "
                     f"{json.dumps(seen.first_line)}") if seen.first_line else ""
+            how = (f"exit code {seen.rc}, hidden by a pipe; its output reports a failure"
+                   if seen.masked else f"exit code {seen.rc}")
             return "repeat", (
-                f"[ARES guard] Same failure as call {seen.call_no} (exit code {seen.rc}); "
+                f"[ARES guard] Same failure as call {seen.call_no} ({how}); "
                 "nothing has changed since. Change the code or the command before re-running, "
                 f"or stop verifying.{line}")
         return None
@@ -500,27 +645,31 @@ class Guard:
 
     # -- after a call ---------------------------------------------------------------
 
-    def record(self, tool: str, key: str, command: str, result: Result, duration_s: float,
-               *, read_only: bool) -> None:
+    def record(self, tool: str, key: str, command: str, result: Result, *,
+               read_only: bool) -> None:
         """Note a call that ran: advance the epoch if it may have changed files, remember a
-        failure under its epoch, and count fast identical failures per family."""
+        failure under its epoch, and count failures per (family, environment signature)."""
         if not read_only:
             self.epoch += 1
         no = self.call_no
-        if result.failed:
+        masked = (not result.failed and result.rc == 0 and not result.timed_out
+                  and tool == "shell" and masks_exit_status(command)
+                  and output_reports_failure(result.body))
+        if result.failed or masked:
             self._seen[(tool, key)] = _Seen(no, self.epoch, True, result.rc,
-                                            first_output_line(result.body))
+                                            first_output_line(result.body), masked)
         else:
             self._seen.pop((tool, key), None)  # a success or a timeout is not a failure
         fam = single_family(command) if tool == "shell" else None
-        if fam is None or fam in self._closed or not result.failed:
+        if fam is None or fam in self._closed or not (result.failed or masked):
             return
-        if duration_s < self.fast_fail_s:
-            prefix = result.body.strip()[:PREFIX_CHARS]
-            calls = self._fast.setdefault(fam, {}).setdefault(prefix, [])
-            calls.append(no)
-            if len(calls) >= self.family_threshold:
-                self._closed[fam] = calls[:self.family_threshold]
+        sig = env_signature(fam, command, result.rc, result.body)
+        if sig is None:  # the model's own error (a compile error, a failing test): never counts
+            return
+        calls = self._env.setdefault((fam, sig.name), [])
+        calls.append(no)
+        if len(calls) >= self.family_threshold:
+            self._closed[fam] = _Closed(sig, calls[-self.family_threshold:])
 
     def record_unsupported(self) -> None:
         if self._unsupported_at is None:
@@ -552,14 +701,12 @@ def _guarded(ctx: ToolContext, guard: Guard, tool: BlueTool, name: str,
             hit = None
         if hit is not None:
             return _answer(hit[0], hit[1], guard.diag)
-        start = ctx.meter.clock()
         out = inner(args)
         try:
             text = out if isinstance(out, str) else out.text
             result = read_result(text)
             if result is not None:
-                guard.record(name, key, command, result, ctx.meter.clock() - start,
-                             read_only=read_only_of(args))
+                guard.record(name, key, command, result, read_only=read_only_of(args))
         except Exception:  # noqa: BLE001
             guard.diag.guard_error()
         return out
