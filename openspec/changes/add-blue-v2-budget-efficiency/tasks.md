@@ -293,7 +293,7 @@
       confirmatory or held-out id; a fourth tuning round is refused; the freeze
       refuses when the run log holds a dev run `labs/blue/V2_DEV_LOG.md` does not
       list. Tests in `tests/eval/blue/test_v2_lint.py`.
-- [ ] 6.4 Add the run-order generator, the task-equality test and the launcher
+- [x] 6.4 Add the run-order generator, the task-equality test and the launcher
       preconditions: the case, repetition, rotating-arm order of design §2.5; one
       `RemediationTask` and `ArmContext` per (case, repetition) identical across the
       five arms (the study budget included); the launcher refuses on a dirty worktree,
@@ -303,6 +303,14 @@
       amendment's. The launcher script lives outside the repository as for REAL-JR;
       its checks are a tested module `labs/blue/tools/v2_preflight.py`. Tests in
       `tests/eval/blue/test_v2_preflight.py` and `test_v2_run_order.py`.
+      Done: `src/ares/eval/blue/v2_order.py` (`rotated`, `run_order`, `flat_runs`: ONE function used
+      by the evaluator and by the registration tooling) with an additive, default-off
+      `RunConfig.rotate_arms` hook in `run.py` (cell index = case, exposure, repetition order, so a
+      stop still leaves equal cells); `v2_preflight.py` (the amendment's machine-readable
+      `<!-- v2-run-pin: {...} -->` block, git checks through the scope-guarded runner, baseline and
+      shared-file pins against `frozen-pins.json` failing closed, config identities, study
+      budget/ceilings hashes, the arm list, at least 12 fresh validated cases via `v2_lint`, the
+      spend cap, `check_run_config`, `task_signature` and `check_task_equality`).
 
 ## 7. Development tuning (live; exposed cases only)
 

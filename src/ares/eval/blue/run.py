@@ -101,6 +101,7 @@ from ares.eval.blue.report import (
 from ares.eval.blue.sandbox import EgressSelfTest, Sandbox, sandbox_counts
 from ares.eval.blue.selfcheck import validate_cases
 from ares.eval.blue.trace import NormalizedTrace
+from ares.eval.blue.v2_order import rotated
 from ares.eval.blue.v2_runstats import RUNSTATS_FILE, RunStatsConfig, RunStatsRecorder
 from ares.scope import ScopeError
 from ares.tooling.runner import GuardedRunner, ToolResult
@@ -150,6 +151,10 @@ class RunConfig:
     # v2_runstats.jsonl and the per-run cost ceiling, for every arm alike. None (the default,
     # and every earlier study): nothing is wrapped and nothing is written.
     runstats: RunStatsConfig | None = None
+    # The v2 study's interleaving (design §2.5): within each (case, exposure, repetition) cell the
+    # arms run in a ROTATION of ``arms`` by the cell index (ares.eval.blue.v2_order). False (the
+    # default, and every earlier study): the listed order in every cell.
+    rotate_arms: bool = False
 
 
 RETRY_BACKOFF_S = (30.0, 120.0)  # infrastructure model errors: retried twice
@@ -538,12 +543,15 @@ def run_eval(
 
     try:
         # V4: arm innermost, so a stop leaves every arm with the same cells.
+        cell = 0  # the cell index the v2 rotation uses (case, exposure, repetition order)
         for case in scorable:
             exposures: Sequence[Exposure] = ("n/a",) if case.corpus == "C-big" \
                 else cfg.exposures
             for exposure in exposures:
                 for rep in range(cfg.repetitions):
-                    for arm in arms:
+                    order = rotated(arms, cell) if cfg.rotate_arms else arms
+                    cell += 1
+                    for arm in order:
                         run_id = cell_run_id(identities[arm.name] or arm.name, bhash,
                                              case.id, exposure, rep)
                         if run_id not in done:  # resume: a run already in --out
