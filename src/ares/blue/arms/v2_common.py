@@ -26,12 +26,13 @@ from typing import Any
 from ares.blue.arms.base import ExtraTools, RunParts, finish_result, first_message
 from ares.blue.config import V2Config
 from ares.blue.context_v2 import CompactingLLM, CompactionPolicy
-from ares.blue.loop import BlueLoop, BudgetMeter, LoopOutcome, ToolOutputHook
+from ares.blue.loop import SUBMIT, BlueLoop, BudgetMeter, LoopOutcome, ToolOutputHook
 from ares.blue.prompts import result_renderer
 from ares.blue.tools import RetestRunner, toolkit
 from ares.blue.tools.base import ToolContext, ToolCounters
 from ares.blue.tools.code_graph.build import CodeGraph
 from ares.blue.tools.edit_v2 import noop_guard_edit_tools
+from ares.blue.tools.finish_v2 import v2_submit_tool
 from ares.blue.tools.graph_query import graph_query_tool
 from ares.blue.tools.guard import Guard, guard_exec_tools
 from ares.blue.tools.read_many import read_many_tool
@@ -139,6 +140,8 @@ def open_v2_run(
         if config.guard:
             guard = Guard(ctx, diag, family_threshold=config.family_threshold)
             tools = noop_guard_edit_tools(ctx, guard_exec_tools(ctx, tools, guard), guard)
+        if config.finish_step and SUBMIT in tools:
+            tools[SUBMIT] = replace(v2_submit_tool(ctx, tools[SUBMIT], diag=diag), context=ctx)
         tools["read_many"] = replace(
             read_many_tool(ctx, max_items=config.read_many_max_items, diag=diag), context=ctx)
         graph: CodeGraph | None = None

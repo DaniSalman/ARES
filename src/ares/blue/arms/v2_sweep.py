@@ -101,9 +101,12 @@ RELATE_DEPTH = 3  # a `by` reached from the hit's handler along calls/routes_to 
 V2_SWEEP_SUBMIT = (
     "Each phase before the last ends only through its own exit tool. To finish the run, in the "
     "final Verify and Report phase, do not write that JSON object as a plain reply: call the "
-    "submit tool with it as submit's arguments (and with emitted_tests listing any test files "
-    "you wrote), putting what you ran and what it showed in final_report. Submit is offered "
-    "only in that phase, and it is the only way to end the run."
+    "submit tool with it as submit's arguments, putting what you ran and what it showed in "
+    "final_report. Verification scripts and probes belong in a scratch directory outside the "
+    "repository (for example /tmp/verify/), never in the diff: a new test file in the "
+    "repository is removed before the diff is delivered and submit is refused until none is "
+    "left, so leave emitted_tests empty. Submit is offered only in that phase, and it is the "
+    "only way to end the run."
 )
 WORKFLOW = (
     "This run is split into four phases: Analyze, Sweep, Patch, Verify and Report. Each phase "

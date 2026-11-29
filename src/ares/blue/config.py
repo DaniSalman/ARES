@@ -155,6 +155,9 @@ class V2Config(BaseModel):
     # shown (the conversation itself stays whole); the last `compaction_keep_full` stay full
     compaction: bool = True
     compaction_keep_full: int = Field(4, ge=1, le=12)
+    # round-2 tuning: the finish step in front of ``submit`` (new test files stripped, skip
+    # markers refused: tamper); see ares.blue.tools.finish_v2
+    finish_step: bool = True
 
     @model_validator(mode="before")
     @classmethod

@@ -130,12 +130,28 @@ ROLE_V2 = (
     "the fix it suggests. A suggested fix that only blocks the example input is not a fix.\n\n"
     "Fix every place that has the same flaw, not only the reported one, but do not change "
     "behaviour a legitimate caller relies on.\n\n"
+    "Keep the repository diff to the fix itself. Write every verification or probe script in "
+    "a scratch directory outside the repository (for example /tmp/verify/), run it from "
+    "there, and never leave one in the workspace: a new test file or script in the "
+    "repository is removed before your diff is delivered, and a test that skips or is "
+    "deselected is tampering. Never edit a protected path.\n\n"
     "When the fix is complete and verified, submit."
+)
+
+# What submit says in the v2 arms (round-2 tuning, item 3): verification scripts go to a scratch
+# directory outside the repository, never into the diff. ``SUBMIT_INSTRUCTION`` stays the frozen
+# arms' text.
+SUBMIT_INSTRUCTION_V2 = (
+    "To finish, do not write that JSON object as a plain reply: call the submit tool with it as "
+    "submit's arguments. Verification scripts and probes belong in a scratch directory outside "
+    "the repository (for example /tmp/verify/), never in the diff: a new test file in the "
+    "repository is removed before the diff is delivered and submit is refused until none is "
+    "left, so leave emitted_tests empty. Submit is the only way to end the run."
 )
 
 
 def system_prompt_v2(task: RemediationTask, policy: str, tool_names: Iterable[str],
-                     workflow: str = "", submit_instruction: str = SUBMIT_INSTRUCTION) -> str:
+                     workflow: str = "", submit_instruction: str = SUBMIT_INSTRUCTION_V2) -> str:
     """The v2 system prompt: the same parts in the same order as :func:`system_prompt` (RoE
     block with the allowlist line, the data rule, the comment-policy text, THEN the role, the
     arm's workflow, the tools, the output format, how to submit), with :data:`ROLE_V2` as the
