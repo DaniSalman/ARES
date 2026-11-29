@@ -74,6 +74,27 @@ def test_a_bad_item_is_an_inline_error_and_the_call_still_succeeds(tmp_path: Pat
     assert "--- item 6 ---\nlib/other.py (lines 1-3 of 3" in out.text
 
 
+def test_every_escape_form_is_refused_per_item_and_no_outside_byte_is_returned(
+        tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "leak.py").write_text("OUTSIDE_SECRET_BYTES\n")
+    ctx = make_ctx(tmp_path, FILES)
+    os.symlink(outside, ctx.workspace / "linkdir")
+    os.symlink(outside / "leak.py", ctx.workspace / "linkfile.py")
+    os.symlink("..", ctx.workspace / "up")
+    forms = ["../outside/leak.py", "linkdir/leak.py", "linkfile.py", "/etc/passwd",
+             "/workspace/../outside/leak.py", "/workspace/linkdir/leak.py",
+             "up/outside/leak.py", "app.py/../../outside/leak.py", "/proc/self/environ"]
+    tool = _tool(ctx, max_items=8)
+    out = _run(tool, [{"path": "lib/other.py"}, *({"path": f} for f in forms[:7])])
+    assert out.text.startswith("read_many: 1 of 8 item(s) read")
+    assert out.text.count("is outside the workspace") == 7
+    assert "OUTSIDE_SECRET_BYTES" not in out.text
+    out = _run(tool, [{"path": "lib/other.py"}, *({"path": f} for f in forms[7:])])
+    assert out.text.count("is outside the workspace") == 2 and "root:" not in out.text
+
+
 def test_when_every_item_fails_the_call_is_an_error(tmp_path: Path) -> None:
     ctx = make_ctx(tmp_path, FILES)
     with pytest.raises(ToolError, match="every item failed"):

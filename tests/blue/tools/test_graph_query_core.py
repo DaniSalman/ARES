@@ -98,6 +98,42 @@ def test_a_path_outside_the_workspace_is_refused_before_anything_is_read(tmp_pat
             q(tool, **args)
 
 
+ESCAPES = ("../outside/leak.py", "linkdir/leak.py", "linkfile.py", "/etc/passwd",
+           "/workspace/../outside/leak.py", "/workspace/linkdir/leak.py", "up/outside/leak.py",
+           "./../outside", "app.py/../../outside/leak.py", "/proc/self/environ")
+
+
+def _escape_rig(tmp_path: Path):  # type: ignore[no-untyped-def]
+    """A workspace with symlinks to a directory and a file that hold source outside it (QA)."""
+    import os
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "leak.py").write_text("def OUTSIDE_SECRET_FN():\n    return 1\n")
+    ctx = graph_ctx(tmp_path, {"app.py": "def ok():\n    return 1\n"})
+    os.symlink(outside, ctx.workspace / "linkdir")
+    os.symlink(outside / "leak.py", ctx.workspace / "linkfile.py")
+    os.symlink("..", ctx.workspace / "up")
+    return ctx
+
+
+def test_symlinks_dotdot_and_absolute_paths_cannot_reach_outside_the_workspace(
+        tmp_path: Path) -> None:
+    """Every escape form is refused for ``outline`` and ``find``, and nothing outside the
+    workspace (not through a symlinked directory, a symlinked file or ``..``) enters the graph."""
+    ctx = _escape_rig(tmp_path)
+    tool, cg = query_tool(ctx)
+    assert {n.name for n in cg.graph.nodes.values()} == {"ok"}  # the links are not followed
+    for path in ESCAPES:
+        for kind in ("outline", "find"):
+            with pytest.raises(ToolError, match="outside the workspace"):
+                q(tool, kind=kind, path=path)
+    assert "OUTSIDE_SECRET_FN" not in q(tool, kind="find", name="OUTSIDE_SECRET_FN").text
+    # a link that stays inside the workspace is the file it points to, as for ``read``
+    (ctx.workspace / "inner.py").symlink_to(ctx.workspace / "app.py")
+    assert "outline of app.py" in q(tool, kind="outline", path="inner.py").text
+
+
 def test_required_fields_and_unknown_values_are_refused(tmp_path: Path) -> None:
     tool, _ = query_tool(graph_ctx(tmp_path, fixture="app"))
     for args, needle in (({"kind": "find"}, "at least one of name"),
