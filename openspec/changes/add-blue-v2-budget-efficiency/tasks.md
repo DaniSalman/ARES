@@ -81,6 +81,21 @@
       cache in the image): recorded, not changed. It is a disclosure item for `V2_PRECOMMIT.md`
       (task 9.1). Also: the dotnet probe fixtures now carry a valid solution (they measured
       nothing before).
+- [x] 0.6 NuGet cache fix (added 2026-11-29 from the REAL-JR .NET diagnosis; all arms identical):
+      `SANDBOX_ENV` no longer sets `NUGET_PACKAGES`. That override (task 0.5) pointed restore at an
+      empty `/tmp` folder and hid the offline package cache a dotnet image bakes at
+      `/opt/nuget/packages` (the image's own `ENV NUGET_PACKAGES`), so every restore of a project
+      with a PackageReference failed with `NU1301` after 12 to 23 s. The read-only root, the
+      network (`none`) and the protected paths are unchanged. A case-specific MSBuild switch
+      (an MSBuild property that skips a post-build code generator, needed to build one private case
+      family offline: the generator is a tool that is not in the cache, so the build fails otherwise) lives in THAT case's image `ENV`
+      (private, outside the repository), never in the global environment: the harness stays
+      case-agnostic. Also `MSBUILDDISABLENODEREUSE=1` and `UseSharedCompilation=false` (found while
+      verifying): resident MSBuild nodes and the Roslyn server accumulated in the 2 GiB container
+      and repeated edit-build cycles slowed, then timed out. Test: `tests/eval/blue/test_sandbox_home.py` (the global environment shadows no
+      NuGet location and holds no MSBuild property; the image keeps declaring the cache). Re-measured:
+      record `after_nuget_cache_fix` in `labs/blue/V2_TOOLCHAIN_MEASUREMENT.json`. REAL-JR erratum
+      in `labs/blue/REAL_PROGRESS.md`. Disclosure item for `V2_PRECOMMIT.md` (task 9.1) with 0.5/0.5b.
 
 ## 1. Scaffolding
 

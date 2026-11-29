@@ -141,3 +141,25 @@ ares-blue 0/3, sweep 2/3. Tamper: 0 in every arm.
 1.20 USD `charged_on_error` entry for the crashed attempt, which stays in the ledger; settled spend is 1.333 USD.
 Confound reminder (pre-registration A6, item 6): ARES role text asks for the smallest correct change and the baseline's
 template does not, so baseline-vs-ARES differences measure harness and prompt together.
+
+## ERRATUM (2026-11-29): REAL-JR harness confound on the .NET cases
+
+In REAL-JR, every sandboxed `dotnet` command (restore, build, test, run) failed, for ALL arms, with
+`System.IO.IOException ... 'NuGet-Migrations'`. The cause was the harness, not the arms and not the SDK
+(8.0.428 satisfies every `net8.0` project): .NET keeps its named-mutex files under `$XDG_RUNTIME_DIR`, else
+under the passwd home directory, and the sandbox root is read-only with no passwd entry for the host user
+(`SANDBOX_ENV` task 0.5b, record `after_xdg_runtime_dir_fix` in `labs/blue/V2_TOOLCHAIN_MEASUREMENT.json`).
+Every observed `dotnet` call ended in under 1.5 s, before restore.
+
+This is a confound that hurt the arms that build and test more, that is `ares-blue` and the sweep arm, so it cannot be
+assumed to cancel in the contrasts (dotnet calls over the six .NET runs of each arm: about 87 to 90 for `ares-blue`,
+43 to 51 for the baseline, 21 to 24 for the sweep arm). It is fixed for the v2 study: the mutex path (0.5b), and then the
+second environment fault found while verifying it (task 0.6; this one did not exist in REAL-JR, it was introduced by the 0.5 environment fix after it: the global `NUGET_PACKAGES` override hid the image's
+baked offline package cache and made every restore fail with `NU1301`; the override is gone and a case-specific
+MSBuild switch now lives in the case image, never in the global environment; resident build servers that
+hung repeated builds in the 2 GiB container are switched off for every arm). Offline restore, build and test of
+the .NET cases now succeed in the sandbox (`--network none`, read-only root).
+
+The REAL-JR results stand as logged above, unchanged, but are CONFOUNDED on the .NET cases and must not be read as
+evidence about how the arms behave when their build tools work. The public and the Java and Python private cases
+were not affected by this fault. Nothing in the REAL-JR pre-registration, run or analysis is rewritten.

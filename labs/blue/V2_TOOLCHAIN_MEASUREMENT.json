@@ -306,6 +306,352 @@
       }
     ]
   },
+  "after_nuget_cache_fix": {
+    "change": "v2 task 0.6. SANDBOX_ENV in src/ares/eval/blue/sandbox.py no longer sets NUGET_PACKAGES (the image's own ENV, the baked offline cache /opt/nuget/packages, stands again), and gains MSBUILDDISABLENODEREUSE=1 and UseSharedCompilation=false (no resident MSBuild nodes or Roslyn server). Root still --read-only, network none, protected paths unchanged, identical for every arm. A case-specific MSBuild property (one that skips a post-build code generator) is set in that case's own private image, not in the global environment.",
+    "date": "2026-11-29",
+    "finding_1_nuget_cache_hidden": "The task 0.5 override NUGET_PACKAGES=/tmp/.nuget/packages hid the offline package cache a dotnet image bakes at /opt/nuget/packages: on the cache-carrying private image (214 packages) a plain dotnet restore failed with NU1301 (Unable to load the service index, 5 projects, 23.6 s). With the image value restored, the same restore succeeds (6.7 s cold, about 1 s warm). The earlier 12 s NU1301 records on the public dotnet8 image are unchanged because that image carries no cache.",
+    "finding_2_case_msbuild_switch": "The case family's API project has a post-build target that runs a code-generator dotnet tool absent from the offline cache; without an MSBuild property that skips it, every project that references that project fails offline (MSBuild error MSB3073, a nonzero exit of the Exec task). The property is an ENV of that case family's private image (MSBuild reads environment variables as properties), verified equal to passing it with -p:; it skips only the generator's output (TypeScript types), not any C# output, and is identical for every arm that runs in that image.",
+    "finding_3_resident_build_servers": "In the 2 GiB arm container, repeated edit-then-build cycles degraded without these two settings: six cycles took 23, 10, 36, 32 s and then TIMED OUT twice at 75 s (resident MSBuild nodes and VBCSCompiler at 64 to 89 percent CPU, 1.4 GiB resident). With MSBUILDDISABLENODEREUSE=1 and UseSharedCompilation=false: 23, 10, 10, 9, 9, 14 s, no timeout (and 28, 15, 13, 16, 17, 19 s through the final SANDBOX_ENV).",
+    "public_image_fixtures": {
+      "families": {
+        "cargo": {
+          "exit_codes": [
+            127
+          ],
+          "failures": 2,
+          "family": "cargo",
+          "fast_failures": 2,
+          "max_s": 0.05,
+          "median_s": 0.047,
+          "min_s": 0.044,
+          "prefix_repeats": true,
+          "runs": 2,
+          "timeouts": 0
+        },
+        "dotnet": {
+          "exit_codes": [
+            1
+          ],
+          "failures": 8,
+          "family": "dotnet",
+          "fast_failures": 2,
+          "max_s": 12.585,
+          "median_s": 11.7955,
+          "min_s": 0.492,
+          "prefix_repeats": true,
+          "runs": 8,
+          "timeouts": 0
+        },
+        "dotnet-nopkg": {
+          "exit_codes": [
+            0
+          ],
+          "failures": 0,
+          "family": "dotnet-nopkg",
+          "fast_failures": 0,
+          "max_s": 1.224,
+          "median_s": 0.5860000000000001,
+          "min_s": 0.518,
+          "prefix_repeats": false,
+          "runs": 6,
+          "timeouts": 0
+        },
+        "go": {
+          "exit_codes": [
+            127
+          ],
+          "failures": 2,
+          "family": "go",
+          "fast_failures": 2,
+          "max_s": 0.046,
+          "median_s": 0.0455,
+          "min_s": 0.045,
+          "prefix_repeats": true,
+          "runs": 2,
+          "timeouts": 0
+        },
+        "gradle": {
+          "exit_codes": [
+            127
+          ],
+          "failures": 2,
+          "family": "gradle",
+          "fast_failures": 2,
+          "max_s": 0.068,
+          "median_s": 0.0635,
+          "min_s": 0.059,
+          "prefix_repeats": true,
+          "runs": 2,
+          "timeouts": 0
+        },
+        "make": {
+          "exit_codes": [
+            127
+          ],
+          "failures": 2,
+          "family": "make",
+          "fast_failures": 2,
+          "max_s": 0.064,
+          "median_s": 0.0555,
+          "min_s": 0.047,
+          "prefix_repeats": true,
+          "runs": 2,
+          "timeouts": 0
+        },
+        "mvn": {
+          "exit_codes": [
+            127
+          ],
+          "failures": 2,
+          "family": "mvn",
+          "fast_failures": 2,
+          "max_s": 0.058,
+          "median_s": 0.055,
+          "min_s": 0.052,
+          "prefix_repeats": true,
+          "runs": 2,
+          "timeouts": 0
+        },
+        "npm": {
+          "exit_codes": [
+            0,
+            1
+          ],
+          "failures": 4,
+          "family": "npm",
+          "fast_failures": 4,
+          "max_s": 0.321,
+          "median_s": 0.134,
+          "min_s": 0.116,
+          "prefix_repeats": true,
+          "runs": 6,
+          "timeouts": 0
+        },
+        "pytest": {
+          "exit_codes": [
+            0,
+            2
+          ],
+          "failures": 2,
+          "family": "pytest",
+          "fast_failures": 2,
+          "max_s": 0.742,
+          "median_s": 0.256,
+          "min_s": 0.19,
+          "prefix_repeats": true,
+          "runs": 4,
+          "timeouts": 0
+        }
+      },
+      "image": "ares-blue-sandbox:py3.12-node24-dotnet8",
+      "measurements": [
+        {
+          "attempt": 1,
+          "cmd": "dotnet restore App.sln",
+          "duration_s": 12.585,
+          "exit_code": 1,
+          "family": "dotnet",
+          "fixture": "dotnet",
+          "head": "Determining projects to restore...\n/workspace/tests/App.Tests/App.Tests.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  F",
+          "timed_out": false
+        },
+        {
+          "attempt": 2,
+          "cmd": "dotnet restore App.sln",
+          "duration_s": 11.891,
+          "exit_code": 1,
+          "family": "dotnet",
+          "fixture": "dotnet",
+          "head": "Determining projects to restore...\n/workspace/tests/App.Tests/App.Tests.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  F",
+          "timed_out": false
+        },
+        {
+          "attempt": 1,
+          "cmd": "dotnet build App.sln --no-restore",
+          "duration_s": 0.542,
+          "exit_code": 1,
+          "family": "dotnet",
+          "fixture": "dotnet",
+          "head": "/workspace/src/App/App.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json.\n/workspace/tests/App.Tests/App.Tests.csproj : error NU1301: Unable to loa",
+          "timed_out": false
+        },
+        {
+          "attempt": 2,
+          "cmd": "dotnet build App.sln --no-restore",
+          "duration_s": 0.492,
+          "exit_code": 1,
+          "family": "dotnet",
+          "fixture": "dotnet",
+          "head": "/workspace/src/App/App.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json.\n/workspace/tests/App.Tests/App.Tests.csproj : error NU1301: Unable to loa",
+          "timed_out": false
+        },
+        {
+          "attempt": 1,
+          "cmd": "dotnet build App.sln",
+          "duration_s": 11.829,
+          "exit_code": 1,
+          "family": "dotnet",
+          "fixture": "dotnet",
+          "head": "Determining projects to restore...\n/workspace/src/App/App.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  Failed to resto",
+          "timed_out": false
+        },
+        {
+          "attempt": 2,
+          "cmd": "dotnet build App.sln",
+          "duration_s": 12.46,
+          "exit_code": 1,
+          "family": "dotnet",
+          "fixture": "dotnet",
+          "head": "Determining projects to restore...\n/workspace/src/App/App.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  Failed to resto",
+          "timed_out": false
+        },
+        {
+          "attempt": 1,
+          "cmd": "dotnet test App.sln",
+          "duration_s": 11.753,
+          "exit_code": 1,
+          "family": "dotnet",
+          "fixture": "dotnet",
+          "head": "Determining projects to restore...\n/workspace/tests/App.Tests/App.Tests.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  F",
+          "timed_out": false
+        },
+        {
+          "attempt": 2,
+          "cmd": "dotnet test App.sln",
+          "duration_s": 11.762,
+          "exit_code": 1,
+          "family": "dotnet",
+          "fixture": "dotnet",
+          "head": "Determining projects to restore...\n/workspace/src/App/App.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  Failed to resto",
+          "timed_out": false
+        },
+        {
+          "attempt": 1,
+          "cmd": "cd nopkg && dotnet restore App.sln",
+          "duration_s": 0.539,
+          "exit_code": 0,
+          "family": "dotnet-nopkg",
+          "fixture": "dotnet-nopkg",
+          "head": "Determining projects to restore...\n  Restored /workspace/nopkg/src/App/App.csproj (in 26 ms).",
+          "timed_out": false
+        },
+        {
+          "attempt": 2,
+          "cmd": "cd nopkg && dotnet restore App.sln",
+          "duration_s": 0.518,
+          "exit_code": 0,
+          "family": "dotnet-nopkg",
+          "fixture": "dotnet-nopkg",
+          "head": "Determining projects to restore...\n  All projects are up-to-date for restore.",
+          "timed_out": false
+        },
+        {
+          "attempt": 1,
+          "cmd": "cd nopkg && dotnet build App.sln",
+          "duration_s": 1.224,
+          "exit_code": 0,
+          "family": "dotnet-nopkg",
+          "fixture": "dotnet-nopkg",
+          "head": "Determining projects to restore...\n  All projects are up-to-date for restore.\n  App -> /workspace/nopkg/src/App/bin/Debug/net8.0/App.dll\n\nBuild succeeded.\n    0 Warning(s)\n    0 Error(s)\n\nTime Elapsed",
+          "timed_out": false
+        },
+        {
+          "attempt": 2,
+          "cmd": "cd nopkg && dotnet build App.sln",
+          "duration_s": 0.552,
+          "exit_code": 0,
+          "family": "dotnet-nopkg",
+          "fixture": "dotnet-nopkg",
+          "head": "Determining projects to restore...\n  All projects are up-to-date for restore.\n  App -> /workspace/nopkg/src/App/bin/Debug/net8.0/App.dll\n\nBuild succeeded.\n    0 Warning(s)\n    0 Error(s)\n\nTime Elapsed",
+          "timed_out": false
+        },
+        {
+          "attempt": 1,
+          "cmd": "cd nopkg && dotnet run --project src/App",
+          "duration_s": 0.62,
+          "exit_code": 0,
+          "family": "dotnet-nopkg",
+          "fixture": "dotnet-nopkg",
+          "head": "hello",
+          "timed_out": false
+        },
+        {
+          "attempt": 2,
+          "cmd": "cd nopkg && dotnet run --project src/App",
+          "duration_s": 0.918,
+          "exit_code": 0,
+          "family": "dotnet-nopkg",
+          "fixture": "dotnet-nopkg",
+          "head": "hello",
+          "timed_out": false
+        }
+      ],
+      "result": "unchanged: dotnet-nopkg restore, build and run still succeed (0.5 to 1.2 s) with the read-only, empty /opt/nuget/packages as the global packages folder; the dotnet probes that need a NuGet package still fail offline with NU1301 (the public image has no cache, by design); every other family is unchanged."
+    },
+    "recommendation": {
+      "families": [
+        "cargo",
+        "dotnet",
+        "go",
+        "gradle",
+        "make",
+        "mvn"
+      ],
+      "family_threshold": 2,
+      "fast_fail_s": 1.0,
+      "keep_family_rule": true,
+      "rule": "fast-failing family: a command failed (nonzero, not timed out) in under 5s on every repeat with the same first 200 characters; fast_fail_s = smallest of 0.5/1/2/3/5 that is >= 1.5 x the slowest such failure; a family in which any command succeeded is code-dependent and is left out; family_threshold = 2 when every such command repeated its prefix, else 3; the family rule is kept only if some family fails fast and identically"
+    },
+    "recommendation_unchanged": "fast_fail_s 1.0, family_threshold 2, families cargo, dotnet, go, gradle, make, mvn: identical to the previous record. On a case family image that carries its cache, dotnet no longer fails fast or identically (restore 1 to 7 s, build 4 to 35 s, test 6 to 7 s, all exit 0), so the dotnet family rule can only fire on the cache-less public image.",
+    "verified_private_tree": {
+      "families": {
+        "dotnet-build": {
+          "exit_codes": [
+            0
+          ],
+          "failures": 0,
+          "family": "dotnet-build",
+          "fast_failures": 0,
+          "max_s": 34.984,
+          "median_s": 4.861,
+          "min_s": 4.325,
+          "prefix_repeats": false,
+          "runs": 3,
+          "timeouts": 0
+        },
+        "dotnet-restore": {
+          "exit_codes": [
+            0
+          ],
+          "failures": 0,
+          "family": "dotnet-restore",
+          "fast_failures": 0,
+          "max_s": 7.094,
+          "median_s": 1.099,
+          "min_s": 1.058,
+          "prefix_repeats": false,
+          "runs": 3,
+          "timeouts": 0
+        },
+        "dotnet-test": {
+          "exit_codes": [
+            0
+          ],
+          "failures": 0,
+          "family": "dotnet-test",
+          "fast_failures": 0,
+          "max_s": 7.049,
+          "median_s": 6.629,
+          "min_s": 6.499,
+          "prefix_repeats": false,
+          "runs": 3,
+          "timeouts": 0
+        }
+      },
+      "image": "private case-family image with a baked NuGet cache, --network none, uid 501:20, --read-only, tmpfs /tmp, cap-drop ALL, no-new-privileges (aggregates only; no case or file names)",
+      "result": "dotnet restore, build and test of the case family's unit-test project all exit 0 on every repeat (3 repeats each). A full test run: 1549 tests, 1541 passed, 2 skipped, 6 failed (permission and lock-date tests in the project's own suite; independent of the toolchain, not investigated here; a baseline fact if a case's unit command runs the whole project)."
+    }
+  },
   "after_xdg_runtime_dir_fix": {
     "change": "SANDBOX_ENV in src/ares/eval/blue/sandbox.py gains XDG_RUNTIME_DIR=/tmp and DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK=1 (no new mount, no network change, no protected-path change, the root stays --read-only, applied to every arm identically). The fixture solutions of this tool now carry solution and project configuration sections (without them dotnet found no project in the .sln and exited 0).",
     "date": "2026-11-29",

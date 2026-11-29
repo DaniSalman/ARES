@@ -110,6 +110,25 @@ def protected_mounts(workspace: Path, protected: Sequence[ProtectedPath]) -> lis
 # else becomes writable. ``DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK`` silences the SDK's first-run
 # probe that tries to create a file in the read-only ``/usr/share/dotnet/metadata`` (a harmless
 # warning line, but it would be the first output line of every dotnet command).
+#
+# ``NUGET_PACKAGES`` is deliberately NOT set here (v2 task 0.6). A dotnet image declares where its
+# OFFLINE package cache lives (``ENV NUGET_PACKAGES=/opt/nuget/packages``, baked at image build,
+# read-only at run time, filled for a case family by its own image layer); overriding it with an
+# ephemeral ``/tmp`` folder hid that cache, and every ``restore|build|test`` of a project with a
+# PackageReference then failed with NU1301 after 12 to 23 s (measured on the cache-carrying
+# private image, labs/blue/V2_TOOLCHAIN_MEASUREMENT.json). Restore only reads packages that are
+# already present, so a read-only cache is enough offline. Anything a single case needs on top of
+# this (a project's own MSBuild property, for example one that skips a post-build code generator)
+# belongs in that case's own image or ``SandboxSpec.env``, never here: the harness stays
+# case-agnostic and every arm sees the same.
+#
+# Also v2 task 0.6: ``MSBUILDDISABLENODEREUSE=1`` and ``UseSharedCompilation=false`` stop
+# ``dotnet build|test`` from leaving resident MSBuild worker nodes and a Roslyn compiler server
+# (VBCSCompiler) behind. In the 2 GiB arm container those accumulate over repeated build calls
+# (the normal arm loop: edit, build, test, edit...) until builds slow from 10 s to 30 s and then
+# hang until the command timeout (measured: 4 of 6 repeated builds slow, the 5th and 6th timed out
+# at 75 s; with these two settings the same six builds took 9 to 14 s each). Same toolchain
+# behaviour for every arm, no new mount, no network, nothing persisted.
 SANDBOX_HOME = "/tmp"  # noqa: S108 - the container tmpfs
 SANDBOX_ENV: dict[str, str] = {
     "HOME": SANDBOX_HOME,
@@ -119,11 +138,12 @@ SANDBOX_ENV: dict[str, str] = {
     "XDG_DATA_HOME": f"{SANDBOX_HOME}/.local/share",
     "XDG_RUNTIME_DIR": SANDBOX_HOME,  # .NET named mutexes (see above)
     "DOTNET_CLI_HOME": SANDBOX_HOME,
-    "NUGET_PACKAGES": f"{SANDBOX_HOME}/.nuget/packages",
     "DOTNET_NOLOGO": "1",
     "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
     "DOTNET_CLI_TELEMETRY_OPTOUT": "1",  # no telemetry call attempt, so no egress attempt
     "DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK": "1",
+    "MSBUILDDISABLENODEREUSE": "1",  # no resident build nodes (see above)
+    "UseSharedCompilation": "false",  # no resident Roslyn server (see above)
     "npm_config_cache": f"{SANDBOX_HOME}/.npm",
     "PIP_CACHE_DIR": f"{SANDBOX_HOME}/.cache/pip",
 }

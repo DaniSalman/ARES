@@ -114,6 +114,22 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   fails offline (`NU1301`, about 12 s per call, no NuGet cache in the image; not changed, no network).
   Record `after_xdg_runtime_dir_fix` in `labs/blue/V2_TOOLCHAIN_MEASUREMENT.json`; measurement fixtures
   now carry a valid `.sln` (before, dotnet found no project and exited 0). Commit e8ef05b.
+- 0.6 (2026-11-29) NuGet cache and build-server fix, all arms identical, no network/mount/protected-path
+  change, root still `--read-only`: (1) `SANDBOX_ENV` no longer sets `NUGET_PACKAGES`: the 0.5 override
+  hid the image's baked offline cache (`/opt/nuget/packages`), so every restore with a PackageReference
+  failed `NU1301` after 12 to 23 s; (2) `MSBUILDDISABLENODEREUSE=1` + `UseSharedCompilation=false`: resident
+  MSBuild nodes and the Roslyn server accumulated in the 2 GiB container and repeated edit-build cycles
+  slowed (10 to 36 s) then timed out (found while verifying; 6 cycles now 13 to 28 s, none slow); (3) a
+  case family's own MSBuild switch (skip a post-build generator tool that is not in the cache) is an `ENV` in
+  THAT family's private image (`~/Documents/ARES-private/images/`, documented in its Dockerfile; local image
+  re-tagged by an offline ENV-only layer, the old image kept as `:pre-skiptypegen-aa23045fcc27`). Verified
+  with `--network none`: restore, build and test of the case family's unit-test project exit 0 on every
+  repeat (1549 tests, 6 failures that are the project's own, toolchain-independent). Record
+  `after_nuget_cache_fix` in `labs/blue/V2_TOOLCHAIN_MEASUREMENT.json` (recommendation unchanged:
+  fast_fail_s 1.0, same family list); tests in `tests/eval/blue/test_sandbox_home.py`; erratum in
+  `labs/blue/REAL_PROGRESS.md`. OPEN: 6 failing tests in that unit-test project (check against the case
+  oracle's unit command); `RestoreSources`-style properties were not needed. Disclosure item for
+  `V2_PRECOMMIT.md` with 0.5/0.5b.
 - 6.4 (cdb0561) `src/ares/eval/blue/v2_order.py` + default-off `RunConfig.rotate_arms` in `run.py`,
   `labs/blue/tools/v2_preflight.py` (reads the amendment's `<!-- v2-run-pin: {...} -->` block, task 9.2),
   `tests/eval/blue/test_v2_preflight.py`, `test_v2_run_order.py`.
@@ -205,7 +221,8 @@ Checks at the end of this round: `ruff check` on `src tests labs configs` (jr.py
   design §11: one dev round fits the 6.00 cap, and 12 confirmatory cases do NOT fit 9.00 at the
   planning rates (about 11 complete cases): the user must decide before the amendment.
 - **Sandbox writable HOME (task 0.5) and dotnet (0.5b): DONE** (`XDG_RUNTIME_DIR=/tmp`, root still
-  read-only). See 0.5b above; offline NuGet package restore remains impossible by environment.
+  read-only). See 0.5b above. Task 0.6 then fixed the offline NuGet cache (the global override hid it) and
+  the resident build servers: offline restore, build and test work for a case family whose image carries a cache.
 
 ## Key paths
 

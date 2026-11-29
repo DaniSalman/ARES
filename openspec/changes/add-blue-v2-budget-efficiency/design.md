@@ -156,9 +156,17 @@ bisect (task 0.5b, `labs/blue/V2_TOOLCHAIN_MEASUREMENT.json`, `after_xdg_runtime
 the real cause: .NET's named mutexes keep their files under `$XDG_RUNTIME_DIR`, else under the
 passwd home (read-only `/root`, or no entry at all for the host uid), ignoring `$HOME`. Setting
 `XDG_RUNTIME_DIR=/tmp` (the same tmpfs, no new mount) fixes it for every arm; the root stays
-`--read-only`. A project with a NuGet package still cannot restore: the image has no package
-cache and the sandbox has no network (`NU1301`, about 12 s per call), which is the environment
-the arms are measured in, unchanged.
+`--read-only`. The first version also set `NUGET_PACKAGES` to an empty `/tmp` folder, which hid the
+offline package cache a dotnet image bakes at `/opt/nuget/packages` and made restore fail with
+`NU1301` (about 12 to 23 s per call); task 0.6 removed that override, so the image's own cache
+location stands, for every arm. A package-free project always worked; a project whose packages
+are in the image's cache now restores, builds and tests offline; a package that is in no cache
+still fails with `NU1301` (the public dotnet8 image carries no cache), which is the environment
+the arms are measured in. A case-specific build switch (an MSBuild property) is set in that case's
+own image, never in `SANDBOX_ENV`. Task 0.6 also sets `MSBUILDDISABLENODEREUSE=1` and
+`UseSharedCompilation=false` for every arm: resident MSBuild nodes and the Roslyn server
+accumulate in the 2 GiB container over repeated edit-build cycles until builds hang (measured);
+turning them off keeps every cycle at 9 to 28 s with no network, mount or memory change.
 
 ## 3. Arms, naming and isolation
 
