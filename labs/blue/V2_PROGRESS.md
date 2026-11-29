@@ -36,6 +36,13 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   `NotBuiltError` until 5.1/5.4); `tests/eval/blue/test_v2_registry.py`.
 - 1.5 `configs/blue/v2-study/{budget,ceilings}.yaml`, `tests/eval/blue/test_v2_study_budget.py`.
 
+- 2.1-2.3 `src/ares/blue/tools/guard.py` (normaliser, read-only classifier, family detector,
+  `Guard`, `guard_exec_tools` over `shell`/`run_tests`), tests `test_guard_parse.py`,
+  `test_guard_repeat.py`, `test_guard_family.py`; shared fakes `tests/blue/v2fakes.py`.
+- 2.4 `src/ares/blue/tools/edit_v2.py` (`noop_guard_edit_tools`), `test_edit_v2.py`.
+  Wiring of the wrapped tools into the arm is task 5.1 (`guard_exec_tools(ctx, tools, guard)` then
+  `noop_guard_edit_tools(...)` on the dict `toolkit(ctx)` returns, before `open_run`'s loop is built).
+
 ## Spend amendment (coordinator, from the user's DeepSeek balance of about 16 USD)
 
 Applied to the spec, `configs/blue/v2-study/budget.yaml` and the tests: per-run token ceiling
@@ -51,7 +58,7 @@ cases").
 
 ## Next
 
-2.x guard, 3.x graph and locating tools, 4.x delivery and recorder, 5.x arms, 6.x evaluation
+3.x graph and locating tools, 4.x delivery and recorder, 5.x arms, 6.x evaluation
 plumbing.
 
 ## Blockers and open items for the user

@@ -100,26 +100,26 @@
 
 ## 2. Fail-fast guard (`src/ares/blue/tools/guard.py`)
 
-- [ ] 2.1 Add the command normaliser, the read-only shell classifier and the
+- [x] 2.1 Add the command normaliser, the read-only shell classifier and the
       build-family detector (design §4.1, §4.3). Tests in
       `tests/blue/tools/test_guard_parse.py`: normalisation cases; read-only
       allowlist including `find -exec` and redirections classed NOT read-only; family
       detection after `cd x &&` and `env VAR=1` prefixes; a fuzz of 200 random
       commands never raises.
-- [ ] 2.2 Add the repeat guard core and wrap `shell` and `run_tests` (design §4.1,
+- [x] 2.2 Add the repeat guard core and wrap `shell` and `run_tests` (design §4.1,
       §4.2): epochs, the "same failure as call N" observation with the enveloped
       first output line, charged as one call, timeout exempt, fail-open on internal
       error. Tests in `tests/blue/tools/test_guard_repeat.py` against a fake sandbox
       that counts invocations: repeat is not executed; an `edit` resets; `ls` does
       not; timeout runs again; a thrown guard error runs the call; `guard: false` is
       identical to the frozen tools.
-- [ ] 2.3 Add the family rule and the unsupported-`run_tests` rule (design §4.3,
+- [x] 2.3 Add the family rule and the unsupported-`run_tests` rule (design §4.3,
       §4.4) with values from task 0.2. Tests in
       `tests/blue/tools/test_guard_family.py`: two instant identical failures close
       the family across edits and across arguments; a slow failure does not count; a
       different family is unaffected; first `run_tests` refusal is shown in full,
       second is short; appearing test config resets it.
-- [ ] 2.4 Add `src/ares/blue/tools/edit_v2.py`: the no-op edit and write
+- [x] 2.4 Add `src/ares/blue/tools/edit_v2.py`: the no-op edit and write
       rejection in front of the frozen `edit`/`write` (design §4.5). Tests in
       `tests/blue/tools/test_edit_v2.py`: `old == new`, byte-identical `write`, CRLF
       file, charged as a call, no protected-write count, epoch not advanced;
