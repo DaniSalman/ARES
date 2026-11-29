@@ -70,9 +70,9 @@ is **budget, not fix quality**:
 
 1. **The budget is loosened equally for every arm, the baseline included.** The
    binding limit becomes wall-clock time (1800 s, six times the longest REAL-JR
-   run of 301 s); the call count (300), the token count (3,000,000) and a per-run
-   USD ceiling (0.50 USD) are safety ceilings against runaway loops, set far above
-   expected use. This is a **new study regime**: it needs its own budget file and
+   run of 301 s); the call count (300), the token count (1,700,000) and a per-run
+   USD ceiling (0.50 USD) are safety ceilings against runaway loops (the token
+   ceiling is fixed by the user's spend balance at 1.7 times REAL-JR's). This is a **new study regime**: it needs its own budget file and
    its own pre-registration, and its runs never pool with REAL-JR's (the run
    record's budget hash differs). It is not a weakening: nobody is handicapped, and
    the artefact that discarded 13 correct fixes is removed for all arms alike.

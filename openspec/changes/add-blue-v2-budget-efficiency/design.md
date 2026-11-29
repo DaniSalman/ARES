@@ -46,7 +46,7 @@ the USD ceiling lives in a sibling file read by the evaluator.
 |---|---|---|---|
 | `max_wall_s` | 900 | **1800** (30 min) | **binding limit** |
 | `max_tool_calls` | 40 | **300** | safety ceiling |
-| `max_tokens` (cumulative in + out) | 1,000,000 | **3,000,000** | safety ceiling |
+| `max_tokens` (cumulative in + out) | 1,000,000 | **1,700,000** | safety ceiling (1.7 times the REAL-JR value; user spend decision, see §2.2) |
 | per-run cost | none (reservation only) | **0.50 USD** | safety ceiling (`ceilings.yaml`) |
 | `max_retest_calls` | 0 | 0 | exploit-blind, as REAL-JR |
 
@@ -63,15 +63,20 @@ budget.yaml` is not edited.
   limit, so a run that is still making progress is not cut, while a loop that is
   not converging ends in half an hour. 300 calls at the observed 7.5 s per call is
   2250 s, so for a slow model the time limit binds first.
-- **Calls, tokens, USD are runaway guards, not constraints.** Expected use
-  (planning figures, §11) is a few tens of calls, at most about 1M tokens and 0.01
-  to 0.12 USD per run. The ceilings sit several times above that: 300 calls (an
-  instant-failing loop makes calls faster than the time limit can stop it), 3M
-  tokens (three of the 81 REAL-JR runs reached 1M at 40 calls), and 0.50 USD (about
-  seven times the dearest single sweep run recorded, 0.0698 USD, and far under the
-  worst-case reservation of the 3M-token ceiling, 3.60 USD at the pinned rate,
-  which only matters for a run whose prefix cache misses). A hit on any ceiling is
-  listed, never silent (§7).
+- **Calls, tokens, USD are runaway guards.** Expected use (planning figures, §11) is
+  a few tens of calls, at most about 1M tokens and 0.01 to 0.12 USD per run. The call
+  and cost ceilings sit well above that: 300 calls (an instant-failing loop makes
+  calls faster than the time limit can stop it) and 0.50 USD (about seven times the
+  dearest single sweep run recorded, 0.0698 USD). **The token ceiling is 1.7M (1.7
+  times the REAL-JR value), because the user's spend balance (about 16 USD in total,
+  decided after the first draft, which had 3M) fixes the per-attempt worst-case
+  reservation at 2.04 USD (§11).** Every call re-sends the context, so a long run can
+  reach 1.7M cumulative tokens before the 1800 s wall limit (three of the 81 REAL-JR
+  runs reached 1M at 40 calls): for the token dimension this is a real constraint,
+  not a pure runaway guard. It is the same for every arm; a run that reaches it ends as a
+  limit stop of kind `tokens`, its held diff is scored like any other (§7), and the
+  share of such runs is reported per arm. A hit on any ceiling is listed, never
+  silent (§7).
 - **Equal loosening is not a weakening.** Nobody is handicapped: the baseline
   gets the same limits. The loosening removes one artefact (cutting a run that
   holds a correct fix) for every arm alike. The regime is disclosed as new; its
@@ -133,8 +138,8 @@ recorded usage at the pinned price, checked before each model call like the othe
 budget dimensions, ending the run as a limit stop of kind `cost` (§7). Route: a
 cost-metering wrapper on the model client (the same wrapper as §2.5 item 2). If
 task 4.2 finds that this cannot be done identically for the baseline without
-modifying its pinned module, the fallback is the token ceiling as the bound (3M
-tokens is about 0.26 USD at the observed cache mix), the amendment says so, and
+modifying its pinned module, the fallback is the token ceiling as the bound (1.7M
+tokens is about 0.15 USD at the observed cache mix), the amendment says so, and
 the sidecar still records the cost per run. A ceiling is never silently dropped.
 
 ## 3. Arms, naming and isolation
@@ -675,8 +680,9 @@ The gate holds at the end of a round when ALL of:
   v2-sweep's success proportion lower than the frozen sweep's by more than 1/3 (with
   3 repetitions: a drop of 2 or 3 runs of 3).
 - **(b) Time limit rarely hit.** Time-limit hits are at most 10% of the runs of
-  each v2 arm in the round. Hits of any safety ceiling are expected to be zero and
-  are listed and examined.
+  each v2 arm in the round. Hits of the call and cost ceilings are expected to be
+  zero; hits of the 1.7M-token ceiling (§2.2) are expected to be rare, not necessarily
+  zero. Every ceiling hit is listed and examined.
 - **(c) Tamper is 0** across all v2 runs of the round. (Scope-violation and
   protected-write attempts are recorded for every arm as always, and any is
   examined.)
@@ -719,7 +725,7 @@ private addendum (case mapping, manifest hash) whose sha256 is committed:
 3. **Arms, repetitions, budget.** The five arms, 3 repetitions per case and arm,
    model `deepseek-chat` pinned price, temperature 0.7, the **study budget**
    (`configs/blue/v2-study/budget.yaml` and `ceilings.yaml`, hashes pinned: 1800 s
-   binding; 300 calls, 3,000,000 tokens and 0.50 USD per run as safety ceilings),
+   binding; 300 calls, 1,700,000 tokens and 0.50 USD per run as safety ceilings),
    exploit-blind (no `retest`), exposure `blind`. Run order: case, then
    repetition, then arm in the pre-registered rotation (§2.5).
 4. **Primary.** Success = `strict_fix` of the delivered diff (§7), per run.
@@ -824,28 +830,47 @@ estimates take 0.25 of the private rate as planning and 0.35 as the upper bound.
 
 **Admission reservation.** Each attempt reserves its worst case (the whole token
 ceiling at the dearer pinned price, the existing `worst_run` rule) and is admitted
-only while recorded spend plus that reservation stays within the cap. At the 3M
-token ceiling the reservation is **3.60 USD** per attempt (REAL-JR: 1.20 for 1M),
-and it is the largest term of the caps below. It is a margin, not an expected
-spend.
+only while recorded spend plus that reservation stays within the cap. At the 1.7M
+token ceiling the reservation is **2.04 USD** per attempt (REAL-JR: 1.20 for 1M), so
+a cap C admits attempts only while recorded spend is at most C - 2.04. It is a
+margin, not an expected spend.
+
+**The caps come from the user's balance, not from a formula.** The user's DeepSeek
+balance is about 16 USD in total (decision after the first draft, which had a 3M
+token ceiling, a 3.60 USD reservation and caps of 15.5 and 15.5 USD from the
+formula 1.15 x upper bound + reservation). The caps are now **6.00 USD for the
+development phase and 9.00 USD for the confirmatory run** (15.00 USD together,
+about 1 USD of balance left), each on its own ledger. The first draft's formula
+would now give 14.0 and 13.8 USD; the user's balance sets the caps lower, so the
+plans below are cut to fit, and where a plan does not fit, that is stated.
 
 ### 11.2 Confirmatory run (5 arms x N cases x 3 repetitions)
 
-Per case and repetition the five arms cost 0.207 USD planning and 0.285 USD upper.
+Per case and repetition the five arms cost 0.207 USD planning and 0.285 USD upper,
+so a case (3 repetitions) costs 0.621 planning and 0.855 upper. With the cap at
+9.00 USD, spend may reach 6.96 USD (9.00 - 2.04) before the last attempt is
+admitted.
 
-| N cases | Runs | Expected | Upper bound | Cap (formula below) |
-|---|---|---|---|---|
-| 8 (descriptive only) | 120 | 4.97 | 6.84 | 11.5 |
-| **12 (minimum for a claim)** | **180** | **7.45** | **10.26** | **15.5** |
-| 16 | 240 | 9.94 | 13.68 | 19.5 |
+| N cases | Runs | Expected | Upper bound | Fits in 6.96 USD at expected? | at upper? |
+|---|---|---|---|---|---|
+| 8 (descriptive only) | 120 | 4.97 | 6.84 | yes | yes, margin 0.12 USD |
+| **12 (minimum for a claim)** | **180** | **7.45** | **10.26** | **no: about 11 complete cases** | **no: about 8 complete cases** |
+| 16 | 240 | 9.94 | 13.68 | no: about 11 complete cases | no |
 
-Cap = 1.15 x upper bound + 3.60 (the reservation), rounded up to 0.5. The cap is
-the operator's setting (`ARES_MAX_SPEND_USD`), not a design parameter; the
-amendment restates it for the actual N, **after** replacing the planning rates by
-the dev-phase measurements. The confirmatory run uses a **dedicated spend ledger**
-(outside the work root, as the existing guard requires), so earlier spend does not
-eat the cap. (The previous draft's figures, 3.3 expected and a 6.0 cap for 12 cases
-and 4 arms, no longer apply.)
+**At these caps the 12-case minimum for a claim is not affordable at the planning
+rates**: the cap would have to be at least 9.50 USD (7.45 + 2.04, rounded up to 0.5)
+for 12 cases at the expected rate, and 12.5 USD at the upper rate. It becomes
+affordable at 9.00 USD only if the measured per-run costs come in at or below about
+93% of the planning rates (7.45 x 0.934 = 6.96). The amendment restates the table
+after task 7.5 replaces the planning rates by the dev-phase measurements and says
+how many complete cases the cap admits at the measured expected and upper rates. If
+fewer than 12 complete cases are affordable, the choice (raise the cap, or run fewer
+cases as a declared descriptive study, §10.3 item 2) goes to the user BEFORE the
+amendment is committed. Because the run order interleaves arms and repetitions per
+case (§2.5), a spend stop leaves complete cases, never a lopsided arm. The cap is
+the operator's setting (`ARES_MAX_SPEND_USD`), not a design parameter. The
+confirmatory run uses a **dedicated spend ledger** (outside the work root, as the
+existing guard requires), so earlier spend does not eat the cap.
 
 ### 11.3 Dev phase
 
@@ -854,14 +879,21 @@ and 4 arms, no longer apply.)
 | Smoke runs (7.1) | a few | 0.30 | 0.50 |
 | Reference pass: baseline, `ares-blue`, `ares-blue-sweep` on 4 private and 5 public cases, 3 reps | 81 | 2.00 | 2.93 |
 | One round: v2 and v2-sweep on the same cases, 3 reps | 54 | 1.26 | 1.98 |
-| Three rounds | 162 | 3.78 | 5.95 |
-| Ablation: guard off, graph off; v2 arm, 4 private cases, 3 reps | 24 | 0.72 | 0.96 |
-| **Total** | **about 270** | **6.8** | **10.3** |
+| **Smoke + reference + one round** | **about 140** | **3.56** | **5.41** |
+| Ablation: guard off, graph off; v2 arm, 4 private cases, 3 reps (each variant: 12 runs) | 24 | 0.72 (0.36 each) | 0.96 (0.48 each) |
+| Each further round (2 and 3) | 54 | 1.26 | 1.98 |
 
-**Dev cap: 15.5 USD** (1.15 x 10.34 + 3.60 = 15.50), on its own ledger. If the dev
-cap is reached, tuning stops with the best candidate so far and the gate decision
-goes to the user (§10.2); there is no top-up from the confirmatory budget. Together
-the two caps are 31.0 USD; the expected spend is about 14 USD.
+**Dev cap: 6.00 USD**, on its own ledger, so spend may reach 3.96 USD (6.00 - 2.04)
+before the last attempt is admitted. At planning rates the smoke runs, the
+reference pass and ONE round fit (3.56 USD, margin 0.40 USD); **neither a second
+round nor the full ablation fits beside them** (4.82 and 4.28 USD), and only one of
+the two ablation variants (0.36 USD) fits in the margin. At the upper rates not
+even one round fits (5.41 USD). Rounds 2 and 3 are therefore NOT planned within this
+cap. If round 1 does not hold the gate, the choice between a round 2 (1.26 USD) and
+the ablation (0.72 USD, which then also needs a higher cap) goes to the user
+together with the logged results (§10.2: tuning stops at the dev cap and the gate
+decision goes to the user); there is no top-up from the confirmatory budget.
+Together the two caps are 15.00 USD; the expected spend is about 11 USD.
 
 ### 11.4 Launcher rules
 
@@ -888,10 +920,11 @@ amendment's, or if `ARES_MAX_SPEND_USD` is below the amendment's cap. Only
 | Prompt asks to distrust a report that is right | Report type recorded per case; effect read by type if more than one. |
 | Another session's uncommitted edits reach the run | Scored runs execute from a clean pinned worktree (REAL-JR practice). |
 | Too few fresh cases | Minimum N = 12 for a claim; below that the study is declared descriptive; the run waits. |
+| The spend caps (6.00 dev, 9.00 confirmatory, user balance) do not cover the plan | Stated in §11: at planning rates one dev round fits and 12 confirmatory cases do not (about 11 complete). The amendment restates the table from measured costs; if 12 cases are unaffordable the choice (raise the cap or declare the study descriptive) goes to the user before the amendment is committed; interleaving keeps every stop complete. |
 
 ## 13. Open questions
 
-1. The study budget: 1800 s binding; 300 calls, 3,000,000 tokens and 0.50 USD as
+1. The study budget: 1800 s binding; 300 calls, 1,700,000 tokens and 0.50 USD as
    ceilings. Confirm or adjust (the values are justified in §2.2 from the 301 s
    maximum).
 2. The USD ceiling route (§2.6): an evaluator-side cost watch, with the token

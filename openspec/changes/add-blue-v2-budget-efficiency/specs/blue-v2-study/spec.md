@@ -9,8 +9,11 @@ its own pre-registered files: `configs/blue/v2-study/budget.yaml`, which loads u
 the existing `Budget` schema, and `configs/blue/v2-study/ceilings.yaml`, which holds
 a per-run cost ceiling. The binding limit SHALL be wall-clock time per run, 1800
 seconds, justified from the longest observed REAL-JR run (301 seconds). The tool-call
-count (300), the cumulative token count (3,000,000) and the per-run cost (0.50 USD)
-SHALL be safety ceilings only, set well above expected use, to stop runaway loops.
+count (300), the cumulative token count (1,700,000) and the per-run cost (0.50 USD)
+SHALL be safety ceilings, to stop runaway loops, fixed by the user's spend decision
+(the token ceiling is 1.7 times the REAL-JR value, so a long run can reach it before
+the time limit; every such hit SHALL be a limit stop of kind `tokens`, delivered and
+reported like any other).
 The retest allowance SHALL be zero. The regime SHALL be identical for every arm,
 including `baseline-harness` and the frozen arms. It SHALL NOT replace or edit the
 REAL-JR budget file, and its runs SHALL carry a different budget hash from REAL-JR's
@@ -403,15 +406,22 @@ for the confirmatory run and for the development phase, each on a dedicated spen
 ledger outside the work root, using the existing admission rule (an attempt is
 admitted only while recorded spend plus its worst-case reservation stays within the
 cap). The worst-case reservation under the study budget SHALL be the whole token
-ceiling at the dearer pinned price (3.60 USD for 3,000,000 tokens). The
-confirmatory cap SHALL be computed as 1.15 times the upper-bound estimate plus that
-reservation, rounded up to 0.5 USD; the estimate SHALL use per-run costs measured in
-the development phase, with the planning rates of the design as the starting point.
-The development cap SHALL be fixed at 15.5 USD. The runs SHALL stop at the cap, keep
-every logged run, report the stop and not be retried; a development overspend SHALL
-NOT be topped up from the confirmatory budget. For 12 confirmatory cases and five
-arms the planning figures are an expected cost of about 7.5 USD, an upper bound of
-about 10.3 USD and a cap of 15.5 USD.
+ceiling at the dearer pinned price (2.04 USD for 1,700,000 tokens). The caps follow
+from the user's spend balance (about 16 USD in total) and SHALL be fixed at 6.00 USD
+for the development phase and 9.00 USD for the confirmatory run, so an attempt is
+admitted only while recorded spend is at most the cap minus 2.04 USD. The amendment
+SHALL state the expected and upper-bound estimates for the actual number of cases
+from per-run costs measured in the development phase (the planning rates of the
+design are the starting point), and the number of complete cases (3 repetitions in
+all five arms) the cap admits at each; if fewer than 12 complete cases are affordable
+at the measured expected rate, the choice to raise the cap or to run a declared
+descriptive study SHALL go to the user before the amendment is committed. The runs
+SHALL stop at the cap, keep every logged run, report the stop and not be retried; a
+development overspend SHALL NOT be topped up from the confirmatory budget. For 12
+confirmatory cases and five arms the planning figures are an expected cost of about
+7.5 USD and an upper bound of about 10.3 USD, which the 9.00 USD cap does not cover
+(it admits about 11 complete cases at the expected rate); one development round, not
+three, fits in the 6.00 USD cap.
 
 #### Scenario: Cap stops the run
 
@@ -432,9 +442,17 @@ about 10.3 USD and a cap of 15.5 USD.
 
 #### Scenario: Reservation follows the budget
 
-- **WHEN** the study budget's token ceiling is 3,000,000
-- **THEN** the per-attempt worst-case reservation used for admission and for the cap
-  formula is the one computed from that ceiling
+- **WHEN** the study budget's token ceiling is 1,700,000
+- **THEN** the per-attempt worst-case reservation used for admission and for the
+  cap's admitted spend is the one computed from that ceiling (2.04 USD)
+
+#### Scenario: A cap that cannot cover the planned cases
+
+- **WHEN** the measured per-run costs make 12 complete confirmatory cases unaffordable
+  within the cap
+- **THEN** the amendment says how many complete cases the cap admits and the user
+  decides, before the amendment is committed, whether to raise the cap or to run a
+  declared descriptive study
 
 ### Requirement: Privacy of private cases
 
