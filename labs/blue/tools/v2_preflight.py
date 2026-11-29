@@ -33,7 +33,10 @@ missing or different ``configs/blue/v2/frozen.json`` (task 8.1: v2 config, promp
 hashes); a differing arm config identity; a budget or ceilings hash that differs from the
 amendment's; an arm list that omits a frozen arm (or differs from the pinned rotation list); fewer
 than 12 validated fresh cases (or one that is exposed or in a dev run record); a spend cap below the
-amendment's.
+amendment's; a v2 arm with ``graph_extractor: auto`` whose environment lacks the pinned tree-sitter
+extra for a language of the study (optional pin key ``graph_languages``, default every tree-sitter
+language), where the graph would silently fall back to the regex extractor and find a different
+structure (QA, 2026-11-29); an installed tree-sitter package that differs from the pinned extra.
 """
 
 from __future__ import annotations
@@ -46,7 +49,9 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Mapping, Sequence
+import tomllib
+from collections.abc import Callable, Mapping, Sequence
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +60,8 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import v2_lint  # noqa: E402  (a sibling tool: the shared helpers of the study lints)
 
+from ares.blue.config import load_v2_config  # noqa: E402
+from ares.blue.tools.code_graph import ts_support  # noqa: E402
 from ares.eval.blue.arms import config_identity  # noqa: E402
 from ares.eval.blue.protocol import Budget, RemediationTask, budget_hash  # noqa: E402
 from ares.eval.blue.v2_order import run_order  # noqa: E402
@@ -79,6 +86,13 @@ PIN_BLOCK = re.compile(r"<!--\s*v2-run-pin:\s*(\{.*?\})\s*-->", re.DOTALL)
 SHA = re.compile(r"[0-9a-f]{40}")
 HEX8 = re.compile(r"[0-9a-f]{8}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
+# The languages the graph reads with tree-sitter (Python is read with ast, always), and the
+# distribution of the pinned ``graph`` extra that carries each one's grammar.
+GRAPH_LANGUAGES = ("javascript", "typescript", "tsx", "csharp", "java", "php")
+GRAPH_DISTRIBUTIONS = {
+    "javascript": "tree-sitter-javascript", "typescript": "tree-sitter-typescript",
+    "tsx": "tree-sitter-typescript", "csharp": "tree-sitter-c-sharp",
+    "java": "tree-sitter-java", "php": "tree-sitter-php"}
 REQUIRED_PIN_KEYS = ("amendment_commit", "run_commit", "arms", "config_identities", "budget_hash",
                      "budget_sha256", "ceilings_sha256", "spend_cap_usd", "repetitions",
                      "temperature", "model")
@@ -164,6 +178,11 @@ def check_pin_shape(pin: Mapping[str, Any]) -> list[str]:
     cs = pin.get("cases_sha256")
     if cs is not None and (not isinstance(cs, str) or not HEX64.fullmatch(cs)):
         problems.append("pin: cases_sha256 must be a sha256 (64 hex characters)")
+    langs = pin.get("graph_languages")
+    if langs is not None and (not isinstance(langs, list) or any(
+            lang not in (*GRAPH_LANGUAGES, "python") for lang in langs)):
+        problems.append(f"pin: graph_languages must be a list drawn from "
+                        f"{[*GRAPH_LANGUAGES, 'python']}")
     return problems
 
 
@@ -381,6 +400,74 @@ def check_frozen_file(git: Git, repo: Path = REPO_ROOT, frozen_path: Path | None
     return problems
 
 
+def _graph_pins(repo: Path) -> dict[str, str]:
+    """``distribution -> exact version`` of the pinned ``graph`` extra in ``pyproject.toml``."""
+    data = tomllib.loads((repo / "pyproject.toml").read_text(encoding="utf-8"))
+    pins: dict[str, str] = {}
+    for spec in data["project"]["optional-dependencies"]["graph"]:
+        name, _, version = spec.partition("==")
+        pins[name.strip()] = version.strip()
+    return pins
+
+
+def check_graph_extractor(
+    pin: Mapping[str, Any], repo: Path = REPO_ROOT, *,
+    available: Callable[[str], bool] = ts_support.available,
+    installed: Callable[[str], str | None] | None = None,
+) -> list[str]:
+    """No v2 arm may silently fall back to the regex extractor. A v2 arm with the graph on and
+    ``graph_extractor: auto`` reads every non-Python language with tree-sitter when the pinned
+    ``graph`` extra is installed and with the lexical (regex) extractor, which finds different
+    structure and is slow on large files, when it is not. Nothing else records the difference
+    before the run, so each language of the study (the pin's ``graph_languages``, default every
+    tree-sitter language) must have a working grammar, at the version the extra pins. A config
+    that says ``graph_extractor: regex`` is a deliberate choice, already part of the arm's pinned
+    configuration identity, and passes."""
+    languages = [lang for lang in pin.get("graph_languages", GRAPH_LANGUAGES) if lang != "python"]
+    needs = []
+    problems: list[str] = []
+    for arm in pin["arms"]:
+        if arm not in V2_STUDY_ARMS:
+            continue
+        try:
+            cfg = load_v2_config(repo / "configs" / "blue" / "v2" / f"{arm}.yaml")
+        except Exception as exc:  # noqa: BLE001 - config_identity reports the same file
+            problems.append(f"{arm}: the configuration cannot be loaded ({exc})")
+            continue
+        if cfg.graph and cfg.graph_extractor == "auto":
+            needs.append(arm)
+    if not needs or not languages:
+        return problems
+    where = ", ".join(needs)
+    fix = ('install the pinned extra into the run environment (pip install -e ".[graph]") or '
+           "pin graph_extractor: regex in the arm configuration before the freeze")
+    missing = [lang for lang in languages if not available(lang)]
+    if missing:
+        problems.append(
+            f"graph_extractor is 'auto' for {where} but no working tree-sitter grammar for "
+            f"{', '.join(missing)}: the graph would silently fall back to the regex extractor "
+            f"for those languages; {fix}")
+        return problems
+    try:
+        pinned = _graph_pins(repo)
+    except (OSError, KeyError, ValueError) as exc:
+        return [*problems, f"pyproject.toml: the pinned graph extra cannot be read ({exc})"]
+    get = installed or _installed_version
+    for dist in sorted({"tree-sitter", *(GRAPH_DISTRIBUTIONS[lang] for lang in languages)}):
+        have, want = get(dist), pinned.get(dist)
+        if want is not None and have != want:
+            problems.append(f"{dist} {have or 'is not installed'} here, the pinned graph extra "
+                            f"says =={want}: the graph would differ from the pinned one; {fix}")
+    return problems
+
+
+def _installed_version(dist: str) -> str | None:
+    try:
+        return metadata.version(dist)
+    except metadata.PackageNotFoundError:
+        return None
+
+
 def check_arm_list(arms: Sequence[str], pin: Mapping[str, Any], *, ordered: bool = True,
                    what: str = "the arm list") -> list[str]:
     """The five study arms, each once (the frozen arms included), in the pinned rotation order."""
@@ -481,6 +568,7 @@ def preflight(
     settings: Mapping[str, Any] | None = None, run_config: Any = None,
     repo: Path = REPO_ROOT, pins_file: Path | None = None, exposed: set[str] | None = None,
     frozen_path: Path | None = None, frozen_offer: Any = None,
+    graph_available: Callable[[str], bool] = ts_support.available,
 ) -> list[str]:
     """Every precondition of a confirmatory launch; the list of reasons to refuse (empty: go)."""
     problems = check_pin_shape(pin)
@@ -497,6 +585,7 @@ def preflight(
     except RuntimeError as exc:
         problems.append(f"check_frozen_file: {exc}")
     problems += check_arm_list(arms, pin)
+    problems += check_graph_extractor(pin, repo, available=graph_available)
     problems += check_config_identities(pin, settings if settings is not None
                                         else default_settings(pin, repo))
     problems += check_study_files(pin, repo)

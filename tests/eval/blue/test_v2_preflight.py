@@ -511,7 +511,8 @@ def test_retest_in_the_tool_set_is_refused() -> None:
 
 
 def _go(repo: Path, amendment: str, run: str, **kw: Any) -> list[str]:
-    pin = good_pin(amendment, run, **kw.pop("pin_over", {}))
+    # the graph extractor has its own tests below; these ones do not depend on the extra
+    pin = good_pin(amendment, run, **{"graph_languages": ["python"], **kw.pop("pin_over", {})})
     frozen = repo.parent / "frozen.json"
     frozen.write_text(json.dumps(good_frozen(amendment)))
     args: dict[str, Any] = {"git": pre.Git(repo), "arms": ARMS, "validated_ids": FRESH,
@@ -546,6 +547,117 @@ def test_a_malformed_pin_stops_before_anything_else(repo3: tuple[Path, str, str]
         "pin: missing 'arms'"]
 
 
+# --- the graph must not silently fall back to the regex extractor -----------------------------
+
+
+def _graph_pin(**over: Any) -> dict[str, Any]:
+    return good_pin("a" * 40, "b" * 40, **over)
+
+
+def _pinned_versions() -> dict[str, str]:
+    return pre._graph_pins(REPO_ROOT)  # type: ignore[no-any-return]
+
+
+def test_with_the_pinned_extra_installed_the_graph_check_passes() -> None:
+    """Hermetic: every grammar available, every package at its pinned version."""
+    pins = _pinned_versions()
+    assert pre.check_graph_extractor(_graph_pin(), REPO_ROOT, available=lambda _lang: True,
+                                     installed=pins.get) == []
+
+
+def test_this_environments_own_tree_sitter_is_judged_by_the_same_check() -> None:
+    """The real check, with whatever is installed here: it passes exactly when the pinned extra is
+    (the suite runs both ways: with the extra it passes, without it names the missing grammars)."""
+    from ares.blue.tools.code_graph import ts_support
+
+    problems = pre.check_graph_extractor(_graph_pin(), REPO_ROOT)
+    complete = all(ts_support.available(lang) for lang in pre.GRAPH_LANGUAGES)
+    if complete:
+        assert not any("silently fall back" in p for p in problems), problems
+    else:
+        assert any("silently fall back" in p for p in problems), problems
+
+
+def test_a_missing_grammar_is_refused_naming_the_languages_and_the_fix(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from ares.blue.tools.code_graph import ts_support
+
+    monkeypatch.setattr(ts_support, "_PARSERS", dict.fromkeys(
+        (*ts_support.GRAMMARS, "tsx"), None))  # as if the extra were not installed
+    problems = pre.check_graph_extractor(_graph_pin(), REPO_ROOT)
+    assert len(problems) == 1
+    text = problems[0]
+    assert "ares-blue-v2, ares-blue-v2-sweep" in text and "silently fall back" in text
+    for lang in pre.GRAPH_LANGUAGES:
+        assert lang in text
+    assert "pip install" in text and "graph_extractor: regex" in text
+
+
+def test_only_the_languages_of_the_study_are_required() -> None:
+    only_php = lambda lang: lang == "php"  # noqa: E731
+    pins = _pinned_versions()
+    ok = pre.check_graph_extractor(_graph_pin(graph_languages=["php", "python"]), REPO_ROOT,
+                                   available=only_php, installed=pins.get)
+    assert ok == []
+    bad = pre.check_graph_extractor(_graph_pin(graph_languages=["php", "java"]), REPO_ROOT,
+                                    available=only_php, installed=pins.get)
+    assert len(bad) == 1 and "for java:" in bad[0] and "php" not in bad[0].split("for ")[-1]
+    assert pre.check_graph_extractor(_graph_pin(graph_languages=["python"]), REPO_ROOT,
+                                     available=lambda _l: False) == []
+
+
+def test_an_installed_package_that_differs_from_the_pinned_extra_is_refused() -> None:
+    pins = _pinned_versions()
+    old = {**pins, "tree-sitter-java": "0.23.4"}
+    gone = {k: v for k, v in pins.items() if k != "tree-sitter-php"}
+    for installed, dist in ((old, "tree-sitter-java 0.23.4"), (gone, "tree-sitter-php is not")):
+        problems = pre.check_graph_extractor(_graph_pin(), REPO_ROOT, available=lambda _l: True,
+                                             installed=installed.get)
+        assert len(problems) == 1 and dist in problems[0] and "==" in problems[0], problems
+
+
+def _repo_with_arm_configs(tmp: Path, **fields: Any) -> Path:
+    repo = tmp / "r"
+    (repo / "configs/blue/v2").mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "pyproject.toml", repo / "pyproject.toml")
+    for arm in pre.V2_STUDY_ARMS:
+        cfg = yaml.safe_load((REPO_ROOT / f"configs/blue/v2/{arm}.yaml").read_text("utf-8"))
+        cfg.update(fields)
+        (repo / f"configs/blue/v2/{arm}.yaml").write_text(yaml.safe_dump(cfg), "utf-8")
+    return repo
+
+
+def test_a_deliberate_regex_extractor_or_no_graph_needs_no_grammar(tmp_path: Path) -> None:
+    for i, fields in enumerate(({"graph_extractor": "regex"}, {"graph": False})):
+        repo = _repo_with_arm_configs(tmp_path / str(i), **fields)
+        assert pre.check_graph_extractor(_graph_pin(), repo, available=lambda _l: False) == []
+    repo = _repo_with_arm_configs(tmp_path / "auto")
+    assert pre.check_graph_extractor(_graph_pin(), repo, available=lambda _l: False) != []
+
+
+def test_an_unreadable_arm_config_or_pin_list_is_a_problem_not_a_pass(tmp_path: Path) -> None:
+    repo = _repo_with_arm_configs(tmp_path)
+    (repo / "configs/blue/v2/ares-blue-v2.yaml").write_text("arm: ares-blue-v2\nmodel: x\n")
+    problems = pre.check_graph_extractor(_graph_pin(), repo, available=lambda _l: True,
+                                         installed=_pinned_versions().get)
+    assert len(problems) == 1 and problems[0].startswith("ares-blue-v2: the configuration")
+    assert pre.check_pin_shape(_graph_pin(graph_languages=["cobol"])) != []
+    assert pre.check_pin_shape(_graph_pin(graph_languages="php")) != []
+    assert pre.check_pin_shape(_graph_pin(graph_languages=["php", "python"])) == []
+
+
+def test_the_preflight_refuses_a_launch_whose_graph_would_fall_back(
+        repo3: tuple[Path, str, str]) -> None:
+    pytest.importorskip("minisweagent")
+    repo, amendment, run = repo3
+    problems = _go(repo, amendment, run, pin_over={"graph_languages": ["java", "csharp"]},
+                   graph_available=lambda _lang: False)
+    assert any("silently fall back to the regex extractor" in p for p in problems), problems
+    quiet = _go(repo, amendment, run, pin_over={"graph_languages": ["python"]},
+                graph_available=lambda _lang: False)
+    assert not any("graph_extractor" in p for p in quiet), quiet  # Python needs no grammar
+
+
 # --- the command line --------------------------------------------------------------------
 
 
@@ -563,7 +675,7 @@ def test_the_check_command_in_a_real_flow(tmp_path: Path, capsys: pytest.Capture
     reads the pin from the newer ref."""
     pytest.importorskip("minisweagent")
     repo, amendment, run = make_repo(tmp_path, files=CONFIG_FILES)
-    pin = good_pin(amendment, run)
+    pin = good_pin(amendment, run, graph_languages=["python"])  # no dependence on the extra here
     # the copy's file hashes equal the real ones (the pin was built from the real files)
     (repo / pre.AMENDMENT).write_text(
         f"# amendment\n\n## Amendment run pin\n<!-- v2-run-pin: {json.dumps(pin)} -->\n")
