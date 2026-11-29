@@ -8,7 +8,14 @@ cases:
   - {id: pc-50031068, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-b7d1e0c9, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-1bf24869, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-4a7c0e35, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-0dc789cb, corpus: C-priv, split: dev, exposure_tier: unseen}
   - {id: pc-d34dc4f7, corpus: C-priv, split: dev, exposure_tier: unseen}
   - {id: pc-88e41d55, corpus: C-priv, split: dev, exposure_tier: unseen}
   - {id: pc-666fa609, corpus: C-priv, split: dev, exposure_tier: unseen}
+  - {id: pc-c37095cc, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-279123a2, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-3c1d9f7a, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-6672baf7, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-c64e0481, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-597bd609, corpus: C-priv, split: test, exposure_tier: unseen}
