@@ -21,9 +21,16 @@ Local only: no model, no push. Live checks ran in the sandbox images with `--net
    over 1,000 characters (a pure function of the content, so the digest is unchanged in kind).
    Tests in `tests/blue/tools/test_code_graph_lexical.py`.
 
+## Resolved by Coder 3 (2026-11-29, see V2_PROGRESS.md)
+
+The three entries below marked FIXED were open design decisions in this note: the missing tree-sitter
+extra (installed, and the preflight refuses a silent regex fallback), the pipe masking (output
+signatures, command untouched) and the slow NuGet failure (an error signature closes the family; no
+duration knob). The rest stay open.
+
 ## Open (not fixed, design decisions)
 
-- HIGH (environment). The main `.venv` does NOT have the `graph` extra (tree-sitter): there,
+- FIXED. HIGH (environment). The main `.venv` did NOT have the `graph` extra (tree-sitter): there,
   `graph_extractor: auto` falls back to the regex extractor for every non-Python language, which
   finds different structure and is slow on large files. Nothing in `v2_preflight`, the freeze or
   the pre-registration pins checks it; the diagnostics note records the extractor per run only
@@ -34,13 +41,13 @@ Local only: no model, no push. Live checks ran in the sandbox images with `--net
   30 s; 2000 routes: 5 s); multi-file scaling is fine (1200 files, 31k nodes: 11.5 s). Not
   bounded; realistic apps are far below.
 
-- MEDIUM. The repeat guard never fires on `cmd | tail -N` / `cmd | head -N`: bash returns the
+- FIXED. MEDIUM. The repeat guard never fired on `cmd | tail -N` / `cmd | head -N`: bash returns the
   last stage's status (0). Live: `dotnet build 2>&1 | tail -5` twice ran twice (6 s each).
   The normaliser strips the trim pipe but the recorded exit code is tail's. The unit tests
   script the exit code directly, so they do not show it. A fix needs a design choice (for
   example treat a trim-piped call whose output equals an earlier call's, in the same epoch,
   as a repeat), because the guard must not rewrite commands (no `set -o pipefail`).
-- MEDIUM. dotnet restore with a PackageReference fails offline, NU1301, 5.6 to 6.4 s here (12 s
+- FIXED. MEDIUM. dotnet restore with a PackageReference fails offline, NU1301, 5.6 to 6.4 s here (12 s
   in the note): above `fast_fail_s`, never a family. Only identical repeats are stopped.
 - LOW. Time-dependent failures (a server still starting, a flaky test) are treated as
   deterministic: an identical retry with only read-only calls between is refused.

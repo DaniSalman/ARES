@@ -21,7 +21,7 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   `dotnet msbuild mvn gradle go cargo make`; `pytest tox npm pnpm yarn` are NOT in it (an
   edit can change their failures, so the family rule would be a false positive: spec
   deviation, see below). `fast_fail_s` measured max 0.24 s (recommended 0.5), kept at the
-  design's 1.0; `family_threshold` 2.
+  design's 1.0 (the knob was removed later, see Coder 3); `family_threshold` 2.
 - 0.3 held-out register: `labs/blue/heldout_cases.yaml` (DEFAULT, `confirmed: false`),
   `tests/blue/test_heldout_isolation.py`.
 
@@ -122,10 +122,11 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   The loader `load_runstats_config` lives in `v2_runstats.py`. `tests/eval/blue/test_v2_cli_patch.py`
   applies the patch to that blob and runs the flag path on stubs (and against the real cli.py once
   applied). The other session has since committed cli.py (31a5563): `git apply --check` passes now.
-  TO DO by the coordinator: `git apply labs/blue/v2_cli.patch`, then ruff, mypy and
-  `tests/eval/blue/test_run_eval.py`, commit.
-- 8.1 tooling (no frozen.json): `labs/blue/tools/v2_freeze.py` (`write` refuses unless the last dev-log
-  round block has `"gate_held": true`, `check_freeze` passes, the tree is clean and no freeze exists;
+  APPLIED (Coder 3, 7abff17): `src/ares/cli.py` had no uncommitted changes; ruff, mypy and
+  `test_v2_cli_patch.py` + `test_run_eval.py` pass.
+- 8.1 tooling (no frozen.json): `labs/blue/tools/v2_freeze.py` (`write` refuses unless the gate computed by
+  `v2_gate.py` holds (see Coder 3 below; a `"gate_held"` flag is no longer read), `check_freeze` passes,
+  the tree is clean and no freeze exists;
   `verify` recomputes the v2 config, prompt, tool-schema, budget and ceilings hashes), the preflight's
   `check_frozen_file`, `tests/blue/test_v2_frozen.py`. `frozen.json` is written only after the live
   dev gate (7.x).
@@ -143,17 +144,57 @@ is NOT affordable as things stand: the user decides (raise the cap or a declared
 study) before the amendment is committed (spec scenario "A cap that cannot cover the planned
 cases").
 
+## Coder 3 (2026-11-29): the eight review findings, all fixed and committed
+
+1. Guard family rule keyed on an error SIGNATURE, not duration (fbc2f52): `command-not-found` (exit 127 or
+   `cmd: command not found` naming the toolchain itself, or a bare 127 when it was the only command),
+   `NU1301`, `NETSDK1004`, `missing-sdk`, `read-only-filesystem`, `no-network`; 2 identical signatures of one
+   family close it; model-caused errors (CS1002, failing tests) never count. `fast_fail_s` is GONE from
+   `V2Config`, the guard and the yaml files (a stale key is rejected). Signatures that depend on the project
+   (NU1301, NETSDK1004, no-network) reopen the family once after the next successful edit/write. FAMILIES is a
+   wider list (dotnet, npm, pytest ... are candidates again; only a signature closes). Residual false positive:
+   `dotnet build --no-restore` twice (NETSDK1004) closes dotnet until an edit (design 4.3). Spec, design 4.3,
+   tasks 1.1/2.3 and the proposal were updated to match.
+2. Pipe masking (same commit): for a command whose status can be hidden (an unquoted `|`, `;` or line
+   break, no here-document) the guard also reads the OUTPUT for a failure signature (`Build FAILED`, `error
+   CS`, `command not found`, traceback, `N failed`, `npm ERR!`...). The command, its exit code and its output
+   are untouched. Limit: a failure whose text is not on the list stays invisible behind a pipe.
+3. tree-sitter (fa29bdb): the pinned extra (tree-sitter 0.27.0 plus five grammars) is INSTALLED in `.venv`.
+   `v2_preflight.check_graph_extractor` refuses a launch whose arm has `graph_extractor: auto` and a missing
+   grammar for a language of the study (pin key `graph_languages`, default every tree-sitter language) or an
+   installed package that differs from the pinned extra. Tests pass WITH the extra and WITHOUT it (checked
+   by blocking `import tree_sitter`: 4 skips, all else passes). THE AMENDMENT'S PIN BLOCK SHOULD LIST
+   `graph_languages` (task 9.2); omitted, every language must be installed.
+4. CLI patch (7abff17): applied; cli.py had no uncommitted changes.
+5. Freeze gate (eedc45b): `labs/blue/tools/v2_gate.py` computes parts (a) to (e) from the run data
+   (per-case strict_fix vs the frozen sweep; time-limit hits from the sidecar, a missing row is an error;
+   tamper from the records; the v2 tool tests run in one pytest call; rounds counted from the dev log).
+   `v2_freeze.py write` uses it; `frozen.json` records the aggregates (no case ids). A `gate_held` flag in a
+   round block is not read, and a block that claims it over data that does not hold it is reported. CLI:
+   `v2_gate.py --dev-runs DIR...`.
+6. `resolved_elsewhere` (2646934): the cited line must be a real code change (`changed_line_kind` in
+   `v2_sweep.py`): not a comment or blank line, not a whitespace-only or comment-only edit, not a hunk context
+   line. A pure deletion can only be cited by the removed line's old number when that number is not also an
+   unchanged line of the edited file (conservative). The frozen `sweep.py` is untouched.
+7. `real_analysis.py` (9126c06): the v2 study (`StudySpec.requires_sidecar`) raises `MissingSidecarError`
+   (and `main_v2` prints REFUSED, exit 2) when the sidecar is missing or lacks a run; no fallback to the arm's
+   `budget_exhausted`. REAL-JR is unchanged.
+8. Isolation lint (f5f5996): every non-`test_` helper under `tests/blue` (v2fakes, v2kit, graph_expected,
+   conftests, fakes), `real_analysis.py`, the patch and the shared modules the change extended are scanned.
+
+Checks at the end of this round: `ruff check` on `src tests labs configs` (jr.py excluded: not ours), mypy
+`src/ares`, `openspec validate --all --strict`, `tests/blue` (all pass, with and without the extra),
+`tests/eval/blue` (the same 19 pre-existing failures only).
+
 ## Next (handoff, exact order)
 
-1. Coordinator: apply `labs/blue/v2_cli.patch` (see above) now that cli.py is committed.
+1. (done) the CLI patch is applied (7abff17).
 2. Everything left needs the user or live runs: 0.4 (private; fresh-case count), 7.1-7.5 (dev ledger
    approval, 6.00 USD cap, live), 8.1 `frozen.json` (after the gate: `v2_freeze.py write`), 9.1
    `V2_PRECOMMIT.md` (disclose 0.5/0.5b, the spend consequence of design 11, the pin block of 9.2),
    9.2, 10.x, 11.1.
-3. Open design question for the user (not decided): after 0.5b `dotnet` is a SLOW environment failure
-   (about 12 s per restore/build/test with a NuGet package, NU1301), not an instant one, so the guard's
-   family rule (`fast_fail_s` 1.0) no longer covers it; the repeat guard still stops identical repeats.
-   Whether the family rule should recognise the NU1301 signature is a design change.
+3. (resolved by Coder 3) the family rule now recognises NU1301 and the other environment signatures; there
+   is no duration knob. For 9.2: list `graph_languages` in the pin block.
 4. Before the end: the FULL suite once, `ruff check .` (only the other session's `jr.py` may fail),
    `mypy src/ares`, `openspec validate --all --strict`.
 
@@ -189,7 +230,7 @@ pathspec commits (e8ef05b, cdb0561, 2f1e4bb and the 8.1-tooling commit that carr
 
 ## Blockers and open items for the user
 
-- CLI hook: patch written (`labs/blue/v2_cli.patch`), not applied (the coordinator applies it).
+- CLI hook: applied (7abff17).
 - 0.3: the user has not yet confirmed the held-out register (default applies).
 - 0.4 (private): fresh-case supply count is the user's to report.
 - Tasks 7.x, 8.1, 9.x, 10.x, 11.1 need scored or LLM runs, a held gate or the fresh cases:
@@ -197,10 +238,8 @@ pathspec commits (e8ef05b, cdb0561, 2f1e4bb and the 8.1-tooling commit that carr
 
 ## Spec deviations (so far)
 
-- Guard family list trimmed to environment-bound toolchains by the 0.2 measurement (design
-  §4.3 lists `npm pnpm yarn pytest tox` too; open question 3 and task 0.2 allow the list to
-  change from the measurement).
-- QA 2026-11-29: `dotnet` removed from the guard's family list (it runs since 0.5b; two fast
-  compile errors closed it live, then a build that would pass was refused); `normalise_command`
-  keeps line-leading indentation (a here-document script differing only in indentation is a
-  different command). See labs/blue/V2_QA_NOTES.md.
+- Guard family rule: first a trimmed duration rule (0.2 measurement), then (QA 2026-11-29) `dotnet` removed
+  after two fast compile errors closed it live; SUPERSEDED by Coder 3: the rule is keyed on environment
+  error signatures (design 4.3), the list is wide, a duration decides nothing. `normalise_command` keeps
+  line-leading indentation (a here-document script differing only in indentation is a different command).
+  See labs/blue/V2_QA_NOTES.md.
