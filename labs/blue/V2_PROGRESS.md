@@ -154,10 +154,10 @@ outside the repo): `.../scratchpad/venv-ts`.
 
 ## Known failing tests that are NOT v2 (do not chase)
 
-`pytest tests/eval/blue` shows 19 failures (test_corpus, test_cases, test_htb_cases, test_exposure_tiers,
-test_private_registry, test_champion_frozen): they come from the other session's uncommitted
-`labs/blue/manifest.yaml` / private-case edits (test_champion_frozen also fails on the pristine
-base commit). Every v2 test passes, in its own directory run and in the full run.
+`pytest tests/eval/blue` shows 19 failures (test_corpus, test_cases, test_htb_cases,
+test_exposure_tiers, test_private_registry, test_champion_frozen). The same 19 fail on a clean
+checkout of the base commit ca8d55f (measured), so they predate this change. Every v2 test
+passes, in its own directory run and in the full run.
 
 ## Uncommitted state
 
