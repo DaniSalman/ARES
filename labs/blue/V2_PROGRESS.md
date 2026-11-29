@@ -43,6 +43,21 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   Wiring of the wrapped tools into the arm is task 5.1 (`guard_exec_tools(ctx, tools, guard)` then
   `noop_guard_edit_tools(...)` on the dict `toolkit(ctx)` returns, before `open_run`'s loop is built).
 
+- 3.1 `src/ares/blue/tools/read_many.py`, `test_read_many.py`.
+- 3.2-3.7 graph core `src/ares/blue/tools/code_graph/` (`model`, `facts`, `roles`, `conventions`,
+  `build`, `queries`, `extract_python` (ast), `ts_collect` (tree-sitter, lazy via `ts_support`),
+  `extract_lexical` (regex fallback)). Synthetic fixtures `tests/blue/fixtures/graph_core/`
+  (app, siblings, csharp, java, ts, php), expected sets `tests/blue/graph_expected.py`, helpers in
+  `tests/blue/v2fakes.py`. Tests `test_code_graph_{core,python,lexical,ts,csharp,java,php}.py`.
+  tree-sitter is the pinned extra `graph` in `pyproject.toml`; the suite passes WITHOUT it (4
+  tests skip, `tree_sitter_installed()` guard) and WITH it (a scratch venv; 923 passed). The
+  no-extra path is also tested with the extra installed via `block_tree_sitter`.
+  Open question 4 decided (3.7): PHP uses the same tree-sitter walker (the grammar is a cheap
+  binary wheel), the lexical extractor otherwise.
+- 3.8-3.11 `src/ares/blue/tools/graph_query.py` (find, neighbors, routes_touching,
+  unguarded_routes, siblings, outline), tests `test_graph_query_*.py`.
+- 3.12 `src/ares/blue/tools/repo_map.py`, `test_repo_map.py`.
+
 ## Spend amendment (coordinator, from the user's DeepSeek balance of about 16 USD)
 
 Applied to the spec, `configs/blue/v2-study/budget.yaml` and the tests: per-run token ceiling

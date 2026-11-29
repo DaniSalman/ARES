@@ -132,7 +132,7 @@
       (missing, directory, `../escape`, symlink escape); shared cap with a
       continuation marker; `spotlight` envelope; `stripped-first` raw-read
       recording per item; exactly one call charged; 9 items refused.
-- [ ] 3.2 Add the graph core in `src/ares/blue/tools/code_graph/` (`model.py`,
+- [x] 3.2 Add the graph core in `src/ares/blue/tools/code_graph/` (`model.py`,
       `build.py`, `roles.py`): the closed node and edge kinds with evidence and
       confidence, the file reader through the tool layer (`ToolContext`, the
       `search` skip rules and size caps), caps, partial and unavailable states,
@@ -146,7 +146,7 @@
       route-map modules, its builder takes only the workspace handle, and two
       workspaces differing only in an oracle-like file OUTSIDE the workspace have
       equal digests.
-- [ ] 3.3 Add the stdlib lexical (regex) extractor
+- [x] 3.3 Add the stdlib lexical (regex) extractor
       (`code_graph/extract_lexical.py`) and the Python extractor (`extract_python.py`,
       stdlib `ast`: Flask and FastAPI routes and `Depends` guards, Django `urls.py`,
       SQLAlchemy models, pydantic models, `execute(` sites, ownership guards) (design
@@ -155,30 +155,30 @@
       produced; the ownership guard is created only for a principal-versus-owner
       comparison or principal-filtered query; lexical edges are `lexical`; an
       unindexed language is reported, not guessed.
-- [ ] 3.4 Add the pinned optional extra `graph` in `pyproject.toml` (tree-sitter and
+- [x] 3.4 Add the pinned optional extra `graph` in `pyproject.toml` (tree-sitter and
       the TypeScript/JavaScript grammar, exact versions) with lazy imports, and the
       TypeScript/JavaScript extractor (`extract_ts.py`: Express and Fastify chains,
       NestJS `@UseGuards`, TypeORM/Sequelize/Mongoose, `.query(`/`.find*(` sites).
       Tests in `tests/blue/tools/test_code_graph_ts.py`: the fixture's expected edge
       set; with the extra missing the language falls back to `lexical` and the arm
       still runs.
-- [ ] 3.5 Add the C# extractor (`extract_csharp.py`: `[ApiController]`, `[Route]`,
+- [x] 3.5 Add the C# extractor (`extract_csharp.py`: `[ApiController]`, `[Route]`,
       `[Http*]`, minimal-API `Map*` with `.RequireAuthorization()`, `[Authorize]`,
       EF Core `DbContext`/`DbSet<T>`, services and repositories, dto-to-entity
       mapping). Tests in `tests/blue/tools/test_code_graph_csharp.py`: the fixture's
       expected edge set; fallback when the extra is missing.
-- [ ] 3.6 Add the Java extractor (`extract_java.py`: Spring `@RestController` and
+- [x] 3.6 Add the Java extractor (`extract_java.py`: Spring `@RestController` and
       `@*Mapping`, `@Service`, `@Repository`, JPA `@Entity` and `JpaRepository<T,ID>`,
       `@PreAuthorize`/`@Secured`, `SecurityFilterChain` as a `config` node with the
       "guards unresolved" signal). Tests in
       `tests/blue/tools/test_code_graph_java.py`: the fixture's expected edge set;
       unresolved config-level security is signalled; fallback when the extra is
       missing.
-- [ ] 3.7 Add the PHP extractor where cheap (`extract_php.py`: Laravel `Route::*` with
+- [x] 3.7 Add the PHP extractor where cheap (`extract_php.py`: Laravel `Route::*` with
       `->middleware(...)`, controllers, Eloquent models, FormRequests): tree-sitter if
       its grammar is cheap to pin, else regex only, and record the decision in design
       open question 4. Tests in `tests/blue/tools/test_code_graph_php.py`.
-- [ ] 3.8 Add `src/ares/blue/tools/graph_query.py` with the shared plumbing (kind
+- [x] 3.8 Add `src/ares/blue/tools/graph_query.py` with the shared plumbing (kind
       dispatch, caps and ordering with the omitted count, confidence and `index:
       partial` marking, `[protected]` marking, path confinement, `spotlight`
       envelope, one call charged, never labelling a vulnerability) and the `find`,
@@ -187,21 +187,21 @@
       `test_graph_query_neighbors.py` and `test_graph_query_outline.py`: happy path
       per kind; row order and caps; `[protected]`; path escape refused; instruction-like
       node name inside the envelope; direction and depth bounds.
-- [ ] 3.9 Add the `routes_touching` kind (`code_graph/queries.py`). Tests in
+- [x] 3.9 Add the `routes_touching` kind (`code_graph/queries.py`). Tests in
       `tests/blue/tools/test_graph_query_routes_touching.py`: a route reaching the
       entity through service and repository; a route reaching it only through a dto
       mapped to the entity; an unrelated route not listed; the chain is shown.
-- [ ] 3.10 Add the `unguarded_routes` kind. Tests in
+- [x] 3.10 Add the `unguarded_routes` kind. Tests in
       `tests/blue/tools/test_graph_query_unguarded.py`: a guarded and an unguarded
       route to the same sink; a guard on the class, on a base class and on a global
       middleware counts; a guard of a kind not listed does not; unresolved
       config-level security is marked; the wording is structural, never a finding.
-- [ ] 3.11 Add the `siblings` kind with the shape definition of design §5.2. Tests
+- [x] 3.11 Add the `siblings` kind with the shape definition of design §5.2. Tests
       in `tests/blue/tools/test_graph_query_siblings.py`: six update-by-id routes, five
       with an ownership check, one without: the five are listed with shared features
       and the odd one lists the missing guard as a difference; a read route is not a
       sibling of a write route; ordering is by shared features then path.
-- [ ] 3.12 Add `src/ares/blue/tools/repo_map.py` (design §5.3). Tests in
+- [x] 3.12 Add `src/ares/blue/tools/repo_map.py` (design §5.3). Tests in
       `tests/blue/tools/test_repo_map.py`: only identifiers and route paths present
       in both the report and the graph; 60-line and 3 KiB caps; no code in the
       output; empty map when the report names nothing indexed.

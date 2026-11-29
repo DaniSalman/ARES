@@ -109,3 +109,75 @@ def failing(secs: float = 0.5, out: str = "build failed: error CS1002\nsecond li
 
 
 Handler = Callable[[str], Reply]
+
+
+# --------------------------------------------------------------------------- #
+# The semantic application graph: fixtures, building, comparing
+# --------------------------------------------------------------------------- #
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "graph_core"
+_TS_LANGS = ("javascript", "typescript", "csharp", "java", "php")
+
+
+def tree_sitter_installed() -> bool:
+    """True when tree-sitter and every grammar of the pinned ``graph`` extra import."""
+    from ares.blue.tools.code_graph import ts_support
+
+    return all(ts_support.available(lang) for lang in _TS_LANGS)
+
+
+TS_INSTALLED = tree_sitter_installed()
+
+
+def fixture_files(name: str) -> dict[str, str]:
+    root = FIXTURES / name
+    return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def graph_ctx(root: Path, files: dict[str, str] | None = None, *, fixture: str | None = None,
+              protected: Sequence[Any] = (), policy: str = "raw") -> ToolContext:
+    return make_ctx(root, fixture_files(fixture) if fixture else (files or {}),
+                    protected=protected, policy=policy)
+
+
+def build_graph(ctx: ToolContext, mode: str = "auto", **kw: Any):  # type: ignore[no-untyped-def]
+    from ares.blue.tools.code_graph.build import CodeGraph
+
+    cg = CodeGraph(ctx, extractor=mode, **kw)
+    cg.build()
+    return cg
+
+
+def short(node_id: str) -> str:
+    return node_id.split(":", 1)[1]
+
+
+def node_set(g) -> set[tuple[str, str]]:  # type: ignore[no-untyped-def]
+    return {(n.kind, short(n.id)) for n in g.nodes.values()}
+
+
+def edge_set(g) -> set[tuple[str, str, str]]:  # type: ignore[no-untyped-def]
+    return {(e.kind, short(e.src), short(e.dst)) for e in g.edges}
+
+
+def block_tree_sitter(monkeypatch: Any) -> None:
+    """Make the tree-sitter extra look uninstalled (the lexical extractor then reads
+    every non-Python language)."""
+    from ares.blue.tools.code_graph import ts_support
+
+    monkeypatch.setattr(ts_support, "_PARSERS", dict.fromkeys(
+        (*ts_support.GRAMMARS, "tsx"), None))
+
+
+def query_tool(ctx: ToolContext, mode: str = "auto", diag: V2Diagnostics | None = None,
+               **kw: Any):  # type: ignore[no-untyped-def]
+    """``(graph_query tool, CodeGraph)`` over ``ctx``'s workspace."""
+    from ares.blue.tools.graph_query import graph_query_tool
+
+    cg = build_graph(ctx, mode, **kw)
+    return graph_query_tool(ctx, cg, diag), cg
+
+
+def q(tool: BlueTool, **args: Any):  # type: ignore[no-untyped-def]
+    return tool.invoke(tool.parse(args))

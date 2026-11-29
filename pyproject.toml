@@ -38,6 +38,17 @@ baseline = [
 observability = [
     "opentelemetry-exporter-otlp>=1.27",
 ]
+# Blue v2 semantic application graph (openspec add-blue-v2-budget-efficiency): tree-sitter and
+# one grammar per language, exact pins, imported lazily. Optional: without it every non-Python
+# language is read by the lexical (regex) extractor and the v2 arms still run.
+graph = [
+    "tree-sitter==0.27.0",
+    "tree-sitter-javascript==0.25.0",
+    "tree-sitter-typescript==0.23.2",
+    "tree-sitter-c-sharp==0.24.0",
+    "tree-sitter-java==0.23.5",
+    "tree-sitter-php==0.25.2",
+]
 # Derived experiment store: ares db upgrade | import (src/ares/store/).
 store = [
     "sqlalchemy>=2.0,<3",
@@ -68,7 +79,7 @@ ares = ["py.typed", "store/migrations/script.py.mako"]
 line-length = 100
 target-version = "py312"
 # Intentionally-vulnerable learning content, ingested byte-for-byte; not product code.
-extend-exclude = ["exercises", "labs"]
+extend-exclude = ["exercises", "labs", "tests/blue/fixtures"]  # fixtures: synthetic app code, read as data
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S"]  # S = bandit-style security checks
