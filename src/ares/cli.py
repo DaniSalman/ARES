@@ -319,6 +319,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
     from ares.eval.blue.protocol import BASE_TOOLS
     from ares.eval.blue.run import EvalAbortedError, RunConfig, run_eval
     from ares.eval.blue.sandbox import SandboxError, available_runtime
+    from ares.eval.blue.v2_runstats import load_runstats_config
 
     repo_root = blue_cases.REPO_ROOT
     if args.private_manifest:
@@ -366,6 +367,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         max_spend = _max_spend(args.max_spend_usd)
         budget = _budget(args)
         _require_spend_cap(_model_name(args.model), budget, max_spend, args.allow_unpriced)
+        runstats = load_runstats_config(Path(args.runstats)) if args.runstats else None
     except ValueError as exc:
         print(f"ABORTED: {exc}", file=sys.stderr)
         return 2
@@ -389,6 +391,8 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         temperature=args.temperature,
         max_spend_usd=max_spend,
         spend_ledger=_spend_ledger(args.spend_ledger),
+        runstats=runstats,
+        rotate_arms=args.rotate_arms,
     )
     from ares.eval.blue.arms import ArmContext
     from ares.eval.blue.compose import is_compose_case
@@ -545,6 +549,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="The global spend ledger the cap applies to, across --out "
                          "directories and worktrees (default: $ARES_SPEND_LEDGER, else "
                          "~/.ares/spend.jsonl).")
+    eb.add_argument("--runstats", default=None, metavar="CEILINGS_YAML",
+                    help="v2 study: write the per-run sidecar v2_runstats.jsonl (model/tool/other "
+                         "seconds, cost, limit kind) for EVERY arm and enforce the per-run cost "
+                         "ceiling in this file (configs/blue/v2-study/ceilings.yaml).")
+    eb.add_argument("--rotate-arms", action="store_true",
+                    help="v2 study: within each (case, repetition) cell run the arms in a rotation "
+                         "of --arms by the cell index (interleaving, design 2.5).")
     eb.add_argument("--sandbox-image", default="ares-blue-sandbox:py3.12-node24",
                     help="The sandbox image (build: python -m ares.eval.blue.container build).")
     eb.add_argument("--compose-base-pins", default="eval-out/compose-base-pins.json",
