@@ -83,6 +83,17 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   Fixes found while writing them: nested Python functions were not collected, and a guard whose
   NAME says "owner" was not promoted to its definition.
 
+- 6.1 `labs/blue/tools/real_analysis.py` parametrised (`StudySpec`, `REAL_JR`, `V2`, `analyse`,
+  `render`, `main_v2`, `complete_cases`, `v2_outcome_for`); `main` (REAL-JR) unchanged. REAL-JR
+  per-case tables reconstructed from the published aggregates reproduce 3/27 vs 7/27, p = 0.2845.
+  `tests/eval/blue/test_v2_analysis.py`.
+- 6.2 `labs/blue/tools/v2_summary.py`, `tests/eval/blue/test_v2_summary.py`.
+- 6.3 `labs/blue/tools/v2_lint.py` (register, confirmatory/dev/round/freeze checks; the dev log
+  `labs/blue/V2_DEV_LOG.md` lists rounds as machine-readable blocks with a run-id digest, so no
+  case names enter the repository), `tests/eval/blue/test_v2_lint.py`.
+  NOTE: run `tests/blue` and `tests/eval/blue` in SEPARATE pytest invocations (both have a
+  `conftest.py` that tests import by name); the full `pytest` run is fine.
+
 ## Spend amendment (coordinator, from the user's DeepSeek balance of about 16 USD)
 
 Applied to the spec, `configs/blue/v2-study/budget.yaml` and the tests: per-run token ceiling

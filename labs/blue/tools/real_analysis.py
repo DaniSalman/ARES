@@ -22,9 +22,12 @@ figure is never to be read alone.
 from __future__ import annotations
 
 import collections
+import json
 import sys
+from collections.abc import Callable
 from math import comb
 from pathlib import Path
+from typing import Any
 
 from ares.eval.blue.metrics import funnel
 from ares.eval.blue.protocol import RunRecord
@@ -65,14 +68,16 @@ Table = tuple[int, int, int, int]  # (a successes, n_a, b successes, n_b) for on
 
 
 def tables(
-    recs: list[RunRecord], arm_a: str, arm_b: str, view: str, cases: list[str]
+    recs: list[RunRecord], arm_a: str, arm_b: str, view: str, cases: list[str],
+    outcome_fn: Callable[[RunRecord, str], bool | None] | None = None,
 ) -> dict[str, Table]:
     out: dict[str, Table] = {}
+    judge = outcome_fn or outcome
     for c in cases:
         cell: dict[str, list[bool]] = {arm_a: [], arm_b: []}
         for r in recs:
             if r.case_id == c and r.arm in cell:
-                o = outcome(r, view)
+                o = judge(r, view)
                 if o is not None:
                     cell[r.arm].append(o)
         out[c] = (sum(cell[arm_a]), len(cell[arm_a]), sum(cell[arm_b]), len(cell[arm_b]))
@@ -121,9 +126,10 @@ def rates(t: dict[str, Table]) -> tuple[dict[str, float], dict[str, float]]:
 
 
 def contrast(
-    recs: list[RunRecord], arm_a: str, arm_b: str, view: str, cases: list[str]
+    recs: list[RunRecord], arm_a: str, arm_b: str, view: str, cases: list[str],
+    outcome_fn: Callable[[RunRecord, str], bool | None] | None = None,
 ) -> dict[str, object]:
-    t = tables(recs, arm_a, arm_b, view, cases)
+    t = tables(recs, arm_a, arm_b, view, cases, outcome_fn)
     strata = list(t.values())
     ra, rb = rates(t)
     out: dict[str, object] = {
@@ -239,5 +245,247 @@ def main(dirs: list[str]) -> int:
     return 0
 
 
+
+
+
+# --------------------------------------------------------------------------------------------
+# Parametrised analysis (openspec add-blue-v2-budget-efficiency, design §10.3 items 1 and 4-6)
+#
+# `analyse(recs, spec, ...)` runs the same case-stratified exact conditional test, sign test and
+# cluster bootstrap for ANY study spec: the arms, the primary and secondary contrasts (Holm over
+# the secondary family), the strata, the minimum case count and the success definition are
+# parameters. `REAL_JR` reproduces this tool's original analysis (see `main`); `V2` is the v2
+# study's pre-registered one. Reads run records and the sidecar only; no model, nothing written.
+# --------------------------------------------------------------------------------------------
+
+Sidecar = dict[str, dict[str, Any]]
+Judge = Callable[[RunRecord, str], "bool | None"]
+
+
+class IncompleteLogError(RuntimeError):
+    """A cell of the run log is missing (an arm has fewer repetitions than another in a
+    case): the report is refused rather than analysed around the hole."""
+
+
+def limit_kind_of(rec: RunRecord, sidecar: Sidecar | None) -> str | None:
+    """The limit that ended the run: the evaluator's derived kind (sidecar) when present,
+    else REAL-JR's only signal, the arm's own `budget_exhausted` ("budget")."""
+    row = (sidecar or {}).get(rec.run_id)
+    if row is not None:
+        return row.get("limit_kind") or None
+    return "budget" if rec.result.budget_exhausted else None
+
+
+def v2_outcome_for(sidecar: Sidecar | None) -> Judge:
+    """The v2 success definition by view. PRIMARY `held-diff`: `strict_fix` of the delivered
+    diff, whether the model submitted or a limit ended the run, identically for every arm.
+    `limit-stop-as-failure` (the REAL-JR rule, labelled): a run ended by a limit is a failure.
+    `excl-limit-stops`: runs ended by a limit are dropped."""
+    def judge(rec: RunRecord, view: str) -> bool | None:
+        ok = bool(funnel(rec).strict_fix)
+        stopped = limit_kind_of(rec, sidecar) is not None
+        if view == "held-diff":
+            return ok
+        if view == "limit-stop-as-failure":
+            return ok and not stopped
+        if view == "excl-limit-stops":
+            return None if stopped else ok
+        raise ValueError(view)
+
+    return judge
+
+
+class StudySpec:
+    """What an analysis is parametrised by (a plain class, not a dataclass: this tool is also
+    loaded by file path, where a dataclass cannot resolve its own module)."""
+
+    def __init__(
+        self, name: str, arms: tuple[str, ...], primary: tuple[str, str],
+        secondary: tuple[tuple[str, str], ...],
+        descriptive: tuple[tuple[str, str], ...] = (),
+        views: tuple[str, ...] = ("primary",), view_titles: dict[str, str] | None = None,
+        reps: int = 3, min_cases: int = 12,
+        stratum_of: Callable[[str], str] = stratum,
+        strata: tuple[str, ...] = ("public", "private"),
+        judge: Callable[[Sidecar | None], Judge] | None = None, alpha: float = ALPHA,
+    ) -> None:
+        self.name, self.arms = name, arms
+        self.primary = primary  # (arm A, arm B): A is the arm the claim is about
+        self.secondary = secondary  # Holm over this family
+        self.descriptive = descriptive  # no test is claimed on these
+        self.views = views  # the first is the primary view
+        self.view_titles = view_titles or {}
+        self.reps, self.min_cases = reps, min_cases
+        self.stratum_of, self.strata = stratum_of, strata
+        self.judge = judge  # None: this module's `outcome`
+        self.alpha = alpha
+
+
+REAL_JR = StudySpec(
+    name="REAL-JR", arms=(BASE, BLUE, SWEEP), primary=(SWEEP, BASE),
+    secondary=((BLUE, BASE), (SWEEP, BLUE)),
+    views=("primary", "as-scored", "excl-stops"), min_cases=1)
+
+V2_BASE, V2_BLUE, V2_SWEEP_FROZEN = BASE, BLUE, SWEEP
+V2_PLAIN, V2_SWEEP = "ares-blue-v2", "ares-blue-v2-sweep"
+V2 = StudySpec(
+    name="v2", arms=(V2_BASE, V2_BLUE, V2_SWEEP_FROZEN, V2_PLAIN, V2_SWEEP),
+    primary=(V2_SWEEP, V2_BASE),
+    # the design effect at an identical budget; v2 vs baseline; v2 vs the frozen ares-blue
+    secondary=((V2_SWEEP, V2_SWEEP_FROZEN), (V2_PLAIN, V2_BASE), (V2_PLAIN, V2_BLUE)),
+    descriptive=((V2_SWEEP_FROZEN, V2_BASE), (V2_SWEEP, V2_PLAIN)),
+    views=("held-diff", "limit-stop-as-failure", "excl-limit-stops"),
+    view_titles={"held-diff": "PRIMARY: strict_fix of the delivered (held) diff",
+                 "limit-stop-as-failure": "labelled view: a run ended by a limit is a failure "
+                                          "(the REAL-JR rule)",
+                 "excl-limit-stops": "labelled view: runs ended by a limit are dropped"},
+    judge=v2_outcome_for, min_cases=12)
+
+
+def complete_cases(recs: list[RunRecord], spec: StudySpec, planned: list[str] | None = None
+                   ) -> tuple[list[str], dict[str, str]]:
+    """``(complete cases, {incomplete case: why})``. Refuses (:class:`IncompleteLogError`) when
+    arms of one case differ in their number of runs (a missing cell, not a spend stop: the
+    run order interleaves arms, so a stop leaves every arm the same cells). A case whose arms
+    ALL have fewer than ``spec.reps`` runs is incomplete (excluded and listed); a case in
+    ``planned`` with no run at all is listed too."""
+    count = collections.Counter((r.case_id, r.arm) for r in recs)
+    cases = sorted({r.case_id for r in recs})
+    complete: list[str] = []
+    incomplete: dict[str, str] = {}
+    for c in cases:
+        per = {a: count[(c, a)] for a in spec.arms}
+        if len(set(per.values())) > 1:
+            raise IncompleteLogError(
+                f"case {c}: uneven runs per arm {per} (a missing cell): refusing to report")
+        n = next(iter(per.values()))
+        if n == spec.reps:
+            complete.append(c)
+        else:
+            incomplete[c] = f"{n} of {spec.reps} repetitions in every arm"
+    for c in planned or ():
+        if c not in cases:
+            incomplete[c] = "no runs in the log"
+    return complete, incomplete
+
+
+def _direction_favours(c: dict[str, object]) -> bool:
+    est = c.get("ci")
+    if est:
+        return float(est[0]) > 0  # type: ignore[index]
+    return int(c["k_a"]) * int(c["n_b"]) > int(c["k_b"]) * int(c["n_a"])  # type: ignore[call-overload]
+
+
+def analyse(recs: list[RunRecord], spec: StudySpec, *, sidecar: Sidecar | None = None,
+            planned: list[str] | None = None) -> dict[str, Any]:
+    """The full pre-registered analysis of ``recs`` under ``spec`` (a data structure;
+    :func:`render` prints it). Raises :class:`IncompleteLogError` on a missing cell."""
+    recs = [r for r in recs if r.arm in spec.arms]
+    cases, incomplete = complete_cases(recs, spec, planned)
+    judge: Judge = spec.judge(sidecar) if spec.judge is not None else outcome
+    descriptive = len(cases) < spec.min_cases
+    out: dict[str, Any] = {
+        "spec": spec.name, "arms": spec.arms, "cases": cases, "incomplete": incomplete,
+        "n_cases": len(cases), "min_cases": spec.min_cases, "descriptive": descriptive,
+        "views": {}, "strata": {s: [c for c in cases if spec.stratum_of(c) == s]
+                                for s in spec.strata}}
+    for view in spec.views:
+        res = {f"{a} vs {b}": contrast(recs, a, b, view, cases, judge)
+               for a, b in (spec.primary, *spec.secondary, *spec.descriptive)}
+        fam = {f"{a} vs {b}": float(res[f"{a} vs {b}"]["p"])  # type: ignore[arg-type]
+               for a, b in spec.secondary}
+        adj = holm(fam) if fam else {}
+        out["views"][view] = {"contrasts": res, "holm": adj}
+    primary_view = spec.views[0]
+    pc = out["views"][primary_view]["contrasts"][f"{spec.primary[0]} vs {spec.primary[1]}"]
+    p = float(pc["p"])
+    favours = _direction_favours(pc)
+    claim = (not descriptive) and p < spec.alpha and favours
+    out["decision"] = {
+        "claim": claim, "p": p, "direction_favours_primary_arm": favours,
+        "reason": ("a descriptive study: fewer than "
+                   f"{spec.min_cases} complete cases, no claim" if descriptive else
+                   "the primary test rejects and the direction favours "
+                   f"{spec.primary[0]}" if claim else
+                   "the primary test rejects but the direction favours "
+                   f"{spec.primary[1]}: no claim" if p < spec.alpha else
+                   "the primary test does not reject: no claim")}
+    shares: dict[str, dict[str, Any]] = {}
+    for a in spec.arms:
+        rs = [r for r in recs if r.arm == a and r.case_id in cases]
+        kinds = collections.Counter(k for r in rs if (k := limit_kind_of(r, sidecar)))
+        shares[a] = {"runs": len(rs), "by_kind": dict(kinds),
+                     "share": (sum(kinds.values()) / len(rs)) if rs else 0.0}
+    out["limit_shares"] = shares
+    out["disagreements"] = [
+        (rid, row.get("arm", ""), row["disagreement"]) for rid, row in (sidecar or {}).items()
+        if row.get("disagreement")]
+    return out
+
+
+def render(rep: dict[str, Any], spec: StudySpec) -> str:
+    lines = [f"{spec.name}: {rep['n_cases']} complete cases, arms {', '.join(spec.arms)}"]
+    if rep["incomplete"]:
+        lines.append("  INCOMPLETE (excluded): " + "; ".join(
+            f"{c} ({why})" for c, why in sorted(rep["incomplete"].items())))
+    if rep["descriptive"]:
+        lines.append(f"  DESCRIPTIVE: fewer than {rep['min_cases']} complete cases; no claim "
+                     "will be made")
+    for view in spec.views:
+        title = spec.view_titles.get(view, view)
+        lines.append(f"\n== {title}; all {rep['n_cases']} complete cases pooled (never read "
+                     "the pooled figure alone)")
+        block = rep["views"][view]
+        labels = [(f"{spec.primary[0]} vs {spec.primary[1]}", "PRIMARY"),
+                  *((f"{a} vs {b}", "secondary") for a, b in spec.secondary),
+                  *((f"{a} vs {b}", "descriptive") for a, b in spec.descriptive)]
+        for label, role in labels:
+            tag = {"PRIMARY": "PRIMARY  ", "secondary": "secondary ",
+                   "descriptive": "descriptive "}[role]
+            note = ""
+            if role == "secondary" and block["holm"]:
+                note = f"  [Holm p_adj = {block['holm'][label]:.4f}]"
+            if role == "secondary" and label.startswith(f"{V2_SWEEP} vs {V2_SWEEP_FROZEN}"):
+                note += "  (the design effect at an identical budget)"
+            lines.append(f"  {tag}{label}: {fmt(block['contrasts'][label])}{note}")
+    d = rep["decision"]
+    lines.append(f"\n  CLAIM DECISION: {'CLAIM' if d['claim'] else 'NO CLAIM'} (primary p = "
+                 f"{d['p']:.4f}, two-sided, alpha {spec.alpha}): {d['reason']}")
+    lines.append("\n== runs ended by a limit, per arm (share and kind)")
+    for a, s in rep["limit_shares"].items():
+        lines.append(f"  {a}: {sum(s['by_kind'].values())}/{s['runs']} "
+                     f"({s['share']:.0%}) {s['by_kind']}")
+    if rep["disagreements"]:
+        lines.append("\n== arm flag vs derived limit: disagreements")
+        lines += [f"  {rid} [{arm}]: {why}" for rid, arm, why in rep["disagreements"]]
+    return "\n".join(lines)
+
+
+def load_sidecar(dirs: list[str]) -> Sidecar:
+    out: Sidecar = {}
+    for d in dirs:
+        f = Path(d) / "v2_runstats.jsonl"
+        if f.is_file():
+            for line in f.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    out[str(row["run_id"])] = row
+    return out
+
+
+def main_v2(dirs: list[str]) -> int:
+    """The v2 study's analysis: ``real_analysis.py --v2 RUNS_DIR [RUNS_DIR ...]``."""
+    recs = load(dirs)
+    try:
+        rep = analyse(recs, V2, sidecar=load_sidecar(dirs))
+    except IncompleteLogError as exc:
+        print(f"REFUSED: {exc}")
+        return 2
+    print(render(rep, V2))
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--v2"]:
+        sys.exit(main_v2(sys.argv[2:]))
     sys.exit(main(sys.argv[1:]))

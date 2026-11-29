@@ -253,7 +253,7 @@
 
 ## 6. Evaluation plumbing
 
-- [ ] 6.1 Parametrise `labs/blue/tools/real_analysis.py` (arms, primary and
+- [x] 6.1 Parametrise `labs/blue/tools/real_analysis.py` (arms, primary and
       secondary contrasts with Holm over the family, strata, minimum case count,
       success definition) and add the primary held-diff success, the
       "limit-stop-as-failure" and "excl-limit-stops" views, the descriptive contrasts
@@ -263,7 +263,7 @@
       and p = 0.2845 exactly (the existing brute-force tests still pass); direction
       rule; Holm over three; fewer than 12 cases is descriptive; a missing cell
       refuses to report; the design-effect contrast is printed.
-- [ ] 6.2 Add `labs/blue/tools/v2_summary.py`: the secondary metrics of design §9.2
+- [x] 6.2 Add `labs/blue/tools/v2_summary.py`: the secondary metrics of design §9.2
       for all five arms from `RunRecord`, the traces and the sidecar: time-to-fix
       (with and without `model_s`), time to first edit, calls, repeated and useless
       calls by the one arm-agnostic definition, tokens, cost per run and per
@@ -271,7 +271,7 @@
       `tests/eval/blue/test_v2_summary.py` on synthetic records: the same repeated
       command counts the same in a baseline-shaped and a v2-shaped trace; no p-value
       is printed.
-- [ ] 6.3 Add the study lints and the dev launcher guards in `labs/blue/tools/v2_lint.py`
+- [x] 6.3 Add the study lints and the dev launcher guards in `labs/blue/tools/v2_lint.py`
       (or `src/ares/eval/blue/lint.py`, additive): a confirmatory id must not be in
       `labs/blue/exposed_cases.yaml` nor in any dev record; a dev run must not use a
       confirmatory or held-out id; a fourth tuning round is refused; the freeze
