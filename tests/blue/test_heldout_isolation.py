@@ -10,10 +10,12 @@ own probe strings from the register at run time.
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from ares.eval.blue.cases import REPO_ROOT
@@ -36,8 +38,16 @@ V2_GLOBS = (
     "tests/eval/blue/test_measure_toolchain.py",
     "configs/blue/v2*/**/*",
     "labs/blue/tools/measure_toolchain.py", "labs/blue/tools/v2_*.py",
-    "labs/blue/V2_*",
+    "labs/blue/tools/real_analysis.py", "labs/blue/v2_cli.patch", "labs/blue/V2_*",
+    # shared modules the change extended (additively); their v2 parts must be clean too
+    "src/ares/blue/config.py", "src/ares/blue/prompts.py", "src/ares/blue/errors.py",
+    "src/ares/eval/blue/run.py", "src/ares/eval/blue/sandbox.py",
+    "src/ares/eval/blue/arms/__init__.py",
+    "tests/eval/blue/conftest.py", "tests/eval/blue/test_sandbox_home.py",
 )
+# Every helper module of the blue tests (no ``test_`` prefix: v2fakes.py, v2kit.py,
+# graph_expected.py, conftest.py, and the older fakes), wherever it sits under tests/blue.
+HELPER_GLOB = "tests/blue/**/*.py"
 SELF_SKIP = {THIS.name, "test_heldout_isolation.py"}
 
 
@@ -60,6 +70,9 @@ def v2_files() -> list[Path]:
     for pattern in V2_GLOBS:
         out.update(p for p in REPO_ROOT.glob(pattern)
                    if p.is_file() and p.name not in SELF_SKIP and "__pycache__" not in p.parts)
+    out.update(p for p in REPO_ROOT.glob(HELPER_GLOB)
+               if p.is_file() and not p.name.startswith("test_") and "__pycache__" not in p.parts
+               and "fixtures" not in p.parts)
     return sorted(out)
 
 
@@ -139,3 +152,37 @@ def test_an_exposed_case_id_is_not_a_hit() -> None:
 def test_the_scan_covers_the_v2_modules_that_exist() -> None:
     names = {p.name for p in v2_files()}
     assert "test_frozen_pins.py" in names and "measure_toolchain.py" in names
+
+
+def test_the_scan_covers_every_v2_helper_module_and_shared_tool() -> None:
+    """The helper modules are where a case could slip in unnoticed (they are not named
+    ``test_*``): v2fakes.py, v2kit.py, graph_expected.py, the conftests and the fakes, plus the
+    analysis, freeze and gate tools and the shared modules the change extended."""
+    rel = {p.relative_to(REPO_ROOT).as_posix() for p in v2_files()}
+    for must in ("tests/blue/v2fakes.py", "tests/blue/arms/v2kit.py",
+                 "tests/blue/graph_expected.py", "tests/blue/conftest.py",
+                 "tests/blue/bluefakes.py", "tests/blue/arms/armkit.py",
+                 "labs/blue/tools/real_analysis.py", "labs/blue/tools/v2_gate.py",
+                 "labs/blue/tools/v2_freeze.py", "labs/blue/tools/v2_preflight.py",
+                 "labs/blue/v2_cli.patch", "src/ares/blue/config.py",
+                 "src/ares/blue/prompts.py", "src/ares/eval/blue/sandbox.py",
+                 "tests/eval/blue/test_v2_gate.py", "tests/eval/blue/test_sandbox_home.py"):
+        assert must in rel, must
+    # the scan does not include the register or the held-out case trees themselves
+    assert "labs/blue/heldout_cases.yaml" not in rel
+    assert not any(r.startswith("labs/xben/") for r in rel)
+
+
+def test_every_helper_module_under_tests_blue_is_scanned_not_only_the_listed_ones(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new helper (``tests/blue/**/anything.py`` without a ``test_`` prefix) is picked up
+    with no list to update, and a hit in it is reported. Runs over a throwaway tree."""
+    reg = load_register()
+    helper = tmp_path / "tests" / "blue" / "deep" / "newhelper.py"
+    helper.parent.mkdir(parents=True)
+    helper.write_text(f"PATH = '{reg['prefixes'][0]}some-case/app.py'\n", encoding="utf-8")
+    (tmp_path / "tests" / "blue" / "deep" / "test_ok.py").write_text("X = 1\n", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "REPO_ROOT", tmp_path)
+    files = v2_files()
+    assert files == [helper]  # the helper is picked up; a plain test file is not a helper
+    assert scan_text(helper.read_text(encoding="utf-8"), reg, set())  # and its hit is reported
