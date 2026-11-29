@@ -310,6 +310,15 @@ Residual false positive: `dotnet build --no-restore` twice (`NETSDK1004`) closes
 `dotnet`, and `dotnet restore` of a package-free project is refused until an edit.
 The signatures are from task 0.2 and the QA live runs; `fast_fail_s` is gone.
 
+Text the APPLICATION prints is not the toolchain's (QA round 2, 2026-11-29): when the
+command RUNS the application (a script runner `pytest`, `tox`, `node`, `npx`, `php`,
+`java`, `javac`, or a manager asked to `test`, `run`, `start`, `exec`, `check`), the generic
+`no-network` text never counts (a test that resolves a host name fails with it while
+the toolchain works), and `read-only-filesystem` closes the family only until the
+next edit. The explicit NuGet codes and an absent toolchain still count for any command.
+A read-only command (`grep x build.log | head`) that merely prints failure words is not
+a failed call for the output-signature read of §4.2.
+
 ### 4.4 `run_tests` that cannot run
 
 `run_tests` returns "no test runner detected" or an unsupported-runner refusal

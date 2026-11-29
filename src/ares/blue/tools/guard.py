@@ -435,12 +435,45 @@ ENV_SIGNATURES: tuple[EnvSignature, ...] = (
         r"(?i)no \.net sdks were found|not possible to find any installed \.net sdk"
         r"|a compatible \.net sdk was not found|unable to locate a java runtime"
         r"|java_home is (?:not set|set to an invalid)|no java runtime"), False, _NO_TOOL),
-    EnvSignature("read-only-filesystem", re.compile(r"Read-only file system"), False, _NO_TOOL),
+    # `OSError: [Errno 30] Read-only file system`, and Node's `EROFS: read-only file system`
+    EnvSignature("read-only-filesystem", re.compile(r"(?i)read-only file system|\bEROFS\b"),
+                 False, _NO_TOOL),
     EnvSignature("no-network", re.compile(
         r"(?i)\bENOTFOUND\b|\bEAI_AGAIN\b|temporary failure in name resolution"
         r"|could not resolve host|network is unreachable|name or service not known"
-        r"|dial tcp: lookup|unknown host"), True, _NO_NET),
+        r"|dial tcp: lookup|unknown host|unknownhostexception"), True, _NO_NET),
 )
+
+
+# Commands that RUN the application's own code or tests. What they print is the application's: a
+# test that writes under the read-only root, or resolves a host name, fails with the very text of
+# an environment signature while the toolchain itself works (QA round 2, 2026-11-29: two such test
+# runs closed ``pytest``, ``node`` or ``dotnet`` and refused every later call, a syntax check
+# included). For them a network signature never counts, and a read-only-filesystem one closes the
+# family only until the next edit (the application may write elsewhere). The explicit NuGet codes
+# (NU1301, NETSDK1004) and an ABSENT toolchain (command not found, no SDK) still count: they are
+# the toolchain's whatever it was asked to run.
+RUNNER_FAMILIES = frozenset({"pytest", "tox", "node", "npx", "php", "java", "javac"})
+_RUN_WORDS = frozenset({"test", "tests", "run", "start", "exec", "check", "verify", "t", "x",
+                        "watch", "run-script"})
+
+
+def runs_app_code(family: str, command: str) -> bool:
+    """True when ``command`` (a ``family`` call) executes the application: a script runner, or a
+    build manager asked to ``test``, ``run``, ``start`` and so on."""
+    if family in RUNNER_FAMILIES:
+        return True
+    try:
+        return any(family in _family_of_words(st) and any(w in _RUN_WORDS for w in st[1:])
+                   for st in parse_shell(command).stages)
+    except Exception:  # noqa: BLE001 - total: unsure reads as "builds" (counts, as before)
+        return False
+
+
+def reopens_on_edit(sig: EnvSignature, family: str, command: str = "") -> bool:
+    """Whether a family closed by ``sig`` runs again once after the next successful edit."""
+    return sig.reopen_on_edit or (sig.name not in (NOT_FOUND.name, "missing-sdk")
+                                  and runs_app_code(family, command))
 
 
 def _canonical(tool: str) -> str:
@@ -469,7 +502,9 @@ def env_signature(family: str, command: str, rc: int, body: str) -> EnvSignature
             return NOT_FOUND
     elif rc == 127 and _sole_command(command):
         return NOT_FOUND
-    return next((sig for sig in ENV_SIGNATURES if sig.pattern.search(body)), None)
+    return next((sig for sig in ENV_SIGNATURES if sig.pattern.search(body)
+                 and not (sig.name == "no-network" and runs_app_code(family, command))),
+                None)
 
 
 def masks_exit_status(cmd: str) -> bool:
@@ -506,6 +541,7 @@ _FAILURE_OUTPUT = re.compile("|".join((
     r"\bBuild FAILED\b", r"\bBUILD FAILURE\b", r"\berror (?:CS|NU|NETSDK|MSB|FS|BC)\d+\b",
     r"Traceback \(most recent call last\)", r"^npm (?:ERR!|error)\b",
     r"^error(?:\[\w+\])?: ", r"^make: \*\*\* ", r"^FAIL\b", r"^FAILED\b",
+    r"^Failed!\s+- Failed:\s+[1-9]", r"^Test Run Failed\b",  # dotnet test's summary
     r"\b[1-9]\d* failed\b", r"^\w*(?:Syntax|Type|Reference)Error: ")), re.MULTILINE)
 
 
@@ -559,6 +595,7 @@ class _Seen:
 class _Closed:
     sig: EnvSignature
     calls: list[int]
+    reopen: bool = False  # runs again once after the next successful edit
 
 
 def first_output_line(body: str) -> str:
@@ -596,7 +633,7 @@ class Guard:
         closed by a signature that depends on the project (a package, a target) runs again
         once; the failure counts stay, so the same signature closes it again at once."""
         self.epoch += 1
-        for fam in [f for f, c in self._closed.items() if c.sig.reopen_on_edit]:
+        for fam in [f for f, c in self._closed.items() if c.reopen]:
             del self._closed[fam]
 
     def closed_families(self) -> dict[str, list[int]]:
@@ -652,8 +689,10 @@ class Guard:
         if not read_only:
             self.epoch += 1
         no = self.call_no
+        # a read-only command (``grep x log | head``, ``cat build.log | tail``) shows text, it does
+        # not run a build: failure words in its output are data, not a failed call
         masked = (not result.failed and result.rc == 0 and not result.timed_out
-                  and tool == "shell" and masks_exit_status(command)
+                  and tool == "shell" and not read_only and masks_exit_status(command)
                   and output_reports_failure(result.body))
         if result.failed or masked:
             self._seen[(tool, key)] = _Seen(no, self.epoch, True, result.rc,
@@ -669,7 +708,8 @@ class Guard:
         calls = self._env.setdefault((fam, sig.name), [])
         calls.append(no)
         if len(calls) >= self.family_threshold:
-            self._closed[fam] = _Closed(sig, calls[-self.family_threshold:])
+            self._closed[fam] = _Closed(sig, calls[-self.family_threshold:],
+                                        reopens_on_edit(sig, fam, command))
 
     def record_unsupported(self) -> None:
         if self._unsupported_at is None:
