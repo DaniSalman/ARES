@@ -8,9 +8,9 @@
 #
 # STATUS: BUILT 2026-11-29 FROM METADATA ONLY (labs/blue/manifest.yaml, private_cases.yaml, the
 # private root's manifest and id files read for id/corpus/split/tier, labs/xben/VERIFICATION.md and
-# the git log messages); no case directory, report, PoC or source was opened. CONFIRMED BY THE USER
-# 2026-11-29 (`confirmed: true`, task 0.3): the 12 confirmatory + 2 saturated-slice rows below are the
-# held-out set. The spec's default still also applies: everything under labs/xben/ and every case that is not
+# the git log messages); no case directory, report, PoC or source was opened. NOT YET CONFIRMED BY
+# THE USER: `confirmed` stays false until the user reads this and says so (task 0.3). Until then the
+# spec's default also applies: everything under labs/xben/ and every case directory that is not
 # listed in labs/blue/exposed_cases.yaml and is not an earlier-study case that was already in the
 # repository at the commit of the change. Opaque ids only for private cases (their mapping stays in
 # the private root).
@@ -23,7 +23,7 @@
 # one of: confirmatory | saturated-slice | pending | excluded-exposed. Re-derived 2026-11-29 from
 # metadata only (registers, case.yaml top-level keys, the PASS/FAIL gate rows, id-only greps of
 # eval-out and the REAL/GAP/V2 progress logs).
-confirmed: true   # user confirmed the held-out list on 2026-11-29 (task 0.3)
+confirmed: false
 prefixes:
   - labs/xben/
   - ARES-private/
