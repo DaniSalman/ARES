@@ -1,7 +1,7 @@
 """The v2 fail-fast guard (design §4, tasks 2.1 to 2.3).
 
-An efficiency feature, not a survival mechanism: a repeated, identical, failing ``shell`` or
-``run_tests`` call costs a sandbox exec and a model round-trip about the same failure. The
+An efficiency feature, not a survival mechanism: a repeated, identical ``shell`` or
+``run_tests`` call costs a sandbox exec and a model round-trip about the same result. The
 guard answers such a call with one harness-authored line instead of executing it. It wraps the
 frozen tools' callables (``dataclasses.replace(tool, fn=...)``); it never reimplements them,
 never executes, rewrites or reorders a command, never reads oracle, ``retest`` or case
@@ -18,13 +18,22 @@ Pieces:
 - :func:`guard_exec_tools`: the wrapper over ``shell`` and ``run_tests``.
 
 A repeat is a call whose signature (tool and normalised command, the selector for
-``run_tests``) already ran in the CURRENT epoch and failed (exit code nonzero; a timeout is
-not a failure for this purpose). The epoch advances after a successful ``edit``/``write``
-(:meth:`Guard.note_write`, called by :mod:`ares.blue.tools.edit_v2`) and after any ``shell`` or
-``run_tests`` call that is not provably read-only; a failing command's own record carries the
-epoch AFTER its own advance, so the identical command sent again with nothing in between is a
-repeat, and anything in between that may change files makes it run again (conservative: when
-in doubt the epoch advances and the command runs).
+``run_tests``) already ran in the CURRENT epoch with the SAME exit code and the SAME output
+(timings and clock times masked). The epoch advances only when the workspace files really
+change (round-2 tuning, 2026-11-30): :class:`~ares.blue.tools.tree_hash.TreeHasher` fingerprints
+the tracked and untracked tree (path and content of every file, build output and caches left
+out), and a successful ``edit``/``write`` (:meth:`Guard.note_write`, called by
+:mod:`ares.blue.tools.edit_v2`) advances it too. Round 1 advanced the epoch after every command
+that was not provably read-only, so an identical command never repeated (one repeat in 54 runs;
+one run sent the same verification command 46 times). An identical call that returns an
+identical result with no file change since is counted as a repeat; once ``repeat_limit`` (2)
+identical results are on record, the next identical call is answered with one line instead of
+being executed. The first repeat always runs: a command can read scratch state outside the
+workspace (a probe script under /tmp rewritten by a heredoc), which the tree fingerprint cannot
+see, so the output, not the fingerprint alone, decides. For the same reason a call that may have
+written a file (:func:`writes_files`: a redirection, a here-document, ``cp``, ``rm``, ``sed -i``)
+ends the memory of every OTHER command: an identical command is answered only when nothing but
+itself may have written a file since its results. A timeout is not a result.
 
 The family rule closes a toolchain whose failures are ENVIRONMENTAL, recognised by an error
 SIGNATURE in the output (never by how long the command took): exit 127 or ``command not
@@ -48,6 +57,7 @@ The call, its output and its exit code reach the model unchanged.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -60,6 +70,7 @@ from pydantic import BaseModel
 from ares.blue.loop import BlueTool, ToolError, ToolOutput
 from ares.blue.tools.base import ToolContext
 from ares.blue.tools.exec import detect_runner
+from ares.blue.tools.tree_hash import TreeHasher
 from ares.blue.tools.v2_diag import V2Diagnostics
 
 # Toolchains the family rule can close (the first word of a pipeline stage). Membership alone
@@ -318,6 +329,43 @@ def _strip_prefix(words: list[str]) -> list[str]:
         else:
             break
     return ws
+
+
+_SCRATCH_WRITERS = frozenset({
+    "tee", "cp", "mv", "rm", "rmdir", "mkdir", "touch", "ln", "install", "dd", "chmod", "chown",
+    "truncate", "patch", "tar", "unzip", "zip", "gzip", "gunzip", "wget", "mktemp", "rsync",
+    "shred", "unlink"})
+
+
+def writes_files(cmd: str) -> bool:
+    """True when ``cmd`` may write a file (an output redirection, a here-document, a command
+    substitution, an unbalanced quote, a known writer such as ``cp``/``rm``/``tee``/``sed -i``/
+    ``find -delete``, or ``curl -o``). The tree fingerprint sees only the workspace; this is the
+    guard's cue that a probe script under /tmp may have been written or rewritten, so an
+    identical command that ran before may not read the same file now."""
+    try:
+        parsed = parse_shell(cmd)
+        if parsed.writes or parsed.subst or parsed.heredoc or parsed.unbalanced:
+            return True
+        for stage in parsed.stages:
+            ws = _strip_prefix(stage)
+            if not ws:
+                continue
+            name, args = os.path.basename(ws[0]), ws[1:]
+            if name in _SCRATCH_WRITERS:
+                return True
+            if name == "sed" and any(a == "-i" or a.startswith(("-i", "--in-place"))
+                                     or (a.startswith("-") and not a.startswith("--")
+                                         and "i" in a[1:]) for a in args):
+                return True
+            if name == "find" and any(a in _FIND_WRITES for a in args):
+                return True
+            if name == "curl" and any(a in ("-o", "-O", "--output", "--remote-name")
+                                      or a.startswith("--output") for a in args):
+                return True
+        return False
+    except Exception:  # noqa: BLE001 - a classifier bug must read as "may write"
+        return True
 
 
 def _stage_read_only(words: list[str]) -> bool:
@@ -581,6 +629,24 @@ def read_result(text: str) -> Result | None:
     return Result(int(m.group(1)), "timed out" in head, body)
 
 
+REPEAT_LIMIT = 2  # identical results in one epoch after which the next identical call is answered
+
+# Parts of an output that differ between two runs of the same command without meaning anything:
+# durations, clock times, dates, temp-directory names, addresses and process ids.
+_VOLATILE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:ms|s|sec|secs|seconds|minutes|min)\b"
+    r"|\b\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?\b"
+    r"|\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?)?\b"
+    r"|0x[0-9a-fA-F]+|/tmp/tmp[\w.]+|\bpid[ =:]\d+", re.IGNORECASE)
+
+
+def output_digest(rc: int, body: str) -> str:
+    """A digest of a result for "identical output": the exit code and the output with the
+    volatile parts (see ``_VOLATILE``) masked and the whitespace collapsed."""
+    text = " ".join(_VOLATILE.sub("#", body).split())
+    return hashlib.sha256(f"{rc}\0{text}".encode("utf-8", "replace")).hexdigest()
+
+
 @dataclass
 class _Seen:
     call_no: int
@@ -589,6 +655,10 @@ class _Seen:
     rc: int
     first_line: str
     masked: bool = False  # exit 0 hidden by a pipe; the output reports the failure
+    digest: str = ""
+    count: int = 1  # identical results in a row in this epoch (this one included)
+    calls: tuple[int, ...] = ()  # the call numbers of those results
+    scratch: int = 0  # the guard's writer count after this call (see ``Guard._scratch``)
 
 
 @dataclass
@@ -596,6 +666,12 @@ class _Closed:
     sig: EnvSignature
     calls: list[int]
     reopen: bool = False  # runs again once after the next successful edit
+
+
+def _calls_text(calls: tuple[int, ...]) -> str:
+    """``7`` / ``7 and 9`` / ``7, 9 and 11`` for the observation."""
+    shown = [str(c) for c in calls]
+    return shown[0] if len(shown) == 1 else f"{', '.join(shown[:-1])} and {shown[-1]}"
 
 
 def first_output_line(body: str) -> str:
@@ -610,11 +686,15 @@ class Guard:
     """One run's guard state. Not thread-safe (a run is one sequential conversation)."""
 
     def __init__(self, ctx: ToolContext, diag: V2Diagnostics, *,
-                 family_threshold: int = 2) -> None:
+                 family_threshold: int = 2, repeat_limit: int = REPEAT_LIMIT) -> None:
         self.ctx = ctx
         self.diag = diag
         self.family_threshold = family_threshold
+        self.repeat_limit = repeat_limit
         self.epoch = 0
+        self._scratch = 0  # commands that may have written a file the fingerprint cannot see
+        self._tree = TreeHasher(ctx.workspace)
+        self._baseline: str | None = self._tree.digest()  # the files as the run starts
         self._seen: dict[tuple[str, str], _Seen] = {}
         # (family, signature name) -> call numbers of the failures with that signature
         self._env: dict[tuple[str, str], list[int]] = {}
@@ -633,8 +713,20 @@ class Guard:
         closed by a signature that depends on the project (a package, a target) runs again
         once; the failure counts stay, so the same signature closes it again at once."""
         self.epoch += 1
+        self._baseline = self._tree.digest()  # this change is counted: do not count it twice
         for fam in [f for f, c in self._closed.items() if c.reopen]:
             del self._closed[fam]
+
+    def sync_epoch(self) -> bool:
+        """Advance the epoch when the workspace files changed since the last look (``True``),
+        by whatever means (a shell command, a tool). A tree that cannot be fingerprinted
+        counts as changed, so the memory then never outlives a call."""
+        now = self._tree.digest()
+        changed = now is None or now != self._baseline
+        self._baseline = now
+        if changed:
+            self.epoch += 1
+        return changed
 
     def closed_families(self) -> dict[str, list[int]]:
         """Family -> the calls whose shared error signature closed it."""
@@ -648,6 +740,7 @@ class Guard:
 
     def check(self, tool: str, key: str, command: str) -> tuple[str, str] | None:
         """``(kind, observation)`` when the call must be answered instead of executed."""
+        self.sync_epoch()  # a file the last command (or a tool) changed ends the old epoch
         fam = single_family(command) if tool == "shell" else None
         closed = self._closed.get(fam) if fam is not None else None
         if closed is not None:
@@ -659,15 +752,24 @@ class Guard:
                 f"({closed.sig.name}) at calls {where}. {closed.sig.advice}; verify by reading "
                 "the code or with a small self-contained script.")
         seen = self._seen.get((tool, key))
-        if seen is not None and seen.failed and seen.epoch == self.epoch:
+        if (seen is not None and seen.epoch == self.epoch and seen.scratch == self._scratch
+                and seen.count >= self.repeat_limit):
             line = (f"\n  first output line of call {seen.call_no}: "
-                    f"{json.dumps(seen.first_line)}") if seen.first_line else ""
-            how = (f"exit code {seen.rc}, hidden by a pipe; its output reports a failure"
-                   if seen.masked else f"exit code {seen.rc}")
+                    f"{json.dumps(seen.first_line)}") if seen.first_line and seen.failed else ""
+            where = _calls_text(seen.calls)
+            if seen.failed:
+                how = (f"exit code {seen.rc}, hidden by a pipe; its output reports a failure"
+                       if seen.masked else f"exit code {seen.rc}")
+                return "repeat", (
+                    f"[ARES guard] Same failure as call {seen.call_no} ({how}); "
+                    f"it gave the same output {len(seen.calls)} times and nothing has changed "
+                    "since. Change the code or the command before re-running, "
+                    f"or stop verifying.{line}")
             return "repeat", (
-                f"[ARES guard] Same failure as call {seen.call_no} ({how}); "
-                "nothing has changed since. Change the code or the command before re-running, "
-                f"or stop verifying.{line}")
+                f"[ARES guard] Same result as call{'s' if len(seen.calls) > 1 else ''} {where} "
+                f"(exit code {seen.rc}, identical output, no file in the workspace changed "
+                "in between). Running it again shows nothing new: change the code or the "
+                "command, or stop verifying and act on the result.")
         return None
 
     def check_unsupported(self) -> str | None:
@@ -684,21 +786,31 @@ class Guard:
 
     def record(self, tool: str, key: str, command: str, result: Result, *,
                read_only: bool) -> None:
-        """Note a call that ran: advance the epoch if it may have changed files, remember a
-        failure under its epoch, and count failures per (family, environment signature)."""
-        if not read_only:
-            self.epoch += 1
+        """Note a call that ran: advance the epoch if it changed files, remember its result
+        under the epoch (identical results in one epoch are counted), and count failures per
+        (family, environment signature)."""
+        before, scratch = self.epoch, self._scratch  # as the call started (``check`` synced)
+        changed = self.sync_epoch()  # a file this very call changed
         no = self.call_no
         # a read-only command (``grep x log | head``, ``cat build.log | tail``) shows text, it does
         # not run a build: failure words in its output are data, not a failed call
         masked = (not result.failed and result.rc == 0 and not result.timed_out
                   and tool == "shell" and not read_only and masks_exit_status(command)
                   and output_reports_failure(result.body))
-        if result.failed or masked:
-            self._seen[(tool, key)] = _Seen(no, self.epoch, True, result.rc,
-                                            first_output_line(result.body), masked)
+        if result.timed_out:
+            self._seen.pop((tool, key), None)  # a timeout can be load-related: not a result
         else:
-            self._seen.pop((tool, key), None)  # a success or a timeout is not a failure
+            digest = output_digest(result.rc, result.body)
+            prev = self._seen.get((tool, key))
+            again = (prev is not None and not changed and prev.epoch == before
+                     and prev.scratch == scratch and prev.digest == digest)
+            if tool == "shell" and writes_files(command):
+                self._scratch += 1  # this call is the writer: it does not count against itself
+            self._seen[(tool, key)] = _Seen(
+                no, self.epoch, result.failed or masked, result.rc,
+                first_output_line(result.body), masked, digest,
+                prev.count + 1 if again and prev is not None else 1,
+                (*prev.calls, no)[-8:] if again and prev is not None else (no,), self._scratch)
         fam = single_family(command) if tool == "shell" else None
         if fam is None or fam in self._closed or not (result.failed or masked):
             return

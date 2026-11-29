@@ -61,11 +61,11 @@ def test_a_scripted_run_hits_the_guard_uses_read_many_and_graph_query_and_ends_a
         calls(("graph_query", {"kind": "siblings", "route": "PUT /files/<int:item_id>"})),
         calls(("read_many", {"requests": [{"path": "routes.py", "start": 60, "end": 75},
                                           {"path": "tests/test_routes.py"}]})),
-        calls(("run_tests", {})), calls(("run_tests", {})),   # the second is a repeat
+        calls(("run_tests", {})), calls(("run_tests", {})),
+        calls(("run_tests", {})),   # the third is answered: two identical results are on record
         calls(FIX_FILE),
         calls(("edit", {"path": "routes.py", "old": "abort(403)", "new": "abort(403)"})),
         calls(("read", {"path": "routes.py", "start": 1, "end": 5})),
-        calls(("read", {"path": "routes.py", "start": 6, "end": 9})),
         calls(SUBMIT_V2),  # never reached: the eight-call ceiling ends the run first
     ])
     res = _arm(llm, tmp_path, replies={TEST_CMD: failing(secs=3.0, out="FAILED t\n")}
@@ -80,9 +80,9 @@ def test_a_scripted_run_hits_the_guard_uses_read_many_and_graph_query_and_ends_a
     assert "differs: guard ownership: absent on PUT /files/<int:item_id>, present here" in (
         results[0])
     assert results[1].startswith("read_many: 2 of 2 item(s) read")
-    assert results[2].startswith("exit code 1") and results[3].startswith(
-        "[ARES guard] Same failure as call 3 (exit code 1)")
-    assert results[5].startswith("error: no-op edit: the file would not change")
+    assert results[2].startswith("exit code 1") and results[3].startswith("exit code 1")
+    assert results[4].startswith("[ARES guard] Same failure as call 4 (exit code 1)")
+    assert results[6].startswith("error: no-op edit: the file would not change")
     d = _diag(res)
     assert d["guard"]["repeat"] == 1 and d["noop_edits_rejected"] == 1
     assert d["read_many"] == {"calls": 1, "items": 2}

@@ -233,19 +233,23 @@ A guarded call is a `shell` or `run_tests` call. The guard keeps, per run, an
   whitespace, strip a trailing `2>&1`, and strip a trailing output-trimming
   pipe (`| head -N`, `| tail -N`). Nothing else (a different argument is a
   different command). For `run_tests` the signature includes the selector.
-- **Epoch.** The epoch advances on any call that can change what a command would
-  do: a successful `edit` or `write`, or a `shell` command that is not
-  read-only. Read-only calls (`read`, `read_many`, `search`, `list`,
-  `graph_query`, and a `shell` command whose every pipeline stage is on a fixed
-  read-only allowlist such as `ls`, `cat`, `head`, `tail`, `grep`, `rg`, `find`
-  without `-exec`/`-delete`, `wc`, `pwd`, `sed -n`, with no output redirection)
-  do not advance it. This is deliberately conservative: when in doubt the epoch
-  advances and the command runs. The reason is that a PoC script under `/tmp`
-  rewritten by a heredoc is not in the workspace diff, so "the workspace did not
-  change" cannot be decided from the diff alone.
-- **A repeat.** A call whose signature was already run in the current epoch and
-  **failed** (exit code nonzero; a timeout is NOT a failure for this purpose,
-  because it can be load-related).
+- **Epoch (round-2 tuning, 2026-11-30).** The epoch advances only when the workspace
+  files really change: a successful `edit` or `write`, or a difference between two
+  fingerprints of the tracked and untracked tree (`tree_hash.TreeHasher`: path and
+  content of every file, with a stat cache; `.git`, dependency trees, caches and
+  build output left out; an unreadable or huge tree counts as changed). Round 1
+  advanced it after every `shell` command that was not provably read-only, so an
+  identical command never repeated (1 repeat in 54 runs; one run sent a
+  verification command 46 times). The hidden-state hazard that motivated the old
+  rule, a PoC script under `/tmp` rewritten by a heredoc (not in the workspace
+  diff), is handled two ways: a repeat needs an identical OUTPUT as well, and a
+  command that may have written a file (a redirection, a here-document, `cp`,
+  `rm`, `sed -i`, ...) ends the memory of every other command.
+- **A repeat.** A call whose signature was already run in the current epoch with
+  the same exit code and the same output (durations, clock times and addresses
+  masked). The first repeat runs; the next identical call is answered ("Same
+  failure as call N" for a failing result, "Same result as calls N and M" for
+  any other). A timeout is NOT a result, because it can be load-related.
 - **Failures hidden by a pipe.** `cmd | tail -5` exits with `tail`'s status, 0,
   whatever the build did, so the exit code alone misses it (QA, 2026-11-29: two
   `dotnet build 2>&1 | tail -5` calls both ran). For a command whose status can
@@ -996,7 +1000,7 @@ amendment's, or if `ARES_MAX_SPEND_USD` is below the amendment's cap. Only
 | The graph over-matches by name, misses a convention, or misleads | Every row carries a confidence; extractor coverage is in every header; absence of a guard edge is worded as "none found"; `resolved_elsewhere` requires a graph relation AND a changed hunk; regex fallback is labelled `lexical`. |
 | The graph leaks case knowledge | Workspace-only input through the tool layer, import test, determinism and "oracle file outside workspace" tests, no-leak review by the Validator; config values never stored. |
 | Parsing untrusted source with native parsers | Parsing is not execution; per-file exceptions and the 20 s cap degrade to regex or partial, never abort; caps on files, size, nodes and edges. |
-| The guard blocks a legitimate re-run | Conservative epoch (any non-read-only call resets), timeouts exempt, internal errors fail open, hits counted and reviewed in dev. |
+| The guard blocks a legitimate re-run | The first repeat always runs, an identical OUTPUT is required, a call that may write a file ends the memory of the others, timeouts exempt, internal errors fail open, hits counted and reviewed in dev. |
 | Implementation agents see held-out cases | The register, the scan test, the rule at the top of every agent prompt (§10.5). |
 | Prompt asks to distrust a report that is right | Report type recorded per case; effect read by type if more than one. |
 | Another session's uncommitted edits reach the run | Scored runs execute from a clean pinned worktree (REAL-JR practice). |

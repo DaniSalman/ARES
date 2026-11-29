@@ -38,12 +38,11 @@ def test_two_identical_signatures_close_the_family_across_edits_and_arguments(
         tmp_path: Path) -> None:
     rig = make_rig(tmp_path, FILES, default=_cargo())
     rig.call("shell", cmd="cargo fetch --locked")                 # call 1: command-not-found
-    assert "Same failure" in rig.call("shell", cmd="cargo fetch --locked")  # repeat guard
     _edit(rig)                                                     # the edit resets the epoch
-    rig.call("shell", cmd="cargo build --locked")                  # call 4: the same signature
+    rig.call("shell", cmd="cargo build --locked")                  # call 3: the same signature
     closed = rig.call("shell", cmd="cargo test --no-run")          # different arguments
     assert ("[ARES guard] `cargo` failed with the same environment error (command-not-found) "
-            "at calls 1 and 4.") in closed
+            "at calls 1 and 3.") in closed
     assert "does not run in this sandbox" in closed and "small self-contained script" in closed
     assert rig.ran == ["cargo fetch --locked", "cargo build --locked"]  # not invoked again
     assert rig.diag.guard["family"] == 1
@@ -249,32 +248,36 @@ def test_a_failing_build_piped_into_tail_is_still_a_repeat_and_the_model_sees_it
         tmp_path: Path) -> None:
     cmd = "dotnet build 2>&1 | tail -5"
     body = "/workspace/Program.cs(1,31): error CS1002: ; expected\nBuild FAILED.\n"
-    rig = make_rig(tmp_path, FILES, replies={cmd: Reply(rc=0, out=body, secs=6.0)})
+    rig = make_rig(tmp_path, FILES, default=Reply(rc=0, out=body, secs=6.0))
     first = rig.call("shell", cmd=cmd)
     assert first == f"exit code 0\n{body}"                  # the status and the output are tail's
-    second = rig.call("shell", cmd="dotnet build  | head -3")  # same signature
-    assert "Same failure as call 1 (exit code 0, hidden by a pipe" in second
-    assert "error CS1002" in second and rig.ran == [cmd]
+    assert rig.call("shell", cmd="dotnet build  | head -3") == first  # same signature: it runs
+    third = rig.call("shell", cmd=cmd)  # the same masked failure twice with nothing changed
+    assert "Same failure as call 2 (exit code 0, hidden by a pipe" in third
+    assert "error CS1002" in third and rig.ran == [cmd, "dotnet build  | head -3"]
     _edit(rig)
     assert rig.call("shell", cmd=cmd).startswith("exit code 0")  # an edit resets it
-    assert rig.ran == [cmd, cmd]
+    assert len(rig.ran) == 3
 
 
 def test_a_piped_build_that_succeeded_is_never_a_failure(tmp_path: Path) -> None:
     cmd = "dotnet build 2>&1 | tail -5"
     ok = "Build succeeded.\n    0 Warning(s)\n    0 Error(s)\n"
-    rig = make_rig(tmp_path, FILES, replies={cmd: Reply(rc=0, out=ok)})
-    for _ in range(3):
-        assert rig.call("shell", cmd=cmd).startswith("exit code 0")
-    assert rig.ran == [cmd] * 3 and rig.diag.guard["repeat"] == 0
+    rig = make_rig(tmp_path, FILES, default=Reply(rc=0, out=ok))
+    for i in range(3):
+        assert rig.call("shell", cmd=cmd + f" # {i}").startswith("exit code 0")
+    assert len(rig.ran) == 3 and rig.diag.guard["repeat"] == 0
+    rig.call("shell", cmd=cmd + " # 0")  # the second identical result
+    # an identical successful call is answered as a repeat, never as a failure
+    assert "Same result" in rig.call("shell", cmd=cmd + " # 0")
 
 
 def test_an_unpiped_exit_zero_is_never_read_as_a_failure_whatever_it_prints(
         tmp_path: Path) -> None:
     rig = make_rig(tmp_path, FILES, default=Reply(rc=0, out="Build FAILED. (a doc string)\n"))
-    for _ in range(3):
-        assert rig.call("shell", cmd="cat build.log").startswith("exit code 0")
-        assert rig.call("shell", cmd="echo 'Build FAILED'").startswith("exit code 0")
+    for i in range(3):
+        assert rig.call("shell", cmd=f"cat build{i}.log").startswith("exit code 0")
+        assert rig.call("shell", cmd=f"echo 'Build FAILED {i}'").startswith("exit code 0")
     assert rig.diag.guard["repeat"] == 0
 
 

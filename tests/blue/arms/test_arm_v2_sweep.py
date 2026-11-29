@@ -206,9 +206,9 @@ def test_the_guard_works_inside_the_sweep_arm(tmp_path: Path) -> None:
     task, _ = siblings_task(tmp_path)
     llm = FakeLLM([calls(ANALYZE), calls(SIB), calls(SWEEP_DONE), calls(FIX_FILE),
                    calls("finish_patch"), calls(("run_tests", {})), calls(("run_tests", {})),
-                   calls(SUBMIT_REPORT)])
+                   calls(("run_tests", {})), calls(SUBMIT_REPORT)])
     res = _arm(llm, tmp_path, replies={TEST_CMD: failing(secs=3.0)}).remediate(task)
-    assert tool_results(llm)[6].startswith("[ARES guard] Same failure as call 6")
+    assert tool_results(llm)[7].startswith("[ARES guard] Same failure as call 7")
     assert _diag(res)["guard"]["repeat"] == 1
 
 

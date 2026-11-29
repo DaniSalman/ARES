@@ -90,12 +90,14 @@ def test_a_read_only_command_that_prints_failure_words_is_not_a_failed_call(
         tmp_path: Path) -> None:
     rig = make_rig(tmp_path, FILES, default=Reply(
         rc=0, out="build.log:3:error CS1002: ; expected\nBuild FAILED.\n"))
-    for _ in range(3):
-        assert rig.call("shell", cmd="grep -n error build.log | head -5").startswith("exit code 0")
-        assert rig.call("shell", cmd="cat build.log | tail -20").startswith("exit code 0")
+    for i in range(3):  # different commands: only whether the words make a FAILED call is tested
+        assert rig.call("shell", cmd=f"grep -n error build{i}.log | head -5").startswith(
+            "exit code 0")
+        assert rig.call("shell", cmd=f"cat build{i}.log | tail -20").startswith("exit code 0")
     assert len(rig.ran) == 6 and rig.diag.guard["repeat"] == 0
     # the same words from a call that BUILDS are still a failure behind the pipe
     rig.call("shell", cmd="dotnet build 2>&1 | tail -5")
+    rig.call("shell", cmd="dotnet build 2>&1 | tail -5")  # identical output: the repeat is counted
     assert "Same failure" in rig.call("shell", cmd="dotnet build 2>&1 | tail -5")
 
 

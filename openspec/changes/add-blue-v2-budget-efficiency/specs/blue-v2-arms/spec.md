@@ -80,15 +80,23 @@ or `search`.
 
 ### Requirement: Fail-fast guard
 
-The v2 arms SHALL answer a repeated, identical, failing `shell` or `run_tests`
-call with a short harness-authored observation instead of executing it. The guard
-is an efficiency feature: it exists to save wall time, tokens and cost, and does
-not depend on any budget. A call is a repeat when its signature (tool and
-normalised command, with the selector for `run_tests`) was already executed in the
-current epoch and failed with a nonzero exit code. A timeout SHALL NOT count as a
-failure for this rule. The epoch SHALL advance after any successful `edit` or
-`write` and after any `shell` command that is not provably read-only; read-only
-calls SHALL NOT advance it. The observation SHALL name the earlier call, SHALL carry
+The v2 arms SHALL answer a repeated, identical `shell` or `run_tests` call with a
+short harness-authored observation instead of executing it. The guard is an
+efficiency feature: it exists to save wall time, tokens and cost, and does not
+depend on any budget. A call is a repeat when its signature (tool and normalised
+command, with the selector for `run_tests`) was already executed in the current
+epoch with the same exit code and the same output (durations, clock times and
+addresses masked); the first repeat SHALL run, and once two identical results are
+on record the next identical call SHALL be answered (round-2 tuning, 2026-11-30:
+round 1 counted one repeat in 54 runs). A timeout SHALL NOT be a result for this
+rule. The epoch SHALL advance only when the workspace files really change: a
+successful `edit` or `write`, or a difference between two fingerprints of the
+tracked and untracked tree (path and content of each file; version-control data,
+dependency trees, caches and build output left out); a tree that cannot be
+fingerprinted SHALL count as changed. A command that may have written a file the
+fingerprint cannot see (a redirection, a here-document, `cp`, `rm`, `sed -i`) SHALL
+end the memory of every other command, so a probe script rewritten under `/tmp` is
+run again. The observation SHALL name the earlier call, SHALL carry
 at most one quoted output line of it inside the untrusted-data envelope, and SHALL
 tell the model to change something or stop verifying. A guard answer SHALL be
 charged as one tool call. The guard SHALL NOT execute, rewrite or reorder a
@@ -122,10 +130,23 @@ short observation.
 
 #### Scenario: Identical failing build is not re-run
 
-- **WHEN** a build command exits nonzero at call 17, no edit happens, and the
-  model sends the same command again
+- **WHEN** a build command exits nonzero with the same output at calls 16 and 17,
+  no workspace file changes, and the model sends the same command again
 - **THEN** the sandbox is not invoked, the observation says "Same failure as call
   17", and one tool call is charged
+
+#### Scenario: An identical successful command is a repeat too
+
+- **WHEN** a verification command exits 0 with the same output at calls 5 and 6,
+  writes nothing in the workspace, and is sent a third time
+- **THEN** the sandbox is not invoked and the observation says "Same result as
+  calls 5 and 6"
+
+#### Scenario: A rewritten probe script is run again
+
+- **WHEN** a command runs twice with the same output, a command with a here-document
+  redirection rewrites the script it runs, and it is sent again
+- **THEN** it runs
 
 #### Scenario: An edit resets the repeat memory
 
@@ -134,8 +155,16 @@ short observation.
 
 #### Scenario: A read-only shell command does not reset the epoch
 
-- **WHEN** a failing build command is followed by `ls` and the same build command
-- **THEN** the second build command is answered by the guard
+- **WHEN** a build command has failed twice with the same output, `ls` runs, and
+  the same build command is sent again
+- **THEN** it is answered by the guard
+
+#### Scenario: A command that changes no workspace file does not reset the epoch
+
+- **WHEN** a build command has failed twice with the same output, a command that
+  writes only outside the workspace (and is not a known writer) runs, and the
+  build command is sent again
+- **THEN** it is answered by the guard
 
 #### Scenario: A timeout is not a failure
 

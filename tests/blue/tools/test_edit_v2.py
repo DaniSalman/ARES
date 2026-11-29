@@ -82,6 +82,7 @@ def test_the_message_names_the_files_and_line_counts_the_held_diff_touches(
 def test_a_no_op_does_not_advance_the_guard_epoch(tmp_path: Path) -> None:
     rig = make_rig(tmp_path, FILES, replies={"make test": failing(secs=5.0)})
     rig.call("shell", cmd="make test")
+    rig.call("shell", cmd="make test")                                    # the repeat is counted
     rig.call("edit", path="app.py", old="return doc", new="return doc")  # no-op
     rig.call("write", path="app.py", text=APP)                           # no-op
     assert "Same failure" in rig.call("shell", cmd="make test")           # memory intact

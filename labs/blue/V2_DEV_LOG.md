@@ -134,3 +134,33 @@ under its planning rate).
   (`runs.jsonl`, `v2_runstats.jsonl`, traces) before the gate and the block were computed; the originals are untouched.
 - `ares-blue-sweep` scored 0 of 15 on the public cases but 12 of 12 on the private ones; the public contrast with
   `ares-blue-v2-sweep` (3 of 15) rests on tiny apps where every arm is weak (two of five cases are 0 of 15 for all arms).
+
+## Tuning round 2: changes applied (the v2 arms only; nothing run yet)
+
+Applied 2026-11-30 against the round-1 evidence above (traces under the private root). They change `ares-blue-v2` and
+`ares-blue-v2-sweep` only: the frozen arms, the baseline, `loop.py` and the frozen tool schemas are byte-identical
+(`tests/blue/test_frozen_pins.py` passes). Each entry gives the change, why, and the trace evidence. They are not a round:
+no run has used them, so no round block is written and the round count is still 1 of 3.
+
+### T2.1 Repeat guard: the epoch follows real file changes, and a repeat is an identical result
+
+- Change. The guard's epoch advances only when the workspace files change: a successful `edit`/`write`, or a difference
+  between two fingerprints of the tracked and untracked tree (`src/ares/blue/tools/tree_hash.py`: path and content of each
+  file with a stat cache; `.git`, dependency trees, caches and build output left out; an unreadable or huge tree counts as
+  changed). A repeat is a call with the same signature, the same exit code and the same output (durations, clock times and
+  addresses masked) in the same epoch. The first repeat runs; once two identical results are on record the next identical
+  call is answered with one line ("Same failure as call N" for a failing result, "Same result as calls N and M" otherwise).
+  A timeout is not a result. Two cautions kept from the old rule, because the tree fingerprint cannot see `/tmp`: the output
+  must be identical too, and a call that may have written a file (a redirection, a here-document, `cp`, `rm`, `sed -i`,
+  `tee`, ...) ends the memory of every other command (a command does not end its own memory). Spec and design 4.1 updated.
+- Why. Round 1 advanced the epoch after every command that was not provably read-only, and the old rule only answered a
+  FAILING repeat. The repeat guard fired once in 54 v2 runs.
+- Evidence. One v2-sweep run on a public dev case sent one identical verification command (a `rm -rf /tmp/deploy && mkdir
+  ... && cp ... && python3 - <<'EOF'` script that writes only under /tmp) 46 times in a row: it
+  never changed the workspace during that loop, so under the new rule it runs twice and 44 calls are answered. The same
+  run ended on the 1,700,000-token ceiling. Tests: `tests/blue/tools/test_guard_epoch.py` (the 46-fold loop, probe rewrite,
+  tree fingerprint), `test_guard_repeat.py` and the arm tests updated to two executions before the answer.
+- Cost of the change: a failing identical command now runs once more than before (one extra call per loop, in exchange for
+  not answering a command whose scratch input was rewritten).
+- Not changed: `labs/blue/tools/v2_summary.py` keeps its own arm-agnostic "repeated call" definition (design 9.2) so the
+  secondary metric stays comparable across rounds and arms.
