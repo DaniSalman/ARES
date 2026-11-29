@@ -393,6 +393,7 @@ def _five_arm_context(name: str, tmp: Path, rec: RunStatsRecorder) -> tuple[ArmC
 @pytest.mark.parametrize("name", FIVE)
 def test_the_sidecar_has_a_row_for_every_arm_of_the_study(tmp_path: Path, name: str) -> None:
     pytest.importorskip("minisweagent")
+    arms.register_champion()  # another test module may have replaced the registry
     rec = recorder(tmp_path, ceiling=0.5, clock=__import__("time").monotonic)  # type: ignore[arg-type]
     ctx, _plain = _five_arm_context(name, tmp_path, rec)
     ws = tmp_path / "ws"

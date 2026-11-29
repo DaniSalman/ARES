@@ -35,6 +35,7 @@ def test_both_v2_names_are_registered_and_selectable() -> None:
 
 
 def test_the_frozen_arm_list_and_champion_selection_order_are_unchanged() -> None:
+    arms.register_champion()  # another test module may have replaced the registry (idempotent)
     assert FROZEN_REAL_ARMS == ("ares-blue-single", "ares-blue-phased", "ares-blue-sweep",
                                 "ares-blue-sample")
     assert select.ARM_ORDER == ("ares-blue-single", "ares-blue-phased", "ares-blue-sweep",
