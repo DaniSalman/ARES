@@ -42,6 +42,7 @@ from ares.eval.blue.v2_runstats import (  # noqa: E402
     RunStatsRecorder,
     disagreements,
     limit_shares,
+    load_runstats_config,
     read_sidecar,
 )
 
@@ -415,3 +416,26 @@ def test_the_sidecar_has_a_row_for_every_arm_of_the_study(tmp_path: Path, name: 
         assert result.stopped_by == "submit"
     else:
         assert result.stopped_by == "no_tool"
+
+
+# --- the ceilings file (the CLI's --runstats) --------------------------------------------
+
+
+def test_the_study_ceilings_file_loads() -> None:
+    cfg = load_runstats_config(REPO_ROOT / "configs" / "blue" / "v2-study" / "ceilings.yaml")
+    assert cfg == RunStatsConfig(max_cost_usd=0.5)
+
+
+@pytest.mark.parametrize("body", [
+    "max_cost_usd: 0\n", "max_cost_usd: -1\n", "max_cost_usd: cheap\n", "max_cost_usd: true\n",
+    "max_cost_usd: .nan\n", "max_cost_usd: 0.5\nmax_calls: 3\n", "{}\n", "- 0.5\n", ": :\n"])
+def test_a_bad_ceilings_file_is_refused(tmp_path: Path, body: str) -> None:
+    f = tmp_path / "ceilings.yaml"
+    f.write_text(body)
+    with pytest.raises(ValueError, match="invalid ceilings file"):
+        load_runstats_config(f)
+
+
+def test_a_missing_ceilings_file_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="invalid ceilings file"):
+        load_runstats_config(tmp_path / "absent.yaml")

@@ -60,6 +60,26 @@ class RunStatsConfig:
     max_cost_usd: float | None = None  # the per-run ceiling (configs/blue/v2-study/ceilings.yaml)
 
 
+def load_runstats_config(path: Path) -> RunStatsConfig:
+    """``configs/blue/v2-study/ceilings.yaml`` as a :class:`RunStatsConfig` (the CLI's
+    ``--runstats``): one key, ``max_cost_usd``, a positive number. Anything else is refused."""
+    import math
+
+    import yaml
+
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(f"invalid ceilings file {path}: {exc}") from exc
+    if not isinstance(data, dict) or set(data) != {"max_cost_usd"}:
+        raise ValueError(f"invalid ceilings file {path}: expected exactly one key, max_cost_usd")
+    cost = data["max_cost_usd"]
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) \
+            or cost <= 0:
+        raise ValueError(f"invalid ceilings file {path}: max_cost_usd must be a positive number")
+    return RunStatsConfig(max_cost_usd=float(cost))
+
+
 @dataclass
 class RunMeter:
     """One run's measurements (filled by the wrappers while the arm runs)."""
