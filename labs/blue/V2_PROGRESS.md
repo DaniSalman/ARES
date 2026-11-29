@@ -121,7 +121,7 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   MSBuild nodes and the Roslyn server accumulated in the 2 GiB container and repeated edit-build cycles
   slowed (10 to 36 s) then timed out (found while verifying; 6 cycles now 13 to 28 s, none slow); (3) a
   case family's own MSBuild switch (skip a post-build generator tool that is not in the cache) is an `ENV` in
-  THAT family's private image (`~/Documents/ARES-private/images/`, documented in its Dockerfile; local image
+  THAT family's private image (kept in the private tree, documented in its Dockerfile there; local image
   re-tagged by an offline ENV-only layer, the old image kept as `:pre-skiptypegen-aa23045fcc27`). Verified
   with `--network none`: restore, build and test of the case family's unit-test project exit 0 on every
   repeat (1549 tests, 6 failures that are the project's own, toolchain-independent). Record
