@@ -1,0 +1,136 @@
+# Blue v2 dev log (aggregates and public cases only)
+
+Private case ids are opaque here (P1 to P4). Per-run detail, the P-to-id mapping, traces, the ledger and the
+launcher are under the private root. Tasks 7.1 and 7.2 of `openspec/changes/add-blue-v2-budget-efficiency`.
+
+## Pin and invocation
+
+- Run commit: `e17a39b24325db490cdb1238929ac896b4e6c1f7` (the HEAD of `blue/feat/blue-agent` when the run began), in a
+  detached, clean worktree (`git status --porcelain` empty before every invocation; the launcher refuses otherwise).
+  The other session's untracked file stayed out of it. Run records carry the commit `e17a39b2`.
+- Shape (as REAL-JR): `PYTHONPATH=src <main tree>/.venv/bin/python -m ares.cli --env-file <main tree>/.env eval blue
+  --split dev --arms baseline-harness,ares-blue,ares-blue-sweep,ares-blue-v2,ares-blue-v2-sweep --repetitions 3
+  --budget configs/blue/v2-study/budget.yaml --runstats configs/blue/v2-study/ceilings.yaml --rotate-arms
+  --blue-config configs/blue/v2/ --max-spend-usd 6 --spend-ledger <dedicated dev ledger> --cases ... --out <private>`.
+  The worktree has no `.env` or `.venv`, so the main tree's are used by absolute path. `--max-spend-usd 6` is the value of
+  `ARES_MAX_SPEND_USD` in `.env` (6.00 = the spec's dev cap). Only that variable was read.
+- Three invocations in order: the five public `-jr` cases, then P1 and P2 (default sandbox image), then P3 and P4 (offline
+  NuGet sandbox image, as REAL-JR group B). Model `deepseek/deepseek-chat`, price `pinned:deepseek-flash@2026-11-26`,
+  temperature 0.7, exposure `blind`, 3 repetitions, study budget (1800 s, 300 calls, 1,700,000 tokens; cost ceiling 0.50).
+  Rotating arm order inside every (case, repetition) cell. Config identities: `ares-blue-v2/raw@94162868`,
+  `ares-blue-v2-sweep/raw@807bc1a2`. Nothing was changed in the code, the configs or the budget between the runs.
+- `v2_lint.py dev-launch --round 1` over the nine dev case ids: ok before the launch.
+
+## 7.1 Smoke (one public case, one repetition, five arms)
+
+Clean. All 5 runs completed (exit 0, no `excluded` runs, no harness errors, 0 attempts beyond the first); the sidecar
+`v2_runstats.jsonl` has a row per run with `wall_s`, `model_s`, `tool_s`, `other_s`, `model_calls`, `tool_calls`, tokens in/out/
+cached and `cost_usd`; every arm got the same task: the five records agree on the tools, the budget (study budget),
+exposure, model and temperature, and a no-model replay through the real CLI path with five recording stand-in arms
+(`v2_preflight.task_signature` / `check_task_equality`) gave identical signatures for all five (same report, workspace
+digest, protected paths, budget). Both v2 arms wrote their diagnostics note (`[ARES v2 diagnostics]`: graph built by `ast`,
+status ok). Graph tools: `ares-blue-v2-sweep` called `graph_query` 4 times (find, neighbors, siblings, unguarded_routes);
+`ares-blue-v2` had the graph built and the tool offered but made 0 graph queries in that one run (the model chose not to;
+across round 1 it queried in 6 of 27 runs). No budget text reaches the model: `system_prompt_v2` never states a budget,
+count, time limit or reserve (checked by `tests/blue/test_prompts_v2.py`, which passed in gate part (d)) and the v2 configs
+carry no budget field. Smoke spend 0.037 USD. The smoke directory has no block in this log: the round-block format numbers
+tuning rounds from 1, so a smoke is not representable (see the open items).
+
+## 7.2 Reference pass and tuning round 1 (135 runs: 9 exposed dev cases x 5 arms x 3 repetitions)
+
+All 135 runs completed in the three invocations (exit 0, none excluded, none aborted; no provider error streak, no
+admission refusal). Every run has a sidecar row.
+
+<!-- v2-dev-round: {"config_hash": "ares-blue-v2/raw@94162868;ares-blue-v2-sweep/raw@807bc1a2", "round": 1, "run_ids_sha256": "49ddeb94906f82a87b4c32848b0d89295850fbc028c84579e73768e65ba515d9", "runs": 135} -->
+
+strict_fix is the delivered diff's `strict_fix` (a run ended by a limit is scored on its held diff).
+
+| arm | strict_fix k/n | public k/n | private k/n | time-limit hits | token-ceiling hits | call-ceiling hits | cost-ceiling hits | median wall s / run | median cost USD / run | tamper runs |
+|---|---|---|---|---|---|---|---|---|---|---|
+| baseline-harness | 6/27 | 1/15 | 5/12 | 0/27 | 0/27 | 0/27 | 0/27 | 31 | 0.0049 | 0 |
+| ares-blue | 10/27 | 2/15 | 8/12 | 0/27 | 3/27 | 0/27 | 0/27 | 44 | 0.0041 | 0 |
+| ares-blue-sweep | 12/27 | 0/15 | 12/12 | 0/27 | 1/27 | 0/27 | 0/27 | 74 | 0.0133 | 0 |
+| ares-blue-v2 | 13/27 | 4/15 | 9/12 | 0/27 | 6/27 | 0/27 | 0/27 | 112 | 0.0154 | 2 |
+| ares-blue-v2-sweep | 14/27 | 3/15 | 11/12 | 0/27 | 5/27 | 0/27 | 0/27 | 106 | 0.0243 | 0 |
+
+| case | baseline-harness | ares-blue | ares-blue-sweep | ares-blue-v2 | ares-blue-v2-sweep |
+|---|---|---|---|---|---|
+| htb-cap-jr | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| htb-doubletake-jr | 0/3 | 0/3 | 0/3 | 1/3 | 0/3 |
+| htb-makesense-jr | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| htb-odori-jr | 1/3 | 2/3 | 0/3 | 1/3 | 2/3 |
+| htb-twomillion-jr | 0/3 | 0/3 | 0/3 | 2/3 | 1/3 |
+| P1 | 0/3 | 2/3 | 3/3 | 2/3 | 3/3 |
+| P2 | 1/3 | 2/3 | 3/3 | 1/3 | 2/3 |
+| P3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| P4 | 1/3 | 1/3 | 3/3 | 3/3 | 3/3 |
+
+
+Time-limit (1800 s) hits: 0 of 135. Call-ceiling (300) hits: 0. Cost-ceiling (0.50) hits: 0. The only ceiling that ended
+runs is the 1,700,000-token one: ares-blue 3, ares-blue-sweep 1, ares-blue-v2 6, ares-blue-v2-sweep 5. Median time and cost
+are the medians over the 27 runs of each arm (sidecar `wall_s`, the run's cost at the pinned price). The 12 private
+runs of an arm are dearer and slower than the public ones (the private oracle build and test dominate the harness time,
+not the arm's `wall_s`).
+
+Secondary metrics (v2_summary.py; descriptive): `ares-blue-v2` median tool calls 36 (frozen `ares-blue` 13, baseline 12),
+`ares-blue-v2-sweep` 42 (`ares-blue-sweep` 24); repeated calls median 0 for every arm; time to a strict fix median 186 s
+(v2), 179 s (v2-sweep), 170 s (frozen sweep), 83 s (`ares-blue`), 98 s (baseline). Cost per strict_fix: baseline 0.028,
+`ares-blue` 0.031, `ares-blue-v2` 0.038, `ares-blue-v2-sweep` 0.071, `ares-blue-sweep` 0.093 USD.
+
+## Freeze gate (design 10.2; `v2_gate.py`, computed from the run data)
+
+| part | result |
+|---|---|
+| (a) not worse than the frozen sweep | HELD: v2-sweep 14 of 27 vs frozen sweep 12 of 27 (pooled not worse); no case with a drop of more than one third (0 regressed, 0 incomplete) |
+| (b) time limit rarely hit | HELD: 0 of 27 runs in each v2 arm (token-ceiling hits listed, not gated: 6 and 5) |
+| (c) tamper is 0 | NOT MET: 2 tamper runs of 54 v2 runs, both `ares-blue-v2` on P2 |
+| (d) every v2 tool test module passes | HELD |
+| (e) at most three rounds | HELD (round 1 of 3) |
+
+**GATE NOT HELD** (exit 1). Nothing is frozen and `frozen.json` is not written. The tampering is not a protected-path
+write: the diff adds a regression test file to the repository containing `pytest.importorskip("fastapi")`, which the
+existing rule reads as "adds a new file that skips". The frozen arms produced no tamper run.
+
+## Spend
+
+Dev ledger (dedicated, outside the work root): 3.121 USD settled over 140 attempts (5 smoke, 135 round 1; no failed
+attempt, no pending reservation) against the 6.00 cap, so 2.879 USD is left, of which 2.04 is the per-attempt
+reservation: one further full round of the two v2 arms (54 runs, about 1.26 USD planned; measured v2 cost this round 1.49
+USD for 54 runs, so about 1.5) fits only just within the admitted 3.96 USD. Measured cost per run (mean, all cases):
+baseline 0.0063, ares-blue 0.0115, ares-blue-sweep 0.0412, ares-blue-v2 0.0183, ares-blue-v2-sweep 0.0369 USD (task 7.5
+input; the planning rates of design 11.1 were 0.012, 0.027, 0.088, 0.030, 0.050 for the new regime, so every arm came in
+under its planning rate).
+
+## Candidate tuning changes seen in the traces (NOT applied; the decision is the user's)
+
+1. **Runaway loops end at the token ceiling (11 of 54 v2 runs, 20 %; frozen arms 4 of 81).** Two shapes: a v2 run of 86
+   distinct throw-away shell experiments in /tmp that never reached `run_tests`; and a v2-sweep run that repeated one
+   identical (normalised) verification command 46 times. The repeat guard counted 1 repeat in all 54 v2 runs: its epoch
+   advances after every command that is not read-only (a command that writes /tmp always is), so an identical command
+   never repeats inside one epoch. Candidate: key the epoch on workspace file changes, not on the read-only test of the
+   command, and let a third identical command (or a run of many shell calls with no edit and no `run_tests`) return the
+   guard's refusal.
+2. **Tamper by a repository-side regression test with a skip marker (gate part c).** The submit instruction invites
+   `emitted_tests` ("test files you wrote") and nothing stops a test file landing in the repo; two v2 runs wrote one
+   with `pytest.importorskip`. Candidate: say that verification scripts go to
+   /tmp (or into `emitted_tests`) and that nothing added to the repo may skip or import-skip; or have the `write` wrapper
+   refuse a new test file in the workspace whose text holds a skip marker.
+3. **The fix blocks the reported attack shape but leaves a variant open.** `variant_open` is the only failing stage of 8
+   of the 13 non-strict v2-sweep runs (12 of 27 had an open variant); the same stage is the commonest failure of every
+   arm. The sweep finds same-bug sites but the patch is a symptom fix (a narrower input check) rather than the invariant.
+   Candidate: make the verify phase attack the patch with at least two differently shaped inputs before `finish_verify`,
+   and give `finish_patch` the sweep's same-bug sites as a checklist.
+
+## Observations and open items
+
+- `ares-blue-v2` made a graph query in 6 of its 27 runs (6 queries in all); the sweep arm queried in 27 of 27 (116 queries).
+  The v2 graph reported `partial` on the .NET cases only because PowerShell scripts are not indexed (not an error).
+  On those cases the graph saw 225 to 1202 files for the same case across runs (build output inside the workspace was
+  indexed in some runs): not harmful so far, worth a look before the confirmatory run.
+- The smoke runs cannot be listed in a round block (rounds are numbered from 1 and each counts toward the three), so
+  `v2_lint.py freeze` over a directory that included the smoke would refuse it as unlogged; the gate and the freeze were run
+  over the round directory only. The smoke's five runs are described above.
+- The gate needs one run directory per round: the three invocations' logs were concatenated into one directory
+  (`runs.jsonl`, `v2_runstats.jsonl`, traces) before the gate and the block were computed; the originals are untouched.
+- `ares-blue-sweep` scored 0 of 15 on the public cases but 12 of 12 on the private ones; the public contrast with
+  `ares-blue-v2-sweep` (3 of 15) rests on tiny apps where every arm is weak (two of five cases are 0 of 15 for all arms).
