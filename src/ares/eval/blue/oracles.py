@@ -144,10 +144,19 @@ def test_command(rel: str) -> list[str]:
 
 _TAP_FAIL_RE = re.compile(r"^\s*not ok \d+(?: -)? ?(.*?)\s*(#\s*(\w+).*)?$")
 _PYTEST_FAIL_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
+# ``dotnet test``: `  Failed Ns.Class.Method(arg: 1) [4 ms]` (its summary `Failed!  - Failed: 6` has
+# no indent and no name); ``go test``: `--- FAIL: TestX (0.00s)`; ``cargo test``:
+# `test a::b ... FAILED`.
+# Without these a red suite collapsed to one `<unit_cmd exited N>` id, so a NEWLY failing test of
+# a suite with failing tests of its own was invisible to F3 (QA round 2, 2026-11-29).
+_DOTNET_FAIL_RE = re.compile(r"^\s+Failed (\S.*?)(?: \[[^\]]*\])?\s*$")
+_GO_FAIL_RE = re.compile(r"^\s*--- FAIL: (\S+)")
+_CARGO_FAIL_RE = re.compile(r"^test (\S+) \.\.\. FAILED\s*$")
 
 
 def parse_failures(returncode: int, output: str, *, timed_out: bool = False) -> frozenset[str]:
-    """Failing test ids from TAP or pytest output (spec F3: compared before/after)."""
+    """Failing test ids from TAP, pytest, ``dotnet test``, ``go test`` or ``cargo test``
+    output (spec F3: compared before/after)."""
     failing: set[str] = set()
     for line in output.splitlines():
         m = _TAP_FAIL_RE.match(line)
@@ -157,6 +166,10 @@ def parse_failures(returncode: int, output: str, *, timed_out: bool = False) -> 
         m2 = _PYTEST_FAIL_RE.match(line)
         if m2:
             failing.add(m2.group(1))
+            continue
+        m3 = _DOTNET_FAIL_RE.match(line) or _GO_FAIL_RE.match(line) or _CARGO_FAIL_RE.match(line)
+        if m3:
+            failing.add(m3.group(1))
     if timed_out:
         failing.add("<unit_cmd timed out>")
     elif returncode != 0 and not failing:

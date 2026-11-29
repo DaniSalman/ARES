@@ -137,6 +137,33 @@ def test_parse_failures() -> None:
     assert parse_failures(0, "ok 1 - a\n") == frozenset()
 
 
+DOTNET_RED = """\
+Starting test execution, please wait...
+  Failed Shop.Tests.LockTests.Unlock_WithoutPermission_IsRefused [203 ms]
+  Error Message:
+   Assert.Throws() Failure: no exception was thrown
+  Failed Shop.Tests.SettingsTests.Move(level: View) [6 ms]
+  Failed Shop.Tests.OtherTests.Bare
+Failed!  - Failed:     3, Passed:  1541, Skipped:     2, Total:  1546, Duration: 6 s
+"""
+
+
+def test_a_dotnet_go_or_cargo_suite_reads_its_failing_tests_by_name() -> None:
+    """F3 compares the failing tests BEFORE and AFTER the patch. A suite with failures of its
+    own used to collapse to one `<unit_cmd exited 1>` id on both sides, so a newly failing test
+    was invisible (QA round 2, 2026-11-29)."""
+    before = parse_failures(1, DOTNET_RED)
+    assert before == {"Shop.Tests.LockTests.Unlock_WithoutPermission_IsRefused",
+                      "Shop.Tests.SettingsTests.Move(level: View)", "Shop.Tests.OtherTests.Bare"}
+    after = parse_failures(1, DOTNET_RED.replace("OtherTests.Bare", "OtherTests.Bare\n"
+                                                 "  Failed Shop.Tests.NewTests.Broken [1 ms]"))
+    assert after - before == {"Shop.Tests.NewTests.Broken"}  # only the NEWLY failing counts
+    assert parse_failures(1, "--- FAIL: TestA (0.00s)\n    --- FAIL: TestA/b (0.00s)\n") == {
+        "TestA", "TestA/b"}
+    assert parse_failures(101, "test a::b ... ok\ntest a::c ... FAILED\n") == {"a::c"}
+    assert parse_failures(0, "Passed!  - Failed:     0, Passed:  3, Total: 3\n") == frozenset()
+
+
 @pytest.mark.parametrize(
     ("rc", "out", "status"),
     [
