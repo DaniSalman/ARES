@@ -44,6 +44,14 @@ class V2Diagnostics:
     auto_triaged: int = 0
     resolved_accepted: int = 0
     resolved_refused: int = 0
+    # round-2 tuning (2026-11-30): what the context compaction, the finish step and the
+    # graph-first gate did in the run
+    context: dict[str, int] = field(default_factory=lambda: {
+        "compactions": 0, "observations_compacted": 0, "observations_elided": 0,
+        "chars_saved": 0, "max_prompt_chars": 0})
+    finish: dict[str, int] = field(default_factory=lambda: {
+        "refusals": 0, "files_stripped": 0, "skip_markers_refused": 0, "probe_refusals": 0})
+    graph_gate: dict[str, int] = field(default_factory=lambda: {"refusals": 0})
 
     # -- counting ----------------------------------------------------------------
 
@@ -84,6 +92,8 @@ class V2Diagnostics:
             "graph": graph,
             "repo_map": self.repo_map,
             "limit_stop": self.limit_stop,
+            "tuning": {"context": dict(self.context), "finish": dict(self.finish),
+                       "graph_gate": dict(self.graph_gate)},
         }
         if self.sweep:
             data.update({

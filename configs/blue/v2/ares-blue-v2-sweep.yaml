@@ -10,3 +10,5 @@ repo_map: false
 read_many_max_items: 8
 sweep_query_cap: 4
 family_threshold: 2
+compaction: true         # compact older tool observations in what the model sees (token growth per call)
+compaction_keep_full: 4  # the last K observations stay whole (K to K+1: the boundary moves two at a time)

@@ -25,6 +25,7 @@ from typing import Any
 
 from ares.blue.arms.base import ExtraTools, RunParts, finish_result, first_message
 from ares.blue.config import V2Config
+from ares.blue.context_v2 import CompactingLLM, CompactionPolicy
 from ares.blue.loop import BlueLoop, BudgetMeter, LoopOutcome, ToolOutputHook
 from ares.blue.prompts import result_renderer
 from ares.blue.tools import RetestRunner, toolkit
@@ -152,6 +153,8 @@ def open_v2_run(
             if tool.name in tools:
                 raise ValueError(f"extra tool {tool.name!r} shadows a toolkit tool")
             tools[tool.name] = replace(tool, context=ctx)
+        if config.compaction:
+            llm = CompactingLLM(llm, CompactionPolicy(keep_full=config.compaction_keep_full), diag)
         loop = BlueLoop.for_context(llm, ctx, tools, agent,
                                     render_result=result_renderer(deps.comment_policy),
                                     on_tool_output=on_tool_output)

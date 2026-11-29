@@ -11,3 +11,5 @@ graph_extractor: auto    # auto: tree-sitter when the "graph" extra is installed
 repo_map: false          # pre-seed the repo map: decided in dev (tunable)
 read_many_max_items: 8
 family_threshold: 2      # identical environment errors (an error signature, not a duration) that close a toolchain family
+compaction: true         # compact older tool observations in what the model sees (token growth per call)
+compaction_keep_full: 4  # the last K observations stay whole (K to K+1: the boundary moves two at a time)

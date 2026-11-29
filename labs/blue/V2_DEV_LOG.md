@@ -164,3 +164,30 @@ no run has used them, so no round block is written and the round count is still 
   not answering a command whose scratch input was rewritten).
 - Not changed: `labs/blue/tools/v2_summary.py` keeps its own arm-agnostic "repeated call" definition (design 9.2) so the
   secondary metric stays comparable across rounds and arms.
+
+### T2.2 Context management: older tool observations are compacted in what the model is shown
+
+- Change. `src/ares/blue/context_v2.py` (`CompactingLLM`, wrapped around the model client of both v2 arms in
+  `open_v2_run`; switch `compaction: true`, knob `compaction_keep_full: 4`, in the two v2 configs). The loop's own history
+  stays complete and `loop.py` is unchanged (pinned by hash); only the messages forwarded to the model change. Pinned and
+  never cut: the system prompt, every user message (the report, the listing and the repo map in the first message; the phase
+  briefs of the sweep arm), and the calls and results of `finish_*`, `back_to_patch` and `submit` (the sink hypotheses,
+  invariant, pattern and triage). The last 4 to 5 tool observations stay whole (the boundary moves two at a time so a
+  provider's prompt-prefix cache is rewritten every second call, not every call). An older observation over 700 characters
+  becomes a head (260) + tail (140) stub with a one-line marker (a `graph_query` result keeps a 1,500-character head); one older than 14 further
+  observations becomes one marker line naming the tool and its first line; in older assistant messages a string argument over 320
+  characters (a whole-file `write`, a heredoc) and a reply text over 1,200 characters are cut the same way. The `spotlight`
+  envelope stays closed around a stub. The markers say nothing about budget or tokens. Counters go to the diagnostics note
+  (`tuning.context`).
+- Why. The loop sends the whole conversation on every call, so input tokens grow with the square of the calls. In round 1,
+  11 of 54 v2 runs ended on the 1,700,000-token ceiling (frozen arms: 4 of 81).
+- Evidence. The prompt of a ceiling run on P1 went 3,958 tokens (call 1), 18,538 (call 5), 36,600 (call 15), 64,256 (call 39): about
+  1,700 tokens per call, driven by whole-file reads of 13 to 14 KB early in the run that were re-sent on every later call. A
+  second ceiling run (a public dev case, 86 shell calls) grew by about 390 tokens per call: its heredoc commands. A replay of the
+  tool-call sequences of the 12 v2 runs that used more than 1.6M tokens, with each result sized by the trace's `bytes_read`
+  (a floor of 400 characters for the rest), gives a forwarded prompt of 41 % of the uncompacted one summed over the calls
+  (the 42 other v2 runs: 49 %). The synthetic bound test (`tests/blue/test_context_v2.py`) shows the growth over one window period is at most 1,600
+  characters (two calls) with 16 KB results and 2 KB arguments, whatever the tools return, against about 36,000 uncompacted.
+- Cost. A compacted result the model needs again must be read again (the marker says so); one extra call, not a lost
+  fact. The prefix cache is rewritten at each boundary move (every second call), so the cached share of input may fall
+  a little while the total falls more; round 2 will show it in the sidecar's `tokens_cached`.

@@ -151,6 +151,10 @@ class V2Config(BaseModel):
     read_many_max_items: int = Field(8, ge=1, le=8)
     sweep_query_cap: int = Field(4, ge=1, le=20)  # ares-blue-v2-sweep only
     family_threshold: int = Field(2, ge=2, le=5)  # identical environment errors that close a family
+    # round-2 tuning (2026-11-30): older tool observations are compacted in what the model is
+    # shown (the conversation itself stays whole); the last `compaction_keep_full` stay full
+    compaction: bool = True
+    compaction_keep_full: int = Field(4, ge=1, le=12)
 
     @model_validator(mode="before")
     @classmethod
