@@ -202,6 +202,23 @@ Checks at the end of this round: `ruff check` on `src tests labs configs` (jr.py
 `src/ares`, `openspec validate --all --strict`, `tests/blue` (all pass, with and without the extra),
 `tests/eval/blue` (the same 19 pre-existing failures only).
 
+## Coder 5 (2026-11-29): QA-2 low findings and the held-out register
+
+- The three low findings are fixed (details in V2_QA_NOTES.md): gate completeness ("incomplete round"),
+  `resolved_elsewhere` string and comment-body edits (`v2_codediff.py`), F3 parsing of surefire, jest and
+  unittest.
+- 0.3/0.4 held-out register: `labs/blue/heldout_cases.yaml` now carries the candidate rows, built from
+  metadata only (manifests, registries, the verification record, git messages; no case directory was
+  opened). STILL `confirmed: false`. Fresh candidates 9, with a validation record 8, against the
+  12-case minimum for a claim: a SHORTFALL of 4. The other pilot cases of the public family have no grader
+  or record yet, and the user's new private and HTB cases are not registered in any registry yet (nothing
+  to read): register and validate them, then update the rows (a test checks rows against registries).
+- Register fix found on the way: the four private dev variants matched the private-id pattern and were
+  not in the exposed list, so a dev run on them was refused as "held-out" and a confirmatory list could
+  include them. The register has `allow_ids` for them, `v2_lint.seen_ids()` feeds the confirmatory and
+  preflight checks, and the id pattern is now case-insensitive (the manifest spells public ids in lower
+  case). `tests/eval/blue/test_v2_heldout_register.py`.
+
 ## Next (handoff, exact order)
 
 1. (done) the CLI patch is applied (7abff17).
@@ -248,7 +265,7 @@ pathspec commits (e8ef05b, cdb0561, 2f1e4bb and the 8.1-tooling commit that carr
 ## Blockers and open items for the user
 
 - CLI hook: applied (7abff17).
-- 0.3: the user has not yet confirmed the held-out register (default applies).
+- 0.3: the user has not yet confirmed the held-out register (rows built; `confirmed: false`).
 - 0.4 (private): fresh-case supply count is the user's to report.
 - Tasks 7.x, 8.1, 9.x, 10.x, 11.1 need scored or LLM runs, a held gate or the fresh cases:
   not started.

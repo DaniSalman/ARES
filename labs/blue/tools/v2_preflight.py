@@ -591,7 +591,7 @@ def preflight(
     problems += check_study_files(pin, repo)
     problems += check_cases(
         validated_ids, pin, dev_case_ids=v2_lint.run_log_case_ids(list(dev_run_dirs)),
-        exposed=exposed if exposed is not None else v2_lint.exposed_ids())
+        exposed=exposed if exposed is not None else v2_lint.seen_ids())
     problems += check_spend_cap(spend_env, pin)
     if run_config is not None:
         problems += check_run_config(run_config, pin, repo)

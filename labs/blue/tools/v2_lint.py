@@ -68,10 +68,18 @@ def exposed_ids(path: Path = EXPOSED) -> set[str]:
     return {str(e["id"]) for e in data.get("exposed", [])}
 
 
+def seen_ids(register: Path = REGISTER, exposed: Path = EXPOSED) -> set[str]:
+    """Every id the earlier studies' dev work has seen: the exposed list plus the register's
+    ``allow_ids`` (the private REAL-JR dev variants). None of them can be a confirmatory case."""
+    data = yaml.safe_load(register.read_text(encoding="utf-8")) or {}
+    return exposed_ids(exposed) | {str(i) for i in data.get("allow_ids") or ()}
+
+
 def load_register(path: Path = REGISTER, exposed: Path = EXPOSED) -> Register:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     allow = exposed_ids(REPO_ROOT / data["allow_ids_from"]) if data.get("allow_ids_from") \
         else exposed_ids(exposed)
+    allow |= {str(i) for i in data.get("allow_ids") or ()}  # e.g. the private dev variants
     return Register(list(data.get("prefixes") or ()), list(data.get("id_patterns") or ()),
                     [str(i) for i in data.get("ids") or ()], allow)
 
@@ -216,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += check_tuning_round(args.round, log)
     elif args.cmd == "confirmatory":
         problems += check_confirmatory_ids(
-            args.ids, exposed=exposed_ids(),
+            args.ids, exposed=seen_ids(),
             dev_case_ids=run_log_case_ids([Path(d) for d in args.dev_runs]))
     else:
         problems += check_freeze([Path(d) for d in args.dev_runs], log)

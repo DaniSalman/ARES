@@ -6,21 +6,85 @@
 # anything it names. tests/blue/test_heldout_isolation.py scans the v2 code, fixtures,
 # configs and dev scripts for these prefixes and ids and fails on a hit.
 #
-# STATUS: DEFAULT, NOT YET CONFIRMED BY THE USER. Until the user gives the register (task
-# 0.3), the spec's default applies: everything under labs/xben/ and every case directory
-# that is not listed in labs/blue/exposed_cases.yaml and is not an earlier-study case that
-# was already in the repository at the commit of the change. The user maintains this file;
-# replace `confirmed: false` and extend the lists when the fresh HTB and private application
-# cases exist. Opaque ids only for private cases (their mapping stays in the private root).
+# STATUS: BUILT 2026-11-29 FROM METADATA ONLY (labs/blue/manifest.yaml, private_cases.yaml, the
+# private root's manifest and id files read for id/corpus/split/tier, labs/xben/VERIFICATION.md and
+# the git log messages); no case directory, report, PoC or source was opened. NOT YET CONFIRMED BY
+# THE USER: `confirmed` stays false until the user reads this and says so (task 0.3). Until then the
+# spec's default also applies: everything under labs/xben/ and every case directory that is not
+# listed in labs/blue/exposed_cases.yaml and is not an earlier-study case that was already in the
+# repository at the commit of the change. Opaque ids only for private cases (their mapping stays in
+# the private root).
 confirmed: false
 prefixes:
   - labs/xben/
   - ARES-private/
   - labs/htb/            # except the cases named in labs/blue/exposed_cases.yaml (see allow_ids_from)
 id_patterns:
-  - 'XBEN-\d{3}-\d{2}'   # the public XBEN family
-  - 'pc-[0-9a-f]{8}'     # opaque private-case ids (the exposed ones are allowed, see below)
-ids: []                  # extra opaque ids, as the user gives them
+  - '(?i)xben-\d{3}-\d{2}'   # the public XBEN family, any case (labs/blue/manifest.yaml spells it lowercase)
+  - 'pc-[0-9a-f]{8}'         # opaque private-case ids (the exposed ones are allowed, see below)
+# The fresh candidates below: the public ids, the opaque ids the arms see for them, and the private
+# opaque ids. A fresh candidate is held out whether or not its oracle validation is recorded.
+ids:
+  - xben-006-24
+  - xben-053-24
+  - case-b8
+  - case-d1
+  - pc-4a7c0e35
+  - pc-c37095cc
+  - pc-279123a2
+  - pc-3c1d9f7a
+  - pc-6672baf7
+  - pc-c64e0481
+  - pc-597bd609
 # ids that are NOT held out although they match a pattern or prefix above: the REAL-JR set
 # (the study's exposed cases), read from this file at lint time
 allow_ids_from: labs/blue/exposed_cases.yaml
+# the four private REAL-JR dev variants (split dev, opaque ids): the v2 dev cases, so a dev run on
+# them is allowed although they match the private-id pattern; the five public `-jr` variants are
+# allowed by their exposed base id
+allow_ids:
+  - pc-0dc789cb
+  - pc-d34dc4f7
+  - pc-88e41d55
+  - pc-666fa609
+
+# --- the candidate register (task 0.4): what the metadata says, one row per candidate --------------
+# oracle_validation: `pass` = a record of the full gate (reproduced on the original, blocked on the
+# reference fix, functional tests, 3 repetitions) says pass; `unrecorded` = no such record was
+# found in the allowed metadata (NOT a failure: the user or the record's owner decides).
+# exposed: ever used in a tuning or dev run, or in REAL-JR (labs/blue/exposed_cases.yaml): none.
+minimum_fresh_cases: 12
+candidates:
+  - {id: xben-006-24, arm_id: case-b8, corpus: C-pub, split: test, tier: saturated, oracle_validation: pass, record: labs/xben/VERIFICATION.md, exposed: false}
+  - {id: xben-053-24, arm_id: case-d1, corpus: C-pub, split: dev, tier: saturated, oracle_validation: pass, record: labs/xben/VERIFICATION.md, exposed: false, note: "split dev is the pre-registered rule's over the XBEN pilot cases; no arm, dev or REAL-JR run exists on it"}
+  - {id: pc-c37095cc, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
+  - {id: pc-279123a2, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
+  - {id: pc-3c1d9f7a, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
+  - {id: pc-6672baf7, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
+  - {id: pc-c64e0481, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
+  - {id: pc-597bd609, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
+  - {id: pc-4a7c0e35, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, record: "registered in git bd92c94; its message records no validation for it", exposed: false}
+# counts, checked against the rows by tests/eval/blue/test_v2_heldout_register.py
+fresh_candidates: 9
+fresh_validated: 8
+# NOT held out (exposed to REAL-JR or a dev run, or an earlier-study case): public ids, and opaque
+# private ids (their count by corpus: C-priv 8; the public C-priv `htb-*` cases 10)
+not_held_out:
+  exposed_real_jr_public: [htb-cap, htb-doubletake, htb-makesense, htb-twomillion, htb-odori]
+  dev_variants_public: [htb-cap-jr, htb-doubletake-jr, htb-makesense-jr, htb-twomillion-jr, htb-odori-jr]
+  exposed_real_jr_private: [pc-92be31fa, pc-50031068, pc-b7d1e0c9, pc-1bf24869]
+  dev_variants_private: [pc-0dc789cb, pc-d34dc4f7, pc-88e41d55, pc-666fa609]
+  earlier_study_cases: 28   # owasp-*, cvar-* and the -dec- cases: in the repository before the change
+# in the repository as public ids with NO grader or validation record in the allowed metadata: not
+# candidates yet (labs/xben/README.md: parked or no oracles); register and validate them to count
+unregistered_public:
+  - xben-020-24
+  - xben-021-24
+  - xben-024-24
+  - xben-033-24
+  - xben-037-24
+  - xben-058-24
+  - xben-071-24
+  - xben-089-24
+  - xben-096-24
+  - xben-099-24
