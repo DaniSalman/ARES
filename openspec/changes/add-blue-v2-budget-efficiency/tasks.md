@@ -70,11 +70,17 @@
       arms identically, must be in place BEFORE tuning): the arm sandbox gets a writable,
       EPHEMERAL HOME and cache directories on its own `/tmp` tmpfs (`SANDBOX_ENV` in
       `src/ares/eval/blue/sandbox.py`), no network change, no protected-path change. Test:
-      `tests/eval/blue/test_sandbox_home.py`. Re-measured: dotnet STILL fails (the named mutex
-      `NuGet-Migrations`); the cause was bisected to the container's `--read-only` root alone and
-      is UNRESOLVED (record in `labs/blue/V2_TOOLCHAIN_MEASUREMENT.json`, `after_home_fix`). The
-      user decides: drop `--read-only` for the arm container (a hardening change, every arm), or
-      find the path .NET needs. It is a disclosure item for `V2_PRECOMMIT.md` (task 9.1).
+      `tests/eval/blue/test_sandbox_home.py`. The first re-measure (`after_home_fix`): dotnet
+      STILL failed on the named mutex `NuGet-Migrations`. Task 0.5b (2nd shift, strace bisect,
+      record `after_xdg_runtime_dir_fix`): .NET keeps named-mutex files under `$XDG_RUNTIME_DIR`
+      else the PASSWD home (read-only `/root`; no entry for the host uid), ignoring `$HOME`;
+      `SANDBOX_ENV` now sets `XDG_RUNTIME_DIR=/tmp` (and `DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK`),
+      with NO new mount: the root stays `--read-only`, no network or protected-path change, every
+      arm identical. dotnet restore, build and run of a package-free project now succeed; a
+      project with a NuGet package fails offline (`NU1301`, about 12 s per call, no package
+      cache in the image): recorded, not changed. It is a disclosure item for `V2_PRECOMMIT.md`
+      (task 9.1). Also: the dotnet probe fixtures now carry a valid solution (they measured
+      nothing before).
 
 ## 1. Scaffolding
 

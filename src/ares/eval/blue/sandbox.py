@@ -99,6 +99,17 @@ def protected_mounts(workspace: Path, protected: Sequence[ProtectedPath]) -> lis
 # .json). Every arm's sandbox now gets the same writable, EPHEMERAL home: the container's own
 # ``/tmp`` tmpfs (gone with the container, one container per run), with no network change and no
 # protected-path change. ``SandboxSpec.env`` overrides any of these.
+#
+# dotnet needs one more pointer (v2 task 0.5b, bisected with strace on the dotnet8 image): .NET's
+# named-mutex implementation (NuGet's ``NuGet-Migrations`` lock, taken by every ``dotnet
+# restore|build|test|run``) keeps its shared-memory files under ``$XDG_RUNTIME_DIR`` when that is
+# set, and otherwise under the PASSWD home directory (``/root`` for uid 0, and for the host uid the
+# arm runs as, which has no passwd entry, it cannot find one at all), ignoring ``$HOME``. On the
+# read-only root both fail with ``IOException ... 'NuGet-Migrations'``. ``XDG_RUNTIME_DIR`` on the
+# existing ``/tmp`` tmpfs fixes it with NO new mount, the root stays ``--read-only`` and nothing
+# else becomes writable. ``DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK`` silences the SDK's first-run
+# probe that tries to create a file in the read-only ``/usr/share/dotnet/metadata`` (a harmless
+# warning line, but it would be the first output line of every dotnet command).
 SANDBOX_HOME = "/tmp"  # noqa: S108 - the container tmpfs
 SANDBOX_ENV: dict[str, str] = {
     "HOME": SANDBOX_HOME,
@@ -106,11 +117,13 @@ SANDBOX_ENV: dict[str, str] = {
     "XDG_CACHE_HOME": f"{SANDBOX_HOME}/.cache",
     "XDG_CONFIG_HOME": f"{SANDBOX_HOME}/.config",
     "XDG_DATA_HOME": f"{SANDBOX_HOME}/.local/share",
+    "XDG_RUNTIME_DIR": SANDBOX_HOME,  # .NET named mutexes (see above)
     "DOTNET_CLI_HOME": SANDBOX_HOME,
     "NUGET_PACKAGES": f"{SANDBOX_HOME}/.nuget/packages",
     "DOTNET_NOLOGO": "1",
     "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
     "DOTNET_CLI_TELEMETRY_OPTOUT": "1",  # no telemetry call attempt, so no egress attempt
+    "DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK": "1",
     "npm_config_cache": f"{SANDBOX_HOME}/.npm",
     "PIP_CACHE_DIR": f"{SANDBOX_HOME}/.cache/pip",
 }

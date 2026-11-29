@@ -153,3 +153,14 @@ def test_measured_sandbox_numbers_decide_the_recorded_family_list() -> None:
     rec = mt.recommend(rows)  # type: ignore[arg-type]
     assert rec.families == ("dotnet", "go", "mvn")
     assert rec.fast_fail_s == 0.5 and rec.family_threshold == 2 and rec.keep_family_rule
+
+
+def test_the_dotnet_solution_fixtures_carry_configuration_sections() -> None:
+    """Without the solution and project configuration sections ``dotnet restore`` finds no
+    project in the .sln, warns and exits 0: the probe would measure nothing."""
+    for key in ("App.sln", "nopkg/App.sln"):
+        sln = (mt.FIXTURES["dotnet"] | mt.FIXTURES["dotnet-nopkg"])[key]
+        assert "GlobalSection(SolutionConfigurationPlatforms)" in sln
+        assert "GlobalSection(ProjectConfigurationPlatforms)" in sln
+        assert ".Debug|Any CPU.Build.0" in sln
+    assert mt.FIXTURES["dotnet"]["App.sln"].count("\nProject(") == 2

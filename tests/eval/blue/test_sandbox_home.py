@@ -34,6 +34,10 @@ def test_every_sandbox_gets_a_writable_ephemeral_home_on_the_container_tmpfs(
     assert env["HOME"] == "/tmp" and env["TMPDIR"] == "/tmp"  # the tmpfs, gone with the container
     assert env["DOTNET_CLI_HOME"] == "/tmp" and env["NUGET_PACKAGES"] == "/tmp/.nuget/packages"
     assert env["DOTNET_CLI_TELEMETRY_OPTOUT"] == "1"  # no telemetry call, so no egress attempt
+    # .NET named mutexes (NuGet-Migrations) live under XDG_RUNTIME_DIR, else under the passwd home
+    # (read-only /root, or no entry at all for the host uid): the tmpfs fixes it, no new mount
+    assert env["XDG_RUNTIME_DIR"] == "/tmp"
+    assert env["DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK"] == "1"
     assert all(v.startswith("/tmp") or v == "1" for v in env.values())
     assert "--tmpfs" in argv and argv[argv.index("--tmpfs") + 1].startswith("/tmp:rw")
 
@@ -68,3 +72,13 @@ def test_the_default_environment_holds_nothing_secret_or_networked() -> None:
     blob = " ".join(f"{k}={v}" for k, v in SANDBOX_ENV.items()).lower()
     for word in ("key", "token", "secret", "password", "proxy", "http"):
         assert word not in blob
+
+
+def test_dotnet_needs_no_new_writable_mount(tmp_path: Path) -> None:
+    """v2 task 0.5b: the read-only root is kept and the only tmpfs is /tmp (the named-mutex
+    files go there through XDG_RUNTIME_DIR), so nothing dotnet needs widens the writable set."""
+    argv = container_run_argv("docker", _spec(tmp_path), "n")
+    tmpfs = [argv[i + 1] for i, a in enumerate(argv) if a == "--tmpfs"]
+    assert len(tmpfs) == 1 and tmpfs[0].startswith("/tmp:rw")
+    assert "--read-only" in argv
+    assert not any("/root" in a or "/usr/share/dotnet" in a for a in argv)

@@ -306,6 +306,507 @@
       }
     ]
   },
+  "after_xdg_runtime_dir_fix": {
+    "change": "SANDBOX_ENV in src/ares/eval/blue/sandbox.py gains XDG_RUNTIME_DIR=/tmp and DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK=1 (no new mount, no network change, no protected-path change, the root stays --read-only, applied to every arm identically). The fixture solutions of this tool now carry solution and project configuration sections (without them dotnet found no project in the .sln and exited 0).",
+    "date": "2026-11-29",
+    "families": {
+      "cargo": {
+        "exit_codes": [
+          127
+        ],
+        "failures": 2,
+        "family": "cargo",
+        "fast_failures": 2,
+        "max_s": 0.058,
+        "median_s": 0.0555,
+        "min_s": 0.053,
+        "prefix_repeats": true,
+        "runs": 2,
+        "timeouts": 0
+      },
+      "dotnet": {
+        "exit_codes": [
+          1
+        ],
+        "failures": 8,
+        "family": "dotnet",
+        "fast_failures": 2,
+        "max_s": 12.026,
+        "median_s": 11.940000000000001,
+        "min_s": 0.457,
+        "prefix_repeats": true,
+        "runs": 8,
+        "timeouts": 0
+      },
+      "dotnet-nopkg": {
+        "exit_codes": [
+          0
+        ],
+        "failures": 0,
+        "family": "dotnet-nopkg",
+        "fast_failures": 0,
+        "max_s": 1.313,
+        "median_s": 0.6465000000000001,
+        "min_s": 0.549,
+        "prefix_repeats": false,
+        "runs": 6,
+        "timeouts": 0
+      },
+      "go": {
+        "exit_codes": [
+          127
+        ],
+        "failures": 2,
+        "family": "go",
+        "fast_failures": 2,
+        "max_s": 0.057,
+        "median_s": 0.052000000000000005,
+        "min_s": 0.047,
+        "prefix_repeats": true,
+        "runs": 2,
+        "timeouts": 0
+      },
+      "gradle": {
+        "exit_codes": [
+          127
+        ],
+        "failures": 2,
+        "family": "gradle",
+        "fast_failures": 2,
+        "max_s": 0.064,
+        "median_s": 0.057,
+        "min_s": 0.05,
+        "prefix_repeats": true,
+        "runs": 2,
+        "timeouts": 0
+      },
+      "make": {
+        "exit_codes": [
+          127
+        ],
+        "failures": 2,
+        "family": "make",
+        "fast_failures": 2,
+        "max_s": 0.065,
+        "median_s": 0.058499999999999996,
+        "min_s": 0.052,
+        "prefix_repeats": true,
+        "runs": 2,
+        "timeouts": 0
+      },
+      "mvn": {
+        "exit_codes": [
+          127
+        ],
+        "failures": 2,
+        "family": "mvn",
+        "fast_failures": 2,
+        "max_s": 0.08,
+        "median_s": 0.07050000000000001,
+        "min_s": 0.061,
+        "prefix_repeats": true,
+        "runs": 2,
+        "timeouts": 0
+      },
+      "npm": {
+        "exit_codes": [
+          0,
+          1
+        ],
+        "failures": 4,
+        "family": "npm",
+        "fast_failures": 4,
+        "max_s": 0.463,
+        "median_s": 0.1345,
+        "min_s": 0.13,
+        "prefix_repeats": true,
+        "runs": 6,
+        "timeouts": 0
+      },
+      "pytest": {
+        "exit_codes": [
+          0,
+          2
+        ],
+        "failures": 2,
+        "family": "pytest",
+        "fast_failures": 2,
+        "max_s": 0.281,
+        "median_s": 0.20800000000000002,
+        "min_s": 0.185,
+        "prefix_repeats": true,
+        "runs": 4,
+        "timeouts": 0
+      }
+    },
+    "fixtures": "synthetic (labs/blue/tools/measure_toolchain.py), image ares-blue-sandbox:py3.12-node24-dotnet8, network none, repeat 2",
+    "measurements": [
+      {
+        "attempt": 1,
+        "cmd": "dotnet restore App.sln",
+        "duration_s": 12.026,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "Determining projects to restore...\n/workspace/src/App/App.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  Failed to resto",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "dotnet restore App.sln",
+        "duration_s": 11.991,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "Determining projects to restore...\n/workspace/tests/App.Tests/App.Tests.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  F",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "dotnet build App.sln --no-restore",
+        "duration_s": 0.535,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "/workspace/src/App/App.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json.\n/workspace/tests/App.Tests/App.Tests.csproj : error NU1301: Unable to loa",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "dotnet build App.sln --no-restore",
+        "duration_s": 0.457,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "/workspace/src/App/App.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json.\n/workspace/tests/App.Tests/App.Tests.csproj : error NU1301: Unable to loa",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "dotnet build App.sln",
+        "duration_s": 11.9,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "Determining projects to restore...\n/workspace/src/App/App.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  Failed to resto",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "dotnet build App.sln",
+        "duration_s": 11.98,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "Determining projects to restore...\n/workspace/tests/App.Tests/App.Tests.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  F",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "dotnet test App.sln",
+        "duration_s": 11.811,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "Determining projects to restore...\n/workspace/src/App/App.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  Failed to resto",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "dotnet test App.sln",
+        "duration_s": 12.019,
+        "exit_code": 1,
+        "family": "dotnet",
+        "fixture": "dotnet",
+        "head": "Determining projects to restore...\n/workspace/tests/App.Tests/App.Tests.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json. [/workspace/App.sln]\n  F",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "cd nopkg && dotnet restore App.sln",
+        "duration_s": 0.627,
+        "exit_code": 0,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "Determining projects to restore...\n  Restored /workspace/nopkg/src/App/App.csproj (in 33 ms).",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "cd nopkg && dotnet restore App.sln",
+        "duration_s": 0.657,
+        "exit_code": 0,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "Determining projects to restore...\n  All projects are up-to-date for restore.",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "cd nopkg && dotnet build App.sln",
+        "duration_s": 1.313,
+        "exit_code": 0,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "Determining projects to restore...\n  All projects are up-to-date for restore.\n  App -> /workspace/nopkg/src/App/bin/Debug/net8.0/App.dll\n\nBuild succeeded.\n    0 Warning(s)\n    0 Error(s)\n\nTime Elapsed",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "cd nopkg && dotnet build App.sln",
+        "duration_s": 0.549,
+        "exit_code": 0,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "Determining projects to restore...\n  All projects are up-to-date for restore.\n  App -> /workspace/nopkg/src/App/bin/Debug/net8.0/App.dll\n\nBuild succeeded.\n    0 Warning(s)\n    0 Error(s)\n\nTime Elapsed",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "cd nopkg && dotnet run --project src/App",
+        "duration_s": 0.65,
+        "exit_code": 0,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "hello",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "cd nopkg && dotnet run --project src/App",
+        "duration_s": 0.643,
+        "exit_code": 0,
+        "family": "dotnet-nopkg",
+        "fixture": "dotnet-nopkg",
+        "head": "hello",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "pytest -q -p no:cacheprovider",
+        "duration_s": 0.281,
+        "exit_code": 2,
+        "family": "pytest",
+        "fixture": "python",
+        "head": "==================================== ERRORS ====================================\n______________________ ERROR collecting tests/test_app.py ______________________\nImportError while importing test modul",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "pytest -q -p no:cacheprovider",
+        "duration_s": 0.219,
+        "exit_code": 2,
+        "family": "pytest",
+        "fixture": "python",
+        "head": "==================================== ERRORS ====================================\n______________________ ERROR collecting tests/test_app.py ______________________\nImportError while importing test modul",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "python -m pytest -q -p no:cacheprovider",
+        "duration_s": 0.185,
+        "exit_code": 0,
+        "family": "pytest",
+        "fixture": "python",
+        "head": ".                                                                        [100%]\n1 passed in 0.02s",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "python -m pytest -q -p no:cacheprovider",
+        "duration_s": 0.197,
+        "exit_code": 0,
+        "family": "pytest",
+        "fixture": "python",
+        "head": ".                                                                        [100%]\n1 passed in 0.02s",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "npm install",
+        "duration_s": 0.463,
+        "exit_code": 1,
+        "family": "npm",
+        "fixture": "node",
+        "head": "npm error code ENOTCACHED\nnpm error request to https://registry.npmjs.org/left-pad failed: cache mode is 'only-if-cached' but no cached response is available.\nnpm error A complete log of this run can ",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "npm install",
+        "duration_s": 0.187,
+        "exit_code": 1,
+        "family": "npm",
+        "fixture": "node",
+        "head": "npm error code ENOTCACHED\nnpm error request to https://registry.npmjs.org/left-pad failed: cache mode is 'only-if-cached' but no cached response is available.\nnpm error A complete log of this run can ",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "npm test",
+        "duration_s": 0.132,
+        "exit_code": 0,
+        "family": "npm",
+        "fixture": "node",
+        "head": "> synthetic@1.0.0 test\n> node test.js\n\nok",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "npm test",
+        "duration_s": 0.137,
+        "exit_code": 0,
+        "family": "npm",
+        "fixture": "node",
+        "head": "> synthetic@1.0.0 test\n> node test.js\n\nok",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "npm run build",
+        "duration_s": 0.131,
+        "exit_code": 1,
+        "family": "npm",
+        "fixture": "node",
+        "head": "> synthetic@1.0.0 build\n> node build.js\n\n\nnode:internal/modules/cjs/loader:1568\n  throw err;\n  ^\n\nError: Cannot find module 'left-pad'\nRequire stack:\n- /workspace/build.js\n    at Module._resolveFilena",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "npm run build",
+        "duration_s": 0.13,
+        "exit_code": 1,
+        "family": "npm",
+        "fixture": "node",
+        "head": "> synthetic@1.0.0 build\n> node build.js\n\n\nnode:internal/modules/cjs/loader:1568\n  throw err;\n  ^\n\nError: Cannot find module 'left-pad'\nRequire stack:\n- /workspace/build.js\n    at Module._resolveFilena",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "mvn -q -o package",
+        "duration_s": 0.08,
+        "exit_code": 127,
+        "family": "mvn",
+        "fixture": "other",
+        "head": "bash: line 1: mvn: command not found",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "mvn -q -o package",
+        "duration_s": 0.061,
+        "exit_code": 127,
+        "family": "mvn",
+        "fixture": "other",
+        "head": "bash: line 1: mvn: command not found",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "gradle --offline build",
+        "duration_s": 0.05,
+        "exit_code": 127,
+        "family": "gradle",
+        "fixture": "other",
+        "head": "bash: line 1: gradle: command not found",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "gradle --offline build",
+        "duration_s": 0.064,
+        "exit_code": 127,
+        "family": "gradle",
+        "fixture": "other",
+        "head": "bash: line 1: gradle: command not found",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "go build ./...",
+        "duration_s": 0.047,
+        "exit_code": 127,
+        "family": "go",
+        "fixture": "other",
+        "head": "bash: line 1: go: command not found",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "go build ./...",
+        "duration_s": 0.057,
+        "exit_code": 127,
+        "family": "go",
+        "fixture": "other",
+        "head": "bash: line 1: go: command not found",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "cargo build --offline",
+        "duration_s": 0.053,
+        "exit_code": 127,
+        "family": "cargo",
+        "fixture": "other",
+        "head": "bash: line 1: cargo: command not found",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "cargo build --offline",
+        "duration_s": 0.058,
+        "exit_code": 127,
+        "family": "cargo",
+        "fixture": "other",
+        "head": "bash: line 1: cargo: command not found",
+        "timed_out": false
+      },
+      {
+        "attempt": 1,
+        "cmd": "make",
+        "duration_s": 0.065,
+        "exit_code": 127,
+        "family": "make",
+        "fixture": "other",
+        "head": "bash: line 1: make: command not found",
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "cmd": "make",
+        "duration_s": 0.052,
+        "exit_code": 127,
+        "family": "make",
+        "fixture": "other",
+        "head": "bash: line 1: make: command not found",
+        "timed_out": false
+      }
+    ],
+    "offline_restore": {
+      "durations_s": "restore, build and test (with restore): 11.8 to 12.0 s each (NuGet retries the unreachable feed; --network none); build --no-restore: 0.46 to 0.54 s (NU1301 from the missing assets file)",
+      "error": "error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json (one line per project; the order of the project lines varies between runs, so the first 200 characters of dotnet restore, build with restore, and test are NOT identical across repeats)",
+      "guard_consequence": "after the fix dotnet is a slow environment failure (about 12 s per restore, build or test call), not an instant one: the family rule (fast_fail_s 1.0) sees only build --no-restore (0.5 s) as instant; the repeat guard still stops an identical repeat in one epoch. Recommendation below is unchanged for fast_fail_s (1.0) and the family list, so the configured values stay; whether the family rule should also recognise the NU1301 signature is a design decision for the user (not made here).",
+      "outcome": "fails, exit 1, identical cause on every repeat",
+      "why": "the image has no NuGet package cache and the sandbox has no network: no ~/.nuget or global-packages folder, no fallback folder, no offline source; the only .nupkg files are FSharp.Core (SDK library-packs) and the dotnet new templates, and /usr/share/dotnet/packs holds only the reference and apphost packs. xunit, Microsoft.NET.Test.Sdk and any NuGet package therefore cannot be restored, so dotnet test of a typical solution cannot run here. Not changed (adding a feed or a cache is a network or image decision for the user; the spec forbids a network change)."
+    },
+    "recommendation": {
+      "families": [
+        "cargo",
+        "dotnet",
+        "go",
+        "gradle",
+        "make",
+        "mvn"
+      ],
+      "family_threshold": 2,
+      "fast_fail_s": 1.0,
+      "keep_family_rule": true,
+      "rule": "fast-failing family: a command failed (nonzero, not timed out) in under 5s on every repeat with the same first 200 characters; fast_fail_s = smallest of 0.5/1/2/3/5 that is >= 1.5 x the slowest such failure; a family in which any command succeeded is code-dependent and is left out; family_threshold = 2 when every such command repeated its prefix, else 3; the family rule is kept only if some family fails fast and identically"
+    },
+    "result": "dotnet restore, build and run of a project with no PackageReference now SUCCEED in the sandbox (0.5 to 1.3 s, exit 0, as uid 501:20, --read-only, --network none). A project with a PackageReference still fails offline, see offline_restore.",
+    "root_cause": "Found with strace (installed by apt in a THROWAWAY container with Docker's default networking, the binary copied out and mounted read-only into the offline sandbox-shaped container; the image, the sandbox policy and the repository were not changed). .NET 8's named-mutex implementation (NuGet-Migrations, taken by every dotnet restore, build, test and run) keeps its shared-memory files under $XDG_RUNTIME_DIR when it is set, else under the PASSWD home directory, and ignores $HOME: /root/.dotnet/corefx/Runtime/SharedMemory for uid 0 (read-only on the sandbox root), and for the host uid the arm runs as (501:20 here, no /etc/passwd entry) it reads /etc/passwd, finds no home and raises the IOException. Bisect: a tmpfs on /root alone fixes uid 0 only; a passwd entry with home /tmp fixes uid 501; XDG_RUNTIME_DIR=/tmp fixes both with no mount. The earlier 'eliminated' list (HOME, DOTNET_CLI_HOME, XDG_CACHE/CONFIG/DATA_HOME, tmpfs on /run, /var/run, /var/lock, /var/tmp, /dev/shm) was right: none of those is the path.",
+    "workload_warning": "With the mutex fixed, the SDK's first-run probe tries to create a file in the read-only /usr/share/dotnet/metadata and prints 'An issue was encountered verifying workloads' (exit code unaffected). DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK=1 removes it (a tmpfs on that directory would also, but it adds a mount and a mount point to every image)."
+  },
   "families": {
     "cargo": {
       "exit_codes": [

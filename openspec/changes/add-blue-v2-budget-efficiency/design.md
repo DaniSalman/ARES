@@ -151,8 +151,14 @@ and the host user's HOME does not exist there. The harness therefore gives EVERY
 directories on the container's own `/tmp` tmpfs (`SANDBOX_ENV`): no network change (still
 `--network none`), no protected-path change, nothing persisted past the container. It is an
 environment fix for all arms equally and is in place before any tuning run; the amendment
-discloses it. It does NOT make `dotnet` work (see the measurement record): the cause is the
-read-only root, which is a separate decision for the user.
+discloses it. The first version (HOME and the caches) did not make `dotnet` work; a strace
+bisect (task 0.5b, `labs/blue/V2_TOOLCHAIN_MEASUREMENT.json`, `after_xdg_runtime_dir_fix`) found
+the real cause: .NET's named mutexes keep their files under `$XDG_RUNTIME_DIR`, else under the
+passwd home (read-only `/root`, or no entry at all for the host uid), ignoring `$HOME`. Setting
+`XDG_RUNTIME_DIR=/tmp` (the same tmpfs, no new mount) fixes it for every arm; the root stays
+`--read-only`. A project with a NuGet package still cannot restore: the image has no package
+cache and the sandbox has no network (`NU1301`, about 12 s per call), which is the environment
+the arms are measured in, unchanged.
 
 ## 3. Arms, naming and isolation
 

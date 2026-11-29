@@ -59,15 +59,37 @@ class Measurement:
     head: str
 
 
+CSHARP_SDK_TYPE = "9A19103F-16F7-4668-BE54-9A1E7A4F7556"  # SDK-style C# project
+
+
+def solution(projects: Sequence[tuple[str, str, str]]) -> str:
+    """A VS ``.sln`` for ``(name, relative csproj path, guid)`` projects WITH the solution and
+    project configuration sections: without them ``dotnet restore|build|test`` finds no project
+    in the solution ("Unable to find a project to restore!"), warns and exits 0, so the probe
+    would measure nothing (found while re-measuring after the v2 task 0.5b fix)."""
+    out = ["Microsoft Visual Studio Solution File, Format Version 12.00",
+           "# Visual Studio Version 17", "VisualStudioVersion = 17.0.31903.59",
+           "MinimumVisualStudioVersion = 10.0.40219.1"]
+    for name, path, guid in projects:
+        out += [f'Project("{{{CSHARP_SDK_TYPE}}}") = "{name}", "{path}", "{{{guid}}}"',
+                "EndProject"]
+    out += ["Global", "\tGlobalSection(SolutionConfigurationPlatforms) = preSolution",
+            "\t\tDebug|Any CPU = Debug|Any CPU", "\t\tRelease|Any CPU = Release|Any CPU",
+            "\tEndGlobalSection", "\tGlobalSection(ProjectConfigurationPlatforms) = postSolution"]
+    for _name, _path, guid in projects:
+        for cfg in ("Debug", "Release"):
+            out += [f"\t\t{{{guid}}}.{cfg}|Any CPU.ActiveCfg = {cfg}|Any CPU",
+                    f"\t\t{{{guid}}}.{cfg}|Any CPU.Build.0 = {cfg}|Any CPU"]
+    out += ["\tEndGlobalSection", "EndGlobal", ""]
+    return "\n".join(out)
+
+
 FIXTURES: dict[str, dict[str, str]] = {
     "dotnet": {
-        "App.sln": (
-            "Microsoft Visual Studio Solution File, Format Version 12.00\n"
-            'Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "App", "src/App/App.csproj", '
-            '"{11111111-1111-1111-1111-111111111111}"\nEndProject\n'
-            'Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "App.Tests", '
-            '"tests/App.Tests/App.Tests.csproj", "{22222222-2222-2222-2222-222222222222}"\n'
-            "EndProject\nGlobal\nEndGlobal\n"),
+        "App.sln": solution([
+            ("App", "src/App/App.csproj", "11111111-1111-1111-1111-111111111111"),
+            ("App.Tests", "tests/App.Tests/App.Tests.csproj",
+             "22222222-2222-2222-2222-222222222222")]),
         "src/App/App.csproj": (
             '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n'
             "    <OutputType>Exe</OutputType>\n    <TargetFramework>net8.0</TargetFramework>\n"
@@ -87,10 +109,8 @@ FIXTURES: dict[str, dict[str, str]] = {
     # a solution with NO package reference: restore, build and run need no NuGet feed, so they
     # show what the sandbox allows once its HOME is writable (v2 task 0.5)
     "dotnet-nopkg": {
-        "nopkg/App.sln": (
-            "Microsoft Visual Studio Solution File, Format Version 12.00\n"
-            'Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "App", "src/App/App.csproj", '
-            '"{33333333-3333-3333-3333-333333333333}"\nEndProject\nGlobal\nEndGlobal\n'),
+        "nopkg/App.sln": solution([
+            ("App", "src/App/App.csproj", "33333333-3333-3333-3333-333333333333")]),
         "nopkg/src/App/App.csproj": (
             '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n'
             "    <OutputType>Exe</OutputType>\n    <TargetFramework>net8.0</TargetFramework>\n"
