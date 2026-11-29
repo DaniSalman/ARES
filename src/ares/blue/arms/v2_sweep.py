@@ -30,7 +30,6 @@ history, the Verify code guard, the no-change rule) is the frozen arm's, compose
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -67,6 +66,7 @@ from ares.blue.arms.sweep import (
     _file_line,
     _listed,
 )
+from ares.blue.arms.v2_codediff import changed_line_kind
 from ares.blue.arms.v2_common import open_v2_run, v2_finish
 from ares.blue.config import V2Config
 from ares.blue.loop import (
@@ -513,82 +513,10 @@ def _brief(phase: Phase, allowed: list[str], state: PhasedRun, number: int) -> s
 # A real code change at the cited line
 # --------------------------------------------------------------------------- #
 
-_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
-_LINE_COMMENT = re.compile(r"^(?:#|//|/\*|\*(?:\s|/|$)|\*/|--(?:\s|$)|<!--|\"\"\"|\'\'\')")
-# a trailing comment starts at ``#``, ``//`` or ``/*`` after whitespace; no space is needed after
-# the marker (``x = 1  #fix`` is a comment). A ``#``/``//`` inside a string literal after a space
-# (``"Order #5"``) is read as a comment too, so an edit of only such a string is refused rather
-# than accepted: the safe direction for a verifier.
-_TRAILING_COMMENT = re.compile(r"\s+(?:#|//|/\*).*$")
-
-
-def _code_of(text: str) -> str:
-    """``text`` without whitespace and a trailing comment; empty for a blank or comment-only
-    line (``#``, ``//``, ``/*``, ``*``, ``--``, ``<!--``, a docstring delimiter)."""
-    t = text.strip()
-    if not t or _LINE_COMMENT.match(t):
-        return ""
-    return "".join(_TRAILING_COMMENT.sub("", t).split())
-
-
-def changed_line_kind(diff: str, path: str, line: int) -> str:
-    """What ``path:line`` is in the unified ``diff``: ``code`` (an added line, or a removed line's
-    old number, of real code in a hunk that changes code), ``comment`` (a blank or comment line,
-    or a hunk whose code is only reindented, re-commented or reflowed), ``context`` (an unchanged
-    line of a hunk) or ``none`` (not in the diff). ``line`` is read in the edited file's
-    numbering (an added line), else as an old-file number (a removed line); a number that is both
-    an unchanged line of the edited file and a removed old line is ``context`` (conservative)."""
-    paths: tuple[str | None, str | None] = (None, None)
-    old_n = new_n = 0
-    hunks: list[dict[str, Any]] = []
-    for raw in diff.splitlines():
-        if raw.startswith("--- "):
-            tail = raw[4:].split("\t", 1)[0]
-            paths = (None if tail == "/dev/null" else tail.removeprefix("a/"), None)
-            continue
-        if raw.startswith("+++ "):
-            tail = raw[4:].split("\t", 1)[0]
-            paths = (paths[0], None if tail == "/dev/null" else tail.removeprefix("b/"))
-            continue
-        m = _HUNK.match(raw)
-        if m:
-            old_n, new_n = int(m.group(1)), int(m.group(2))
-            hunks.append({"paths": paths, "added": {}, "removed": {}, "context": set()})
-            continue
-        if not hunks or not raw or raw[0] == "\\":
-            continue
-        h = hunks[-1]
-        tag, text = raw[0], raw[1:]
-        if tag == "+":
-            h["added"][new_n] = text
-            new_n += 1
-        elif tag == "-":
-            h["removed"][old_n] = text
-            old_n += 1
-        elif tag == " ":
-            h["context"].add(new_n)
-            old_n += 1
-            new_n += 1
-    kind = "none"
-    for h in hunks:
-        if path not in h["paths"]:
-            continue
-        # the code of the removed and the added lines IN ORDER: reordering two statements
-        # (an authorization before a load) is a code change, so no sorting
-        no_code_change = [c for t in h["added"].values() if (c := _code_of(t))] == [
-            c for t in h["removed"].values() if (c := _code_of(t))]
-        if line in h["added"]:
-            return "comment" if no_code_change or not _code_of(h["added"][line]) else "code"
-        if line in h["context"]:
-            kind = "context"
-        elif line in h["removed"] and kind != "context":
-            kind = "comment" if no_code_change or not _code_of(h["removed"][line]) else "code"
-    return kind
-
-
 _KIND_TEXT = {
     "context": "is an unchanged context line of a changed hunk, not a changed line",
-    "comment": "is a comment, blank or whitespace-only change, not a code change",
+    "comment": "is a comment, blank or whitespace-only change, not a code change (an edit of "
+               "only a comment's body, a docstring or a string literal's content is not a fix)",
     "none": "is not a line the diff changed"}
 
 
@@ -676,8 +604,8 @@ def verify_relation(ctx: ToolContext, code: CodeGraph | None, hit: tuple[str, in
 
     (a) ``by`` is a REAL code change of the current diff, in an existing file: an added line of
     code (or the old number of a removed line of code) in a hunk that changes code; not a
-    comment or blank line, a whitespace-only or comment-only edit, or an unchanged context line
-    of a hunk; and
+    comment or blank line, a whitespace-only, comment-only (a comment's body or a docstring
+    included) or string-literal-only edit, or an unchanged context line of a hunk; and
     (b) it is related to the hit in the graph: the node enclosing the hit is the node enclosing
     ``by``; or ``by`` lies in a node the hit's handler reaches along ``calls``/``routes_to`` in
     at most 3 steps; or ``by`` lies in a ``guard`` node that guards the hit's route; or both reach
@@ -695,7 +623,11 @@ def verify_relation(ctx: ToolContext, code: CodeGraph | None, hit: tuple[str, in
     if not _changed(patches, f_by, n_by):
         return (f"refused: condition (a) failed: {f_by}:{n_by} is not a line in a changed hunk "
                 f"of the diff{alt}")
-    kind = changed_line_kind(workspace_diff(ctx)[0] if diff is None else diff, f_by, n_by)
+    # the edited file's own text gives the exact state at each hunk (a docstring or block comment
+    # body has no marker); a diff handed in by a caller may not match the workspace, so none then
+    kind = changed_line_kind(
+        workspace_diff(ctx)[0] if diff is None else diff, f_by, n_by,
+        new_text=target.read_text(encoding="utf-8", errors="replace") if diff is None else None)
     if kind != "code":
         return f"refused: condition (a) failed: {f_by}:{n_by} {_KIND_TEXT[kind]}{alt}"
     if code is None or code.graph.status.startswith("unavailable"):

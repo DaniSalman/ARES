@@ -37,7 +37,8 @@ def test_a_case_with_no_v2_sweep_run_blocks_the_gate_and_is_named(
     _drop(r, V2S, CASES[4])
     g = r.gate()
     assert not g["held"] and not g["parts"]["a"]["held"]
-    assert any(CASES[4] in p and "0 ares-blue-v2-sweep" in p for p in g["problems"])
+    assert g["status"] == "incomplete round"
+    assert any(CASES[4] in p and "0 of 3 ares-blue-v2-sweep" in p for p in g["problems"])
 
 
 def test_a_case_with_no_reference_run_blocks_the_gate(

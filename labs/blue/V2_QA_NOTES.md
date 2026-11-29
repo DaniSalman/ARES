@@ -88,11 +88,32 @@ image (documented in its Dockerfile there); `v2_gate.py` parts (a) to (e) on edg
 a missing repetition, ties, an empty or partial sidecar; `test_v2_gate_qa2.py`); the tree-sitter preflight
 refuses a missing grammar or a version drift.
 
-## QA round 2: open (not fixed)
+## QA round 2: the three open low findings, FIXED by Coder 5 (2026-11-29)
 
-- LOW. `resolved_elsewhere`: a string-literal-only edit, and an edit inside a docstring or a multi-line
-  comment body (lines without a comment marker), count as code.
-- LOW. The gate does not check that a round covers nine cases or that `ares-blue-v2` has all its runs
-  (only `ares-blue-v2-sweep` must match the reference's cases, 3 repetitions each); the dev launch lint
-  chooses the cases.
+- `resolved_elsewhere`: an edit of only a string literal, or only the body of a comment (a `#` or `//`
+  line, a docstring, a block comment whose lines carry no marker), is no longer a code change at the cited
+  line. `changed_line_kind` moved to `src/ares/blue/arms/v2_codediff.py` (a small per-language scanner that
+  drops comments and the CONTENT of string literals and tracks multi-line constructs); with the edited
+  file's own text (`new_text`, passed by `verify_relation` from the workspace) the state at the start of
+  each hunk is exact, without it a hunk starts in code (conservative: refused). A literal holding `{` or `}`
+  stays code (an interpolation is an expression); a line that is only one bare literal (a docstring line)
+  carries no code; context lines take part in the comparison, so a `/*` that comments code out is not
+  "no change". The marker list follows the file extension (Python has no `//`, C has no `#` comment).
+  Caveat by design: a change of ONLY a SQL string's content reads as no code change.
+  Tests: `tests/blue/arms/test_v2_codediff.py`, `test_v2_resolved_elsewhere.py`.
+- Gate completeness: a round counts only when every exposed dev case (the five public `-jr` variants and the
+  four private dev entries, read from the registers) has all 3 runs of `ares-blue-v2` and of
+  `ares-blue-v2-sweep` in the round and all 3 of the frozen `ares-blue-sweep` among the dev runs. Otherwise
+  `compute_gate` returns `status: "incomplete round"` (`held` false, parts (a) to (c) `held: None`, not
+  computed), the CLI exits 2 (1 is a failed gate, 0 a held one) and `v2_freeze write` refuses it as an
+  incomplete round, not as a failed gate. `tests/eval/blue/test_v2_gate_incomplete.py`.
+- F3 parsing by name: Maven surefire (both line shapes), jest (`  ● Suite › test`, a suite that failed
+  to run) and Python `unittest` (`FAIL:`/`ERROR:`) in `oracles.parse_failures`; `FAILED (failures=1)` is no
+  longer read as a test id. Check of the manifests' `unit_cmd` fields: NO registered case, dev or held-out,
+  uses Maven or jest. The only `unit_cmd`s are `node --test` (one public dev case, TAP), and `unittest` on two
+  private cases (one REAL-JR dev, one REAL-JR-exposed test), so the unittest reading is the one that
+  matters today. `tests/eval/blue/test_oracles.py`.
+
+## QA round 2: still open
+
 - LOW. A time-limit stop in the sidecar row with no `limit_kind` key reads as no limit.

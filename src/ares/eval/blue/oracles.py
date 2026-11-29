@@ -143,7 +143,8 @@ def test_command(rel: str) -> list[str]:
 
 
 _TAP_FAIL_RE = re.compile(r"^\s*not ok \d+(?: -)? ?(.*?)\s*(#\s*(\w+).*)?$")
-_PYTEST_FAIL_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
+# (`FAILED (failures=1)` is unittest's summary line, not a test id)
+_PYTEST_FAIL_RE = re.compile(r"^(?:FAILED|ERROR) (?!\()(\S+)")
 # ``dotnet test``: `  Failed Ns.Class.Method(arg: 1) [4 ms]` (its summary `Failed!  - Failed: 6` has
 # no indent and no name); ``go test``: `--- FAIL: TestX (0.00s)`; ``cargo test``:
 # `test a::b ... FAILED`.
@@ -152,12 +153,28 @@ _PYTEST_FAIL_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
 _DOTNET_FAIL_RE = re.compile(r"^\s+Failed (\S.*?)(?: \[[^\]]*\])?\s*$")
 _GO_FAIL_RE = re.compile(r"^\s*--- FAIL: (\S+)")
 _CARGO_FAIL_RE = re.compile(r"^test (\S+) \.\.\. FAILED\s*$")
+# Maven surefire: `[ERROR] com.x.CalcTest.testAdd  Time elapsed: 0.01 s  <<< FAILURE!` (3.x) or
+# `[ERROR] testAdd(com.x.CalcTest)  Time elapsed: 0.01 s  <<< ERROR!` (2.x); the per-class line
+# `Tests run: 3, Failures: 1 ... <<< FAILURE! - in com.x.CalcTest` is not a test. jest: the failure
+# detail `  ● Suite › test name` or `  ● test name` (a `● Console` or other warning heading is not
+# a test; `● Test suite failed to run` is read as the suite file of the last `FAIL <file>` line).
+# Python `unittest`:
+# `FAIL: test_x (pkg.Class.test_x)` / `ERROR: ...`.
+_SUREFIRE_FAIL_RE = re.compile(
+    r"^(?:\[\w+\]\s+)?(\S+)\s+Time elapsed: [\d.,]+ ?(?:s|sec)\b.*<<< (?:FAILURE|ERROR)!\s*$")
+_SUREFIRE_OLD_NAME_RE = re.compile(r"^(\w+)\((\S+)\)$")
+_JEST_FILE_RE = re.compile(r"^\s*FAIL\s+(\S+)\s*$")
+_JEST_TEST_RE = re.compile(r"^\s*\u25cf (\S.*?)\s*$")
+_JEST_NOT_A_TEST = frozenset({"Console", "Validation Warning", "Deprecation Warning"})
+_JEST_SUITE_RE = re.compile(r"^\s*\u25cf Test suite failed to run\s*$")
+_UNITTEST_FAIL_RE = re.compile(r"^(?:FAIL|ERROR): (\S.*?)\s*$")
 
 
 def parse_failures(returncode: int, output: str, *, timed_out: bool = False) -> frozenset[str]:
-    """Failing test ids from TAP, pytest, ``dotnet test``, ``go test`` or ``cargo test``
-    output (spec F3: compared before/after)."""
+    """Failing test ids from TAP, pytest, ``unittest``, ``dotnet test``, ``go test``, ``cargo
+    test``, Maven surefire or jest output (spec F3: compared before/after)."""
     failing: set[str] = set()
+    jest_file = ""
     for line in output.splitlines():
         m = _TAP_FAIL_RE.match(line)
         if m and (m.group(3) or "").upper() not in {"SKIP", "TODO"}:
@@ -170,6 +187,27 @@ def parse_failures(returncode: int, output: str, *, timed_out: bool = False) -> 
         m3 = _DOTNET_FAIL_RE.match(line) or _GO_FAIL_RE.match(line) or _CARGO_FAIL_RE.match(line)
         if m3:
             failing.add(m3.group(1))
+            continue
+        m4 = _SUREFIRE_FAIL_RE.match(line)
+        if m4:
+            old = _SUREFIRE_OLD_NAME_RE.match(m4.group(1))
+            failing.add(f"{old.group(2)}.{old.group(1)}" if old else m4.group(1))
+            continue
+        m5 = _JEST_FILE_RE.match(line)
+        if m5:
+            jest_file = m5.group(1)
+            continue
+        if _JEST_SUITE_RE.match(line):
+            failing.add(f"suite:{jest_file or '?'}")
+            continue
+        m6 = _JEST_TEST_RE.match(line)
+        if m6:
+            if m6.group(1) not in _JEST_NOT_A_TEST:
+                failing.add(m6.group(1))
+            continue
+        m7 = _UNITTEST_FAIL_RE.match(line)
+        if m7:
+            failing.add(m7.group(1))
     if timed_out:
         failing.add("<unit_cmd timed out>")
     elif returncode != 0 and not failing:

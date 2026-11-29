@@ -33,7 +33,7 @@ import hashlib
 import json
 import sys
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -215,11 +215,13 @@ def check_frozen(frozen: Mapping[str, Any], repo: Path = REPO_ROOT, *,
 def write_frozen(repo: Path = REPO_ROOT, *, dev_run_dirs: Sequence[Path], commit: str,
                  clean: bool, out: Path | None = None, log_text: str | None = None,
                  offer: Callable[[str, Path], dict[str, str]] = scripted_offer,
-                 gate: Callable[[], dict[str, Any]] | None = None) -> list[str]:
+                 gate: Callable[[], dict[str, Any]] | None = None,
+                 dev_cases: Collection[str] | None = None) -> list[str]:
     """Write ``frozen.json`` and return no problems, or return the reasons it was refused
     (nothing is written then). ``gate`` computes the freeze gate (default:
-    :func:`v2_gate.compute_gate` over ``dev_run_dirs`` and the dev log, running the v2 tool tests);
-    the written file records its aggregates (no case ids)."""
+    :func:`v2_gate.compute_gate` over ``dev_run_dirs`` and the dev log, running the v2 tool tests,
+    against ``dev_cases``, default the registers' exposed dev cases); the written file records its
+    aggregates (no case ids). An incomplete round is refused as such, not as a failed gate."""
     out = out or repo / FROZEN
     log = log_text if log_text is not None else (
         (repo / "labs" / "blue" / "V2_DEV_LOG.md").read_text(encoding="utf-8")
@@ -231,9 +233,15 @@ def write_frozen(repo: Path = REPO_ROOT, *, dev_run_dirs: Sequence[Path], commit
         problems.append("the dev log lists no round: nothing was tuned, nothing can be frozen")
     else:
         result = (gate or (lambda: v2_gate.compute_gate(
-            [Path(d) for d in dev_run_dirs], log, tool_tests=lambda: v2_gate.run_tool_tests(
-                repo))))()
-        if not result["held"]:
+            [Path(d) for d in dev_run_dirs], log, dev_cases=dev_cases,
+            tool_tests=lambda: v2_gate.run_tool_tests(repo))))()
+        if result.get("status") == v2_gate.INCOMPLETE:
+            problems.append(f"round {result.get('round')} is an {v2_gate.INCOMPLETE}: it does "
+                            "not cover every dev case with every repetition of both v2 arms and "
+                            "the frozen sweep, so the gate is neither held nor failed and no "
+                            "frozen.json is written")
+            problems += v2_gate.describe(result)
+        elif not result["held"]:
             problems.append(f"the freeze gate did not hold at round {result.get('round')} "
                             "(computed from the run data): no frozen.json is written and the "
                             "dev log goes to the user (design §10.2)")

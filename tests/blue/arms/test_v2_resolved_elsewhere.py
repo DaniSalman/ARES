@@ -299,6 +299,15 @@ def test_the_real_code_edit_next_to_a_comment_is_still_accepted(tmp_path: Path) 
     assert "is a comment, blank or whitespace-only change" in msg2
 
 
+def test_an_edit_of_only_a_string_literal_does_not_discharge_a_hit(tmp_path: Path) -> None:
+    """QA round 2 (low): the Blueprint's name is a string; changing it is not a code change."""
+    edit = ("edit", {"path": "routes.py", "old": 'Blueprint("items"', "new": 'Blueprint("things"'})
+    by = f"routes.py:{line_of(ROUTES_PY, 'Blueprint(')}"
+    _res, _llm, (msg,) = run(tmp_path, [edit], resolution(HIT_A, by))
+    assert f"condition (a) failed: {by} is a comment, blank or whitespace-only change" in msg
+    assert "string literal" in msg and not accepted(msg)
+
+
 # --- the classifier on its own --------------------------------------------------------------
 
 DIFF = """\
@@ -356,13 +365,14 @@ def test_a_deleted_line_of_code_counts_by_its_old_number_and_a_new_file_by_its_l
 # --- QA round 2 (2026-11-29): reordering, an unspaced trailing comment ----------------------
 
 
-def _kind(body: str, line: int) -> str:
+def _kind(body: str, line: int, path: str = "app.py", new_text: str | None = None) -> str:
     from ares.blue.arms.v2_sweep import changed_line_kind
 
     n_old = sum(1 for ln in body.splitlines() if ln[:1] in " -")
     n_new = sum(1 for ln in body.splitlines() if ln[:1] in " +")
     return changed_line_kind(
-        f"--- a/app.py\n+++ b/app.py\n@@ -1,{n_old} +1,{n_new} @@\n{body}\n", "app.py", line)
+        f"--- a/{path}\n+++ b/{path}\n@@ -1,{n_old} +1,{n_new} @@\n{body}\n", path, line,
+        new_text)
 
 
 def test_moving_an_authorization_before_the_load_is_a_code_change() -> None:
@@ -372,13 +382,19 @@ def test_moving_an_authorization_before_the_load_is_a_code_change() -> None:
     assert _kind(body, 1) == "code"
 
 
-@pytest.mark.parametrize("tail", ["  #fix", " #fix", "  // fix", "  //fix", "  /* fix */"])
+@pytest.mark.parametrize(("path", "tail"), [
+    ("app.py", "  #fix"), ("app.py", " #fix"), ("app.js", "  // fix"), ("app.js", "  //fix"),
+    ("app.js", "  /* fix */"), ("app.cs", "  //fix"), ("app.unknown", "  //fix")])
 def test_a_trailing_comment_with_no_space_after_the_marker_is_not_a_code_change(
-        tail: str) -> None:
+        path: str, tail: str) -> None:
     body = f" def f():\n-    return doc\n+    return doc{tail}\n y = 2"
-    assert _kind(body, 2) == "comment"
+    assert _kind(body, 2, path) == "comment"
 
 
 def test_a_url_in_a_string_is_not_a_trailing_comment() -> None:
-    body = ' def f():\n-    u = "http://a.example/x"\n+    u = "http://b.example/x"\n y = 2'
-    assert _kind(body, 2) == "code"
+    """`//` inside a literal does not start a comment: a real change after the URL on the same
+    line is code (the string-only edit is a separate rule, below)."""
+    body = (' def f():\n-    u = "http://a.example/x" + token\n'
+            '+    u = "http://a.example/x" + other\n y = 2')
+    for path in ("app.py", "app.js", "app.unknown"):
+        assert _kind(body, 2, path) == "code", path

@@ -92,7 +92,8 @@ class Round:
                              for n in range(1, rounds + 1))
 
     def gate(self, tests: Any = lambda: PASS) -> dict[str, Any]:
-        return gate.compute_gate([self.dir], self.log, tool_tests=tests)  # type: ignore[no-any-return]
+        return gate.compute_gate([self.dir], self.log, tool_tests=tests,  # type: ignore[no-any-return]
+                                 dev_cases=CASES)
 
 
 @pytest.fixture
@@ -155,8 +156,9 @@ def test_an_incomplete_case_blocks_the_gate_and_names_it(
     (r.dir / "runs.jsonl").write_text("\n".join(rows) + "\n")
     r.log = lint.round_block(r.dir, 1, "cfg1")
     g = r.gate()
-    assert not g["parts"]["a"]["held"] and g["parts"]["a"]["incomplete_cases"] == 1
-    assert any(CASES[3] in p and "2 ares-blue-v2-sweep" in p for p in g["problems"])
+    assert g["status"] == "incomplete round" and not g["held"] and not g["complete"]
+    assert g["parts"]["a"]["held"] is None  # neither met nor failed
+    assert any(CASES[3] in p and "2 of 3 ares-blue-v2-sweep" in p for p in g["problems"])
 
 
 def test_a_dropped_exploit_hold_is_judged_on_the_delivered_diff_whatever_stopped_the_run(
@@ -270,9 +272,9 @@ def test_three_rounds_are_allowed_a_fourth_is_not_counted_from_the_dev_log(
 
 def test_rounds_must_be_numbered_from_one_in_order(good: Round) -> None:
     log = lint.round_block(good.dir, 2, "cfg2")  # a round 2 with no round 1
-    g = gate.compute_gate([good.dir], log, tool_tests=lambda: PASS)
+    g = gate.compute_gate([good.dir], log, tool_tests=lambda: PASS, dev_cases=CASES)
     assert not g["parts"]["e"]["held"]
-    none = gate.compute_gate([good.dir], "", tool_tests=lambda: PASS)
+    none = gate.compute_gate([good.dir], "", tool_tests=lambda: PASS, dev_cases=CASES)
     assert not none["parts"]["e"]["held"] and not none["held"] and none["round"] is None
 
 
@@ -304,12 +306,13 @@ def test_the_reference_of_round_one_serves_round_two(tmp_path: Path,
     p_recs, p_side = _runs_for(make_record, V2, [2] * 9)
     d2 = _write(tmp_path / "r2", [*s_recs, *p_recs], {**s_side, **p_side})
     log = lint.round_block(r1.dir, 1, "cfg1") + "\n" + lint.round_block(d2, 2, "cfg2")
-    g = gate.compute_gate([r1.dir, d2], log, tool_tests=lambda: PASS)
+    g = gate.compute_gate([r1.dir, d2], log, tool_tests=lambda: PASS, dev_cases=CASES)
     assert g["held"] and g["round"] == 2
     assert g["parts"]["a"]["strict_fix_v2_sweep"] == 27
     # without round 1's directory the reference is missing: the gate cannot hold
-    alone = gate.compute_gate([d2], log, tool_tests=lambda: PASS)
-    assert not alone["held"] and not alone["parts"]["a"]["held"]
+    alone = gate.compute_gate([d2], log, tool_tests=lambda: PASS, dev_cases=CASES)
+    assert not alone["held"] and alone["status"] == "incomplete round"
+    assert any("0 of 3 ares-blue-sweep run(s)" in p for p in alone["problems"])
 
 
 def test_a_last_round_without_a_matching_run_directory_computes_nothing(
@@ -317,7 +320,7 @@ def test_a_last_round_without_a_matching_run_directory_computes_nothing(
     r = Round(tmp_path, make_record)
     other, _ = _runs_for(make_record, V2S, [3] * 9)
     d = _write(tmp_path / "other", other, None)
-    g = gate.compute_gate([d], r.log, tool_tests=lambda: PASS)
+    g = gate.compute_gate([d], r.log, tool_tests=lambda: PASS, dev_cases=CASES)
     assert not g["held"] and all(not g["parts"][k]["held"] for k in "abc")
     assert any("no --dev-runs directory matches the last round block" in p for p in g["problems"])
 
@@ -342,14 +345,15 @@ def test_the_freeze_computes_the_gate_from_the_run_data_not_from_the_flag(
     bad = Round(tmp_path / "bad", make_record, ref=[3, 0, 0, 0, 0, 0, 0, 0, 0],
                 v2s=[1, 3, 3, 3, 0, 0, 0, 0, 0], flag=True)
     problems = fz.write_frozen(repo, dev_run_dirs=[bad.dir], commit="a" * 40, clean=True,
-                               log_text=bad.log)
+                               log_text=bad.log, dev_cases=CASES)
     assert any("did not hold at round 1 (computed from the run data)" in p for p in problems)
     assert any(p.startswith("(a) NOT met") for p in problems)
     assert not (repo / fz.FROZEN).exists()
     good = Round(tmp_path / "good", make_record)  # no flag at all
     ok = fz.write_frozen(repo, dev_run_dirs=[good.dir], commit="a" * 40, clean=True,
-                         log_text=good.log, offer=lambda a, r: {"prompt_sha256": "0" * 64,
-                                                                "tool_schemas_sha256": "1" * 64})
+                         log_text=good.log, dev_cases=CASES,
+                         offer=lambda a, r: {"prompt_sha256": "0" * 64,
+                                             "tool_schemas_sha256": "1" * 64})
     assert ok == []
     data = json.loads((repo / fz.FROZEN).read_text())
     assert data["freeze_gate"]["round"] == 1

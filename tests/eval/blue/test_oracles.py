@@ -262,3 +262,84 @@ def test_reference_fix_on_the_host_is_allowed(repo: Path, tmp_path: Path) -> Non
     rec = ex.to_record(mini_case(), RemediationResult(diff=FIX_DIFF), run_id="r", arm="ref",
                        repetition=0, commit="c")
     assert rec.provenance == "reference"
+
+
+SUREFIRE_RED = """\
+[INFO] Running com.shop.CalcTest
+[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0, Time elapsed: 0.05 s <<< FAILURE! \
+- in com.shop.CalcTest
+[ERROR] com.shop.CalcTest.testAdd  Time elapsed: 0.012 s  <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <3> but was: <4>
+[ERROR] testDivide(com.shop.OldStyleTest)  Time elapsed: 0.01 sec  <<< ERROR!
+java.lang.ArithmeticException: / by zero
+[ERROR] Failures:
+[ERROR]   CalcTest.testAdd:12 expected: <3> but was: <4>
+[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0
+[INFO] BUILD FAILURE
+"""
+
+JEST_RED = """\
+FAIL src/cart.test.js
+  Cart
+    ✓ adds an item (3 ms)
+    ✕ refuses a negative quantity (5 ms)
+
+  ● Cart › refuses a negative quantity
+
+    expect(received).toThrow()
+
+  ● standalone check
+
+    expect(received).toBe(expected)
+
+  ● Console
+
+    console.log
+      hi
+
+FAIL src/broken.test.js
+  ● Test suite failed to run
+
+    SyntaxError: Unexpected token
+
+Tests:       2 failed, 4 passed, 6 total
+"""
+
+
+def test_a_maven_surefire_suite_reads_its_failing_tests_by_name() -> None:
+    """Both surefire line shapes give `Class.method`; the per-class summary line, the `Failures:`
+    block (its line number would shift with an edit) and a green run give no test id."""
+    got = parse_failures(1, SUREFIRE_RED)
+    assert got == {"com.shop.CalcTest.testAdd", "com.shop.OldStyleTest.testDivide"}
+    after = parse_failures(1, SUREFIRE_RED.replace(
+        "[INFO] BUILD FAILURE", "[ERROR] com.shop.NewTest.testNew  Time elapsed: 1.2 s  "
+        "<<< FAILURE!\n[INFO] BUILD FAILURE"))
+    assert after - got == {"com.shop.NewTest.testNew"}
+    assert parse_failures(0, "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\n") == \
+        frozenset()
+    # a build that fails without a single test line keeps the exit-code id
+    assert parse_failures(1, "[ERROR] COMPILATION ERROR\n") == {"<unit_cmd exited 1>"}
+
+
+def test_a_jest_suite_reads_its_failing_tests_and_broken_suites_by_name() -> None:
+    got = parse_failures(1, JEST_RED)
+    assert got == {"Cart › refuses a negative quantity", "standalone check",
+                   "suite:src/broken.test.js"}  # not `Console`, not the pass/fail marks
+    after = parse_failures(1, JEST_RED + "  ● Cart › new case\n")
+    assert after - got == {"Cart › new case"}
+    assert parse_failures(0, "Tests:       6 passed, 6 total\n") == frozenset()
+
+
+def test_a_python_unittest_suite_reads_its_failing_tests_by_name() -> None:
+    out = ("test_ok (pkg.T.test_ok) ... ok\n"
+           "test_a (pkg.T.test_a) ... FAIL\n"
+           "test_b (pkg.T.test_b) ... ERROR\n"
+           "======================================================================\n"
+           "FAIL: test_a (pkg.T.test_a)\n"
+           "----------------------------------------------------------------------\n"
+           "AssertionError: 1 != 2\n"
+           "======================================================================\n"
+           "ERROR: test_b (pkg.T.test_b)\n"
+           "FAILED (failures=1, errors=1)\n")
+    assert parse_failures(1, out) == {"test_a (pkg.T.test_a)", "test_b (pkg.T.test_b)"}
+    assert parse_failures(1, "FAILED (failures=1)\n") == {"<unit_cmd exited 1>"}  # a summary

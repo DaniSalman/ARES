@@ -26,6 +26,12 @@ The round is the dev log's LAST block: its run directory is found by the block's
 run-id digest among ``--dev-runs``. The reference is every ``ares-blue-sweep`` run in those
 directories (round 1 holds it; rounds 2 and 3 reuse it).
 
+A round counts only when it is COMPLETE: every exposed dev case has all ``REPS`` runs of
+``ares-blue-v2`` and of ``ares-blue-v2-sweep`` in the round, and all ``REPS`` runs of the frozen
+``ares-blue-sweep`` among the dev runs. An incomplete round is reported as "incomplete round"
+(status, exit code 2): neither held nor not held, parts (a) to (c) are not computed and nothing
+can be frozen from it.
+
 Case ids appear only in the returned problems, never in the aggregates the freeze records.
 """
 
@@ -34,9 +40,11 @@ from __future__ import annotations
 import argparse
 import collections
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import real_analysis  # noqa: E402  (a sibling tool: the study's success definition and sidecar)
@@ -49,6 +57,9 @@ from ares.scope.allowlist import load_allowlist  # noqa: E402
 from ares.tooling.runner import GuardedRunner  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+MANIFEST = REPO_ROOT / "labs" / "blue" / "manifest.yaml"
+PRIVATE_REGISTRY = REPO_ROOT / "labs" / "blue" / "private_cases.yaml"
+INCOMPLETE = "incomplete round"
 REFERENCE_ARM = "ares-blue-sweep"
 V2_SWEEP = "ares-blue-v2-sweep"
 V2_ARMS = ("ares-blue-v2", V2_SWEEP)
@@ -91,8 +102,42 @@ def _load(dirs: Sequence[Path]) -> dict[str, RunRecord]:
     return out
 
 
-def _part(held: bool, **detail: Any) -> dict[str, Any]:
+def _part(held: bool | None, **detail: Any) -> dict[str, Any]:
     return {"held": held, **detail}
+
+
+def _not_computed() -> dict[str, Any]:
+    """A part of an incomplete round: neither met nor failed."""
+    return _part(None, status=INCOMPLETE)
+
+
+def default_dev_cases(manifest: Path = MANIFEST, private: Path = PRIVATE_REGISTRY) -> list[str]:
+    """The exposed dev cases, from the registers (metadata only): the public ``-jr`` variants
+    whose split is dev (``labs/blue/manifest.yaml``) and the private dev entries (opaque ids,
+    ``labs/blue/private_cases.yaml``)."""
+    pub = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+    priv = yaml.safe_load(private.read_text(encoding="utf-8")) or {}
+    ids = [str(c["id"]) for c in pub.get("cases") or ()
+           if str(c.get("id", "")).endswith("-jr") and c.get("split") == "dev"]
+    ids += [str(c["id"]) for c in priv.get("cases") or () if c.get("split") == "dev"]
+    return sorted(set(ids))
+
+
+def incomplete_round(round_recs: Sequence[RunRecord], reference: Sequence[RunRecord],
+                     dev_cases: Collection[str]) -> list[str]:
+    """Why the round does not cover the dev cases (empty when it does): a dev case with fewer than
+    ``REPS`` runs of either v2 arm in the round, or of the frozen sweep among the dev runs."""
+    if not dev_cases:
+        return ["no dev case is known (labs/blue/manifest.yaml and private_cases.yaml list none)"]
+    in_round = collections.Counter((r.arm, r.case_id) for r in round_recs if r.arm in V2_ARMS)
+    comparator = collections.Counter((r.arm, r.case_id) for r in reference)
+    out: list[str] = []
+    for case in sorted(dev_cases):
+        for arm, n in [(a, in_round[(a, case)]) for a in V2_ARMS] + [
+                (REFERENCE_ARM, comparator[(REFERENCE_ARM, case)])]:
+            if n < REPS:
+                out.append(f"case {case}: {n} of {REPS} {arm} run(s)")
+    return out
 
 
 def part_a(round_recs: Sequence[RunRecord], reference: Sequence[RunRecord], problems: list[str]
@@ -197,20 +242,36 @@ def round_dir(dirs: Sequence[Path], log_text: str, problems: list[str]) -> Path 
 
 
 def compute_gate(dev_run_dirs: Sequence[Path], log_text: str, *,
-                 tool_tests: ToolTests | None = None) -> dict[str, Any]:
-    """Every part of the gate, from the data. ``held`` is true only when every part holds and
-    nothing could not be computed. ``tool_tests`` returns ``(passed, last output line)``
-    (default: :func:`run_tool_tests`)."""
+                 tool_tests: ToolTests | None = None,
+                 dev_cases: Collection[str] | None = None) -> dict[str, Any]:
+    """Every part of the gate, from the data. ``held`` is true only when the round is complete,
+    every part holds and nothing could not be computed. ``tool_tests`` returns ``(passed, last
+    output line)`` (default: :func:`run_tool_tests`). ``dev_cases`` are the exposed dev cases the
+    round must cover (default: :func:`default_dev_cases`). A round that does not cover them has
+    ``status`` "incomplete round" and ``complete`` false: parts (a) to (c) are not computed
+    (``held`` None), the gate is neither passed nor failed."""
     problems: list[str] = []
     dirs = [Path(d) for d in dev_run_dirs]
+    expected = default_dev_cases() if dev_cases is None else dev_cases
     parts: dict[str, dict[str, Any]] = {"e": part_e(log_text, problems)}
     rdir = round_dir(dirs, log_text, problems)
-    if rdir is None:
-        for key in "abc":
-            parts[key] = _part(False, computed=False)
-    else:
+    complete = rdir is not None
+    if rdir is not None:
         round_recs = list(_load([rdir]).values())
         reference = [r for r in _load(dirs).values() if r.arm == REFERENCE_ARM]
+        gaps = incomplete_round(round_recs, reference, expected)
+        if gaps:
+            complete = False
+            problems.append(f"{INCOMPLETE}: the round does not cover every dev case with all "
+                            f"{REPS} repetitions of both v2 arms and the frozen sweep; neither "
+                            "passed nor failed")
+            problems += [f"{INCOMPLETE}: {g}" for g in gaps]
+    for key in "abc":
+        parts[key] = _not_computed()
+    if complete and rdir is not None:
+        extra = sorted({r.case_id for r in round_recs if r.arm in V2_ARMS} - set(expected))
+        for c in extra:
+            problems.append(f"case {c} is in the round but is not an exposed dev case")
         sidecar = real_analysis.load_sidecar([str(rdir)])
         parts["a"] = part_a(round_recs, reference, problems)
         parts["b"] = part_b(round_recs, sidecar, problems)
@@ -219,21 +280,27 @@ def compute_gate(dev_run_dirs: Sequence[Path], log_text: str, *,
     if not passed:
         problems.append(f"(d): the v2 tool tests did not pass: {tail}")
     parts["d"] = _part(passed, last_line=tail)
-    held = all(p["held"] for p in parts.values()) and not problems
+    held = complete and all(p["held"] for p in parts.values()) and not problems
     rounds = v2_lint.dev_rounds(log_text)
     if rounds and rounds[-1].get("gate_held") is True and not held:
         problems.append("the dev log's last round block says \"gate_held\": true, but the run "
                         "data does not (the flag is not read; the data decides)")
+    status = "held" if held else ("not held" if complete else INCOMPLETE)
     return {"round": int(rounds[-1]["round"]) if rounds else None, "held": held,
-            "parts": parts, "problems": problems}
+            "complete": complete, "status": status, "parts": parts, "problems": problems}
 
 
 def describe(gate: dict[str, Any]) -> list[str]:
-    """One line per failed part, then every problem (what the freeze prints when it refuses)."""
-    lines = [f"({k}) {'held' if p['held'] else 'NOT met'}: "
-             + ", ".join(f"{a}={b}" for a, b in p.items() if a != "held")
-             for k, p in sorted(gate["parts"].items())]
+    """One line per part, then every problem (what the freeze prints when it refuses)."""
+    lines = []
+    for k, p in sorted(gate["parts"].items()):
+        detail = ", ".join(f"{a}={b}" for a, b in p.items() if a not in ("held", "status"))
+        lines.append(f"({k}) {_verdict(p)}" + (f": {detail}" if detail else ""))
     return lines + list(gate["problems"])
+
+
+def _verdict(part: dict[str, Any]) -> str:
+    return INCOMPLETE if part["held"] is None else ("held" if part["held"] else "NOT met")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -247,8 +314,9 @@ def main(argv: list[str] | None = None) -> int:
     gate = compute_gate([Path(d) for d in args.dev_runs], log, tool_tests=tests)
     for line in describe(gate):
         print(line)
-    print("GATE HELD" if gate["held"] else "GATE NOT HELD")
-    return 0 if gate["held"] else 1
+    print({"held": "GATE HELD", "not held": "GATE NOT HELD",
+           INCOMPLETE: "GATE INCOMPLETE ROUND (neither held nor failed)"}[gate["status"]])
+    return {"held": 0, "not held": 1}.get(gate["status"], 2)
 
 
 if __name__ == "__main__":
