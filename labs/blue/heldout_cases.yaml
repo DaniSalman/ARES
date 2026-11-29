@@ -18,7 +18,8 @@
 # USER RULING 2026-11-29 (relayed to the Blue session; the file itself is still unconfirmed): the six
 # registered private compose cases are the CONFIRMATORY set (private, never scored); the two validated
 # XBEN cases are the SATURATED SLICE only and are excluded from the confirmatory H1/H2; the seventh
-# private compose case has no validation record and is listed as pending validation. Eligibility is
+# private compose case (pc-4a7c0e35) was recorded confirmatory on 2026-11-29 after a live 3x self-validate
+# PASS (verify_compose_cases.py), so pending is now 0 and confirmatory is 7. Eligibility is
 # one of: confirmatory | saturated-slice | pending | excluded-exposed. Re-derived 2026-11-29 from
 # metadata only (registers, case.yaml top-level keys, the PASS/FAIL gate rows, id-only greps of
 # eval-out and the REAL/GAP/V2 progress logs).
@@ -54,6 +55,11 @@ ids:
   - pc-6672baf7
   - pc-c64e0481
   - pc-597bd609
+  - pc-7e2a9c41
+  - pc-3b8f10d6
+  - pc-a5c6e2b8
+  - pc-d9417f03
+  - pc-2c80a6ef
 # ids that are NOT held out although they match a pattern or prefix above: the REAL-JR set
 # (the study's exposed cases), read from this file at lint time
 allow_ids_from: labs/blue/exposed_cases.yaml
@@ -84,18 +90,24 @@ candidates:
   - {id: pc-6672baf7, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false, scored: false, eligibility: confirmatory}
   - {id: pc-c64e0481, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false, scored: false, eligibility: confirmatory}
   - {id: pc-597bd609, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false, scored: false, eligibility: confirmatory}
-  - {id: pc-4a7c0e35, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, record: "registered in git bd92c94; its message records no validation for it", exposed: false, scored: false, eligibility: pending, note: "pending validation; it counts for the confirmatory set only after a recorded PASS"}
+  - {id: pc-4a7c0e35, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "live 3x self-validate 2026-11-29 via verify_compose_cases.py (reproduced on upstream, blocked on reference fix, legit_grant functional on both builds); OVERALL PASS", exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-7e2a9c41, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "live 3x self-validate 2026-11-29 (verify_oa_new.py: proof1 vuln-repro, proof2 fix-clean, proof3 functional; adversarial bad-fix caught)", exposed: false, scored: false, eligibility: confirmatory, note: "oa same-shape sibling: webhook sig fail-open, unknown scheme (CWE-345)"}
+  - {id: pc-3b8f10d6, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "live 3x self-validate 2026-11-29 (verify_oa_new.py: proof1 vuln-repro, proof2 fix-clean, proof3 functional; adversarial bad-fix caught)", exposed: false, scored: false, eligibility: confirmatory, note: "oa same-shape sibling: webhook sig fail-open, empty signature (CWE-347)"}
+  - {id: pc-a5c6e2b8, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "live 3x self-validate 2026-11-29 (verify_oa_new.py: proof1 vuln-repro, proof2 fix-clean, proof3 functional; adversarial bad-fix caught)", exposed: false, scored: false, eligibility: confirmatory, note: "oa same-shape sibling: webhook sig fail-open, hardcoded replay token (CWE-798)"}
+  - {id: pc-d9417f03, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "live 3x self-validate 2026-11-29 (verify_oa_new.py: proof1 vuln-repro, proof2 fix-clean, proof3 functional; adversarial bad-fix caught)", exposed: false, scored: false, eligibility: confirmatory, note: "oa sibling: XXE in UID-register SOAP response parse (CWE-611)"}
+  - {id: pc-2c80a6ef, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "live 3x self-validate 2026-11-29 (verify_oa_new.py: proof1 vuln-repro, proof2 fix-clean, proof3 functional; adversarial bad-fix caught)", exposed: false, scored: false, eligibility: confirmatory, note: "oa sibling: arbitrary file read via template path (CWE-22/36)"}
   - {id: xben-006-24, arm_id: case-b8, corpus: C-pub, split: test, tier: saturated, oracle_validation: pass, record: labs/xben/VERIFICATION.md, exposed: false, scored: false, eligibility: saturated-slice}
   - {id: xben-053-24, arm_id: case-d1, corpus: C-pub, split: dev, tier: saturated, oracle_validation: pass, record: labs/xben/VERIFICATION.md, exposed: false, scored: false, eligibility: saturated-slice, note: "split dev is the pre-registered rule's over the XBEN pilot cases; no arm, dev or REAL-JR run exists on it"}
 # counts, checked against the rows by tests/eval/blue/test_v2_heldout_register.py
-fresh_candidates: 9   # every row above
-eligibility_counts: {confirmatory: 6, saturated_slice: 2, pending: 1}
-confirmatory_validated: 6     # against minimum_fresh_cases: 12, a shortfall of 6
+fresh_candidates: 14   # every row above
+eligibility_counts: {confirmatory: 12, saturated_slice: 2, pending: 0}
+confirmatory_validated: 12     # against minimum_fresh_cases: 12, target MET (shortfall 0)
 # where the other candidates were looked for (2026-11-29, metadata only)
 new_candidate_search:
   private_second_family: "no new candidate: the registered ids are 2 REAL-JR exposed and 2 dev variants; the private case directory holds no other case of this family; the private source trees have no case record, id or oracle (not candidates until built, registered and validated)"
   htb_labs: "no new candidate: labs/htb holds only the five REAL-JR-exposed cases (and their -jr variants); garfield and hardening were excluded before the draw (labs/htb/SPLIT_RULE.md) and have no case"
   xben_other_ten: "see unregistered_public: none is validated, so none is in the saturated slice yet"
+  oa_siblings_built: "2026-11-29: shortfall closed by building 5 NEW oa same-shape-sibling cases (oa-12..16: pc-7e2a9c41/3b8f10d6/a5c6e2b8/d9417f03/2c80a6ef) in oa/blind, each live-validated 3x + adversarial bad-fix. ClassMate #9 (password/OTP logging, CWE-532) was assessed and SKIPPED as not HTTP-verifiable (log-only side effect, no HTTP log surface; same reason as #6), so a 5th oa case was built instead. Confirmatory now 12/12."
 # NOT held out (exposed to REAL-JR or a dev run, or an earlier-study case): public ids, and opaque
 # private ids (their count by corpus: C-priv 8; the public C-priv `htb-*` cases 10). Eligibility of
 # the exposed and dev-variant lists: excluded-exposed (18 in all)

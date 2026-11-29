@@ -19,3 +19,8 @@ cases:
   - {id: pc-6672baf7, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-c64e0481, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-597bd609, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-7e2a9c41, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-3b8f10d6, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-a5c6e2b8, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-d9417f03, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-2c80a6ef, corpus: C-priv, split: test, exposure_tier: unseen}
