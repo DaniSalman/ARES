@@ -29,9 +29,11 @@ What :func:`preflight` refuses (spec "Pre-registration amendment before any scor
 check before a scored run", "Frozen arms are in the arm list", "Confirmatory run waits for fresh
 validated cases"): a dirty worktree or a HEAD that is not the pinned run commit; a missing amendment
 (not an ancestor of HEAD, or without the amendment file); a baseline or shared-file pin mismatch; a
-differing arm config identity; a budget or ceilings hash that differs from the amendment's; an arm
-list that omits a frozen arm (or differs from the pinned rotation list); fewer than 12 validated
-fresh cases (or one that is exposed or in a dev run record); a spend cap below the amendment's.
+missing or different ``configs/blue/v2/frozen.json`` (task 8.1: v2 config, prompt and tool-schema
+hashes); a differing arm config identity; a budget or ceilings hash that differs from the
+amendment's; an arm list that omits a frozen arm (or differs from the pinned rotation list); fewer
+than 12 validated fresh cases (or one that is exposed or in a dev run record); a spend cap below the
+amendment's.
 """
 
 from __future__ import annotations
@@ -352,6 +354,33 @@ def check_study_files(pin: Mapping[str, Any], repo: Path = REPO_ROOT) -> list[st
     return problems
 
 
+def check_frozen_file(git: Git, repo: Path = REPO_ROOT, frozen_path: Path | None = None,
+                      offer: Any = None) -> list[str]:
+    """``configs/blue/v2/frozen.json`` exists, its commit is an ancestor of HEAD and every
+    quantity it records (v2 config files, system prompts, tool schemas, budget and ceilings
+    files) is unchanged. Nothing frozen, nothing to run."""
+    import v2_freeze
+
+    path = frozen_path or repo / v2_freeze.FROZEN
+    if not path.is_file():
+        return [f"{v2_freeze.FROZEN} does not exist: nothing is frozen (task 8.1)"]
+    try:
+        frozen = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"{v2_freeze.FROZEN} cannot be read: {exc}"]
+    problems: list[str] = []
+    commit = frozen.get("commit")
+    if not isinstance(commit, str) or not SHA.fullmatch(commit):
+        problems.append(f"{v2_freeze.FROZEN}: commit must be a full 40-hex commit id")
+    elif not git.commit_exists(commit):
+        problems.append(f"{v2_freeze.FROZEN}: the freeze commit {commit[:12]} does not exist")
+    elif not git.is_ancestor(commit, git.head()):
+        problems.append(f"the freeze commit {commit[:12]} is not an ancestor of HEAD")
+    kw = {} if offer is None else {"offer": offer}
+    problems += v2_freeze.check_frozen(frozen, repo, **kw)
+    return problems
+
+
 def check_arm_list(arms: Sequence[str], pin: Mapping[str, Any], *, ordered: bool = True,
                    what: str = "the arm list") -> list[str]:
     """The five study arms, each once (the frozen arms included), in the pinned rotation order."""
@@ -451,6 +480,7 @@ def preflight(
     dev_run_dirs: Sequence[Path] = (), spend_env: str | None = None,
     settings: Mapping[str, Any] | None = None, run_config: Any = None,
     repo: Path = REPO_ROOT, pins_file: Path | None = None, exposed: set[str] | None = None,
+    frozen_path: Path | None = None, frozen_offer: Any = None,
 ) -> list[str]:
     """Every precondition of a confirmatory launch; the list of reasons to refuse (empty: go)."""
     problems = check_pin_shape(pin)
@@ -462,6 +492,10 @@ def preflight(
         except RuntimeError as exc:  # fail closed: a git query that fails is a refusal
             problems.append(f"{git_check.__name__}: {exc}")
     problems += check_baseline_pins(pins_file, repo)
+    try:
+        problems += check_frozen_file(git, repo, frozen_path, frozen_offer)
+    except RuntimeError as exc:
+        problems.append(f"check_frozen_file: {exc}")
     problems += check_arm_list(arms, pin)
     problems += check_config_identities(pin, settings if settings is not None
                                         else default_settings(pin, repo))

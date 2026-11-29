@@ -344,7 +344,9 @@
 
 ## 8. Freeze
 
-- [ ] 8.1 Only if the gate held: write `configs/blue/v2/frozen.json` (commit, sha256
+- [ ] 8.1 (TOOLING DONE 2026-11-29, the file itself waits for the gate: `labs/blue/tools/v2_freeze.py`
+      `write|verify`, `check_frozen_file` in `v2_preflight.py`, `tests/blue/test_v2_frozen.py`;
+      `frozen.json` is NOT written, no dev round has run.) Only if the gate held: write `configs/blue/v2/frozen.json` (commit, sha256
       of each v2 arm config, the prompt hash, the tool-schema hashes, the budget and
       ceilings hashes) and tag nothing yet. Test in `tests/blue/test_v2_frozen.py`:
       the preflight refuses a different hash; the freeze refuses with an unlogged

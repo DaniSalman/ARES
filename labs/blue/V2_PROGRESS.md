@@ -106,6 +106,30 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   test_an_infra_error_during_retest_aborts_the_run` (the other session's file) fails with
   `No module named bluefakes` when run alone; not touched.
 
+- 0.5b (Coder 2, 2026-11-29) dotnet works under the read-only root: strace bisect found .NET's named
+  mutexes keep files under `$XDG_RUNTIME_DIR` else the PASSWD home (read-only `/root`, or no entry for
+  the host uid), ignoring `$HOME`. `SANDBOX_ENV` now sets `XDG_RUNTIME_DIR=/tmp` and
+  `DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK=1`: NO new mount, root stays `--read-only`, same for every arm.
+  Package-free restore/build/run succeed (0.5 to 1.3 s); a project with a PackageReference still
+  fails offline (`NU1301`, about 12 s per call, no NuGet cache in the image; not changed, no network).
+  Record `after_xdg_runtime_dir_fix` in `labs/blue/V2_TOOLCHAIN_MEASUREMENT.json`; measurement fixtures
+  now carry a valid `.sln` (before, dotnet found no project and exited 0). Commit e8ef05b.
+- 6.4 (cdb0561) `src/ares/eval/blue/v2_order.py` + default-off `RunConfig.rotate_arms` in `run.py`,
+  `labs/blue/tools/v2_preflight.py` (reads the amendment's `<!-- v2-run-pin: {...} -->` block, task 9.2),
+  `tests/eval/blue/test_v2_preflight.py`, `test_v2_run_order.py`.
+- CLI (2f1e4bb) approach chosen: a PATCH, `labs/blue/v2_cli.patch` (`--runstats CEILINGS_YAML`,
+  `--rotate-arms`), against the committed blob named in its header; `src/ares/cli.py` was not edited.
+  The loader `load_runstats_config` lives in `v2_runstats.py`. `tests/eval/blue/test_v2_cli_patch.py`
+  applies the patch to that blob and runs the flag path on stubs (and against the real cli.py once
+  applied). The other session has since committed cli.py (31a5563): `git apply --check` passes now.
+  TO DO by the coordinator: `git apply labs/blue/v2_cli.patch`, then ruff, mypy and
+  `tests/eval/blue/test_run_eval.py`, commit.
+- 8.1 tooling (no frozen.json): `labs/blue/tools/v2_freeze.py` (`write` refuses unless the last dev-log
+  round block has `"gate_held": true`, `check_freeze` passes, the tree is clean and no freeze exists;
+  `verify` recomputes the v2 config, prompt, tool-schema, budget and ceilings hashes), the preflight's
+  `check_frozen_file`, `tests/blue/test_v2_frozen.py`. `frozen.json` is written only after the live
+  dev gate (7.x).
+
 ## Spend amendment (coordinator, from the user's DeepSeek balance of about 16 USD)
 
 Applied to the spec, `configs/blue/v2-study/budget.yaml` and the tests: per-run token ceiling
@@ -121,18 +145,17 @@ cases").
 
 ## Next (handoff, exact order)
 
-1. **Task 6.4** (not started): `labs/blue/tools/v2_preflight.py` (launcher preconditions: clean
-   worktree, amendment ancestor, baseline-pin match, config-hash equality, budget and ceilings
-   hash equal to the amendment's, arm list holds the frozen arms, at least 12 validated fresh
-   cases, spend cap not below the amendment's), the run-order generator (case, repetition,
-   rotating arm order, design §2.5) and the task-equality test; tests
-   `tests/eval/blue/test_v2_preflight.py`, `test_v2_run_order.py`. Reuse `v2_lint.py` helpers.
-2. **Task 8.1** only if the dev gate held (needs live runs): `configs/blue/v2/frozen.json` +
-   `tests/blue/test_v2_frozen.py`.
-3. Then everything that needs the user or live runs: 0.4 (private), 7.1-7.5, 9.1, 9.2, 10.x, 11.1.
-4. Before the end: run the FULL suite once (`.venv/bin/python -m pytest`), `ruff check .`
-   (only the other session's untracked `jr.py` may fail), `mypy src/ares`,
-   `openspec validate --all --strict`.
+1. Coordinator: apply `labs/blue/v2_cli.patch` (see above) now that cli.py is committed.
+2. Everything left needs the user or live runs: 0.4 (private; fresh-case count), 7.1-7.5 (dev ledger
+   approval, 6.00 USD cap, live), 8.1 `frozen.json` (after the gate: `v2_freeze.py write`), 9.1
+   `V2_PRECOMMIT.md` (disclose 0.5/0.5b, the spend consequence of design 11, the pin block of 9.2),
+   9.2, 10.x, 11.1.
+3. Open design question for the user (not decided): after 0.5b `dotnet` is a SLOW environment failure
+   (about 12 s per restore/build/test with a NuGet package, NU1301), not an instant one, so the guard's
+   family rule (`fast_fail_s` 1.0) no longer covers it; the repeat guard still stops identical repeats.
+   Whether the family rule should recognise the NU1301 signature is a design change.
+4. Before the end: the FULL suite once, `ruff check .` (only the other session's `jr.py` may fail),
+   `mypy src/ares`, `openspec validate --all --strict`.
 
 ## Queued items status
 
@@ -140,8 +163,8 @@ cases").
   test; reservation 2.04 USD; caps 6.00 dev and 9.00 confirmatory). Consequence stated in
   design §11: one dev round fits the 6.00 cap, and 12 confirmatory cases do NOT fit 9.00 at the
   planning rates (about 11 complete cases): the user must decide before the amendment.
-- **Sandbox writable HOME (task 0.5): DONE as far as it goes, dotnet still fails** (named
-  mutex, bisected to `--read-only`, UNRESOLVED; the user decides). See 0.5 above.
+- **Sandbox writable HOME (task 0.5) and dotnet (0.5b): DONE** (`XDG_RUNTIME_DIR=/tmp`, root still
+  read-only). See 0.5b above; offline NuGet package restore remains impossible by environment.
 
 ## Key paths
 
@@ -161,16 +184,12 @@ passes, in its own directory run and in the full run.
 
 ## Uncommitted state
 
-The other session's files (listed in the task) are untouched. My last group (task 0.5 and its
-records) is committed with this note. Nothing else of mine is uncommitted.
+The other session's files (listed in the task) are untouched. Coder 2's work is committed in
+pathspec commits (e8ef05b, cdb0561, 2f1e4bb and the 8.1-tooling commit that carries this note).
 
 ## Blockers and open items for the user
 
-- CLI hook (NOT done, `src/ares/cli.py` belongs to the other session): `ares eval blue` needs a
-  flag that builds `RunConfig(runstats=RunStatsConfig(max_cost_usd=<ceilings.yaml>))` and reads
-  `--budget configs/blue/v2-study/budget.yaml`; until then the study launcher (task 6.4, lives
-  outside the repository) must build the `RunConfig` itself. `--blue-config configs/blue/v2/`
-  already loads the v2 configs through `load_config`.
+- CLI hook: patch written (`labs/blue/v2_cli.patch`), not applied (the coordinator applies it).
 - 0.3: the user has not yet confirmed the held-out register (default applies).
 - 0.4 (private): fresh-case supply count is the user's to report.
 - Tasks 7.x, 8.1, 9.x, 10.x, 11.1 need scored or LLM runs, a held gate or the fresh cases:

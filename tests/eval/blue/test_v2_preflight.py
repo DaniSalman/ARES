@@ -39,10 +39,16 @@ def _load() -> ModuleType:
 
 
 pre = _load()
+import v2_freeze as freeze  # noqa: E402  (the sibling tool; its directory is on sys.path now)
+
 ARMS = list(pre.STUDY_ARMS)
 FRESH = [f"fresh-{i:02d}" for i in range(12)]  # opaque stand-ins, no real case id
-CONFIG_FILES = ("configs/blue/v2/ares-blue-v2.yaml", "configs/blue/v2/ares-blue-v2-sweep.yaml",
-                "configs/blue/v2/frozen-pins.json", "configs/blue/v2-study/budget.yaml",
+FIXTURE_FILES = tuple(sorted(
+    p.relative_to(REPO_ROOT).as_posix()
+    for p in (REPO_ROOT / "tests/blue/fixtures/graph_core/siblings").rglob("*") if p.is_file()))
+CONFIG_FILES = (*FIXTURE_FILES, "configs/blue/v2/ares-blue-v2.yaml",
+                "configs/blue/v2/ares-blue-v2-sweep.yaml", "configs/blue/v2/frozen-pins.json",
+                "configs/blue/v2-study/budget.yaml",
                 "configs/blue/v2-study/ceilings.yaml", "configs/blue/ares-blue.yaml",
                 "configs/blue/dev-screen/budget.yaml", "pyproject.toml",
                 "src/ares/eval/blue/arms/baseline.py", "src/ares/blue/loop.py")
@@ -62,8 +68,19 @@ def commit(repo: Path, message: str) -> str:
     return git(repo, "rev-parse", "HEAD")
 
 
+_QUANTITIES: dict[str, Any] = {}
+
+
+def good_frozen(commit: str) -> dict[str, Any]:
+    """A freeze of the repository's own v2 files (computed once: a scripted run per arm)."""
+    if not _QUANTITIES:
+        _QUANTITIES.update(freeze.frozen_quantities())
+    return {"version": freeze.VERSION, "commit": commit, **_QUANTITIES}
+
+
 def make_repo(tmp: Path, *, files: tuple[str, ...] = ()) -> tuple[Path, str, str]:
-    """A repo with the amendment commit, then a descendant run commit (HEAD)."""
+    """A repo with the amendment commit, then a descendant run commit (HEAD). With ``files``
+    the repo first holds them (the freeze commit) and ``frozen.json`` recording that commit."""
     repo = tmp / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -71,6 +88,9 @@ def make_repo(tmp: Path, *, files: tuple[str, ...] = ()) -> tuple[Path, str, str
         dest = repo / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO_ROOT / rel, dest)
+    if files:
+        frozen_at = commit(repo, "freeze base")
+        (repo / freeze.FROZEN).write_text(json.dumps(good_frozen(frozen_at)))
     (repo / "labs/blue").mkdir(parents=True, exist_ok=True)
     (repo / pre.AMENDMENT).write_text("# amendment\n")
     amendment = commit(repo, "amendment")
@@ -492,8 +512,10 @@ def test_retest_in_the_tool_set_is_refused() -> None:
 
 def _go(repo: Path, amendment: str, run: str, **kw: Any) -> list[str]:
     pin = good_pin(amendment, run, **kw.pop("pin_over", {}))
+    frozen = repo.parent / "frozen.json"
+    frozen.write_text(json.dumps(good_frozen(amendment)))
     args: dict[str, Any] = {"git": pre.Git(repo), "arms": ARMS, "validated_ids": FRESH,
-                            "spend_env": "9.00", "exposed": set()}
+                            "spend_env": "9.00", "exposed": set(), "frozen_path": frozen}
     args.update(kw)
     return pre.preflight(pin, **args)  # type: ignore[no-any-return]
 
