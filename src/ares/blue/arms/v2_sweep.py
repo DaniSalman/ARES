@@ -170,6 +170,8 @@ def _sweep(state: PhasedRun) -> V2SweepState:
 V2_PHASES: dict[str, Phase] = {p.name: p for p in (
     Phase("analyze", "Analyze", ("read", "read_many", "search", "list", "graph_query"),
           (FINISH_ANALYSIS,),
+          "First run one graph_query on the reported route or sink (kind=find, then its guards "
+          "or siblings) before you read any file; its rows are leads to read, never findings. "
           "Find where the reported vulnerability is. The report is a hypothesis: check the "
           "place it names, each claim about scope and the fix it suggests against the code. "
           "Then state the invariant the code must keep and the code pattern that breaks it. "

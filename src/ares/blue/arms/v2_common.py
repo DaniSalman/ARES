@@ -33,10 +33,11 @@ from ares.blue.tools.base import ToolContext, ToolCounters
 from ares.blue.tools.code_graph.build import CodeGraph
 from ares.blue.tools.edit_v2 import noop_guard_edit_tools
 from ares.blue.tools.finish_v2 import v2_submit_tool
+from ares.blue.tools.graph_first import graph_first_tools
 from ares.blue.tools.graph_query import graph_query_tool
 from ares.blue.tools.guard import Guard, guard_exec_tools
 from ares.blue.tools.read_many import read_many_tool
-from ares.blue.tools.repo_map import build_repo_map
+from ares.blue.tools.repo_map import build_repo_map, build_route_table
 from ares.blue.tools.submit import Submission
 from ares.blue.tools.v2_diag import V2Diagnostics
 from ares.blue.tracing import RunTracer
@@ -89,7 +90,8 @@ class V2Run:
         text = first_message(self.parts.ctx)
         if self.config.repo_map and self.graph is not None:
             self.diag.repo_map = True
-            mapped = build_repo_map(task.report, self.graph.graph)
+            mapped = (build_repo_map(task.report, self.graph.graph)
+                      or build_route_table(self.graph.graph))  # a table if the report names nothing
             if mapped:
                 text += f"\n\n{mapped}"
         return text
@@ -154,6 +156,8 @@ def open_v2_run(
             diag.set_graph(graph.summary())
             if not graph.graph.status.startswith("unavailable"):
                 tools["graph_query"] = replace(graph_query_tool(ctx, graph, diag), context=ctx)
+        if config.graph_first:
+            tools = graph_first_tools(tools, diag)
         for tool in extra_tools(ctx) if extra_tools is not None else ():
             if tool.name in tools:
                 raise ValueError(f"extra tool {tool.name!r} shadows a toolkit tool")

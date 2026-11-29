@@ -20,10 +20,12 @@ from ares.eval.blue.sandbox import SandboxSpec
 
 
 def v2cfg(arm: str = "ares-blue-v2", **over: Any) -> V2Config:
-    """The shipped defaults with the variant-probe check off (round-2 tuning, item 4): a scripted
-    run that submits straight away is not refused once for want of probes. The check has its own
-    tests (``test_variant_probes.py``)."""
-    return V2Config.model_validate({"arm": arm, "variant_probes": 0, **over})
+    """The shipped defaults with the round-2 behaviour checks off (variant probes before submit,
+    graph query before the first read, the pre-seeded repo map): a scripted run that reads or
+    submits straight away is not refused for want of them. Each has its own tests
+    (``test_variant_probes.py``, ``test_graph_first.py``)."""
+    return V2Config.model_validate({"arm": arm, "variant_probes": 0, "graph_first": False,
+                                    "repo_map": False, **over})
 
 
 STUDY = Budget(max_tokens=1_700_000, max_tool_calls=300, max_wall_s=1800, max_retest_calls=0)

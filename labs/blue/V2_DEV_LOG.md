@@ -234,10 +234,39 @@ no run has used them, so no round block is written and the round count is still 
 - Why. `variant_open` is the commonest failing stage of every arm.
 - Evidence. In round 1, `variant_open` was the only failing stage of 8 of the 13 non-strict `ares-blue-v2-sweep` runs
   (12 of the 27 runs had an open variant): the sweep found same-bug sites but the patch was a narrower input check, a symptom
-  fix, not the invariant. Of the 54 v2 runs, the agent's own shell commands that run code after the last edit were not
-  required by anything. Tests: `tests/blue/test_variant_probes.py` (classification, counting, once-only refusal, both arms,
+  fix, not the invariant. Tests: `tests/blue/test_variant_probes.py` (classification, counting, once-only refusal, both arms,
   the prompt and phase text).
 - Cost. One refused `submit` (one charged call) in a run that submits without probes; two to three extra shell calls per
   run when the agent complies. Not measured yet; round 2 will show it in tool calls and time.
 - Housekeeping. `labs/blue/tools/v2_freeze.py` scripted runs now include the two probes so the frozen-quantity
   recomputation still completes; arm tests use `v2kit.v2cfg` (probes off) except where the rule is tested.
+
+### T2.5 Low graph use: one graph query before the first read, and the map in the first message
+
+- Change. (a) `ROLE_V2` says: if `graph_query` is among your tools, run one on the reported route or sink before you read
+  any file (kind=find, then its guards or the routes with the same shape); its rows are leads, never findings. The sweep
+  arm's Analyze phase (its Localize step) goal starts with the same instruction. (b) `src/ares/blue/tools/graph_first.py`
+  (`graph_first: true`): `read` and `read_many` are refused until a `graph_query` has run, with one message that says what
+  to query and why; the gate is bounded (it opens after 2 refusals, so it cannot block a run), is open from the start when
+  no `graph_query` is offered (graph off or unavailable), and does not touch `search`, `list` or `shell`; refusals are
+  counted in the diagnostics (`tuning.graph_gate`). (c) `repo_map: true` in both v2 configs (the class default too): the
+  first message carries the repo map (identifiers and routes the report and the graph both name), and, when the report
+  names nothing the graph knows, a compact route table (`repo_map.build_route_table`: at most 30 lines and 2 KiB, one line
+  per route with its handler and the guards the extractor found, "none found" worded as before; structure only, built from the
+  workspace graph and no report, oracle or case information). The map is in the first user message, which context compaction
+  (T2.2) never cuts.
+- Why. The graph was built and offered in every v2 run, but `ares-blue-v2` queried it in 6 of its 27 runs (6 queries in all),
+  where the sweep arm, whose Sweep phase names it, queried in 27 of 27 (116 queries). Whether the structure view helps is the
+  v2 hypothesis; a tool the model does not use cannot be evaluated.
+- Evidence. Round-1 sidecar and traces: 6 of 27 and 27 of 27 runs with a `graph_query` (see "Observations" above). The route table is the answer for a blind report that names no identifier the graph
+  indexes (the first message then had no map at all, `repo_map` having been off). Tests: `tests/blue/test_graph_first.py`.
+- Cost. At most two refused reads per run (two charged calls) before the first query; about 1 to 2 KiB more in the first
+  message.
+
+### Checks at the end of the round-2 changes
+
+`tests/blue` all pass; `tests/eval/blue`: the same 19 known failures only; `ruff check .` (only the other session's
+untracked `jr.py` fails); `mypy src/ares`; `openspec validate --all --strict`. The frozen pins
+(`tests/blue/test_frozen_pins.py`) pass: the frozen arms, the baseline, `loop.py` and the frozen tool schemas did not change.
+The v2 config identities change (`repo_map`, `compaction`, `finish_step`, `variant_probes`, `graph_first`), so the next round's
+run records carry new `ares-blue-v2/raw@...` hashes; the dev log's round-1 block keeps the round-1 identities.

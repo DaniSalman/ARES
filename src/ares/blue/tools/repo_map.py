@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 
 from ares.blue.tools.code_graph.model import Graph, Node
-from ares.blue.tools.code_graph.queries import neighbors, sort_key
+from ares.blue.tools.code_graph.queries import guards_on_path, neighbors, sort_key
 
 MAX_LINES = 60
 MAX_BYTES = 3 * 1024
@@ -73,4 +73,48 @@ def build_repo_map(report: str, graph: Graph, *, max_lines: int = MAX_LINES,
             break
         out.append(ln)
         used += size
+    return "\n".join(out)
+
+
+ROUTE_HEADER = "Route map (harness-made from the code graph; structure only):"
+ROUTE_LINES = 30
+ROUTE_BYTES = 2 * 1024
+
+
+def build_route_table(graph: Graph, *, max_lines: int = ROUTE_LINES,
+                      max_bytes: int = ROUTE_BYTES) -> str:
+    """A compact route table for the first message when the report names nothing the graph
+    knows (round-2 tuning, item 5): one line per route (``METHOD path (file:line) -> handler
+    (file:line) | guards: names or none found``), in the graph's fixed order, at most
+    ``max_lines`` lines and ``max_bytes`` bytes, with a closing line counting the routes left
+    out. No code, no ranking: "none found" is what the extractor found, not a finding. The empty
+    string when the graph is unavailable or has no route."""
+    if graph.status.startswith("unavailable") or not graph.nodes:
+        return ""
+    routes = [n for n in sorted(graph.nodes.values(), key=sort_key) if n.kind == "route"]
+    if not routes:
+        return ""
+    lines: list[str] = []
+    for n in routes:
+        outs = [graph.nodes[e.dst] for e in graph.out_edges(n.id, ("routes_to",))
+                if e.dst in graph.nodes]
+        handler = outs[0] if outs else None
+        guards, anonymous = guards_on_path(graph, n, (n.id, *(h.id for h in outs)))
+        names = sorted({g.guard.name for g in guards})
+        shown = "anonymous" if anonymous else (", ".join(names) if names else "none found")
+        lines.append(f"{n.method} {n.route} ({_loc(n)})"
+                     + (f" -> {handler.name} ({_loc(handler)})" if handler is not None else "")
+                     + f" | guards: {shown}")
+    out: list[str] = [ROUTE_HEADER]
+    used = len(ROUTE_HEADER.encode("utf-8")) + 1
+    taken = 0
+    for ln in lines:
+        size = len(ln.encode("utf-8")) + 1
+        if len(out) >= max_lines - 1 or used + size > max_bytes - 80:
+            break
+        out.append(ln)
+        used += size
+        taken += 1
+    if taken < len(lines):
+        out.append(f"[{len(lines) - taken} more route(s): use graph_query find]")
     return "\n".join(out)

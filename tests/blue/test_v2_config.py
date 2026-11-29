@@ -26,7 +26,8 @@ def test_the_two_shipped_files_load_with_the_design_defaults() -> None:
     sweep = load_v2_config(V2_DIR / "ares-blue-v2-sweep.yaml")
     assert (plain.arm, sweep.arm) == ("ares-blue-v2", "ares-blue-v2-sweep")
     for c in (plain, sweep):
-        assert c.guard and c.graph and c.graph_extractor == "auto" and not c.repo_map
+        assert c.guard and c.graph and c.graph_extractor == "auto"
+        assert c.repo_map  # round-2 tuning, item 5: pre-seeded (it was off in round 1)
         assert c.read_many_max_items == 8 and c.family_threshold == 2
         assert c.comment_policy == "raw"
     assert sweep.sweep_query_cap == 4

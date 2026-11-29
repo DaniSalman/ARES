@@ -147,7 +147,7 @@ class V2Config(BaseModel):
     guard: bool = True  # fail-fast guard and no-op edit rejection
     graph: bool = True  # build the semantic graph and offer graph_query
     graph_extractor: GraphExtractor = "auto"  # tree-sitter when installed, else regex
-    repo_map: bool = False  # pre-seed the repo map (decided in dev)
+    repo_map: bool = True  # pre-seed the repo map (round-2 tuning: on; else a route table)
     read_many_max_items: int = Field(8, ge=1, le=8)
     sweep_query_cap: int = Field(4, ge=1, le=20)  # ares-blue-v2-sweep only
     family_threshold: int = Field(2, ge=2, le=5)  # identical environment errors that close a family
@@ -159,6 +159,9 @@ class V2Config(BaseModel):
     # markers refused: tamper); see ares.blue.tools.finish_v2
     finish_step: bool = True
     variant_probes: int = Field(2, ge=0, le=5)  # own probe runs required before submit (0: off)
+    # round-2 tuning, item 5: read and read_many are refused (twice at most) until one
+    # graph_query has run; open from the start when no graph_query is offered
+    graph_first: bool = True
 
     @model_validator(mode="before")
     @classmethod
