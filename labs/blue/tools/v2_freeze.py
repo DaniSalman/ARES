@@ -12,8 +12,10 @@ prompt and of the canonical tool-schema JSON the model is offered (read from a s
 and ceilings files. It is written ONLY when the freeze gate held and nothing was tuned outside
 the dev log:
 
-- the last round block of ``labs/blue/V2_DEV_LOG.md`` says ``"gate_held": true`` (design §10.2:
-  after a third round without the gate, no file is written and the log goes to the user);
+- the gate (design §10.2 parts (a) to (d), and at most three rounds) is COMPUTED from the dev
+  runs' ``runs.jsonl`` and ``v2_runstats.jsonl``, the dev log's round blocks and a run of the v2
+  tool tests (``v2_gate.py``); a ``"gate_held"`` flag in a round block is not read (after a third
+  round without the gate, no file is written and the log goes to the user);
 - ``v2_lint.check_freeze`` passes (every dev run in the given run logs is listed in the dev log:
   an unlogged dev run refuses the freeze);
 - the worktree is clean (the recorded commit is HEAD) and no ``frozen.json`` exists yet (a
@@ -38,6 +40,7 @@ from typing import Any
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import v2_gate  # noqa: E402
 import v2_lint  # noqa: E402
 
 from ares.blue.arms.base import ArmDeps  # noqa: E402
@@ -211,21 +214,30 @@ def check_frozen(frozen: Mapping[str, Any], repo: Path = REPO_ROOT, *,
 
 def write_frozen(repo: Path = REPO_ROOT, *, dev_run_dirs: Sequence[Path], commit: str,
                  clean: bool, out: Path | None = None, log_text: str | None = None,
-                 offer: Callable[[str, Path], dict[str, str]] = scripted_offer) -> list[str]:
+                 offer: Callable[[str, Path], dict[str, str]] = scripted_offer,
+                 gate: Callable[[], dict[str, Any]] | None = None) -> list[str]:
     """Write ``frozen.json`` and return no problems, or return the reasons it was refused
-    (nothing is written then)."""
+    (nothing is written then). ``gate`` computes the freeze gate (default:
+    :func:`v2_gate.compute_gate` over ``dev_run_dirs`` and the dev log, running the v2 tool tests);
+    the written file records its aggregates (no case ids)."""
     out = out or repo / FROZEN
     log = log_text if log_text is not None else (
         (repo / "labs" / "blue" / "V2_DEV_LOG.md").read_text(encoding="utf-8")
         if (repo / "labs" / "blue" / "V2_DEV_LOG.md").is_file() else "")
     problems: list[str] = []
     rounds = v2_lint.dev_rounds(log)
+    result: dict[str, Any] | None = None
     if not rounds:
         problems.append("the dev log lists no round: nothing was tuned, nothing can be frozen")
-    elif rounds[-1].get("gate_held") is not True:
-        problems.append(f"the freeze gate did not hold at round {rounds[-1].get('round')} "
-                        "(its block lacks \"gate_held\": true): no frozen.json is written and "
-                        "the dev log goes to the user (design §10.2)")
+    else:
+        result = (gate or (lambda: v2_gate.compute_gate(
+            [Path(d) for d in dev_run_dirs], log, tool_tests=lambda: v2_gate.run_tool_tests(
+                repo))))()
+        if not result["held"]:
+            problems.append(f"the freeze gate did not hold at round {result.get('round')} "
+                            "(computed from the run data): no frozen.json is written and the "
+                            "dev log goes to the user (design §10.2)")
+            problems += v2_gate.describe(result)
     problems += v2_lint.check_freeze([Path(d) for d in dev_run_dirs], log)
     if not clean:
         problems.append("the worktree is not clean: the freeze records HEAD, which must hold "
@@ -233,12 +245,20 @@ def write_frozen(repo: Path = REPO_ROOT, *, dev_run_dirs: Sequence[Path], commit
     if out.exists():
         problems.append(f"{out} already exists: a freeze is never rewritten (a change after it "
                         "is a new study)")
-    if problems:
+    if problems or result is None:
         return problems
-    data = {"version": VERSION, "commit": commit, **frozen_quantities(repo, offer=offer)}
+    data = {"version": VERSION, "commit": commit, **frozen_quantities(repo, offer=offer),
+            "freeze_gate": _gate_aggregates(result)}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return []
+
+
+def _gate_aggregates(result: Mapping[str, Any]) -> dict[str, Any]:
+    """The gate result without its problem texts (which may name cases): per part, its verdict
+    and numbers."""
+    return {"round": result.get("round"),
+            "parts": {k: dict(v) for k, v in sorted(result["parts"].items())}}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -745,6 +745,15 @@ gate metrics, the change made and why), so no run can be dropped or the tuning
 overfit unseen; the freeze refuses if the run log holds a dev run the log file does
 not list.
 
+The gate is **computed from the data** (`labs/blue/tools/v2_gate.py`), never read from
+a flag a person writes in the log: (a) from the per-case `strict_fix` of the last
+round's `ares-blue-v2-sweep` runs against the reference runs of `ares-blue-sweep`, (b)
+from the run-stats sidecar's `limit_kind` (a missing sidecar row is an error), (c)
+from `RunRecord.tamper`, (d) from a run of the v2 tool test modules, (e) from the
+round blocks of the dev log (at most three, numbered from 1). A `"gate_held"` field in
+a block is not read; a block that claims it over data that does not hold it is
+reported.
+
 Reading the gate honestly: (a) uses the success rate on seen cases, unlike the
 earlier efficiency-only gate, so it is a **regression guard**, not evidence. The
 confirmatory claim never uses these cases. The overfit risk is bounded by the three

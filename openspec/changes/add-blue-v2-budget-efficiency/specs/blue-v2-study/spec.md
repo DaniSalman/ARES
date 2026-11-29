@@ -343,7 +343,16 @@ is 0 across the v2 runs of the round; (d) every v2 tool test module passes. Hits
 any safety ceiling SHALL be listed and examined. When the gate has not held at the
 end of the third round or at the development cap, nothing SHALL be frozen
 automatically: the logged results SHALL be handed to the user, who decides whether
-to stop or to pre-register a confirmatory run with the failed gate disclosed.
+to stop or to pre-register a confirmatory run with the failed gate disclosed. The
+gate SHALL be computed from the run records, the run-stats sidecar, the dev log's
+round blocks and a run of the v2 tool test modules; a flag written into the dev log
+SHALL NOT decide it, and a missing sidecar row SHALL be an error, not a pass.
+
+#### Scenario: A hand-written gate flag is not read
+
+- **WHEN** the dev log's last round block says the gate held but the run data shows
+  a case on which `ares-blue-v2-sweep` dropped by 2 runs of 3 against the frozen sweep
+- **THEN** the freeze refuses, names part (a) and the case, and reports the claim
 
 #### Scenario: Regression on one case blocks the gate
 

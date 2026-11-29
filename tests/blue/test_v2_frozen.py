@@ -178,10 +178,20 @@ def test_a_freeze_with_a_missing_arm_or_an_unknown_version_is_refused(
 # --- write -------------------------------------------------------------------------------
 
 
-def _log(run_dir: Path, *, gate_held: bool | None = True, rounds: int = 1) -> str:
-    extra = {} if gate_held is None else {"gate_held": gate_held}
-    return "\n".join(f"# round {n}\n" + lint.round_block(run_dir, n, "cfg" + str(n), **extra)
+def _log(run_dir: Path, *, rounds: int = 1) -> str:
+    """A dev log of ``rounds`` round blocks. The blocks carry NO gate flag: the gate is computed
+    from the run data (tests/eval/blue/test_v2_gate.py), here it is injected."""
+    return "\n".join(f"# round {n}\n" + lint.round_block(run_dir, n, "cfg" + str(n))
                      for n in range(1, rounds + 1))
+
+
+def _gate(held: bool, round_no: int = 1) -> Any:
+    """An injected gate result with the shape ``v2_gate.compute_gate`` returns."""
+    parts = {k: {"held": held or k != "a", "n": 3} for k in "abcde"}
+    return lambda: {"round": round_no, "held": held, "parts": parts,
+                    "problems": [] if held else ["(a): case c-1: ares-blue-sweep 3 of 3, "
+                                                 "ares-blue-v2-sweep 1 of 3 (a drop of more "
+                                                 "than one third)"]}
 
 
 def _runs(tmp: Path, name: str = "dev1", n: int = 6) -> Path:
@@ -199,7 +209,7 @@ def test_the_freeze_is_written_when_the_gate_held_and_the_dev_log_is_complete(
     runs = _runs(tmp_path)
     out = repo / fz.FROZEN
     problems = fz.write_frozen(repo, dev_run_dirs=[runs], commit=GOOD_COMMIT, clean=True,
-                               log_text=_log(runs), offer=lambda a, r: {
+                               log_text=_log(runs), gate=_gate(True), offer=lambda a, r: {
                                    "prompt_sha256": quantities["arms"][a]["prompt_sha256"],
                                    "tool_schemas_sha256": quantities["arms"][a][
                                        "tool_schemas_sha256"]})
@@ -207,33 +217,52 @@ def test_the_freeze_is_written_when_the_gate_held_and_the_dev_log_is_complete(
     data = json.loads(out.read_text())
     assert data["version"] == 1 and data["commit"] == GOOD_COMMIT
     assert data["arms"] == quantities["arms"] and data["budget_sha256"]
+    # the gate's aggregates are recorded; no problem text (which may name a case) is
+    assert data["freeze_gate"]["round"] == 1 and set(data["freeze_gate"]["parts"]) == set("abcde")
+    assert "problems" not in data["freeze_gate"] and "c-1" not in out.read_text()
     assert fz.check_frozen(data, repo) == []  # a real scripted run agrees with what was written
     # never rewritten
     again = fz.write_frozen(repo, dev_run_dirs=[runs], commit=GOOD_COMMIT, clean=True,
-                            log_text=_log(runs))
+                            log_text=_log(runs), gate=_gate(True))
     assert any("already exists" in p and "never rewritten" in p for p in again)
 
 
-@pytest.mark.parametrize("gate,needle", [
-    (False, "freeze gate did not hold at round 1"), (None, "freeze gate did not hold at round 1")])
-def test_no_freeze_when_the_gate_did_not_hold(tmp_path: Path, gate: bool | None,
-                                              needle: str) -> None:
+def test_no_freeze_when_the_computed_gate_did_not_hold(tmp_path: Path) -> None:
     repo = _copy_repo(tmp_path / "repo")
     runs = _runs(tmp_path)
     problems = fz.write_frozen(repo, dev_run_dirs=[runs], commit=GOOD_COMMIT, clean=True,
-                               log_text=_log(runs, gate_held=gate))
-    assert any(needle in p for p in problems) and not (repo / fz.FROZEN).exists()
+                               log_text=_log(runs), gate=_gate(False))
+    assert any("freeze gate did not hold at round 1 (computed from the run data)" in p
+               for p in problems)
+    assert any(p.startswith("(a) NOT met") for p in problems)  # each part is named
+    assert any("a drop of more than one third" in p for p in problems)  # and each reason
+    assert not (repo / fz.FROZEN).exists()
 
 
 def test_no_freeze_after_a_third_round_without_the_gate(tmp_path: Path) -> None:
     """Spec "Gate not met after three rounds": no frozen.json is written."""
     repo = _copy_repo(tmp_path / "repo")
     runs = _runs(tmp_path)
-    log = _log(runs, gate_held=False, rounds=3)
     problems = fz.write_frozen(repo, dev_run_dirs=[runs], commit=GOOD_COMMIT, clean=True,
-                               log_text=log)
+                               log_text=_log(runs, rounds=3), gate=_gate(False, round_no=3))
     assert any("did not hold at round 3" in p for p in problems)
     assert not (repo / fz.FROZEN).exists()
+
+
+def test_a_hand_written_gate_flag_in_the_dev_log_is_not_read(tmp_path: Path) -> None:
+    """The old gate was ``"gate_held": true`` in the last round block. A block that says so, over
+    run data that does not hold the gate, freezes nothing."""
+    repo = _copy_repo(tmp_path / "repo")
+    runs = _runs(tmp_path)
+    log = f"# round 1\n{lint.round_block(runs, 1, 'cfg1', gate_held=True)}"
+    problems = fz.write_frozen(repo, dev_run_dirs=[runs], commit=GOOD_COMMIT, clean=True,
+                               log_text=log, gate=_gate(False))
+    assert any("did not hold" in p for p in problems) and not (repo / fz.FROZEN).exists()
+    # and without the flag the same data and an injected passing gate freeze (the flag is moot)
+    ok = fz.write_frozen(repo, dev_run_dirs=[runs], commit=GOOD_COMMIT, clean=True,
+                         log_text=_log(runs), gate=_gate(True),
+                         offer=lambda a, r: fz.scripted_offer(a, repo))
+    assert ok == [] and (repo / fz.FROZEN).is_file()
 
 
 def test_the_freeze_refuses_with_an_unlogged_dev_run(tmp_path: Path) -> None:
@@ -241,7 +270,7 @@ def test_the_freeze_refuses_with_an_unlogged_dev_run(tmp_path: Path) -> None:
     logged = _runs(tmp_path, "logged", n=6)
     unlogged = _runs(tmp_path, "unlogged", n=4)  # a dev run the dev log does not list
     problems = fz.write_frozen(repo, dev_run_dirs=[logged, unlogged], commit=GOOD_COMMIT,
-                               clean=True, log_text=_log(logged))
+                               clean=True, log_text=_log(logged), gate=_gate(True))
     assert any(str(unlogged) in p and "does not list" in p for p in problems)
     assert not (repo / fz.FROZEN).exists()
 
@@ -249,10 +278,11 @@ def test_the_freeze_refuses_with_an_unlogged_dev_run(tmp_path: Path) -> None:
 def test_no_freeze_without_rounds_or_from_a_dirty_tree(tmp_path: Path) -> None:
     repo = _copy_repo(tmp_path / "repo")
     runs = _runs(tmp_path)
-    none = fz.write_frozen(repo, dev_run_dirs=[runs], commit=GOOD_COMMIT, clean=True, log_text="")
+    none = fz.write_frozen(repo, dev_run_dirs=[runs], commit=GOOD_COMMIT, clean=True, log_text="",
+                           gate=_gate(True))
     assert any("lists no round" in p for p in none)
     dirty = fz.write_frozen(repo, dev_run_dirs=[runs], commit=GOOD_COMMIT, clean=False,
-                            log_text=_log(runs))
+                            log_text=_log(runs), gate=_gate(True))
     assert any("worktree is not clean" in p for p in dirty)
     assert not (repo / fz.FROZEN).exists()
 
