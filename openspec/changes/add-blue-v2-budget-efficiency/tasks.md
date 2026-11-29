@@ -228,25 +228,25 @@
 
 ## 5. Arms
 
-- [ ] 5.1 Add `src/ares/blue/arms/v2.py`: `ares-blue-v2` assembled from 1.2, 2.x,
+- [x] 5.1 Add `src/ares/blue/arms/v2.py`: `ares-blue-v2` assembled from 1.2, 2.x,
       3.1, 3.8 to 3.12, 4.1 and 1.3. Tests in `tests/blue/arms/test_arm_v2.py` with
       `FakeLLM` and a fake sandbox: a scripted run that hits the guard, uses
       `read_many` and `graph_query`, and ends at a limit with the held diff
       delivered; the same task with every switch off equals the frozen
       `ares-blue-single` transcript except for the prompt.
-- [ ] 5.2 Add `src/ares/blue/arms/v2_sweep.py` (part 1): the Analyze phase and
+- [x] 5.2 Add `src/ares/blue/arms/v2_sweep.py` (part 1): the Analyze phase and
       `finish_analysis`, the `sweep_query` cap, the graph tools in the right phases,
       the tolerant `finish_sweep` with auto-`unsure`, and complete refusal messages
       (design §6). Tests in `tests/blue/arms/test_v2_sweep_phases.py`: merged exit;
       fifth query refused and charged; partial and empty triage accepted; invented hit
       refused naming it; a route shown only by `siblings` is a valid target; gate
       refusal lists every problem at once.
-- [ ] 5.3 Add the verified `resolved_elsewhere` in `v2_sweep.py` (part 2) (design
+- [x] 5.3 Add the verified `resolved_elsewhere` in `v2_sweep.py` (part 2) (design
       §6). Tests in `tests/blue/arms/test_v2_resolved_elsewhere.py`: unchanged line
       refused; changed but unrelated refused; shared service, shared guard and same
       enclosing node accepted; unindexed language and partial graph refused with the
       alternatives; free text alone never discharges a hit.
-- [ ] 5.4 Complete `v2_sweep.py` (part 3): merge Verify and Report (exit `submit`, at
+- [x] 5.4 Complete `v2_sweep.py` (part 3): merge Verify and Report (exit `submit`, at
       most one `back_to_patch`), limit-stop delivery in every phase, and wire the arm.
       Tests in `tests/blue/arms/test_arm_v2_sweep.py` with `FakeLLM`: a clean run
       completes in 4 ceremony calls; a limit during Sweep delivers the held diff.

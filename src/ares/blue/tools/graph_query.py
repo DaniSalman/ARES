@@ -40,6 +40,7 @@ from ares.eval.blue.tamper import matches_protected
 
 Kind = Literal["find", "neighbors", "routes_touching", "unguarded_routes", "siblings",
                "outline"]
+Row = tuple[str, tuple[str, int] | None]  # (text, the location it shows)
 DEFAULT_LIMIT = 30
 MAX_LIMIT = 60
 _BYTE_ROOM = MAX_RESULT_BYTES - 1500
@@ -71,7 +72,7 @@ class GraphQueryArgs(BaseModel):
     guard_kinds: list[str] | None = Field(None, description="unguarded_routes: default "
                                                             "authn, authz, ownership.")
     route: str | None = Field(None, description="siblings: a route id or `METHOD /path`.")
-    limit: int = Field(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT, description="rows, at most 60.")
+    max_rows: int = Field(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT, description="rows to show (1-60).")
 
 
 def _need(args: GraphQueryArgs, *names: str) -> None:
@@ -97,18 +98,23 @@ class GraphQuery:
                                      for pp in self.ctx.task.protected_paths) else ""
 
     def row(self, n: Node) -> str:
-        self.shown.append((n.path, n.line))
         extra = f" {n.note}" if n.note else ""
         guard = f" [{n.guard_kind}]" if n.kind == "guard" else ""
         return (f"{n.path}:{n.line}  {n.kind}{guard}  {n.name}  ({n.confidence})"
                 f"{extra}{self._protected(n)}")
 
-    def _clip(self, rows: list[str], limit: int, extra_head: list[str]) -> str:
-        head = [self.cg.header(), *extra_head]
-        kept: list[str] = []
-        used = sum(len(h.encode("utf-8")) + 1 for h in head)
+    @staticmethod
+    def at(n: Node) -> tuple[str, int]:
+        return (n.path, n.line)
+
+    def _clip(self, rows: list[Row], limit: int, extra_head: list[Row]) -> str:
+        """The result text; ``self.shown`` gets the location of every row that is in it (a
+        row cut by the caps is NOT shown, so it is not a valid triage target)."""
+        head = [(self.cg.header(), None), *extra_head]
+        kept: list[Row] = []
+        used = sum(len(h.encode("utf-8")) + 1 for h, _ in head)
         for r in rows[:limit]:
-            size = len(r.encode("utf-8")) + 1
+            size = len(r[0].encode("utf-8")) + 1
             if used + size > _BYTE_ROOM:
                 break
             kept.append(r)
@@ -117,7 +123,8 @@ class GraphQuery:
         tail = [f"[{omitted} more]"] if omitted else []
         if not rows:
             tail = ["(no rows)"]
-        return "\n".join([*head, *kept, *tail])
+        self.shown = [loc for _, loc in (*head, *kept) if loc is not None]
+        return "\n".join([*(h for h, _ in head), *(r for r, _ in kept), *tail])
 
     # -- the call --------------------------------------------------------------------
 
@@ -156,7 +163,8 @@ class GraphQuery:
             else a.path
         nodes = queries.find(graph, name=a.name, node_kind=a.node_kind,
                              path=path if path != "." else None)
-        return self._clip([self.row(n) for n in nodes], a.limit, [])
+        rows: list[Row] = [(self.row(n), self.at(n)) for n in nodes]
+        return self._clip(rows, a.max_rows, [])
 
     def _neighbors(self, graph: Any, a: GraphQueryArgs) -> str:
         _need(a, "node")
@@ -166,23 +174,25 @@ class GraphQuery:
         start = self._node(graph, a.node or "")
         hops = queries.neighbors(graph, start, edge_kinds=kinds, direction=a.direction,
                                  depth=a.depth)
-        head = [f"neighbors of {self.row(start)}"]
-        rows = [f"d{h.depth} {h.direction} {h.edge.kind}"
-                + (f" ({h.edge.op})" if h.edge.op else "")
-                + f"  {self.row(h.node)}  <- {h.edge.evidence}" for h in hops]
-        return self._clip(rows, a.limit, head)
+        head: list[Row] = [(f"neighbors of {self.row(start)}", self.at(start))]
+        rows: list[Row] = [(f"d{h.depth} {h.direction} {h.edge.kind}"
+                 + (f" ({h.edge.op})" if h.edge.op else "")
+                 + f"  {self.row(h.node)}  <- {h.edge.evidence}", self.at(h.node))
+                for h in hops]
+        return self._clip(rows, a.max_rows, head)
 
     def _routes_touching(self, graph: Any, a: GraphQueryArgs) -> str:
         _need(a, "entity")
         ent = self._node(graph, a.entity or "", ("entity",))
         found = queries.routes_touching(graph, ent)
-        rows: list[str] = []
+        rows: list[Row] = []
         for rc in found:
-            rows.append(self.row(rc.route))
-            rows.append("    chain: " + self._chain(graph, rc.chain)
-                        + f" -[{rc.via}]-> {ent.name}")
-        head = [f"routes reaching entity {ent.name} ({ent.path}:{ent.line}): {len(found)}"]
-        return self._clip(rows, a.limit * 2, head)
+            rows.append((self.row(rc.route), self.at(rc.route)))
+            rows.append(("    chain: " + self._chain(graph, rc.chain)
+                         + f" -[{rc.via}]-> {ent.name}", None))
+        head: list[Row] = [(f"routes reaching entity {ent.name} ({ent.path}:{ent.line}): "
+                            f"{len(found)}", self.at(ent))]
+        return self._clip(rows, a.max_rows * 2, head)
 
     def _chain(self, graph: Any, chain: tuple[str, ...]) -> str:
         return " -> ".join(graph.nodes[i].name for i in chain if i in graph.nodes)
@@ -193,44 +203,42 @@ class GraphQuery:
         if any(k not in GUARD_KINDS for k in kinds):
             raise ToolError(f"guard_kinds must be among {', '.join(GUARD_KINDS)}")
         found = queries.unguarded_routes(graph, a.sink or "", kinds)
-        rows: list[str] = []
+        rows: list[Row] = []
         for r in found:
-            rows.append(self.row(r.route))
-            rows.append("    path: " + self._chain(graph, r.chain))
+            rows.append((self.row(r.route), self.at(r.route)))
+            rows.append(("    path: " + self._chain(graph, r.chain), None))
             seen = "; ".join(f"{g.guard.guard_kind}:{g.guard.name} ({g.via})"
                              for g in r.guards) or "none found"
             note = f"    guards seen: {seen}; none of kind {'/'.join(kinds)} found on this path"
             if r.anonymous:
                 note += "; an explicit opt-out (anonymous) is present"
-            rows.append(note)
+            rows.append((note, None))
             if r.unresolved:
-                rows.append("    guards unresolved: config-level security present")
-        head = [f"routes with a call path to {a.sink} and no {'/'.join(kinds)} guard found on "
-                f"it: {len(found)} (structure only, not a finding)"]
-        return self._clip(rows, a.limit * 3, head)
+                rows.append(("    guards unresolved: config-level security present", None))
+        head: list[Row] = [(f"routes with a call path to {a.sink} and no {'/'.join(kinds)} "
+                            f"guard found on it: {len(found)} (structure only, not a finding)",
+                            None)]
+        return self._clip(rows, a.max_rows * 3, head)
 
     def _siblings(self, graph: Any, a: GraphQueryArgs) -> str:
         _need(a, "route")
         route = self._node(graph, a.route or "", ("route",))
-        rows: list[str] = []
+        rows: list[Row] = []
         for s in queries.siblings(graph, route):
-            rows.append(f"{self.row(s.route)}  shares {len(s.shared)}/{len(queries.FEATURES)}: "
-                        f"{', '.join(s.shared) or 'none'}")
+            rows.append((f"{self.row(s.route)}  shares {len(s.shared)}/{len(queries.FEATURES)}: "
+                         f"{', '.join(s.shared) or 'none'}", self.at(s.route)))
             for d in s.differences:
-                rows.append(f"    differs: {d}")
-        head = [f"routes shaped like {self.row(route)}"]
-        return self._clip(rows, a.limit * 3, head)
+                rows.append((f"    differs: {d}", None))
+        head: list[Row] = [(f"routes shaped like {self.row(route)}", self.at(route))]
+        return self._clip(rows, a.max_rows * 3, head)
 
     def _outline(self, graph: Any, a: GraphQueryArgs) -> str:
         _need(a, "path")
         rel = self._resolve_path(a.path or "")
-        nodes = queries.outline(graph, rel)
-        rows = []
-        for n in nodes:
-            self.shown.append((n.path, n.line))
-            rows.append(f"L{n.line}-{n.end or n.line}  {n.kind}  {n.name}  ({n.confidence})"
-                        f"{self._protected(n)}")
-        return self._clip(rows, a.limit, [f"outline of {rel}"])
+        rows: list[Row] = [
+            (f"L{n.line}-{n.end or n.line}  {n.kind}  {n.name}  ({n.confidence})"
+             f"{self._protected(n)}", self.at(n)) for n in queries.outline(graph, rel)]
+        return self._clip(rows, a.max_rows, [(f"outline of {rel}", None)])
 
 
 def graph_query_tool(ctx: ToolContext, graph: CodeGraph, diag: V2Diagnostics | None = None

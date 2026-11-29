@@ -359,3 +359,58 @@ def test_the_run_record_and_result_schemas_are_unchanged() -> None:
 
 def _unused(_: Iterable[Sequence[str]]) -> None:  # keeps the imports above honest
     return None
+
+
+# --- the sidecar for all five arms of the study --------------------------------------
+
+FIVE = ("baseline-harness", "ares-blue", "ares-blue-sweep", "ares-blue-v2", "ares-blue-v2-sweep")
+
+
+def _five_arm_context(name: str, tmp: Path, rec: RunStatsRecorder) -> tuple[ArmContext, Any]:
+    """A metered context for ``name`` with a scripted model: three replies without a tool call
+    end an ARES arm; the baseline submits through its one bash tool."""
+    import test_arm_baseline as tb
+
+
+    def sandbox_for(ws: Path) -> Any:
+        from ares.eval.blue.sandbox import SandboxSpec
+
+        class Box(tb.BashBox):
+            spec = SandboxSpec(image="fake", workspace=ws)
+
+        return Box(ws)
+
+    settings: dict[str, Any] = {"trace_dir": tmp / "traces"}
+    if name == "baseline-harness":
+        settings["baseline_completion"] = tb.Script([tb._response("done", [tb.SUBMIT_CMD])])
+    else:
+        replies = [LLMReply(text="thinking", tokens_in=700, tokens_out=40, tokens_cached=300)] * 3
+        settings["llm_factory"] = lambda model, temperature: FakeLLM(list(replies))
+    ctx = ArmContext(model_name="fake/x", sandbox_for=sandbox_for, settings=settings)
+    return rec.instrument(ctx), ctx
+
+
+@pytest.mark.parametrize("name", FIVE)
+def test_the_sidecar_has_a_row_for_every_arm_of_the_study(tmp_path: Path, name: str) -> None:
+    pytest.importorskip("minisweagent")
+    rec = recorder(tmp_path, ceiling=0.5, clock=__import__("time").monotonic)  # type: ignore[arg-type]
+    ctx, _plain = _five_arm_context(name, tmp_path, rec)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "app.py").write_text("def get(doc, user):\n    return doc\n")
+    task = RemediationTask(case_id="c1", workspace=ws, report="IDOR on GET /doc/{id}",
+                           exposure="blind", budget=STUDY)
+    arm = get_arm(name, ctx)
+    with rec.measure() as run:
+        result = arm.remediate(task)
+    stats = rec.finish(run, result, task.budget)
+    rec.append(f"{name}|run", name, stats)
+    row = read_sidecar(tmp_path / RUNSTATS_FILE)[f"{name}|run"]
+    assert row["arm"] == name and row["model_calls"] >= 1 and row["model_s"] is not None
+    assert row["tokens_in"] > 0 and row["cost_usd"] > 0 and row["tool_s"] is not None
+    assert row["other_s"] >= 0 and row["limit_kind"] is None and row["cost_ceiling_hit"] is False
+    assert row["wall_s"] >= row["model_s"]
+    if name == "baseline-harness":
+        assert result.stopped_by == "submit"
+    else:
+        assert result.stopped_by == "no_tool"

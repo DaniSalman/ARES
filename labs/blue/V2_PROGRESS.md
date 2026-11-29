@@ -71,6 +71,18 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   Wiring of the `ares eval blue` CLI to `RunConfig.runstats` needs `src/ares/cli.py`: NOT done
   (the other session owns it); needs a flag there, see blockers.
 
+- 5.1 `src/ares/blue/arms/v2.py` (`V2Arm`), `v2_common.py` (`open_v2_run`, `V2Run`; the v2
+  counterpart of `open_run`, composes the frozen toolkit), `v2_build.py`; tests
+  `tests/blue/arms/test_arm_v2.py` (+ helpers `tests/blue/arms/v2kit.py`). `graph_query`'s row
+  cap argument is `max_rows` (not `limit`) so no tool schema reads as a budget statement.
+- 5.2-5.3 `src/ares/blue/arms/v2_sweep.py` (`V2SweepArm`: Analyze, Sweep, Patch, Verify and
+  Report; capped `sweep_query`, tolerant `finish_sweep`, complete refusals, verified
+  `resolved_elsewhere` via `verify_relation`); tests `test_v2_sweep_phases.py`,
+  `test_v2_resolved_elsewhere.py`.
+- 5.4 `test_arm_v2_sweep.py`; the five-arm sidecar test is in `tests/eval/blue/test_v2_runstats.py`.
+  Fixes found while writing them: nested Python functions were not collected, and a guard whose
+  NAME says "owner" was not promoted to its definition.
+
 ## Spend amendment (coordinator, from the user's DeepSeek balance of about 16 USD)
 
 Applied to the spec, `configs/blue/v2-study/budget.yaml` and the tests: per-run token ceiling
@@ -86,7 +98,7 @@ cases").
 
 ## Next
 
-5.x arms, 6.x evaluation plumbing.
+6.x evaluation plumbing (analysis, summary, lints, run order and preflight).
 
 ## Blockers and open items for the user
 

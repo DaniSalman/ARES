@@ -106,16 +106,19 @@ class _Collector:
         for stmt in node.body:
             self.collect_calls(stmt, key)
         for stmt in node.body:  # nested defs (route functions inside an app factory)
+            self.nested_stmt(stmt)
+
+    def nested_stmt(self, stmt: ast.AST) -> None:
+        if isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef):
+            self.func_def(stmt, "")
+        elif isinstance(stmt, ast.ClassDef):
+            self.cls_def(stmt)
+        else:
             self.nested(stmt)
 
     def nested(self, node: ast.AST) -> None:
         for child in ast.iter_child_nodes(node):
-            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
-                self.func_def(child, "")
-            elif isinstance(child, ast.ClassDef):
-                self.cls_def(child)
-            else:
-                self.nested(child)
+            self.nested_stmt(child)
 
     def collect_calls(self, node: ast.AST, fn: str) -> None:
         """Every call below ``node`` that is not inside a nested def (those own theirs)."""

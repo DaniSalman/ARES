@@ -54,21 +54,21 @@ def test_rows_have_a_fixed_order_and_repeat_exactly(tmp_path: Path) -> None:
 
 def test_caps_by_count_with_the_omitted_number(tmp_path: Path) -> None:
     tool, _ = query_tool(graph_ctx(tmp_path, fixture="siblings"))
-    out = q(tool, kind="find", node_kind="route", limit=4)
+    out = q(tool, kind="find", node_kind="route", max_rows=4)
     assert out.text.count("\n") == 5 and out.text.endswith("[2 more]")
-    full = q(tool, kind="find", node_kind="route", limit=60)
+    full = q(tool, kind="find", node_kind="route", max_rows=60)
     assert "more]" not in full.text
     default = q(tool, kind="find", node_kind="symbol")
     assert default.text.count("routes.py:") <= 30
     with pytest.raises(ValidationError):
-        tool.parse({"kind": "find", "name": "x", "limit": 61})
+        tool.parse({"kind": "find", "name": "x", "max_rows": 61})
 
 
 def test_caps_by_bytes_for_a_large_graph(tmp_path: Path) -> None:
     src = "".join(f"def function_number_{i:04d}_with_a_long_name_for_padding(a):\n    return a\n\n"
                   for i in range(400))
     tool, _ = query_tool(graph_ctx(tmp_path, {"big.py": src}))
-    out = q(tool, kind="find", node_kind="symbol", limit=60)
+    out = q(tool, kind="find", node_kind="symbol", max_rows=60)
     assert len(out.text.encode()) <= MAX_RESULT_BYTES and out.text.count("big.py:") == 60
     assert "[340 more]" in out.text
 
@@ -185,3 +185,14 @@ def test_the_arguments_schema_is_closed_and_documented() -> None:
     assert schema["properties"]["kind"]["enum"] == ["find", "neighbors", "routes_touching",
                                                     "unguarded_routes", "siblings", "outline"]
     assert schema["additionalProperties"] is False
+
+
+def test_a_row_cut_by_the_caps_is_not_a_shown_target(tmp_path: Path) -> None:
+    tool, _ = query_tool(graph_ctx(tmp_path, fixture="siblings"))
+    cut = q(tool, kind="find", node_kind="route", max_rows=2)
+    assert cut.text.endswith("[4 more]")
+    assert [d["line"] for d in cut.data] == [10, 21]  # only what the result shows
+    outline = q(tool, kind="outline", path="routes.py", max_rows=1)
+    assert len(outline.data) == 1  # an outline cut to one row shows one node
+    heads = q(tool, kind="siblings", route="PUT /files/<int:item_id>", max_rows=1)
+    assert {d["line"] for d in heads.data} == {65, 10}  # the route itself and one sibling

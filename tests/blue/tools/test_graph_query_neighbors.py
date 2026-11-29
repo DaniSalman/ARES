@@ -63,7 +63,7 @@ def test_the_cut_says_how_many_were_omitted(tmp_path: Path) -> None:
         f"\n\ndef f{i}():\n    return {i}\n" for i in range(40))
     tool = _tool(tmp_path, fixture="app")
     tool = query_tool(graph_ctx(tmp_path / "x", {"hub.py": src}))[0]
-    out = q(tool, kind="neighbors", node="hub", limit=10)
+    out = q(tool, kind="neighbors", node="hub", max_rows=10)
     assert out.text.endswith("[30 more]") and out.text.count("d1 out calls") == 10
 
 

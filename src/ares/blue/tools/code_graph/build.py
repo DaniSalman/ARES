@@ -598,8 +598,8 @@ def _promote_guards(nodes: dict[str, Node], edges: set[Edge], gguards: list[Glob
     definition (kind ``guard``), so a changed line inside it is a changed guard."""
     remap: dict[str, str] = {}
     for gid, g in sorted(nodes.items()):
-        if g.kind != "guard" or ":guard:" not in g.id or g.guard_kind == "ownership":
-            continue
+        if g.kind != "guard" or ":guard:" not in g.id:
+            continue  # a synthesized ownership check has no definition to promote
         base = g.name.split("(")[0].strip()
         defs = [n for n in by_name.get(base, ()) if n.kind in ("symbol", "handler", "service")
                 and ":guard:" not in n.id and n.kind != "route"]

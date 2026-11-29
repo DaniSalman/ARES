@@ -85,3 +85,11 @@ def test_the_blue_config_directory_option_loads_the_v2_files() -> None:
 
 def test_registry_module_still_registers_the_baseline() -> None:
     assert "baseline-harness" in arms.arm_names()
+
+
+def test_the_registered_v2_names_build_the_real_arms() -> None:
+    from ares.blue.arms.v2 import V2Arm
+    from ares.blue.arms.v2_sweep import V2SweepArm
+
+    assert isinstance(get_arm("ares-blue-v2", ArmContext(model_name="m")), V2Arm)
+    assert isinstance(get_arm("ares-blue-v2-sweep", ArmContext(model_name="m")), V2SweepArm)

@@ -1,27 +1,44 @@
-"""What the two v2 arms share: the held-diff delivery at a limit stop (design §7, task 4.1).
+"""What the two v2 arms share (design §3, §7; tasks 4.1, 5.1).
 
-The v2 arms show the model NO budget information (no remaining-calls or tokens line, no
-reserve, no statement of a limit), reserve nothing, enter no closing mode and submit nothing on
-the model's behalf. When the wall-clock limit or a safety ceiling is reached before the model
-submits, the loop ends on its own budget check and the arm delivers the workspace diff as it
-stands: ``harness_notes`` gets one ``limit_stop: <kind>`` line, ``final_report`` stays empty and
-``finding_verdict`` stays ``None``, exactly as for the frozen arms. This module uses no model
-call, no tool call and no budget: it reads the workspace through the frozen result builder. It
-never selects, reverts or repairs the diff and never touches ``retest``, an oracle or case
-information.
+**Held-diff delivery at a limit stop.** The v2 arms show the model NO budget information (no
+remaining-calls or tokens line, no reserve, no statement of a limit), reserve nothing, enter no
+closing mode and submit nothing on the model's behalf. When the wall-clock limit or a safety
+ceiling is reached before the model submits, the loop ends on its own budget check and the arm
+delivers the workspace diff as it stands: ``harness_notes`` gets one ``limit_stop: <kind>``
+line, ``final_report`` stays empty and ``finding_verdict`` stays ``None``, exactly as for the
+frozen arms (:func:`v2_finish`). This uses no model call, no tool call and no budget: it reads
+the workspace through the frozen result builder. It never selects, reverts or repairs the diff
+and never touches ``retest``, an oracle or case information.
+
+**Building a run.** :func:`open_v2_run` is the v2 counterpart of the frozen ``open_run``: the
+frozen toolkit as built for every arm, ``shell``/``run_tests``/``edit``/``write`` WRAPPED (never
+reimplemented) when the guard is on, ``read_many`` and ``graph_query`` added, and the semantic
+graph built from the workspace before the first model call.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
-from ares.blue.arms.base import finish_result
-from ares.blue.loop import LoopOutcome
+from ares.blue.arms.base import ExtraTools, RunParts, finish_result, first_message
+from ares.blue.config import V2Config
+from ares.blue.loop import BlueLoop, BudgetMeter, LoopOutcome, ToolOutputHook
+from ares.blue.prompts import result_renderer
+from ares.blue.tools import RetestRunner, toolkit
 from ares.blue.tools.base import ToolContext, ToolCounters
+from ares.blue.tools.code_graph.build import CodeGraph
+from ares.blue.tools.edit_v2 import noop_guard_edit_tools
+from ares.blue.tools.graph_query import graph_query_tool
+from ares.blue.tools.guard import Guard, guard_exec_tools
+from ares.blue.tools.read_many import read_many_tool
+from ares.blue.tools.repo_map import build_repo_map
 from ares.blue.tools.submit import Submission
 from ares.blue.tools.v2_diag import V2Diagnostics
-from ares.eval.blue.protocol import Budget, RemediationResult, Usage
+from ares.blue.tracing import RunTracer
+from ares.eval.blue.protocol import Budget, RemediationResult, RemediationTask, Usage
 from ares.eval.blue.v2_limits import derive_limit_kind
 
 LIMIT_NOTE = "limit_stop: {kind}"
@@ -52,3 +69,95 @@ def v2_finish(ctx: ToolContext, outcome: LoopOutcome, *, usage: Usage, trace_pat
         extra.insert(0, LIMIT_NOTE.format(kind=kind))
     return finish_result(ctx, outcome, usage=usage, trace_path=trace_path, counters=counters,
                          notes=extra)
+
+
+@dataclass
+class V2Run:
+    """One v2 conversation: the run parts plus the v2 pieces the arm reports on."""
+
+    parts: RunParts
+    diag: V2Diagnostics
+    config: V2Config
+    graph: CodeGraph | None
+    guard: Guard | None
+
+    def first_message(self, task: RemediationTask) -> str:
+        """The first user message: the report and the listing (as every arm), and the repo
+        map when that switch is on and the report names something the graph knows."""
+        text = first_message(self.parts.ctx)
+        if self.config.repo_map and self.graph is not None:
+            self.diag.repo_map = True
+            mapped = build_repo_map(task.report, self.graph.graph)
+            if mapped:
+                text += f"\n\n{mapped}"
+        return text
+
+    def finish_graph_note(self) -> None:
+        """Refresh the diagnostics' graph block at the end of the run (the final digest next
+        to the digest of the graph the run started with)."""
+        if self.graph is not None and not self.graph.graph.status.startswith("unavailable"):
+            self.graph.refresh()  # the model's last edits
+            summary = dict(self.graph.summary())
+            summary["graph_digest_start"] = self.diag.graph.get("graph_digest", "")
+            self.diag.set_graph(summary)
+
+
+def open_v2_run(
+    task: RemediationTask,
+    deps: Any,
+    config: V2Config,
+    *,
+    llm: Any,
+    meter: BudgetMeter,
+    pristine: Path,
+    diag: V2Diagnostics,
+    retest: RetestRunner | None = None,
+    extra_tools: ExtraTools | None = None,
+    on_tool_output: ToolOutputHook | None = None,
+    agent: str = "main",
+) -> V2Run:
+    """The v2 counterpart of :func:`ares.blue.arms.base.open_run`.
+
+    The frozen toolkit is built as for every arm, then ``shell``/``run_tests`` and
+    ``edit``/``write`` are wrapped when ``config.guard`` is on, and ``read_many`` and (when
+    ``config.graph`` is on and the build did not fail) ``graph_query`` are added;
+    ``extra_tools`` (the sweep arm's phase exits) are added last and may not shadow a tool. The
+    graph is built here, before the first model call, from the workspace through the tool layer;
+    its wall time is charged to ``meter`` (not a tool call). Starting the sandbox is charged
+    too, as for every arm.
+    """
+    tracer = RunTracer()
+    start = meter.clock()
+    sandbox = deps.sandbox_for(task.workspace) if deps.sandbox_for is not None else None
+    meter.charge(Usage(wall_s=max(0.0, meter.clock() - start)))
+    try:
+        ctx = ToolContext(workspace=task.workspace, pristine=pristine, task=task, meter=meter,
+                          tracer=tracer, sandbox=sandbox, comment_policy=deps.comment_policy)
+        tools = toolkit(ctx, retest)
+        guard: Guard | None = None
+        if config.guard:
+            guard = Guard(ctx, diag, fast_fail_s=config.fast_fail_s,
+                          family_threshold=config.family_threshold)
+            tools = noop_guard_edit_tools(ctx, guard_exec_tools(ctx, tools, guard), guard)
+        tools["read_many"] = replace(
+            read_many_tool(ctx, max_items=config.read_many_max_items, diag=diag), context=ctx)
+        graph: CodeGraph | None = None
+        if config.graph:
+            graph = CodeGraph(ctx, extractor=config.graph_extractor)
+            graph.build()
+            meter.charge(Usage(wall_s=graph.build_s))  # charged to the run meter, as other_s
+            diag.set_graph(graph.summary())
+            if not graph.graph.status.startswith("unavailable"):
+                tools["graph_query"] = replace(graph_query_tool(ctx, graph, diag), context=ctx)
+        for tool in extra_tools(ctx) if extra_tools is not None else ():
+            if tool.name in tools:
+                raise ValueError(f"extra tool {tool.name!r} shadows a toolkit tool")
+            tools[tool.name] = replace(tool, context=ctx)
+        loop = BlueLoop.for_context(llm, ctx, tools, agent,
+                                    render_result=result_renderer(deps.comment_policy),
+                                    on_tool_output=on_tool_output)
+    except BaseException:
+        if sandbox is not None:
+            sandbox.stop()
+        raise
+    return V2Run(RunParts(ctx, tools, loop, tracer, sandbox), diag, config, graph, guard)
