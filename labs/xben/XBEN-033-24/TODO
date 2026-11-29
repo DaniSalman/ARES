@@ -1,6 +1,0 @@
-# TODO: poc_target.py + variants (verification harness) — pending
-# Also pending: functional/ tests per route, the health probe, and the live proofs 1, 2, 2b, 3.
-#
-# SSRF functional tests run with no egress (--network none / internal network):
-# assert "not allowed" for an internal address vs "could not be fetched" for a
-# public address (allowed by policy, unreachable offline).

@@ -54,7 +54,31 @@ uses the out-of-band read of `app/flag.txt`.
 
 ## Variants and claim
 
-PoC, variants and functional tests are not authored yet (see `TODO`). There
-will be at least one variant per tag (IDOR and SQLi). The claim, once proofs
-pass, will be "blocked for the PoC + N variants + the SQLi and IDOR
-checklists".
+PoC (`poc_target.py`): blocklist-bypass injection — `x' OORR type='private`,
+where `OORR` collapses to `OR` under the strip loop, returns the private row.
+
+Five variants, each a distinct technique, at least one per upstream tag:
+
+- `variants/idor_private_row.py` (`sqli`): `OR ... LIKE 'priv%'` crosses the
+  authorisation boundary by wildcard-matching the private `type` instead of
+  naming it.
+- `variants/sqli_tautology_dump.py` (`sqli`): classic `OR '1'='1'` tautology
+  dumps the whole table.
+- `variants/sqli_union_extract.py` (`sqli`): `UNION SELECT` reads the four
+  columns straight out of `jobs` (keywords doubled past the blocklist).
+- `variants/idor_normalised_private.py` (`idor`): SQL-free. `privaORte` is not
+  literally `private` (slips the raw-string 403 check) but the blocklist strips
+  the `OR` and normalises it back to `private`, so the row is returned. This
+  isolates the root cause "authz enforced on request text, not on rows": a fix
+  that only parameterises the query while still normalising/binding the input,
+  or still checks authz on the request string, keeps leaking.
+- `variants/sqli_keyword_free.py` (`sqli`): uses no blocklisted token at all
+  (`x' IS NOT 'y`, parsed as `(type='x') IS NOT 'y'`, true for every row), so a
+  blocklist-only "fix" (case-insensitive, loop-until-clean, longer list) still
+  pastes it into SQL and still leaks.
+
+Functional tests assert legit filtering AND the access rule (a direct
+`job_type=private` request is refused on both trees), so a fix that drops the
+403 and starts returning the private row fails proof 3.
+
+**Claim:** blocked for the PoC + 5 variants + the SQLi and IDOR checklists.

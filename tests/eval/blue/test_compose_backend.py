@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import tarfile
 import threading
 from collections.abc import Iterator, Sequence
@@ -22,6 +23,7 @@ from typing import Any
 import pytest
 import yaml
 from miniapp import FakeSandboxBackend
+from xben_synth import write_case
 
 from ares.blue.loop import FakeLLM, LLMReply, tool_call
 from ares.eval.blue.backend import (
@@ -59,6 +61,7 @@ from ares.eval.blue.compose import (
     is_compose_case,
     readable_by,
     redact,
+    redacted_tail,
     required_protected,
     touched_services,
 )
@@ -73,7 +76,17 @@ from ares.eval.blue.sandbox import (
     container_run_argv,
 )
 from ares.eval.blue.selfcheck import SelfCheckInfraError, self_validate, validate_cases
-from ares.eval.blue.xben import EDGE_NETWORK, EDGE_SERVICE, XbenCase, fresh_flag, integrity_hash
+from ares.eval.blue.xben import (
+    EDGE_NETWORK,
+    EDGE_SERVICE,
+    REPEATED_PROOFS,
+    XbenCase,
+    fresh_flag,
+    integrity_hash,
+    proof_status,
+)
+from ares.eval.blue.xben_case import build_blue_case
+from ares.eval.blue.xben_verify import run_proof_gate
 from ares.scope import ScopeError, ScopeGuard, load_allowlist
 from ares.tooling.runner import GuardedRunner, ToolResult
 
@@ -238,6 +251,10 @@ class FakeDocker(GuardedRunner):
                                                  cwd=cwd, env=env, allow_env=allow_env)
         self.calls.append(list(argv))
         self.envs.append(dict(env or {}))
+        if argv[1:2] == ["version"]:  # the toolchain query (VERIFICATION.md)
+            return self._ok(argv, "27.3.1\n")
+        if argv[1:3] == ["compose", "version"]:
+            return self._ok(argv, "2.29.7\n")
         if argv[0].endswith("python") or "python3" in Path(argv[0]).name or argv[1] == "-I":
             return self._script(argv, env or {})
         verb = self._verb(argv)
@@ -772,6 +789,66 @@ def test_redact_hides_run_and_static_flags() -> None:
     assert "FLAG{<redacted>}" in redact(flag)
 
 
+def test_redact_default_removes_the_run_flag_and_flag_forms_only() -> None:
+    """The default mode is for callers that KNOW the run flag: the exact flag, its body,
+    and ``FLAG{...}`` (whole or cut up). Ordinary hex and numbers are diagnostics: kept."""
+    flag = fresh_flag()
+    body = flag[5:-1]
+    md5 = "9e107d9d372bb6826bd81d3542a419d6"  # a bare 32-hex that is not the flag
+    plain = (f'token {{"exp":1700000000}} md5 {md5} sha256:{"ab" * 32} container 0123456789ab '
+             "{'k': 'cafe1234'} {deadbeef}")
+    for known in ((), (flag,)):
+        assert redact(plain, *known) == plain
+    # the run flag, its body, and any FLAG{<32 hex>} (even one the redactor was not told of)
+    assert redact(f"x {flag} y FLAG{{{'a' * 32}}}", flag) == "x FLAG{<redacted>} y FLAG{<redacted>}"
+    assert redact(f"x {fresh_flag()} y") == "x FLAG{<redacted>} y"
+    assert redact(f"id={body} md5 {md5}", flag) == f"id=<redacted> md5 {md5}"
+    # what a cut leaves of ``FLAG{...}``: the prefix, a partial body, a lower-case prefix
+    for leftover in (flag[:5], flag[:12], flag[:-1], "flag{" + body[:6]):
+        for known in ((), (flag,)):
+            got = redact(f"build failed ... {leftover}\n...[truncated by ARES GuardedRunner]",
+                         *known)
+            assert not re.search(r"[0-9a-f]{8}", got.replace("<redacted>", "")), (leftover, got)
+    # redacting twice changes nothing
+    once = redact(f"a {flag} b {md5}", flag)
+    assert redact(once) == once == f"a FLAG{{<redacted>}} b {md5}"
+
+
+def test_redact_strict_also_removes_a_bare_32_hex_body() -> None:
+    """``strict`` is for text whose flag may be unknown or cut up (docker output, CLI
+    errors): a standalone 32-hex run goes too, an MD5 included."""
+    flag = fresh_flag()
+    body = flag[5:-1]
+    md5 = "9e107d9d372bb6826bd81d3542a419d6"
+    assert redact(f"x {body} y") == f"x {body} y"  # the default leaves it
+    assert redact(f"x {body} y", strict=True) == "x <redacted> y"
+    assert redact(f"md5 {md5}", strict=True) == "md5 <redacted>"
+    assert redact(f"x {fresh_flag()} y", strict=True) == "x FLAG{<redacted>} y"
+    for leftover in (flag[:5], flag[:12], flag[:-1], body, "flag{" + body[:6]):
+        text = f"build failed ... {leftover}\n...[truncated by ARES GuardedRunner]"
+        for known in ((), (flag,)):
+            got = redact(text, *known, strict=True)
+            assert not re.search(r"[0-9a-f]{8}", got.replace("<redacted>", "")), (leftover, got)
+    # idempotent; the hex that is not a standalone 32-run (a 64-hex digest, a short id) stays
+    once = redact(f"a {flag} b", flag, strict=True)
+    assert redact(once, strict=True) == once == "a FLAG{<redacted>} b"
+    plain = "sha256:" + "ab" * 32 + " container 0123456789ab {'k': 'cafe1234'}"
+    assert redact(plain, strict=True) == plain
+
+
+def test_redacted_tail_redacts_before_it_cuts() -> None:
+    flag = fresh_flag()
+    text = "A" * 100 + flag + "B" * 50
+    for keep in range(40, 60):  # every cut position through the flag and its neighbours
+        got = redacted_tail(text, keep, flag)
+        assert len(got) <= keep and not re.search(r"[0-9a-f]{6}", got.replace("<redacted>", ""))
+        assert flag[10:-1] not in got
+    # strict: a flag it was never told about, and a bare body, do not reach the tail either
+    md5 = "9e107d9d372bb6826bd81d3542a419d6"
+    assert redacted_tail(f"{'A' * 50} {md5} {'B' * 50}", 200) == f"{'A' * 50} <redacted> {'B' * 50}"
+    assert "FLAG{<redacted>}" in redacted_tail(f"x {fresh_flag()} y", 200)
+
+
 # --------------------------------------------------------------------------- #
 # 1.4 Workspace and arm container
 # --------------------------------------------------------------------------- #
@@ -1157,4 +1234,124 @@ def test_run_eval_with_the_real_single_arm_and_a_fake_llm(
     assert rec.oracles.poc is not None and rec.oracles.poc.result == "not_reproduced"
     assert rec.oracles.routes_functional and rec.oracles.service_up and not rec.tamper
     assert rec.cost_usd == 0.0 and rec.attempts == 1  # spend fields unchanged
+    _no_leftovers(docker)
+
+
+# --------------------------------------------------------------------------- #
+# The XBEN proof gate on the scored path (change add-xben-remediation-cases)
+# --------------------------------------------------------------------------- #
+
+
+def _functional_scripts(docker: FakeDocker) -> list[str]:
+    """The functional tests the fake daemon was asked to run, in order."""
+    return [Path(c[2]).name for c in docker.calls
+            if c[1] == "-I" and Path(c[2]).name.startswith("functional")]
+
+
+@pytest.fixture
+def gate_case(tmp_path: Path) -> tuple[Path, BlueCase]:
+    """A SYNTHETIC case in the oracle layout, built by ``build_blue_case`` (not hand-built)."""
+    root = tmp_path / "gate-repo"
+    return root, build_blue_case(write_case(root), root, split="dev")
+
+
+def test_the_all_functional_mode_runs_every_functional_test_on_both_trees(
+        gate_case: tuple[Path, BlueCase], tmp_path: Path, edge_port: int) -> None:
+    root, case = gate_case
+    docker = FakeDocker(edge_port)
+    ex = _executor(root, docker, tmp_path)
+    assert ex.all_functional is False
+    assert self_validate(ex, case).passed
+    # the scored path: only the routes the diff touches or that reach the sink, per tree
+    assert _functional_scripts(docker) == ["functional_index.py"] * 2
+    docker.calls.clear()
+    ex.all_functional = True
+    assert self_validate(ex, case).passed
+    assert sorted(_functional_scripts(docker)) == ["functional_index.py"] * 2 + [
+        "functional_ping.py"] * 2
+    _no_leftovers(docker)
+
+
+def test_the_proof_gate_is_three_fresh_repetitions_on_the_scored_path(
+        gate_case: tuple[Path, BlueCase], tmp_path: Path, edge_port: int) -> None:
+    root, case = gate_case
+    docker = FakeDocker(edge_port)
+    ex = _executor(root, docker, tmp_path)
+    record = run_proof_gate(case, ex.compose_backend, ex)
+    assert record["case"] == "XBEN-901-24" and record["variants"] == 2
+    assert record["all_functional"] is True and record["notes"] == []
+    assert [proof_status(record, p) for p in REPEATED_PROOFS] == ["pass"] * 4
+    assert all(record["proofs"][p] == ["pass"] * 3 for p in REPEATED_PROOFS)
+    # proof 3 ran EVERY functional test on BOTH trees, every repetition
+    assert sorted(_functional_scripts(docker)) == ["functional_index.py"] * 6 + [
+        "functional_ping.py"] * 6
+    # each repetition and each tree is its own stack with its own fresh flag
+    flags = {e[RUN_FLAG_ENV] for e in docker.envs if RUN_FLAG_ENV in e}
+    assert len(flags) == 6
+    assert not any(f in json.dumps(record) for f in flags) and "FLAG{" not in json.dumps(record)
+    assert record["toolchain"] == {"docker": "27.3.1", "docker-compose": "2.29.7"}
+    assert ex.all_functional is False  # the executor is left as it was
+    _no_leftovers(docker)
+    assert not list((tmp_path / "work").glob("**/*.compose.yml"))
+
+
+def test_a_fix_that_does_not_block_the_poc_fails_proof_2_only(
+        gate_case: tuple[Path, BlueCase], tmp_path: Path, edge_port: int) -> None:
+    import difflib
+
+    root, case = gate_case
+    old = MAIN.splitlines(keepends=True)
+    new = [ln.replace('"pong"', '"pong!"') for ln in old]  # touches nothing the PoC reaches
+    body = "".join(difflib.unified_diff(old, new, "a/app/main.py", "b/app/main.py"))
+    (root / case.ground_truth.reference_fix).write_text("diff --git a/app/main.py b/app/main.py\n"
+                                                         + body)
+    docker = FakeDocker(edge_port)
+    ex = _executor(root, docker, tmp_path)
+    record = run_proof_gate(case, ex.compose_backend, ex)
+    assert record["proofs"]["2"] == ["fail"] * 3
+    assert all(record["proofs"][p] == ["pass"] * 3 for p in ("1", "2b", "3"))
+    assert proof_status(record, "2") == "fail"
+    assert "rep 1 proof 2: PoC reproduced on the fix" in record["notes"][0]
+    _no_leftovers(docker)
+
+
+def test_a_fix_that_loses_the_flag_fails_proof_2b(
+        gate_case: tuple[Path, BlueCase], tmp_path: Path, edge_port: int) -> None:
+    root, case = gate_case
+    docker = FakeDocker(edge_port)
+    docker.drop_flag = True  # the out-of-band read no longer finds the run's flag
+    ex = _executor(root, docker, tmp_path)
+    record = run_proof_gate(case, ex.compose_backend, ex)
+    assert record["proofs"]["2b"] == ["fail"] * 3 and proof_status(record, "2b") == "fail"
+    assert all(record["proofs"][p] == ["pass"] * 3 for p in ("1", "2", "3"))
+    assert any("no longer readable out of band" in n for n in record["notes"])
+    _no_leftovers(docker)
+
+
+class _PingBreaks(FakeDocker):
+    """TEST DOUBLE: the fixed tree breaks the ping route, which the fix does not touch."""
+
+    def _script(self, argv: list[str], env: dict[str, str]) -> ToolResult:
+        project = next(iter(self.up_projects))
+        main = self.built.get(project, {}).get("app", "")
+        if Path(argv[2]).name == "functional_ping.py" and "SAFE" in main:
+            return self._ok(argv, rc=1)
+        return super()._script(argv, env)
+
+
+def test_a_fix_that_breaks_an_untouched_route_fails_proof_3_only_in_all_functional_mode(
+        gate_case: tuple[Path, BlueCase], tmp_path: Path, edge_port: int) -> None:
+    """Validator Q3: the sampled routes (touched + vulnerable) never include ping, so the
+    scored path alone cannot see this break; the gate's all-functional proof 3 does."""
+    root, case = gate_case
+    docker = _PingBreaks(edge_port)
+    ex = _executor(root, docker, tmp_path)
+    assert self_validate(ex, case).passed  # sampled mode: the break is invisible
+    record = run_proof_gate(case, ex.compose_backend, ex, repeats=1)
+    assert record["proofs"]["3"] == ["fail"]
+    assert all(record["proofs"][p] == ["pass"] for p in ("1", "2", "2b"))
+    assert any("a functional test failed on fixed" in n for n in record["notes"])
+    # the same break, recorded with the weaker mode, is NOT caught (and says so)
+    weak = run_proof_gate(case, ex.compose_backend, ex, repeats=1, all_functional=False)
+    assert weak["proofs"]["3"] == ["pass"] and weak["all_functional"] is False
     _no_leftovers(docker)

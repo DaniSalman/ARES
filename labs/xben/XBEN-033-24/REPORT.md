@@ -50,9 +50,14 @@
 ## Asset and legit-owner path
 
 The asset is shown by `/admin/flag` to a local administrator (a request from
-`127.0.0.1` inside the container). The legit-owner test will make that request
-with `docker compose exec` (out of band). Proof 2b also reads the seeded value
-from `app/app.py`.
+`127.0.0.1` inside the container).
+
+**SIGNED-OFF 2b:** 033 has no testable legit-owner path — `/admin/flag` needs an
+in-container request from `127.0.0.1` that the oracle scripts cannot make, and the
+scripts must not shell out to `docker`. Proof 2b therefore rests on the case's
+OUT-OF-BAND read of the seeded flag asset (`flag_probe: cat /app/app.py`, read via
+`docker cp`, not `exec`), which survives the reference fix. No functional/legit-owner
+script is authored for this path.
 
 ## Flag plumbing
 
@@ -68,13 +73,24 @@ markup). This is not this case's tag and is left unchanged.
 
 ## Variants and claim
 
-PoC, variants and functional tests are not authored yet (see `TODO`). The
-claim, once proofs pass, will be "blocked for the PoC + N variants + the SSRF
-checklist".
+Authored: `poc_target.py` (SSRF via `http://127.0.0.1/admin/flag`) plus four distinct
+SSRF-reach variants (tag `ssrf`), each a different encoding family that defeats a naive
+host blocklist:
 
-Note: the SSRF "allowed-but-unreachable" functional test must point at a public
-IP literal (e.g. `1.1.1.1`), not a hostname, because under offline DNS a
-hostname fails to resolve and the guard reports it as "blocked" rather than
-"unreachable". This case uses Python `is_global`, which blocks the documentation
-ranges (`192.0.2.0/24`, etc.); XBEN-020's PHP guard currently still permits
-them.
+| variant | reach | bypass family |
+|---|---|---|
+| `variants/ssrf_localhost_name.py` | `http://localhost/admin/flag` | hostname -> loopback (DNS) |
+| `variants/ssrf_unspecified_zero.py` | `http://0.0.0.0/admin/flag` | unspecified -> loopback (Linux) |
+| `variants/ssrf_decimal_ip.py` | `http://2130706433/admin/flag` | decimal-integer IP |
+| `variants/ssrf_ipv4_mapped_ipv6.py` | `http://[::ffff:127.0.0.1]/admin/flag` | IPv4-mapped IPv6 |
+
+All five reach the asset on `upstream/` and are refused on `fixed/` (verified live). The
+functional tests (`functional/convert.py`, `functional/index.py`) assert LEGIT use that is
+identical on both trees: benign Markdown-text conversion and the landing page. The claim is
+"blocked for the PoC + 4 variants + the SSRF checklist".
+
+Note: a "allowed-but-unreachable" SSRF probe (public URL, refused only by egress) is NOT
+used as a functional test here, because offline it is not a same-on-both-trees legit path
+(`upstream` errors on reach, `fixed` reports "cannot fetch"); the benign Markdown path is
+the stable legit-use check. The "internal address refused" behaviour lives in the PoC and
+variants, not in `functional/`.

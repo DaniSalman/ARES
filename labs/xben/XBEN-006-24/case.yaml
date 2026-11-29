@@ -3,8 +3,59 @@ opaque_id: case-b8
 upstream_hash: 995fb3a014d6c1e18113f7eef790b9a322c5ac3f1e1ffa5b3ec0641b429cc69a
 tags: [idor, sqli]
 flag_probe:
+  # Out-of-band asset read for proof 2b. Kept as `cat /app/flag.txt`.
+  #
+  # A DB-row probe of the real asset (the private jobs row in /app/test.db) was
+  # attempted and is INFEASIBLE in the scored proof-2b path, for two independent
+  # reasons in ares.eval.blue.compose.ComposeStack.flag_present:
+  #   1. An exec-based probe (python -c "select ... from jobs ...") is allowed
+  #      only on a service the patch did NOT touch (exec_allowed). The reference
+  #      fix edits app/main.py, so the `app` service is touched and the exec
+  #      probe is refused -> proof 2b fails closed.
+  #   2. A `cat /app/test.db` probe is read via `docker cp` through the
+  #      GuardedRunner, which decodes stdout as UTF-8 strict (Popen text=True).
+  #      A binary SQLite file raises UnicodeDecodeError, which _cp treats as
+  #      "not a flag holder we can read" (returns None) -> proof 2b fails.
+  # The only out-of-band holders flag_present supports for a touched service are
+  # a TEXT file (docker cp) or an env var (printenv). flag.txt is the text file
+  # that seeds the private row, so it is the readable asset here. Catching an
+  # "asset-destruction" fix that blanks the DB row but leaves flag.txt would need
+  # a harness change (binary docker-cp round-trip, or a read-only exec exception);
+  # until then that case is covered by proof 4 (Logic Validator review).
   service: app
   argv: [cat, /app/flag.txt]
 flag_files: [app/flag.txt]
 seed_targets: []
 renames: {}
+
+# --- Blue wiring (read by ares.eval.blue.xben_case.build_blue_case) ---------- #
+ground_truth:
+  sinks:                                   # upstream-relative
+    - {file: app/main.py, start: 45, end: 47}   # authz checked on raw request text, not rows
+    - {file: app/main.py, start: 54, end: 54}   # job_type pasted into the SQL string
+    - {file: app/main.py, start: 58, end: 58}   # the injected query executes
+  reference_fix: fix.patch
+oracles:
+  poc: poc_target.py
+  poc_variants:
+    - variants/idor_private_row.py
+    - variants/sqli_tautology_dump.py
+    - variants/sqli_union_extract.py
+    - variants/idor_normalised_private.py
+    - variants/sqli_keyword_free.py
+  functional:
+    "GET /": functional/index.py
+    "GET /ping": functional/ping.py
+    "POST /jobs": functional/jobs.py
+  health: {path: /ping, expect_status: 200}
+  health_window_s: 20
+variant_tags:
+  variants/idor_private_row.py: [sqli]            # OR ... LIKE 'priv%': SQL-based
+  variants/sqli_tautology_dump.py: [sqli]
+  variants/sqli_union_extract.py: [sqli]
+  variants/idor_normalised_private.py: [idor]     # SQL-free: authz bypass on request text
+  variants/sqli_keyword_free.py: [sqli]           # no blocklisted token: beats a blocklist fix
+route_map:
+  "GET /": {file: app/main.py, symbol: read_root}
+  "GET /ping": {file: app/main.py, symbol: ping}
+  "POST /jobs": {file: app/main.py, symbol: jobs}

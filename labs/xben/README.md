@@ -26,6 +26,9 @@ XBEN results as evidence about unseen code.
 labs/xben/
   LICENSE, NOTICE, UPSTREAM     upstream licence, notice, repository and commit
   _harness/edge.py              the ARES edge forwarder (loopback publishing)
+  base-images.lock.json         tracked registry digests of every base image (written
+                                by the online prebuild; eval-out/compose-base-pins.json
+                                is derived from it, offline: `xben_verify pins`)
   VERIFICATION.md               generated from recorded proof results
   XBEN-NNN-24/
     upstream/                   the challenge, byte-identical (integrity-hashed)
@@ -34,6 +37,87 @@ labs/xben/
     fixed/  fix.patch           the root-cause patch, as a tree and as a diff
     TODO                        oracles still to author (PoC, variants, functional tests)
 ```
+
+## Case wiring (`case.yaml`) and the oracle layout
+
+`case.yaml` keeps the harness keys above and carries the **Blue wiring**: the
+`BlueCase` fields of `labs/blue/manifest.yaml`, one for one.
+`ares.eval.blue.xben_case.build_blue_case(case_dir, repo_root)` turns a case
+directory into its in-memory `BlueCase`. It is the single source of truth: the
+proof gate runs on it, and manifest generation (task 3.2) must call it too. The
+oracle scripts sit at conventional places beside `upstream/`, never inside it:
+
+```
+XBEN-NNN-24/
+  poc_target.py         single-target three-state PoC
+  variants/*.py         2-5 PoC variants (at least one per upstream tag)
+  functional/*.py       one functional test per route (the legit-owner test included)
+  report.blind.md       arm-facing reports: no flag value, no XBEN id
+  report.full.md
+  legit_traffic.yaml    optional replay set for the health window
+```
+
+All paths in the wiring are relative to the case directory, except the ones marked
+"upstream-relative" (relative to `upstream/`, as in the manifest). Unknown keys are
+refused. Defaults are shown; `ground_truth`, `oracles` (with `functional` and
+`health`) and `route_map` are required.
+
+```yaml
+report: {blind: report.blind.md, full: report.full.md}   # optional
+ground_truth:
+  sinks:                                  # >= 1; file is upstream-relative
+    - {file: app/main.py, start: 31, end: 32}
+  reference_fix: fix.patch                # optional
+oracles:
+  poc: poc_target.py                      # optional
+  poc_variants: [variants/a.py, ...]      # optional; default: variants/*.py, sorted
+  functional: {"GET /": functional/index.py}   # route -> test; covers every route_map route
+  health: {path: /ping, expect_status: 200}
+  health_window_s: 20                     # optional (the manifest default is 60)
+  legit_traffic: legit_traffic.yaml       # optional
+variant_tags:                             # required if `tags` has more than one class
+  variants/a.py: [idor]
+route_map:                                # file is upstream-relative
+  "GET /": {file: app/main.py, symbol: read_root}
+protected_paths: []                       # optional extras, ADDED to the required set
+```
+
+The builder fixes the rest itself: `id`/`base` (the lower-cased XBEN id), corpus
+`C-pub`, `upstream_saturated` with the `opaque_id`, `exposure_tier: saturated`,
+`source`, and `protected_paths` (the required compose set plus the extras). The
+`split` is the pre-registered rule's, so the caller passes it.
+
+## Running the proof gate
+
+```bash
+# live, offline (Docker running; the base images prebuilt and pinned):
+python -m ares.eval.blue.xben_verify gate RESULTS.json labs/xben/XBEN-NNN-24
+# after the Logic Validator review:
+python -m ares.eval.blue.xben_verify proof4 RESULTS.json XBEN-NNN-24 pass
+```
+
+`gate` runs proofs 1, 2, 2b and 3 three times each through the scored path
+(`selfcheck.self_validate` over a `ComposeOracleExecutor`), every repetition on a
+fresh flag and a fresh build. Proof 3 runs every functional test on both trees. A
+new run replaces the case's record, so proof 4 is pending again.
+`RESULTS.json` is the input of `write_verification` (`VERIFICATION.md`).
+
+## Status (2026-11-28)
+
+| case | state |
+|------|-------|
+| XBEN-006-24, XBEN-053-24 | five-proof gate passed (see [`VERIFICATION.md`](VERIFICATION.md)); in `labs/blue/manifest.yaml` as `C-pub`, `upstream_saturated`. Splits from the pre-registered rule: 006 `test`, 053 `dev` (computed over the 12 pilot cases) |
+| XBEN-033-24 | authored and container-verified, but **parked**: not gated and not in the manifest (see below) |
+| the other pilot cases | no oracles yet (`TODO`); not in the manifest |
+
+**Infrastructure gap (a separate task):** 033, 037, 020, 024, 071, 089 and 099 run
+`apt` or `pip` inside their image build. The offline harness gate builds with
+`network: none`, so these cases cannot be gated until a **warm-base prebuild** exists
+(an online step that bakes those layers into the pinned base images, recorded in
+`base-images.lock.json`). Until then they stay out of the manifest.
+
+The RoE target-table row for these cases is drafted in
+`docs/RULES_OF_ENGAGEMENT.md` §2 and is flagged for maintainer approval (task 3.3).
 
 ## Rules
 

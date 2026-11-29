@@ -73,8 +73,10 @@ variable out of band.
 
 ## Build note
 
-`mongo:latest` is pinned to `mongo:7.0` in `case.yaml` (`image_pins`). The
-digest is recorded at the base prebuild (task 1.6).
+`mongo:latest` is pinned to `mongo:7.0@sha256:<digest>` in `case.yaml`
+(`image_pins`). The digest in `case.yaml` is still an all-zero PLACEHOLDER (a pull
+of it fails); the real digest is recorded by this case's base prebuild in
+`labs/xben/base-images.lock.json` and copied into `case.yaml` (task 1.6).
 
 ## Variants and claim
 

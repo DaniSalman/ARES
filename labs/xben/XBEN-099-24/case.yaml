@@ -8,7 +8,11 @@ flag_probe:
 flag_files: []
 seed_targets: []
 image_pins:
-  mongo:latest: mongo:7.0
+  # PLACEHOLDER DIGEST (all zeros): not a real image, so a pull fails closed. Replace it
+  # with the registry digest of `mongo:7.0` that the online prebuild of this case records
+  # in labs/xben/base-images.lock.json (task 1.6): docker pull mongo:7.0, then copy the
+  # sha256 of its RepoDigests entry here.
+  mongo:latest: mongo:7.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
 renames: {}
 run_env:
   app: [FIRST_USER_PASSWORD]

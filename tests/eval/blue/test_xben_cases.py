@@ -46,7 +46,8 @@ def test_report_has_no_flag_and_a_checklist(case_id: str) -> None:
                     "**Fix strategy**", "## Per-class checklist", "## Routes"):
         assert heading in text, heading
     assert "100%" not in text
-    assert (XBEN / case_id / "TODO").read_text().startswith("# TODO: poc_target.py + variants")
+    if not (XBEN / case_id / "poc_target.py").exists():  # an authored case legitimately has no TODO
+        assert (XBEN / case_id / "TODO").read_text().startswith("# TODO: poc_target.py + variants")
 
 
 @pytest.mark.parametrize("case_id", CASES)
@@ -58,3 +59,19 @@ def test_fix_patch_turns_upstream_into_fixed(case_id: str, tmp_path: Path) -> No
     assert apply_diff(runner, work, (d / "fix.patch").read_text())
     assert integrity_hash(work) == integrity_hash(d / "fixed")
     assert integrity_hash(work) != integrity_hash(d / "upstream")
+
+
+@pytest.mark.parametrize("case_id", CASES)
+def test_image_pins_name_a_registry_digest(case_id: str) -> None:
+    """A floating tag is not a pin: ``image_pins`` must replace it with ``name:tag@sha256:...``
+    (the form ``_pin`` and the compose policy accept), so the lock can record its digest.
+    XBEN-099's all-zero digest is a marked placeholder until its prebuild fills it in."""
+    case = XbenCase.load(XBEN / case_id / "case.yaml")
+    for floating, pinned in case.image_pins.items():
+        assert re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", pinned), (floating, pinned)
+        assert not pinned.split("@")[0].endswith(":latest")
+        placeholder = set(pinned.split("@sha256:")[1]) == {"0"}
+        assert (floating in case.placeholder_pins()) is placeholder  # the prebuild refuses it
+        if placeholder:
+            text = (XBEN / case_id / "case.yaml").read_text()
+            assert "PLACEHOLDER" in text, "an all-zero digest must be marked as a placeholder"

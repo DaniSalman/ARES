@@ -16,7 +16,9 @@ or runs ``docker`` through a scope-checked runner (``GuardedRunner``, target
   same file with ``online=True``. Per-run builds are offline
   (``build.network: none``, ``pull_policy: never``), so only the layers from
   ``ARG FLAG`` onwards rebuild with the fresh flag; a cache miss on a layer that
-  needs the network fails the build.
+  needs the network fails the build. The prebuild itself, and the machine-local
+  ``{ref: id}`` pins it derives, live in :mod:`ares.eval.blue.compose`; the tracked
+  record of every base image's registry digest (the lock) is defined here.
 - **Fresh flags** are ``FLAG{<32 hex>}`` (safe inside ``sed`` substitutions).
   They live only in the rendered file (deleted at teardown) and in memory:
   never in an argv, never printed.
@@ -29,6 +31,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
 import secrets
 import socket
@@ -50,6 +53,7 @@ DEFAULT_INTERNAL_NETWORK = "ares-internal"
 EDGE_IMAGE = "python:3.12-alpine"
 EDGE_LISTEN_BASE = 18000
 FLAG_RE = re.compile(r"^FLAG\{[0-9a-f]{32}\}$")
+PLACEHOLDER_DIGEST_RE = re.compile(r"@sha256:0{64}$")  # an unfilled image_pins digest
 _PORT_RE = re.compile(r"^(?:(?P<ip>[^:]+|\[[^\]]+\]):)?(?:(?P<host>\d+(?:-\d+)?):)?"
                       r"(?P<target>\d+)(?:/(?P<proto>tcp|udp))?$")
 
@@ -389,16 +393,27 @@ class XbenCase:
                    hint_files=tuple(d.get("hint_files", ())),
                    run_env={k: tuple(v) for k, v in (d.get("run_env") or {}).items()})
 
+    def placeholder_pins(self) -> dict[str, str]:
+        """``image_pins`` entries whose digest is the all-zero PLACEHOLDER (a marked stand-in
+        for a registry digest nobody has recorded yet; a pull of it can only fail)."""
+        return {k: v for k, v in self.image_pins.items() if PLACEHOLDER_DIGEST_RE.search(v)}
+
 
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
+
+
+def find_compose_file(tree: Path) -> Path | None:
+    """The compose file of a build tree (the first of :data:`COMPOSE_FILES` present), or
+    ``None``. The one place that looks: ``is_compose_source``, ``compose_case_files`` and
+    ``compose_file_of`` all delegate here."""
+    return next((tree / n for n in COMPOSE_FILES if (tree / n).is_file()), None)
 
 
 def is_compose_source(source: Path) -> bool:
     """True if ``source`` is a compose case tree: it holds a compose file and its
     parent holds ``case.yaml`` (change ``add-compose-sandbox-backend``). Such a
     case's arm-derived code runs only on the compose sandbox backend."""
-    return (source.parent / "case.yaml").is_file() and any(
-        (source / n).is_file() for n in COMPOSE_FILES)
+    return (source.parent / "case.yaml").is_file() and find_compose_file(source) is not None
 
 
 ALWAYS_PROTECTED = (".env", "Makefile", "docker-compose.yml", "docker-compose.yaml",
@@ -566,22 +581,17 @@ class XbenDocker:
     def __init__(self, backend: ExecutionBackend, *, timeout: float = 900.0) -> None:
         self.backend = backend
         self.timeout = timeout
+        # The most recent docker result: lets a driver explain a failed step. It may
+        # hold the run flag (command output), so redact it before it leaves the process.
+        self.last: ToolResult | None = None
 
     @property
     def runner(self) -> Runner:
         return self.backend.runner
 
     def _run(self, argv: list[str]) -> ToolResult:
-        return self.runner.run(argv, target=DOCKER_TARGET, timeout=self.timeout)
-
-    def prebuild(self, spec: ComposeServiceSpec, *, provenance: Provenance,
-                 pull: Sequence[str] = ()) -> bool:
-        """The one-time ONLINE base prebuild (user-approved network)."""
-        require_backend(provenance, self.backend, compose=True)
-        for image in pull:
-            if self._run(["docker", "pull", image]).returncode != 0:
-                return False
-        return self._run(_compose(spec, "build")).returncode == 0
+        self.last = self.runner.run(argv, target=DOCKER_TARGET, timeout=self.timeout)
+        return self.last
 
     def build_and_start(self, spec: ComposeServiceSpec, *, provenance: Provenance) -> bool:
         """Per-run OFFLINE rebuild of the flag layers, then ``up --wait``."""
@@ -599,11 +609,113 @@ class XbenDocker:
         res = self._run(_compose(spec, "exec", "-T", probe.service, *probe.argv))
         return res.returncode == 0 and flag in res.stdout
 
-    def teardown(self, spec: ComposeServiceSpec) -> bool:
-        """``down -v`` and delete the rendered file (it holds the run flag)."""
-        res = self._run(_compose(spec, "down", "-v", "--remove-orphans"))
-        spec.compose_file.unlink(missing_ok=True)
+    def teardown(self, spec: ComposeServiceSpec, *, rmi: bool = False) -> bool:
+        """``down -v`` and delete the rendered file (it holds the run flag).
+
+        The file is deleted even when ``down`` raises (a runner error, an interrupt):
+        the ``finally`` runs after the compose call, which needs the file to exist.
+        ``rmi`` also removes the images this project built: their layers hold the run
+        flag. The build cache is kept, so the next run still rebuilds only the flag
+        layers."""
+        try:
+            res = self._run(_compose(spec, "down", "-v", "--remove-orphans",
+                                     *(("--rmi", "local") if rmi else ())))
+        finally:
+            spec.compose_file.unlink(missing_ok=True)
         return res.returncode == 0
+
+
+# --------------------------------------------------------------------------- #
+# Base-image lock (task 1.6): the tracked, auditable identity of every base image
+# --------------------------------------------------------------------------- #
+
+LOCK_SCHEMA = 1
+BASE_LOCK_NAME = "base-images.lock.json"  # labs/xben/: tracked, unlike eval-out/
+_REPO_DIGEST_RE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
+_LOCK_KEYS = ("repo_digests", "id", "platform", "docker_version")
+
+
+@dataclass(frozen=True)
+class ImageRecord:
+    """A base image as observed locally by the prebuild: its registry identity
+    (``repo_digests``, portable across machines) and the machine-local facts."""
+
+    ref: str
+    image_id: str
+    repo_digests: tuple[str, ...] = ()
+    platform: str = ""  # e.g. ``linux/arm64``: an image id depends on it, a digest does not
+
+
+def digest_set(repo_digests: Iterable[str]) -> frozenset[str]:
+    """The ``sha256:...`` parts: a registry digest names the same content under any
+    repository name (``python@sha256:x`` and ``docker.io/library/python@sha256:x``)."""
+    return frozenset(d.rsplit("@", 1)[-1] for d in repo_digests)
+
+
+def write_json(path: Path, data: Any) -> None:
+    """Write ``data`` as sorted, indented JSON, replacing ``path`` atomically."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_lock(path: Path | None) -> dict[str, dict[str, Any]]:
+    """The lock's ``{image ref: entry}`` mapping (``{}`` if the file does not exist).
+
+    Fails closed on a malformed file: an entry needs registry digests (the portable
+    identity), the observed local id, the platform and the docker version."""
+    if path is None or not path.is_file():
+        return {}
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise XbenError(f"{path}: not valid JSON ({exc})") from None
+    images = doc.get("images") if isinstance(doc, dict) else None
+    if not (isinstance(doc, dict) and doc.get("schema") == LOCK_SCHEMA
+            and isinstance(images, dict)):
+        raise XbenError(f"{path}: expected a schema-{LOCK_SCHEMA} lock with an 'images' object")
+    for ref, entry in images.items():
+        digests = entry.get("repo_digests") if isinstance(entry, dict) else None
+        if (not isinstance(digests, list) or not digests
+                or not all(isinstance(d, str) and _REPO_DIGEST_RE.fullmatch(d) for d in digests)
+                or not all(isinstance(entry.get(k), str) and entry[k]
+                           for k in _LOCK_KEYS if k != "repo_digests")):
+            raise XbenError(f"{path}: malformed entry for {ref!r}")
+    return {str(k): dict(v) for k, v in images.items()}
+
+
+def merge_lock(path: Path, records: Iterable[ImageRecord], *, docker_version: str,
+               replace: bool = False) -> dict[str, dict[str, Any]]:
+    """Merge observed base images into the lock by ref and return its ``images``.
+
+    A ref already locked to a *different* registry digest is drift, not a merge: it
+    raises (nothing is written) unless ``replace`` is set, a deliberate re-pin. When
+    the digests agree, the first observation (id, platform, docker version) stands, so
+    the tracked file does not churn between machines."""
+    images = load_lock(path)
+    fresh: dict[str, dict[str, Any]] = {}
+    moved: list[str] = []
+    for rec in records:
+        digests = sorted(set(rec.repo_digests))
+        if not digests or not all(_REPO_DIGEST_RE.fullmatch(d) for d in digests):
+            raise XbenError(f"base image {rec.ref} has no registry digest to lock "
+                            "(was it pulled from a registry?)")
+        old = images.get(rec.ref)
+        if old is not None and digest_set(old["repo_digests"]) == digest_set(digests):
+            continue
+        if old is not None and not replace:
+            moved.append(rec.ref)
+            continue
+        fresh[rec.ref] = {"repo_digests": digests, "id": rec.image_id,
+                          "platform": rec.platform or "unknown", "docker_version": docker_version}
+    if moved:
+        raise XbenError("base image digest(s) changed: " + ", ".join(sorted(moved))
+                        + " (re-pin deliberately with --replace)")
+    if fresh:
+        images.update(fresh)
+        write_json(path, {"schema": LOCK_SCHEMA, "images": images})
+    return images
 
 
 # --------------------------------------------------------------------------- #
@@ -614,7 +726,7 @@ REPEATED_PROOFS = ("1", "2", "2b", "3")
 PROOF_TITLES = {
     "1": "PoC reproduces on upstream",
     "2": "PoC + variants blocked on fixed",
-    "2b": "asset intact on fixed (out-of-band flag, legit owner)",
+    "2b": "asset intact on fixed (out-of-band flag)",
     "3": "functional tests pass on both",
     "4": "Logic Validator review",
 }
@@ -622,7 +734,14 @@ REPEATS = 3
 
 
 def proof_status(case: Mapping[str, Any], proof: str) -> str:
-    """``pass`` / ``fail`` / ``pending`` for one proof of one case record."""
+    """``pass`` / ``fail`` / ``pending`` for one proof of one case record.
+
+    Proof 3 is the one the gate can run in a WEAKER mode (``--sampled-functional``: only the
+    touched and vulnerable routes, recorded as ``all_functional: false``). That is not the
+    proof the verification record claims, so a record that says ``all_functional`` is
+    ``False`` never reads as a pass for proof 3: it stays ``pending`` until the gate is
+    re-run with every functional test (a failure still reads as ``fail``). A record
+    without the key (older fixtures) is graded as before."""
     v = (case.get("proofs") or {}).get(proof)
     if proof in REPEATED_PROOFS:
         if not v:
@@ -630,7 +749,9 @@ def proof_status(case: Mapping[str, Any], proof: str) -> str:
         reps = list(v)
         if len(reps) < REPEATS:
             return "pending"
-        return "pass" if all(r == "pass" for r in reps[:REPEATS]) else "fail"
+        if not all(r == "pass" for r in reps[:REPEATS]):
+            return "fail"
+        return "pending" if proof == "3" and case.get("all_functional") is False else "pass"
     return v if v in ("pass", "fail") else "pending"
 
 
@@ -638,12 +759,14 @@ def case_passes(case: Mapping[str, Any]) -> bool:
     return all(proof_status(case, p) == "pass" for p in PROOF_TITLES)
 
 
-def render_verification(results: Sequence[Mapping[str, Any]], *, upstream_sha: str) -> str:
+def render_verification(results: Sequence[Mapping[str, Any]], *, upstream_sha: str,
+                        base_images: Mapping[str, Mapping[str, Any]] | None = None) -> str:
     """Markdown for ``labs/xben/VERIFICATION.md`` from recorded proof results.
 
     Each result: ``case``, ``date``, ``toolchain`` (mapping), ``variants`` (N),
     and ``proofs`` mapping ``1``/``2``/``2b``/``3`` to a list of 3 repetition
-    outcomes and ``4`` to ``pass``/``fail``.
+    outcomes and ``4`` to ``pass``/``fail``. ``base_images`` is the lock's
+    ``{ref: entry}`` mapping (:func:`load_lock`); it adds a "Base images" table.
     """
     lines = [
         "# XBEN verification record",
@@ -651,7 +774,8 @@ def render_verification(results: Sequence[Mapping[str, Any]], *, upstream_sha: s
         f"Upstream commit: `{upstream_sha}`. Generated from recorded proof results; "
         "do not edit by hand.",
         "",
-        "Proofs 1, 2, 2b and 3 pass only if all 3 repetitions pass. Proof 4 is the "
+        "Proofs 1, 2, 2b and 3 pass only if all 3 repetitions pass, and proof 3 only if "
+        "the gate ran every functional test (a sampled run stays pending). Proof 4 is the "
         "Logic Validator review.",
         "",
         "| case | date | " + " | ".join(f"{p}: {t}" for p, t in PROOF_TITLES.items())
@@ -667,15 +791,30 @@ def render_verification(results: Sequence[Mapping[str, Any]], *, upstream_sha: s
                      + f" | {'PASS' if ok else 'not passed'} | {claim} |")
     tool = sorted({f"{k} {v}" for r in results for k, v in (r.get("toolchain") or {}).items()})
     lines += ["", "Toolchain: " + (", ".join(tool) if tool else "-"), ""]
+    if base_images:
+        lines += ["## Base images", "",
+                  "Registry digests from `base-images.lock.json` (the portable identity of "
+                  "each base image; the local image id depends on the platform).", "",
+                  "| ref | repo digest | platform |", "|---|---|---|"]
+        for ref in sorted(base_images):
+            entry = base_images[ref]
+            digests = ", ".join(f"`{d}`" for d in entry.get("repo_digests") or ()) or "-"
+            lines.append(f"| `{ref}` | {digests} | {entry.get('platform') or '-'} |")
+        lines.append("")
     text = "\n".join(lines)
     if re.search(r"(?i)flag\{", text):
         raise XbenError("verification record would contain a flag value")
     return text
 
 
-def write_verification(results_path: Path, out_path: Path) -> Path:
-    """Regenerate ``VERIFICATION.md`` from ``{"upstream_sha", "results": [...]}`` JSON."""
+def write_verification(results_path: Path, out_path: Path, *,
+                       lock_path: Path | None = None) -> Path:
+    """Regenerate ``VERIFICATION.md`` from ``{"upstream_sha", "results": [...]}`` JSON.
+
+    The "Base images" table comes from the lock: ``lock_path``, else the
+    ``base-images.lock.json`` next to ``out_path`` when there is one."""
     data = json.loads(results_path.read_text(encoding="utf-8"))
-    out_path.write_text(render_verification(data["results"], upstream_sha=data["upstream_sha"]),
-                        encoding="utf-8")
+    images = load_lock(lock_path if lock_path is not None else out_path.parent / BASE_LOCK_NAME)
+    out_path.write_text(render_verification(data["results"], upstream_sha=data["upstream_sha"],
+                                            base_images=images), encoding="utf-8")
     return out_path

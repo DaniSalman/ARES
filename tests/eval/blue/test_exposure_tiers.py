@@ -189,7 +189,8 @@ def test_every_manifest_case_is_tiered_as_declared() -> None:
     cases = {c.id: c for c in load_manifest().cases}
     assert all(c.exposure_tier is not None for c in cases.values())
     assert {i for i, c in cases.items() if c.exposure_tier == "saturated"} == {
-        "owasp-009", "owasp-010", "owasp-011", "owasp-012"}
+        "owasp-009", "owasp-010", "owasp-011", "owasp-012",
+        "xben-006-24", "xben-053-24"}  # the XBEN cases that passed the five-proof gate
     assert all(c.pattern_public for i, c in cases.items() if i.startswith("htb-"))
     assert all(c.exposure_tier == "saturated" for c in cases.values() if c.upstream_saturated)
 

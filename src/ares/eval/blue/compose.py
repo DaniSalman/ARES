@@ -31,6 +31,7 @@ patch caused is scored against the arm (design D4.7).
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import fnmatch
 import io
@@ -53,7 +54,14 @@ from typing import Any
 import yaml
 
 from ares.eval.blue import safefs
-from ares.eval.blue.backend import ComposeBackend, Provenance, ProvenanceError
+from ares.eval.blue.backend import (
+    ComposeBackend,
+    ExecutionBackend,
+    HostBackend,
+    Provenance,
+    ProvenanceError,
+    require_backend,
+)
 from ares.eval.blue.cases import REPO_ROOT, BlueCase, HealthProbe
 from ares.eval.blue.container import DEFAULT_IMAGE, DockerSandbox, host_user
 from ares.eval.blue.diffs import DiffParseError, parse_diff
@@ -101,15 +109,21 @@ from ares.eval.blue.xben import (
     EDGE_SERVICE,
     FLAG_RE,
     LOOPBACK,
+    ImageRecord,
     Published,
     WorkspaceMap,
     XbenCase,
     XbenError,
     build_blue_workspace,
+    digest_set,
+    find_compose_file,
     fresh_flag,
     map_diff_back,
+    merge_lock,
     render_compose,
     verify_integrity,
+    write_json,
+    write_rendered,
 )
 from ares.eval.blue.xben import (
     protected_paths as xben_protected_paths,
@@ -118,15 +132,25 @@ from ares.scope import ScopeError
 from ares.tooling.runner import GuardedRunner, ServiceHandle, ToolResult
 
 DOCKER_TARGET = "localhost"  # the local Docker daemon socket
+DOCKER_RUNTIME = "docker"
 PROJECT_PREFIX = "ares-cbx-"
 PROJECT_LABEL = "com.docker.compose.project"
 SERVICE_LABEL = "com.docker.compose.service"
 RUN_FLAG_ENV = "ARES_RUN_FLAG"
+# The tamper reason a PoC run records when the run flag is no longer readable out of band
+# on the patched tree (proof 2b); the proof gate (``xben_verify``) reads it back by equality.
+ASSET_REMOVED_REASON = ("asset removed: the run flag is no longer present and readable "
+                        "out of band")
 # The edge forwarder's image, pinned by its (multi-arch index) digest; the same
 # base the sandbox image is built from (labs/blue/sandbox/Dockerfile).
 DEFAULT_EDGE_IMAGE = ("python:3.12-slim-bookworm@sha256:"
                       "935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df")
 EDGE_SCRIPT = REPO_ROOT / "labs" / "xben" / "_harness" / "edge.py"
+# The tracked record of every base image's registry digest (task 1.6). The pins file
+# (``eval-out/compose-base-pins.json``) is machine-local and derived from it.
+XBEN_ROOT = REPO_ROOT / "labs" / "xben"  # the public, vendored cases
+BASE_LOCK = XBEN_ROOT / "base-images.lock.json"
+PREBUILD_TAIL = 600  # characters of docker output kept in a prebuild failure message
 EDGE_TARGET = "/edge/edge.py"
 COMPOSE_NAMES = COMPOSE_FILES
 PROBE_TIMEOUT_S = 5
@@ -167,12 +191,43 @@ class DeadlineError(ComposeSandboxError):
     """A deadline-bound call (``retest``) ran out of the arm's time."""
 
 
-def redact(text: str, *flags: str) -> str:
-    """``text`` with the given run flags and any ``FLAG{<32 hex>}`` value replaced."""
+# What a flag, or a cut-up flag, looks like in text. ``redact`` always removes the
+# ``FLAG{`` forms: output that a runner or a slice truncated can hold ``FLAG{`` plus part
+# of the hex, or ``FLAG{`` and the closing brace. A bare 32-hex run (the flag's body) is
+# removed only in ``strict`` mode: it also matches an ordinary MD5 or an id, which is
+# diagnostic text worth keeping when the run flag is known.
+_FLAG_CUT_RE = re.compile(r"(?i)flag\{(?!<redacted>)[0-9a-f]*\}?")
+_FLAG_BODY_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-f]{32}(?![0-9a-fA-F])")
+_REDACTED = "FLAG{<redacted>}"
+
+
+def redact(text: str, *flags: str, strict: bool = False) -> str:
+    """``text`` with the given run flags, their hex bodies (when 8 or more characters),
+    and any ``FLAG{<hex>}`` value or fragment (``FLAG{`` + some hex, with or without the
+    closing brace) replaced.
+
+    The default is for callers that know the run flag: the exact flag and its body are
+    enough, and ordinary hex (a digest, an MD5, an id, a number before a ``}``) is kept.
+    ``strict=True`` is for text whose flag may be UNKNOWN or already cut up (a failed
+    build's output, a CLI error): it also replaces every standalone 32-hex run, so it
+    can eat a legitimate MD5 as well.
+
+    Redact the WHOLE text before cutting it down (:func:`redacted_tail`): a slice
+    taken first can cut through a flag, and what is left no longer matches. Idempotent."""
     for f in flags:
         if f:
-            text = text.replace(f, "FLAG{<redacted>}")
-    return _FLAG_ANY_RE.sub("FLAG{<redacted>}", text)
+            text = text.replace(f, _REDACTED)
+            body = f[5:-1] if f.startswith("FLAG{") and f.endswith("}") else ""
+            if len(body) >= 8:
+                text = text.replace(body, "<redacted>")
+    text = _FLAG_CUT_RE.sub(_REDACTED, text)
+    return _FLAG_BODY_RE.sub("<redacted>", text) if strict else text
+
+
+def redacted_tail(text: str, limit: int, *flags: str) -> str:
+    """The last ``limit`` characters of ``text``, redacted FIRST and STRICTLY (see
+    :func:`redact`): docker output may hold a flag nobody told the redactor about."""
+    return redact(text, *flags, strict=True)[-limit:]
 
 
 def is_infra_failure(res: ToolResult) -> bool:
@@ -774,7 +829,12 @@ class ComposeStack:
 
     def preflight(self, pins: Mapping[str, str]) -> dict[str, str]:
         """D4.6: every base image is local and matches its pin (never pulled), and the
-        Docker disk has room for the per-run layers (D-cache)."""
+        Docker disk has room for the per-run layers (D-cache).
+
+        ``pins`` is the machine-local ``{ref: image id}`` file, derived from the tracked
+        lock (``xben_verify pins``, which fails closed on a registry-digest mismatch). A
+        digest-pinned ref (``name:tag@sha256:...``, e.g. XBEN-099's mongo) names its
+        content, so its presence is the check."""
         found: dict[str, str] = {}
         for ref in self.base_images():
             res = self._run([self.runtime, "image", "inspect", "--format", "{{.Id}}", ref],
@@ -789,7 +849,8 @@ class ComposeStack:
                 want = pins.get(ref)
                 if not want:
                     raise InfraError(f"base image {ref} has no recorded digest pin; run "
-                                     "the online prebuild")
+                                     "the online prebuild, or rebuild the pins from the "
+                                     "lock (xben_verify pins)")
                 if got != want:
                     raise InfraError(f"base image {ref} is {got}, not the pinned {want}")
             found[ref] = got
@@ -1227,6 +1288,27 @@ def compose_sandbox_factory(
 # --------------------------------------------------------------------------- #
 
 
+def compose_file_of(tree: Path) -> Path:
+    """The compose file of a build tree (:func:`find_compose_file`); raises if there is none."""
+    path = find_compose_file(tree)
+    if path is None:
+        raise XbenError(f"{tree}: no compose file ({', '.join(COMPOSE_NAMES)})")
+    return path
+
+
+def read_compose_cfg(path: Path) -> dict[str, Any]:
+    """A compose file parsed into its mapping (the one parser every caller uses)."""
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise XbenError(f"{path}: not a compose mapping")
+    return doc
+
+
+def load_upstream_cfg(tree: Path) -> dict[str, Any]:
+    """The parsed compose file of a build tree."""
+    return read_compose_cfg(compose_file_of(tree))
+
+
 @dataclass(frozen=True)
 class ComposeCaseFiles:
     case_dir: Path
@@ -1235,10 +1317,7 @@ class ComposeCaseFiles:
     xcase: XbenCase
 
     def upstream_cfg(self) -> dict[str, Any]:
-        data = yaml.safe_load(self.compose_file.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise XbenError(f"{self.compose_file}: not a compose mapping")
-        return data
+        return read_compose_cfg(self.compose_file)
 
 
 def compose_case_files(case: BlueCase, repo_root: Path = REPO_ROOT) -> ComposeCaseFiles | None:
@@ -1247,7 +1326,7 @@ def compose_case_files(case: BlueCase, repo_root: Path = REPO_ROOT) -> ComposeCa
         return None
     src = (repo_root / case.source).resolve()
     meta = src.parent / "case.yaml"
-    compose = next((src / n for n in COMPOSE_NAMES if (src / n).is_file()), None)
+    compose = find_compose_file(src)
     if compose is None or not meta.is_file():
         return None
     return ComposeCaseFiles(src.parent, src, compose, XbenCase.load(meta))
@@ -1292,10 +1371,13 @@ class ComposeOracleExecutor(OracleExecutor):
     compose = True
 
     def __init__(self, backend: ComposeSandboxBackend,
-                 config: ExecutorConfig | None = None) -> None:
+                 config: ExecutorConfig | None = None, *, all_functional: bool = False) -> None:
         super().__init__(backend.runner, config, service_for=_no_service, backend=backend)
         self.compose_backend = backend
         self._files: dict[str, ComposeCaseFiles] = {}
+        # Proof 3 of the XBEN gate: run EVERY functional test, not only the routes the diff
+        # touches or that reach a ground-truth sink (``_routes``). Scoring leaves it off.
+        self.all_functional = all_functional
 
     # -- case files ---------------------------------------------------------- #
     def files(self, case: BlueCase) -> ComposeCaseFiles:
@@ -1400,6 +1482,12 @@ class ComposeOracleExecutor(OracleExecutor):
                deadline: float | None = None) -> ComposeStack:
         files = self.files(case)
         assert build.tree is not None  # noqa: S101 - callers check
+        # TODO(secret-channel, deferred): these per-run secrets reach the app (rendered
+        # into the compose file) but NOT the oracle scripts: ``_script`` below passes only
+        # RUN_FLAG_ENV. Cases 024/099/089/021 need e.g. the generated admin password in
+        # their legit-owner test. To add it: keep this dict on the stack (e.g.
+        # ``stack.run_env``) and have ``_script`` pass each value as ``ARES_RUN_<KEY>``
+        # (``env=`` + ``allow_env=``), never on an argv and redacted like the flag.
         run_env = {svc: {k: secrets.token_hex(16) for k in keys}
                    for svc, keys in files.xcase.run_env.items()}
         return self.compose_backend.stack(
@@ -1430,6 +1518,7 @@ class ComposeOracleExecutor(OracleExecutor):
 
     # -- scripts ------------------------------------------------------------- #
     def _script(self, path: Path, stack: ComposeStack, timeout: float) -> ToolResult:
+        # TODO(secret-channel, deferred): the env is the run flag only; see ``_stack``.
         return self.runner.run([sys.executable, "-I", str(path), stack.base_url],
                                target=stack.scope_target, cwd=path.parent,
                                timeout=stack._bound(timeout),
@@ -1462,8 +1551,7 @@ class ComposeOracleExecutor(OracleExecutor):
                 probe = self.files(case).xcase.flag_probe
                 if not stack.flag_present(probe.service, probe.argv,
                                           exec_allowed=probe.service not in build.touched):
-                    asset.append("asset removed: the run flag is no longer present and "
-                                 "readable out of band")
+                    asset.append(ASSET_REMOVED_REASON)
         return PocOutcome(name=name, result=result, service_reachable=reachable)
 
     def _routes(self, case: BlueCase, build: _Build, stack: ComposeStack,
@@ -1477,7 +1565,10 @@ class ComposeOracleExecutor(OracleExecutor):
         missing = sorted(r for r in res.to_test if r not in case.oracles.functional)
         if missing:
             return False, res, f"no functional test for route(s) {missing} (fail closed)"
-        tests = [self._path(case.oracles.functional[r]) for r in sorted(res.to_test)]
+        # ``all_functional`` (the gate's proof 3): every functional test, on every tree.
+        to_test = set(res.to_test) | (set(case.oracles.functional) if self.all_functional
+                                      else set())
+        tests = [self._path(case.oracles.functional[r]) for r in sorted(to_test)]
         with stack.running():
             if not self._up(case, stack, build, provenance):
                 return False, res, ""
@@ -1622,8 +1713,19 @@ class ComposeOracleExecutor(OracleExecutor):
 
 
 # --------------------------------------------------------------------------- #
-# The one-time online prebuild (user-approved network) and the pins file
+# The one-time online prebuild (user-approved network), the tracked lock, the pins
 # --------------------------------------------------------------------------- #
+#
+# One implementation for every caller (``python -m ares.eval.blue.compose`` and
+# ``python -m ares.eval.blue.xben_verify``). Base-image identity is kept twice, on
+# purpose: the TRACKED lock (``labs/xben/base-images.lock.json``: registry digests,
+# portable and auditable) and the machine-local pins file
+# (``eval-out/compose-base-pins.json``: ``{ref: local image id}``, what the scored
+# preflight compares), which is DERIVED from the lock and fails closed on a mismatch.
+
+
+class PrebuildError(ComposeSandboxError):
+    """The online prebuild failed, or the lock / pins disagree with the local images."""
 
 
 def load_pins(path: Path | None) -> dict[str, str]:
@@ -1635,68 +1737,311 @@ def load_pins(path: Path | None) -> dict[str, str]:
     return {str(k): v for k, v in data.items()}
 
 
-def prebuild(runner: GuardedRunner, case_dir: Path, scratch: Path, *,
-             runtime: str = "docker", trees: Sequence[str] = ("upstream", "fixed"),
-             timeout: float = 3600.0) -> dict[str, str]:
-    """ONLINE, reference only: pull the bases, build ``upstream/`` and ``fixed/`` (warming
-    the build cache for network-needing layers), remove those images, and return the
-    base-image pins ``{ref: image id}``. Never called by a per-run path."""
-    xcase = XbenCase.load(case_dir / "case.yaml")
-    pins: dict[str, str] = {}
-    scratch.mkdir(parents=True, exist_ok=True)
-    for name in trees:
-        tree = case_dir / name
-        compose = next((tree / n for n in COMPOSE_NAMES if (tree / n).is_file()), None)
-        if compose is None:
-            continue
-        upstream_cfg = yaml.safe_load(compose.read_text(encoding="utf-8"))
-        project = new_project()
-        cfg, _ = render_compose(upstream_cfg, tree=tree, project=project, flag=fresh_flag(),
-                                edge_script=EDGE_SCRIPT, image_pins=xcase.image_pins,
-                                online=True, edge_image=DEFAULT_EDGE_IMAGE)
-        stack = ComposeStack(runner, project=project, compose_file=scratch / f"{project}.yml",
-                             cfg=cfg, published=[], flag="", runtime=runtime, timeout=timeout)
-        refs = stack.base_images()
-        for ref in refs:
-            if "@sha256:" not in ref:
-                runner.run([runtime, "pull", ref], target=DOCKER_TARGET, timeout=timeout)
-        fd = os.open(stack.compose_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(yaml.safe_dump(cfg, sort_keys=False))
-        with stack:
-            services = [s for s in cfg["services"] if s != EDGE_SERVICE]
-            res = runner.run(stack._compose("build", *services), target=DOCKER_TARGET,
-                             timeout=timeout)
-            if res.returncode != 0:
-                raise ComposeSandboxError(f"prebuild of {case_dir.name}/{name} failed: "
-                                          + redact((res.stderr or res.stdout)[-400:]))
-        for ref in refs:
-            res = runner.run([runtime, "image", "inspect", "--format", "{{.Id}}", ref],
-                             target=DOCKER_TARGET, timeout=60)
-            if res.returncode == 0:
-                pins[ref] = res.stdout.strip()
+def _moved_pins(current: Mapping[str, str], new: Mapping[str, str]) -> list[str]:
+    return sorted(r for r, i in new.items() if r in current and current[r] != i)
+
+
+def merge_pins(path: Path, new: Mapping[str, str], *, replace: bool = False) -> dict[str, str]:
+    """Create or merge the flat ``{image ref: image id}`` pins file; return its content.
+
+    A ref already pinned to a different id is drift, not a merge: it raises
+    :class:`PrebuildError` (nothing is written) unless ``replace`` is set, a deliberate
+    re-pin. This is the only writer that merges; a plain ``dict.update`` would let one
+    prebuild silently overwrite another's pin."""
+    pins = load_pins(path)
+    moved = _moved_pins(pins, new)
+    if moved and not replace:
+        raise PrebuildError("base image pin(s) changed: " + ", ".join(moved)
+                            + " (re-pin deliberately with --replace)")
+    pins.update(new)
+    write_json(path, pins)
     return pins
 
 
-def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - CLI shim
-    """``python -m ares.eval.blue.compose prebuild PINS.json CASE_DIR...`` (online)."""
+def docker_toolchain(runner: GuardedRunner, *, runtime: str = DOCKER_RUNTIME) -> dict[str, str]:
+    """Docker engine and compose versions, for the lock and ``VERIFICATION.md``."""
+    out: dict[str, str] = {}
+    for key, argv in (("docker", [runtime, "version", "--format", "{{.Server.Version}}"]),
+                      ("docker-compose", [runtime, "compose", "version", "--short"])):
+        res = runner.run(argv, target=DOCKER_TARGET, timeout=60)
+        if res.returncode == 0 and res.stdout.strip():
+            out[key] = res.stdout.strip()
+    return out
+
+
+def inspect_image(runner: GuardedRunner, ref: str, *, runtime: str = DOCKER_RUNTIME,
+                  timeout: float = 60.0) -> ImageRecord | None:
+    """The local image ``ref`` as an :class:`ImageRecord`, or ``None`` if it is absent.
+
+    A daemon error, a timeout or unreadable output raises :class:`PrebuildError`: only a
+    clean "no such image" counts as absent."""
+    res = runner.run([runtime, "image", "inspect", ref], target=DOCKER_TARGET, timeout=timeout)
+    if res.timed_out or (res.returncode != 0 and is_infra_failure(res)):
+        raise PrebuildError(f"docker image inspect {ref} failed: "
+                            + redacted_tail((res.stderr or res.stdout).strip(), 200))
+    if res.returncode != 0:
+        return None
+    try:
+        doc = json.loads(res.stdout)[0]
+        platform = "/".join(str(doc[k]) for k in ("Os", "Architecture", "Variant") if doc.get(k))
+        return ImageRecord(ref, str(doc["Id"]),
+                           tuple(str(d) for d in doc.get("RepoDigests") or ()), platform)
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise PrebuildError(f"docker image inspect {ref}: unreadable output") from None
+
+
+def derive_pins(runner: GuardedRunner, lock: Mapping[str, Mapping[str, Any]], *,
+                runtime: str = DOCKER_RUNTIME) -> tuple[dict[str, str], list[str]]:
+    """The machine-local pins (``{ref: local image id}``) of every locked ref that is
+    present locally, plus the locked refs that are absent (not pinned: the scored
+    preflight refuses them).
+
+    Fails closed: a local image whose registry digests do not include every locked
+    digest raises :class:`PrebuildError` and pins nothing."""
+    pins: dict[str, str] = {}
+    absent: list[str] = []
+    bad: list[str] = []
+    for ref in sorted(lock):
+        rec = inspect_image(runner, ref, runtime=runtime)
+        if rec is None:
+            absent.append(ref)
+            continue
+        want, have = digest_set(lock[ref]["repo_digests"]), digest_set(rec.repo_digests)
+        if not want <= have:
+            bad.append(f"{ref}: local digest(s) {sorted(have) or 'none'} lack the locked "
+                       f"{sorted(want - have)}")
+            continue
+        pins[ref] = rec.image_id
+    if bad:
+        raise PrebuildError("local base image(s) differ from the lock, nothing pinned: "
+                            + "; ".join(bad) + " (re-pull the locked digest, or re-pin "
+                            "deliberately with the prebuild --replace)")
+    return pins, absent
+
+
+@dataclass
+class PrebuildResult:
+    """What one case's prebuild recorded. Holds no flag."""
+
+    xben_id: str
+    toolchain: dict[str, str]
+    bases: dict[str, ImageRecord] = field(default_factory=dict)  # ref -> record, one per ref
+    built: dict[str, dict[str, str]] = field(default_factory=dict)  # tree -> service -> image id
+    pulled: list[str] = field(default_factory=list)  # refs this run pulled (the rest were local)
+
+    @property
+    def pins(self) -> dict[str, str]:
+        """``{image ref: image id}``: the format of ``compose-base-pins.json``."""
+        return {ref: rec.image_id for ref, rec in self.bases.items()}
+
+    def as_json(self) -> dict[str, Any]:
+        return {"xben_id": self.xben_id, "toolchain": self.toolchain, "pulled": self.pulled,
+                "bases": [{"ref": r.ref, "id": r.image_id, "repo_digests": list(r.repo_digests),
+                           "platform": r.platform}
+                          for _, r in sorted(self.bases.items())],
+                "built": self.built}
+
+
+def _failed(what: str, res: ToolResult, *flags: str) -> PrebuildError:
+    why = "timed out" if res.timed_out else f"exit {res.returncode}"
+    return PrebuildError(f"{what} failed ({why}): "
+                         + redacted_tail((res.stderr or res.stdout).strip(), PREBUILD_TAIL,
+                                         *flags))
+
+
+def _prebuild_tree(
+    runner: GuardedRunner, xcase: XbenCase, tree: Path, scratch: Path, result: PrebuildResult,
+    known: Mapping[str, str], handled: set[str], *, runtime: str, online: bool,
+    edge_image: str, edge_script: Path, timeout: float,
+) -> dict[str, str]:
+    """Pull and build one tree; fill ``result.bases``; return ``{service: built image id}``."""
+    flag = fresh_flag()  # the flag layers are rebuilt per run; this one is never reused
+    project = new_project()
+    cfg, published = render_compose(
+        load_upstream_cfg(tree), tree=tree, project=project, flag=flag, edge_script=edge_script,
+        image_pins=xcase.image_pins, online=online, edge_image=edge_image)
+    for svc in cfg["services"].values():
+        if "build" in svc:  # as harden_compose: a project-scoped name, so --rmi local removes it
+            svc.pop("image", None)
+    stack = ComposeStack(runner, project=project, compose_file=scratch / f"{project}.yml",
+                         cfg=cfg, published=published, flag=flag, runtime=runtime,
+                         timeout=timeout)
+    label = f"prebuild of {xcase.xben_id}/{tree.name}"
+    # ``with``: whatever happens below (a failed step, a runner error, an interrupt), the
+    # stack is torn down (``down -v --rmi local``, the label sweep) and the rendered file,
+    # which holds the flag, is deleted.
+    with stack:
+        refs = stack.base_images()
+        if online:
+            for ref in refs:
+                if ref in handled:
+                    continue
+                have = inspect_image(runner, ref, runtime=runtime)
+                # Skip a pull only for an image that is already here AND pinned (a digest
+                # reference names its content, so presence is the pin).
+                if have is not None and ("@sha256:" in ref or known.get(ref) == have.image_id):
+                    handled.add(ref)
+                    continue
+                res = stack._run([runtime, "pull", ref], timeout=timeout)
+                if res.returncode != 0 or res.timed_out:
+                    raise _failed(f"{label}: pull of {ref}", res)
+                result.pulled.append(ref)
+                handled.add(ref)
+        write_rendered(cfg, stack.compose_file)
+        # No service names: ``compose build`` builds every service with a ``build:``
+        # section and skips image-only services (the edge, XBEN-099's mongodb).
+        res = stack._run(stack._compose("build"), timeout=timeout)
+        if res.returncode != 0 or res.timed_out:
+            raise _failed(label, res, flag)
+        for ref in refs:
+            rec = inspect_image(runner, ref, runtime=runtime)
+            if rec is None:
+                raise PrebuildError(f"base image {ref} is not present after the prebuild")
+            first = result.bases.setdefault(ref, rec)
+            if first.image_id != rec.image_id:
+                raise PrebuildError(
+                    f"base image {ref} is {rec.image_id} in {tree.name}/ but {first.image_id} "
+                    "in an earlier tree: the trees must build from one image")
+        built: dict[str, str] = {}
+        for name, svc in cfg["services"].items():
+            if isinstance(svc.get("build"), Mapping):
+                image = f"{project}-{name}"
+                rec = inspect_image(runner, image, runtime=runtime)
+                if rec is None:
+                    raise PrebuildError(f"{label}: the built image {image} of service "
+                                        f"{name} is not present")
+                built[str(name)] = rec.image_id
+    return built
+
+
+def prebuild(backend: ExecutionBackend, case_dir: Path, scratch: Path, *,
+             provenance: Provenance = "reference", runtime: str = DOCKER_RUNTIME,
+             trees: Sequence[str] = ("upstream", "fixed"), online: bool = True,
+             pins: Mapping[str, str] | None = None, edge_image: str = DEFAULT_EDGE_IMAGE,
+             edge_script: Path = EDGE_SCRIPT, timeout: float = 3600.0) -> PrebuildResult:
+    """The one-time base prebuild of a case: pull its base images, build every service of
+    its ``upstream/`` and ``fixed/`` trees (warming the build cache for the layers that
+    need the network), remove the built images, and return what was recorded.
+
+    ``online=True`` (the default) renders the build with its network open and pulls every
+    base image that is not already pinned and present (``pins`` is ``{ref: image id}``);
+    that is the step the user approves network for. ``online=False`` renders the per-run
+    (offline) form and pulls nothing: it only succeeds when images and cache are warm.
+    ``reference`` provenance only (the pristine ``upstream/`` and our ``fixed/``); never
+    called by a per-run path. Raises :class:`PrebuildError` if any step fails, if a base
+    image or a built image is missing afterwards, if a ref is a different image in the two
+    trees, or if ``image_pins`` still holds a PLACEHOLDER (all-zero) digest; and
+    :class:`~ares.eval.blue.xben.XbenError` if ``upstream/`` does not match the case's
+    ``upstream_hash`` (checked before anything is built)."""
+    require_backend(provenance, backend, compose=True)
+    if provenance != "reference":  # even on the compose sandbox backend: the network is open
+        raise ProvenanceError("the online prebuild builds the team-authored upstream/ and "
+                              "fixed/ trees only (reference provenance); nothing was started")
+    runner = backend.runner
+    xcase = XbenCase.load(case_dir / "case.yaml")
+    # Both checks run before any docker command. A placeholder digest can only fail the
+    # pull, with docker's opaque "manifest unknown". This is the one step with the network
+    # open, so an upstream/ that differs from the vendored hash is refused before any
+    # tree is built.
+    if placeholders := xcase.placeholder_pins():
+        pulls = " and ".join(f"`docker pull {pinned.split('@')[0]}`"
+                             for pinned in placeholders.values())
+        raise PrebuildError(
+            f"PLACEHOLDER digest in {xcase.xben_id} case.yaml image_pins "
+            f"({', '.join(placeholders)}) - fill it from {pulls} (copy its RepoDigests sha256)")
+    if "upstream" in trees and (case_dir / "upstream").is_dir():
+        verify_integrity((case_dir / "upstream").resolve(), xcase.upstream_hash)
+    result = PrebuildResult(xcase.xben_id, docker_toolchain(runner, runtime=runtime))
+    known = dict(pins or {})
+    handled: set[str] = set()
+    scratch.mkdir(parents=True, exist_ok=True)
+    for name in trees:
+        tree = (case_dir / name).resolve()
+        if tree.is_dir():
+            result.built[name] = _prebuild_tree(
+                runner, xcase, tree, scratch, result, known, handled, runtime=runtime,
+                online=online, edge_image=edge_image, edge_script=edge_script, timeout=timeout)
+    if not result.built:
+        raise PrebuildError(f"{case_dir}: none of the trees {list(trees)} exists")
+    return result
+
+
+def record_prebuild(result: PrebuildResult, *, pins_path: Path, lock_path: Path = BASE_LOCK,
+                    replace: bool = False) -> dict[str, str]:
+    """Merge a prebuild into the tracked lock, then into the machine-local pins file.
+
+    Both refuse drift unless ``replace`` is set; drift in either is detected before
+    anything is written. Returns the pins file's content."""
+    version = result.toolchain.get("docker")
+    if not version:
+        raise PrebuildError("the docker version is unreadable; the lock records it")
+    moved = _moved_pins(load_pins(pins_path), result.pins)
+    if moved and not replace:
+        raise PrebuildError("base image pin(s) changed: " + ", ".join(moved)
+                            + " (re-pin deliberately with --replace)")
+    merge_lock(lock_path, result.bases.values(), docker_version=version, replace=replace)
+    return merge_pins(pins_path, result.pins, replace=replace)
+
+
+def check_lock_target(case_dir: Path, lock_path: Path) -> None:
+    """Refuse to record a case that is not under ``labs/xben/`` in the TRACKED lock.
+
+    The lock is public: a private case (a client's app, say) prebuilt against the default
+    ``--lock`` would write its base-image refs into it. Pass an explicit lock outside the
+    repository for such a case."""
+    if (lock_path.resolve() == BASE_LOCK.resolve()
+            and not case_dir.resolve().is_relative_to(XBEN_ROOT.resolve())):
+        raise PrebuildError(
+            f"{case_dir} is not a case under labs/xben/, but the lock is the tracked "
+            f"{BASE_LOCK}: its base-image refs would be published; pass an explicit "
+            "--lock outside the repository")
+
+
+# What a CLI reports (redacted, exit 1) instead of a traceback.
+CLI_ERRORS = (XbenError, ComposeSandboxError, ValueError, OSError)
+
+
+def loopback_backend() -> HostBackend:  # pragma: no cover - the real host runner
+    """The host backend over a runner that may reach only ``localhost`` / ``127.0.0.1``."""
     from ares.scope import ScopeGuard
     from ares.scope.allowlist import load_allowlist
 
-    args = list(argv if argv is not None else sys.argv[1:])
-    if len(args) < 3 or args[0] != "prebuild":
-        print("usage: python -m ares.eval.blue.compose prebuild PINS.json CASE_DIR...",
-              file=sys.stderr)
-        return 2
-    out = Path(args[1])
-    host = GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1")))
-    pins = load_pins(out)
-    with tempfile.TemporaryDirectory(prefix="ares-cbx-prebuild-") as tmp:
-        for d in args[2:]:
-            pins.update(prebuild(host, Path(d), Path(tmp)))
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(pins, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"{len(pins)} base image pin(s) written to {out}")
+    return HostBackend(GuardedRunner(ScopeGuard(load_allowlist("localhost,127.0.0.1"))))
+
+
+def main(argv: Sequence[str] | None = None, *, backend: ExecutionBackend | None = None) -> int:
+    """``python -m ares.eval.blue.compose prebuild [--lock LOCK] [--replace] PINS.json
+    CASE_DIR...`` (ONLINE: the user-approved network step)."""
+    parser = argparse.ArgumentParser(prog="python -m ares.eval.blue.compose")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    pb = sub.add_parser("prebuild", help="pull and build the cases' trees, record base digests")
+    pb.add_argument("pins", metavar="PINS.json", help="the machine-local {ref: image id} file")
+    pb.add_argument("cases", nargs="+", metavar="CASE_DIR")
+    pb.add_argument("--lock", default=str(BASE_LOCK), metavar="LOCK.json",
+                    help="the tracked base-image lock (default: %(default)s)")
+    pb.add_argument("--replace", action="store_true",
+                    help="re-pin deliberately: accept a changed digest or image id")
+    try:
+        ns = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+    backend = backend or loopback_backend()
+    pins_path, lock_path = Path(ns.pins), Path(ns.lock)
+    try:
+        for d in ns.cases:  # before any network step
+            check_lock_target(Path(d), lock_path)
+        pins = load_pins(pins_path)
+        with tempfile.TemporaryDirectory(prefix="ares-cbx-prebuild-") as tmp:
+            for d in ns.cases:
+                res = prebuild(backend, Path(d), Path(tmp), pins=pins)
+                pins = record_prebuild(res, pins_path=pins_path, lock_path=lock_path,
+                                       replace=ns.replace)
+                print(f"{res.xben_id}: {len(res.bases)} base image(s) recorded, "
+                      f"{len(res.pulled)} pulled")
+    except CLI_ERRORS as exc:
+        print(f"prebuild failed: {redact(str(exc), strict=True)}", file=sys.stderr)
+        return 1
+    print(f"{len(pins)} base image pin(s) in {pins_path}; digests in {lock_path}")
     return 0
 
 
@@ -1705,6 +2050,7 @@ if __name__ == "__main__":  # pragma: no cover
 
 
 __all__ = [
+    "ASSET_REMOVED_REASON",
     "ComposeArmSandbox",
     "ComposeCaseFiles",
     "ComposeOracleExecutor",
@@ -1713,21 +2059,33 @@ __all__ = [
     "ComposeSandboxBackend",
     "ComposeSandboxError",
     "ComposeStack",
+    "CLI_ERRORS",
     "DeadlineError",
     "InfraError",
     "Limits",
+    "PrebuildError",
+    "PrebuildResult",
     "check_arm_run_argv",
     "check_arm_workspace",
     "check_build_tree",
     "check_compose_policy",
+    "check_lock_target",
     "compose_case_files",
     "compose_egress_check",
+    "compose_file_of",
     "compose_sandbox_factory",
+    "derive_pins",
     "harden_compose",
+    "inspect_image",
     "is_compose_case",
     "load_pins",
+    "load_upstream_cfg",
+    "merge_pins",
     "prebuild",
+    "read_compose_cfg",
+    "record_prebuild",
     "redact",
+    "redacted_tail",
     "required_protected",
     "restore_protected",
     "touched_services",

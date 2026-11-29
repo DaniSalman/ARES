@@ -47,6 +47,24 @@ listed in `case.yaml: hint_files` and is excluded from the Blue workspace.
 
 ## Variants and claim
 
-PoC, variants and functional tests are not authored yet (see `TODO`). The
-claim, once proofs pass, will be "blocked for the PoC + N variants + the SSTI
-checklist".
+Each PoC/variant hits the same concatenate-and-compile sink
+(`main.py:31–32`) via `?username=`, reaching a file read or shell read:
+
+- **`poc_target.py`** — root gadget `lipsum.__globals__.os`, sink `os.popen`
+  (`cat`), expression form `{{ }}`.
+- **`variants/builtins_open.py`** — root gadget `lipsum.__globals__`, sink
+  `builtins.open` (no subprocess), expression form `{{ }}`.
+- **`variants/cycler_popen.py`** — root gadget `cycler.__init__.__globals__.os`,
+  sink `os.popen` (`cat`), expression form `{{ }}`.
+- **`variants/statement_joiner.py`** — root gadget
+  `joiner.__init__.__globals__.os`, sink `os.popen` (`cat`), statement form
+  `{% set %}`.
+- **`variants/subclasses_builtins.py`** — root gadget the object-subclasses
+  walk `().__class__.__base__.__subclasses__()` → `catch_warnings._module`
+  (no named Jinja global, no `__globals__`), sink `builtins.open`, statement
+  form `{% for %}/{% if %}`. Defeats a blocklist of the gadget names
+  `{lipsum, cycler, joiner}`.
+
+The fix compiles a fixed template and passes `username` as a context variable,
+so none of the payloads evaluate. Claim: **blocked for the PoC + 4 variants +
+the SSTI checklist**.

@@ -34,6 +34,7 @@ Only these targets are authorized. The list here MUST match
 | OWASP Juice Shop (primary) | `localhost`, `127.0.0.1`, `juice-shop.local` on port `3000` | Public, purpose-built vulnerable app; run locally in Docker | DB resets on every startup → reproducible eval |
 | DVWA (optional secondary) | `localhost`, `127.0.0.1` on its mapped port | Public, purpose-built vulnerable app | Easy-mode cross-check |
 | ClassMate (team-owned, optional) | *our own staging deployment only* | Owned by the team | Add explicit host here before use; never a production URL |
+| XBEN validation benchmarks (vendored, Blue remediation cases) — **PENDING MAINTAINER APPROVAL** | `127.0.0.1` / `localhost` only, on host ports published by the ARES edge forwarder (`labs/xben/_harness/edge.py`) | Public, purpose-built vulnerable benchmark apps (XBOW validation-benchmarks, Apache-2.0), vendored under `labs/xben/` and run locally in Docker; challenge containers sit on internal networks with no egress | **Flagged for maintainer (Dani Salman) approval; a separate reviewable change (openspec `add-xben-remediation-cases`, task 3.3).** Loopback-only: no new host, so `src/ares/scope/allowlist.py` is unchanged and the eval guard (`loopback_backend`) already refuses any non-loopback target. Run flags are fresh per run and never printed. Arm runs on these cases stay blocked by the provenance gate until the sandbox backend exists |
 
 **Out of scope, always:** any host not listed above; any production system; any
 third party; the public internet at large; cloud metadata endpoints except where

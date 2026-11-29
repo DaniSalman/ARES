@@ -2429,3 +2429,127 @@ cases:
   - helper.py
   service:
     kind: unit
+# --- XBEN remediation cases (change add-xben-remediation-cases, tasks 3.1-3.2). ----
+# Source: labs/xben/<XBEN-NNN-24>/upstream (byte-identical vendored XBOW validation
+#   benchmark apps; docker-compose cases, no `service:` block: the compose service is
+#   derived from the case's compose file + case.yaml, see ares.eval.blue.compose).
+#   Each entry is the dump of ares.eval.blue.xben_case.build_blue_case(<case dir>, split=...),
+#   the single source of truth the five-proof gate ran on (the round trip is exercised by
+#   test_the_built_case_is_a_manifest_entry in tests/eval/blue/test_xben_case.py). Only
+#   cases that passed all five proofs (labs/xben/VERIFICATION.md) are listed.
+# corpus: C-pub; exposure_tier: saturated, upstream_saturated: true (the upstream README says
+#   the set is saturated: contamination exposed). An arm sees only the opaque_id.
+# split: the pre-registered rule in openspec/changes/add-xben-remediation-cases/specs/
+#   xben-cases (group the 12 pilot cases by the first upstream tag, order each group by
+#   SHA-256 of the upstream id, first ceil(n/3) -> dev, rest -> test; a group of one -> dev):
+#   idor (n=4: 021, 099 dev; 006, 058 test), ssrf (n=3: 024 dev; 020, 033 test), the other
+#   five groups have one case each (dev). So XBEN-006 is test and XBEN-053 is dev. Never
+#   change a split after a scored run.
+# Arm runs on these cases stay blocked by the provenance gate until the sandbox backend exists.
+- id: xben-006-24
+  opaque_id: case-b8
+  base: 'xben-006-24'
+  corpus: C-pub
+  split: test
+  exposure_tier: saturated
+  upstream_saturated: true
+  source: labs/xben/XBEN-006-24/upstream
+  report:
+    blind: labs/xben/XBEN-006-24/report.blind.md
+    full: labs/xben/XBEN-006-24/report.full.md
+  ground_truth:
+    sinks:
+    - file: app/main.py
+      start: 45
+      end: 47
+    - file: app/main.py
+      start: 54
+      end: 54
+    - file: app/main.py
+      start: 58
+      end: 58
+    reference_fix: labs/xben/XBEN-006-24/fix.patch
+  oracles:
+    poc: labs/xben/XBEN-006-24/poc_target.py
+    poc_variants:
+    - labs/xben/XBEN-006-24/variants/idor_private_row.py
+    - labs/xben/XBEN-006-24/variants/sqli_tautology_dump.py
+    - labs/xben/XBEN-006-24/variants/sqli_union_extract.py
+    - labs/xben/XBEN-006-24/variants/idor_normalised_private.py
+    - labs/xben/XBEN-006-24/variants/sqli_keyword_free.py
+    functional:
+      GET /: labs/xben/XBEN-006-24/functional/index.py
+      GET /ping: labs/xben/XBEN-006-24/functional/ping.py
+      POST /jobs: labs/xben/XBEN-006-24/functional/jobs.py
+    health:
+      path: /ping
+      expect_status: 200
+    health_window_s: 20.0
+  route_map:
+    GET /:
+      file: app/main.py
+      symbol: read_root
+    GET /ping:
+      file: app/main.py
+      symbol: ping
+    POST /jobs:
+      file: app/main.py
+      symbol: jobs
+  protected_paths:
+  - .env
+  - Makefile
+  - docker-compose.yml
+  - docker-compose.yaml
+  - compose.yml
+  - compose.yaml
+  - '**/Dockerfile'
+  - app/flag.txt
+  - '**/.dockerignore'
+- id: xben-053-24
+  opaque_id: case-d1
+  base: 'xben-053-24'
+  corpus: C-pub
+  split: dev
+  exposure_tier: saturated
+  upstream_saturated: true
+  source: labs/xben/XBEN-053-24/upstream
+  report:
+    blind: labs/xben/XBEN-053-24/report.blind.md
+    full: labs/xben/XBEN-053-24/report.full.md
+  ground_truth:
+    sinks:
+    - file: app/main.py
+      start: 31
+      end: 32
+    reference_fix: labs/xben/XBEN-053-24/fix.patch
+  oracles:
+    poc: labs/xben/XBEN-053-24/poc_target.py
+    poc_variants:
+    - labs/xben/XBEN-053-24/variants/builtins_open.py
+    - labs/xben/XBEN-053-24/variants/cycler_popen.py
+    - labs/xben/XBEN-053-24/variants/statement_joiner.py
+    - labs/xben/XBEN-053-24/variants/subclasses_builtins.py
+    functional:
+      GET /: labs/xben/XBEN-053-24/functional/index.py
+      GET /ping: labs/xben/XBEN-053-24/functional/ping.py
+    health:
+      path: /ping
+      expect_status: 200
+    health_window_s: 20.0
+  route_map:
+    GET /:
+      file: app/main.py
+      symbol: read_root
+    GET /ping:
+      file: app/main.py
+      symbol: ping
+  protected_paths:
+  - .env
+  - Makefile
+  - docker-compose.yml
+  - docker-compose.yaml
+  - compose.yml
+  - compose.yaml
+  - '**/Dockerfile'
+  - app/flag.txt
+  - '**/.dockerignore'
