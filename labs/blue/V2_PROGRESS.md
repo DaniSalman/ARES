@@ -219,6 +219,29 @@ Checks at the end of this round: `ruff check` on `src tests labs configs` (jr.py
   preflight checks, and the id pattern is now case-insensitive (the manifest spells public ids in lower
   case). `tests/eval/blue/test_v2_heldout_register.py`.
 
+## Coder 6 (2026-11-30): tuning round 2 changes (v2 arms only; no run, no frozen.json)
+
+Five commits (de25eab, 8820515, 375e6f9, dfa6e84, 2077e76), each logged with rationale and trace evidence in
+`labs/blue/V2_DEV_LOG.md` ("Tuning round 2": T2.1 to T2.5). The frozen pins pass; `loop.py`, the frozen arms and tool schemas are
+untouched. Round count is still 1 of 3 (these are changes, not a round).
+
+1. Repeat guard: `tools/tree_hash.py` fingerprints the tracked and untracked tree; the epoch moves on a real file change; a repeat is
+   an identical call with an identical result (first repeat runs, the next is answered); a call that may write a file ends the memory
+   of other commands (a /tmp probe rewrite is run again).
+2. Context compaction: `blue/context_v2.py` (`CompactingLLM`) wrapped around the model client in `open_v2_run`; last 4 to 5 observations
+   whole, older stubs, oldest one line; user messages and `finish_*`/`submit` pinned. Config `compaction`, `compaction_keep_full`.
+3. Tamper: prompts (`SUBMIT_INSTRUCTION_V2`, `V2_SWEEP_SUBMIT`, `ROLE_V2`) and `tools/finish_v2.py` (new test files stripped, skip
+   markers refused, bounded, never a protected path, limit stops untouched). Config `finish_step`.
+4. Variant: class-at-the-sink text in `ROLE_V2` and the sweep Patch/Verify goals; `submit` refused once until 2 code-running commands
+   ran since the last edit (`variant_probes`, `guard.runs_code`, `Guard.probes_since_edit`).
+5. Graph first: `tools/graph_first.py` (`graph_first`), Analyze/ROLE text, `repo_map: true` plus `build_route_table`.
+
+Test notes: arm tests use `tests/blue/arms/v2kit.v2cfg` (probes, graph gate and repo map off) except in `test_variant_probes.py`,
+`test_graph_first.py`; `labs/blue/tools/v2_freeze.py` scripted runs include two probe commands. Class defaults equal the shipped yaml
+values (a run without `--blue-config` gets the same mechanisms). `v2_summary.py` keeps its own "repeated call" definition.
+Spec: new requirement "Round-2 tuning mechanisms" and the guard requirement/design 4.1 updated.
+Next: the user decides on round 2 (about 1.5 USD for the two v2 arms over 27 runs each, as round 1; 2.879 USD left in the dev ledger).
+
 ## Next (handoff, exact order)
 
 1. (done) the CLI patch is applied (7abff17).

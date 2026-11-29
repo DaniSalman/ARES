@@ -696,3 +696,61 @@ or a held-out case.
 
 - **WHEN** the v2 test fixtures are scanned for held-out path prefixes and ids
 - **THEN** none is found
+
+### Requirement: Round-2 tuning mechanisms
+
+The v2 arms (and only the v2 arms; the frozen arms, the baseline, the loop and the frozen
+tool schemas SHALL stay byte-identical) SHALL, after the round-1 dev results (2026-11-30),
+carry the following mechanisms, each switchable in the v2 configuration and each logged
+with its rationale in the dev log. None SHALL show the model a budget, a count, a time
+limit or a reserve.
+
+Context management: the model SHALL be shown a conversation whose older tool
+observations are compacted (the last K kept whole; older ones a head and tail stub with
+a one-line marker; older still one line; long arguments of older assistant calls cut),
+while the system prompt, every user message (the report, the repo map, the phase briefs)
+and the `finish_*`, `back_to_patch` and `submit` calls and results are never cut, and
+the loop's own history stays complete. The per-call growth of the forwarded prompt SHALL
+be bounded by the stub and marker sizes, not by what a tool returned.
+
+Finish step: `submit` SHALL strip every new test file from the workspace (never a path a
+protected entry covers), drop it from `emitted_tests`, and refuse, with the file and the
+reason, a new non-test file that skips or alters test collection, a skip marker added to
+an existing test, a deleted test and a changed protected path; the refusal SHALL tell the
+agent why, SHALL fire a bounded number of times, and SHALL NOT apply to a run that ends
+at a limit. `submit` SHALL also be refused once until at least two commands of the
+agent's own that run code have run since its last edit (variant probes). The v2 prompt
+and submit instructions SHALL say that verification scripts and probes go to a scratch
+directory outside the repository, never in the diff, and that the vulnerability class is
+fixed at the sink, not the reported payload.
+
+Graph first: `read` and `read_many` SHALL be refused, at most twice, until one
+`graph_query` has run, and the gate SHALL be open when no `graph_query` is offered; the
+first message SHALL carry the repo map, or a compact route table when the report names
+nothing the graph indexes.
+
+#### Scenario: Compaction bounds the growth per call
+
+- **WHEN** a conversation of 120 calls with 16 KiB results is forwarded
+- **THEN** the growth over any two consecutive calls, once the windows are full, is at
+  most the marker and cut-argument sizes, and the plan and the first message are intact
+
+#### Scenario: A repository test file with a skip marker is not delivered
+
+- **WHEN** the agent adds a test file containing `pytest.importorskip` and calls `submit`
+- **THEN** the file is removed, the first `submit` is refused naming the file and the
+  scratch-directory rule, and the next `submit` ends the run with a diff the tamper rule
+  does not flag
+
+#### Scenario: Probes before the end
+
+- **WHEN** the agent calls `submit` after fewer than two code-running commands since its
+  last edit
+- **THEN** the first such `submit` is refused with the probe reminder and the second is
+  accepted
+
+#### Scenario: The graph is looked at once before code is read
+
+- **WHEN** the agent calls `read` before any `graph_query`
+- **THEN** the call is refused with the query to run, and the same `read` after one
+  `graph_query` succeeds
