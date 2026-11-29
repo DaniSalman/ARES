@@ -541,8 +541,11 @@ A limit stop SHALL deliver the held diff whatever phase the run is in.
 ### Requirement: Verified `resolved_elsewhere`
 
 In `ares-blue-v2-sweep`, a `resolved_elsewhere` entry SHALL be accepted only if its
-`by` is a `file:line` that lies inside a changed hunk of the current workspace diff
-in an existing file AND is related to the hit in the graph: the node enclosing the
+`by` is a `file:line` that is a real code change of the current workspace diff in an
+existing file (an added line of code, or the old number of a removed line of code, in
+a hunk that changes code; a comment or blank line, a whitespace-only or comment-only
+edit, and an unchanged context line of a hunk SHALL NOT count) AND is related to the
+hit in the graph: the node enclosing the
 hit is the node enclosing `by`, or `by` lies in a node reached from the hit's
 handler along `calls` or `routes_to` edges in at most 3 steps, or `by` lies in a
 `guard` node that guards the hit's route, or both reach a repository or entity
@@ -556,6 +559,12 @@ evidence). A free-text justification alone SHALL never discharge a same-bug hit.
 - **WHEN** `by` points at an unchanged line
 - **THEN** the entry is refused and the message says the line is not in a changed
   hunk
+
+#### Scenario: A comment-only edit or a context line does not discharge a hit
+
+- **WHEN** `by` is a comment line the model added, a whitespace-only or trailing-comment
+  edit, or an unchanged context line inside a changed hunk
+- **THEN** the entry is refused and the message says the line is not a code change
 
 #### Scenario: Cited change is unrelated
 

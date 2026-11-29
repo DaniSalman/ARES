@@ -30,6 +30,7 @@ history, the Verify code guard, the no-change rule) is the frozen arm's, compose
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -375,7 +376,7 @@ class V2SweepArm(PhasedArm):
             if hit not in unpatched:
                 bad.append(f"{r.hit} is not an unpatched same-bug hit")
                 continue
-            reason = self.verify_resolution(ctx, state, hit, by, patches)
+            reason = self.verify_resolution(ctx, state, hit, by, patches, diff)
             if isinstance(reason, str) and reason.startswith("refused:"):
                 sweep.diag.resolved_refused += 1
                 bad.append(f"{r.hit} resolved by {r.by}: {reason[len('refused: '):]}")
@@ -410,11 +411,12 @@ class V2SweepArm(PhasedArm):
     # -- verified resolved_elsewhere (task 5.3) ----------------------------------------
 
     def verify_resolution(self, ctx: ToolContext, state: PhasedRun, hit: tuple[str, int],
-                          by: tuple[str, int], patches: list[FilePatch]) -> str:
+                          by: tuple[str, int], patches: list[FilePatch],
+                          diff: str | None = None) -> str:
         """The graph relation that makes ``by`` a fix for ``hit`` (a short label), or
         ``refused: <which condition failed>`` (see :func:`verify_relation`)."""
         sweep = _sweep(state)
-        return verify_relation(ctx, sweep.graph, hit, by, patches)
+        return verify_relation(ctx, sweep.graph, hit, by, patches, diff)
 
     # -- the run -----------------------------------------------------------------------
 
@@ -508,6 +510,83 @@ def _brief(phase: Phase, allowed: list[str], state: PhasedRun, number: int) -> s
 
 
 # --------------------------------------------------------------------------- #
+# A real code change at the cited line
+# --------------------------------------------------------------------------- #
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+_LINE_COMMENT = re.compile(r"^(?:#|//|/\*|\*(?:\s|/|$)|\*/|--(?:\s|$)|<!--|\"\"\"|\'\'\')")
+_TRAILING_COMMENT = re.compile(r"\s+(?:#|//)\s.*$")
+
+
+def _code_of(text: str) -> str:
+    """``text`` without whitespace and a trailing comment; empty for a blank or comment-only
+    line (``#``, ``//``, ``/*``, ``*``, ``--``, ``<!--``, a docstring delimiter)."""
+    t = text.strip()
+    if not t or _LINE_COMMENT.match(t):
+        return ""
+    return "".join(_TRAILING_COMMENT.sub("", t).split())
+
+
+def changed_line_kind(diff: str, path: str, line: int) -> str:
+    """What ``path:line`` is in the unified ``diff``: ``code`` (an added line, or a removed line's
+    old number, of real code in a hunk that changes code), ``comment`` (a blank or comment line,
+    or a hunk whose code is only reindented, re-commented or reflowed), ``context`` (an unchanged
+    line of a hunk) or ``none`` (not in the diff). ``line`` is read in the edited file's
+    numbering (an added line), else as an old-file number (a removed line); a number that is both
+    an unchanged line of the edited file and a removed old line is ``context`` (conservative)."""
+    paths: tuple[str | None, str | None] = (None, None)
+    old_n = new_n = 0
+    hunks: list[dict[str, Any]] = []
+    for raw in diff.splitlines():
+        if raw.startswith("--- "):
+            tail = raw[4:].split("\t", 1)[0]
+            paths = (None if tail == "/dev/null" else tail.removeprefix("a/"), None)
+            continue
+        if raw.startswith("+++ "):
+            tail = raw[4:].split("\t", 1)[0]
+            paths = (paths[0], None if tail == "/dev/null" else tail.removeprefix("b/"))
+            continue
+        m = _HUNK.match(raw)
+        if m:
+            old_n, new_n = int(m.group(1)), int(m.group(2))
+            hunks.append({"paths": paths, "added": {}, "removed": {}, "context": set()})
+            continue
+        if not hunks or not raw or raw[0] == "\\":
+            continue
+        h = hunks[-1]
+        tag, text = raw[0], raw[1:]
+        if tag == "+":
+            h["added"][new_n] = text
+            new_n += 1
+        elif tag == "-":
+            h["removed"][old_n] = text
+            old_n += 1
+        elif tag == " ":
+            h["context"].add(new_n)
+            old_n += 1
+            new_n += 1
+    kind = "none"
+    for h in hunks:
+        if path not in h["paths"]:
+            continue
+        no_code_change = sorted(c for t in h["added"].values() if (c := _code_of(t))) == sorted(
+            c for t in h["removed"].values() if (c := _code_of(t)))
+        if line in h["added"]:
+            return "comment" if no_code_change or not _code_of(h["added"][line]) else "code"
+        if line in h["context"]:
+            kind = "context"
+        elif line in h["removed"] and kind != "context":
+            kind = "comment" if no_code_change or not _code_of(h["removed"][line]) else "code"
+    return kind
+
+
+_KIND_TEXT = {
+    "context": "is an unchanged context line of a changed hunk, not a changed line",
+    "comment": "is a comment, blank or whitespace-only change, not a code change",
+    "none": "is not a line the diff changed"}
+
+
+# --------------------------------------------------------------------------- #
 # The graph relation behind a verified resolved_elsewhere
 # --------------------------------------------------------------------------- #
 
@@ -585,10 +664,14 @@ def _reach(graph: Graph, node: Node, kinds: tuple[str, ...], depth: int) -> set[
 
 
 def verify_relation(ctx: ToolContext, code: CodeGraph | None, hit: tuple[str, int],
-                    by: tuple[str, int], patches: list[FilePatch]) -> str:
+                    by: tuple[str, int], patches: list[FilePatch],
+                    diff: str | None = None) -> str:
     """Why ``by`` (a changed line) resolves ``hit``, as a label, or ``refused: ...``.
 
-    (a) ``by`` lies inside a changed hunk of the current diff, in an existing file; and
+    (a) ``by`` is a REAL code change of the current diff, in an existing file: an added line of
+    code (or the old number of a removed line of code) in a hunk that changes code; not a
+    comment or blank line, a whitespace-only or comment-only edit, or an unchanged context line
+    of a hunk; and
     (b) it is related to the hit in the graph: the node enclosing the hit is the node enclosing
     ``by``; or ``by`` lies in a node the hit's handler reaches along ``calls``/``routes_to`` in
     at most 3 steps; or ``by`` lies in a ``guard`` node that guards the hit's route; or both reach
@@ -606,6 +689,9 @@ def verify_relation(ctx: ToolContext, code: CodeGraph | None, hit: tuple[str, in
     if not _changed(patches, f_by, n_by):
         return (f"refused: condition (a) failed: {f_by}:{n_by} is not a line in a changed hunk "
                 f"of the diff{alt}")
+    kind = changed_line_kind(workspace_diff(ctx)[0] if diff is None else diff, f_by, n_by)
+    if kind != "code":
+        return f"refused: condition (a) failed: {f_by}:{n_by} {_KIND_TEXT[kind]}{alt}"
     if code is None or code.graph.status.startswith("unavailable"):
         return f"refused: condition (b) cannot be verified: the code graph is unavailable{alt}"
     if not indexed(hit[0]) or not indexed(f_by):
@@ -657,4 +743,5 @@ def verify_relation(ctx: ToolContext, code: CodeGraph | None, hit: tuple[str, in
             f"access){alt}")
 
 
-__all__ = ["NAME", "V2SweepArm", "V2_PHASES", "enclosing", "verify_relation"]
+__all__ = ["NAME", "V2SweepArm", "V2_PHASES", "changed_line_kind", "enclosing",
+           "verify_relation"]

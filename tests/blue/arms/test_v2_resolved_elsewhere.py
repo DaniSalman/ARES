@@ -245,3 +245,109 @@ def test_a_hit_that_is_not_an_unpatched_same_bug_hit_is_named(tmp_path: Path) ->
                              resolution(HIT_B, BY_SERVICE), triage_hits=(HIT_A,))
     assert f"routes.py:{HIT_B} is not an unpatched same-bug hit" in msg
     assert f"routes.py:{HIT_A}" in msg  # and the real unpatched one is listed in the same message
+
+
+# --- the cited line must be a REAL code change (not a comment, not a context line) -------------
+
+SERVICE_LINES = SERVICES_PY.splitlines()
+LOAD_ITEM_RETURN = line_of(SERVICES_PY, "return session.query", 1)
+
+
+def _service_edit(new: str) -> tuple[str, dict[str, str]]:
+    return ("edit", {"path": "services.py", "old": "    return session.query(Item).get(item_id)\n",
+                     "new": new})
+
+
+def test_a_comment_only_edit_does_not_discharge_a_hit(tmp_path: Path) -> None:
+    edit = _service_edit("    # every caller is checked here\n"
+                         "    return session.query(Item).get(item_id)\n")
+    by = f"services.py:{LOAD_ITEM_RETURN}"  # the inserted comment line
+    _res, _llm, (msg,) = run(tmp_path, [edit], resolution(HIT_A, by))
+    assert "condition (a) failed: " + by + " is a comment, blank or whitespace-only change" in msg
+    assert "patch the hit itself, or triage it `unsure` or `safe` with evidence" in msg
+
+
+def test_a_trailing_comment_or_reindent_edit_is_not_a_code_change(tmp_path: Path) -> None:
+    for name, new in (("trail", "    return session.query(Item).get(item_id)  # checked\n"),
+                      ("indent", "        return session.query(Item).get(item_id)\n")):
+        _res, _llm, (msg,) = run(tmp_path / name, [_service_edit(new)],
+                                 resolution(HIT_A, f"services.py:{LOAD_ITEM_RETURN}"))
+        assert "is a comment, blank or whitespace-only change, not a code change" in msg, name
+
+
+def test_a_context_line_of_a_changed_hunk_does_not_discharge_a_hit(tmp_path: Path) -> None:
+    """The line is inside the hunk and the graph relates it to the hit (same function chain):
+    before, that was enough. An unchanged line is not a fix."""
+    for line, label in ((LOAD_ITEM_RETURN - 1, "the def line above the change"),
+                        (LOAD_ITEM_RETURN + 4, "a line below the change")):
+        _res, _llm, (msg,) = run(tmp_path / label.split()[1], [EDIT_SERVICE],
+                                 resolution(HIT_A, f"services.py:{line}"))
+        assert "is an unchanged context line of a changed hunk, not a changed line" in msg, label
+        assert not accepted(msg)
+
+
+def test_the_real_code_edit_next_to_a_comment_is_still_accepted(tmp_path: Path) -> None:
+    edit = _service_edit("    # owner check\n    item = session.query(Item).get(item_id)\n"
+                         "    if item.owner_id != 1:\n        abort(403)\n    return item\n")
+    by = f"services.py:{LOAD_ITEM_RETURN + 2}"  # the new `if`
+    res, _llm, (msg,) = run(tmp_path, [edit], resolution(HIT_A, by))
+    assert accepted(msg), msg
+    assert res.finding_verdict == "fixed"
+    # citing the comment line of the same hunk is not
+    comment = f"services.py:{LOAD_ITEM_RETURN}"
+    _r, _l, (msg2,) = run(tmp_path / "c", [edit], resolution(HIT_A, comment))
+    assert "is a comment, blank or whitespace-only change" in msg2
+
+
+# --- the classifier on its own --------------------------------------------------------------
+
+DIFF = """\
+diff --git a/m.py b/m.py
+--- a/m.py
++++ b/m.py
+@@ -1,6 +1,8 @@
+ import os
++# a new comment
+ def f(x):
+-    return x
++    y = x + 1
++    return y
+ def g():
+     pass
+ def h():
+@@ -20,3 +22,3 @@
+ a = 1
+-b = 2  # old
++b = 2  # new
+ c = 3
+"""
+
+
+@pytest.mark.parametrize("path,line,kind", [
+    ("m.py", 2, "comment"),   # an added comment line
+    ("m.py", 4, "code"),      # added code
+    ("m.py", 5, "code"),
+    ("m.py", 1, "context"), ("m.py", 3, "context"), ("m.py", 7, "context"),
+    ("m.py", 23, "comment"),  # a changed trailing comment only
+    ("m.py", 22, "context"), ("m.py", 99, "none"), ("other.py", 4, "none"),
+])
+def test_changed_line_kind(path: str, line: int, kind: str) -> None:
+    from ares.blue.arms.v2_sweep import changed_line_kind
+
+    assert changed_line_kind(DIFF, path, line) == kind
+
+
+def test_a_deleted_line_of_code_counts_by_its_old_number_and_a_new_file_by_its_lines() -> None:
+    from ares.blue.arms.v2_sweep import changed_line_kind
+
+    gone = "--- a/s.py\n+++ b/s.py\n@@ -3,4 +3,2 @@\n a = 1\n b = 2\n-check(user)\n-return 1\n"
+    assert changed_line_kind(gone, "s.py", 5) == "code"  # old number of a removed line of code
+    # an old number that is also an unchanged line of the edited file is read as context
+    shifted = "--- a/s.py\n+++ b/s.py\n@@ -3,4 +3,3 @@\n a = 1\n-check(user)\n b = 2\n c = 3\n"
+    assert changed_line_kind(shifted, "s.py", 4) == "context"
+    new = "--- /dev/null\n+++ b/n.py\n@@ -0,0 +1,2 @@\n+def k():\n+    return 1\n"
+    assert changed_line_kind(new, "n.py", 2) == "code"
+    assert changed_line_kind(new, "n.py", 3) == "none"
+    removed = "--- a/d.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-x = 1\n-y = 2\n"
+    assert changed_line_kind(removed, "d.py", 1) == "code"
+    assert changed_line_kind("", "m.py", 1) == "none"

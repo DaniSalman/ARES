@@ -561,8 +561,12 @@ as an efficiency feature.
   but `safe` would claim a judgement nobody made.
 - **Verified `resolved_elsewhere`.** Frozen: the `by` must be a changed line
   "elsewhere in the diff" plus a free-text justification, which lets a model
-  discharge a same-bug hit by pointing at any change. v2: `by` must be (a) a line
-  inside a changed hunk of the current diff, in an existing file, AND (b) related
+  discharge a same-bug hit by pointing at any change. v2: `by` must be (a) a real
+  code change of the current diff, in an existing file (an added code line, or the old
+  number of a removed code line, in a hunk that changes code: a comment or blank line,
+  a whitespace-only or comment-only edit and an unchanged context line of the hunk do
+  not count; a number that is both a removed old line and an unchanged line of the
+  edited file reads as context), AND (b) related
   to the hit in the graph: the node enclosing the hit is the node enclosing `by`;
   or `by` lies in a node that the hit's route reaches along `calls`/`routes_to`
   edges (up to 3 steps from the hit's handler); or `by` lies in a `guard` node that
