@@ -208,13 +208,13 @@
 
 ## 4. Held-diff delivery and evaluator-side recording
 
-- [ ] 4.1 Add the limit-stop delivery in the v2 arms' shared finish (design §7):
+- [x] 4.1 Add the limit-stop delivery in the v2 arms' shared finish (design §7):
       workspace diff as it stands, `harness_notes` line `limit_stop: <kind>`, empty
       `final_report`, no verdict, no model or tool call, no select, revert or repair.
       Tests in `tests/blue/tools/test_limit_delivery.py` with `FakeLLM`: a time-limit
       stop with a held diff; with an empty workspace; mid-phase in the sweep; no
       budget text anywhere in the captured model messages; `loop.py` hash unchanged.
-- [ ] 4.2 Add the evaluator-side recorder in a new module under `src/ares/eval/blue/`
+- [x] 4.2 Add the evaluator-side recorder in a new module under `src/ares/eval/blue/`
       (additive, applied to every arm, no change to `RunRecord`): the per-run sidecar
       `v2_runstats.jsonl` (`model_s`, `tool_s`, `other_s`, model calls, cost under the
       pinned price, derived limit kind), the cost-ceiling watch (design §2.6) as a

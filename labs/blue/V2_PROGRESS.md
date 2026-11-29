@@ -58,6 +58,19 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
   unguarded_routes, siblings, outline), tests `test_graph_query_*.py`.
 - 3.12 `src/ares/blue/tools/repo_map.py`, `test_repo_map.py`.
 
+- 4.1 `src/ares/blue/arms/v2_common.py` (`v2_finish`, `limit_stop_kind`) and
+  `src/ares/eval/blue/v2_limits.py` (`derive_limit_kind`), `tests/blue/tools/test_limit_delivery.py`
+  (tests/blue/conftest.py now also puts tests/blue/arms on sys.path for `armkit`).
+- 4.2 `src/ares/eval/blue/v2_runstats.py` (recorder, `MeteredLLM`, `TimedSandbox`, sidecar
+  `v2_runstats.jsonl`, cost watch), default-off hook in `src/ares/eval/blue/run.py`
+  (`RunConfig.runstats`, 18 lines), `CostCeilingReached` added to `errors.CONTENT_TYPES`,
+  `tests/eval/blue/test_v2_runstats.py`. The baseline IS wrappable identically: through its
+  `settings["baseline_completion"]` injection point around `litellm.completion` (mini-swe-agent's
+  own `_query` differs only by a hint appended to an `AuthenticationError` message that is never
+  recorded), so the pinned module is untouched and the token-ceiling fallback is not needed.
+  Wiring of the `ares eval blue` CLI to `RunConfig.runstats` needs `src/ares/cli.py`: NOT done
+  (the other session owns it); needs a flag there, see blockers.
+
 ## Spend amendment (coordinator, from the user's DeepSeek balance of about 16 USD)
 
 Applied to the spec, `configs/blue/v2-study/budget.yaml` and the tests: per-run token ceiling
@@ -73,11 +86,15 @@ cases").
 
 ## Next
 
-3.x graph and locating tools, 4.x delivery and recorder, 5.x arms, 6.x evaluation
-plumbing.
+5.x arms, 6.x evaluation plumbing.
 
 ## Blockers and open items for the user
 
+- CLI hook (NOT done, `src/ares/cli.py` belongs to the other session): `ares eval blue` needs a
+  flag that builds `RunConfig(runstats=RunStatsConfig(max_cost_usd=<ceilings.yaml>))` and reads
+  `--budget configs/blue/v2-study/budget.yaml`; until then the study launcher (task 6.4, lives
+  outside the repository) must build the `RunConfig` itself. `--blue-config configs/blue/v2/`
+  already loads the v2 configs through `load_config`.
 - 0.3: the user has not yet confirmed the held-out register (default applies).
 - 0.4 (private): fresh-case supply count is the user's to report.
 - Tasks 7.x, 8.1, 9.x, 10.x, 11.1 need scored or LLM runs, a held gate or the fresh cases:

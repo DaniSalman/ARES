@@ -29,6 +29,9 @@ ERROR_KINDS: tuple[str, ...] = ("content", "infra", "config")
 
 CONTENT_TYPES = frozenset({
     "ContextWindowExceededError", "ContentPolicyViolationError", "ContentFilterError",
+    # the v2 study's evaluator-side per-run cost ceiling (ares.eval.blue.v2_runstats): a limit
+    # stop, scored on the held diff like any run, never retried and never a configuration error
+    "CostCeilingReached",
 })
 INFRA_TYPES = frozenset({
     "RateLimitError", "Timeout", "TimeoutError", "APITimeoutError", "ReadTimeout",

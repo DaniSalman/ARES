@@ -101,6 +101,7 @@ from ares.eval.blue.report import (
 from ares.eval.blue.sandbox import EgressSelfTest, Sandbox, sandbox_counts
 from ares.eval.blue.selfcheck import validate_cases
 from ares.eval.blue.trace import NormalizedTrace
+from ares.eval.blue.v2_runstats import RUNSTATS_FILE, RunStatsConfig, RunStatsRecorder
 from ares.scope import ScopeError
 from ares.tooling.runner import GuardedRunner, ToolResult
 
@@ -145,6 +146,10 @@ class RunConfig:
     # --spend-ledger / ARES_SPEND_LEDGER, default eval-out/spend.jsonl). The cap
     # applies to its total, across --out directories. None: this --out only.
     spend_ledger: Path | None = None
+    # The v2 study's evaluator-side recorder (ares.eval.blue.v2_runstats): the sidecar
+    # v2_runstats.jsonl and the per-run cost ceiling, for every arm alike. None (the default,
+    # and every earlier study): nothing is wrapped and nothing is written.
+    runstats: RunStatsConfig | None = None
 
 
 RETRY_BACKOFF_S = (30.0, 120.0)  # infrastructure model errors: retried twice
@@ -402,6 +407,10 @@ def run_eval(
     spend.spend_so_far(reserve_ledger, local_ledger, out_key)
     context = _settings(cfg, _arm_context(cfg, arm_context), scorable, executor, out_dir)
     context, boxes = _observed(context)
+    recorder = RunStatsRecorder(cfg.runstats, price.cost, out_dir / RUNSTATS_FILE) \
+        if cfg.runstats is not None else None
+    if recorder is not None:
+        context = recorder.instrument(context)
     arms = [get_arm(name, context) for name in cfg.arms]
     budget = cfg.budget if "retest" in cfg.tools else \
         cfg.budget.model_copy(update={"max_retest_calls": 0})
@@ -416,6 +425,7 @@ def run_eval(
     aborted: EvalAbortedError | None = None
     crash: BaseException | None = None
     scratch = Path(tempfile.mkdtemp(prefix="ares-blue-eval-", dir=executor.cfg.work_root))
+    last_stats: list[dict[str, Any]] = []  # the v2 sidecar row of the latest attempt
 
     def attempt(arm: Any, case: BlueCase, exposure: Exposure, ws: Path) -> RemediationResult:
         task = RemediationTask(
@@ -428,7 +438,12 @@ def run_eval(
         if current is not None:
             current.task = task
         try:
-            result: RemediationResult = arm.remediate(task)
+            if recorder is not None:
+                with recorder.measure() as meter:
+                    result: RemediationResult = arm.remediate(task)
+                last_stats[:] = [recorder.finish(meter, result, task.budget)]
+            else:
+                result = arm.remediate(task)
         finally:
             if current is not None:
                 current.task = None
@@ -517,6 +532,8 @@ def run_eval(
             "ranker_sandbox_write_denials": sum(c.protected_write_attempts for c in ranker),
             "ranker_sandbox_egress_denials": sum(c.scope_violation_attempts for c in ranker)}))
         _append_record(out_dir, records[-1])  # N10: on disk the moment it is scored
+        if recorder is not None and last_stats:
+            recorder.append(run_id, arm.name, last_stats[0])
         shutil.rmtree(dest, ignore_errors=True)
 
     try:
