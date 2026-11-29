@@ -515,7 +515,11 @@ def _brief(phase: Phase, allowed: list[str], state: PhasedRun, number: int) -> s
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _LINE_COMMENT = re.compile(r"^(?:#|//|/\*|\*(?:\s|/|$)|\*/|--(?:\s|$)|<!--|\"\"\"|\'\'\')")
-_TRAILING_COMMENT = re.compile(r"\s+(?:#|//)\s.*$")
+# a trailing comment starts at ``#``, ``//`` or ``/*`` after whitespace; no space is needed after
+# the marker (``x = 1  #fix`` is a comment). A ``#``/``//`` inside a string literal after a space
+# (``"Order #5"``) is read as a comment too, so an edit of only such a string is refused rather
+# than accepted: the safe direction for a verifier.
+_TRAILING_COMMENT = re.compile(r"\s+(?:#|//|/\*).*$")
 
 
 def _code_of(text: str) -> str:
@@ -569,8 +573,10 @@ def changed_line_kind(diff: str, path: str, line: int) -> str:
     for h in hunks:
         if path not in h["paths"]:
             continue
-        no_code_change = sorted(c for t in h["added"].values() if (c := _code_of(t))) == sorted(
-            c for t in h["removed"].values() if (c := _code_of(t)))
+        # the code of the removed and the added lines IN ORDER: reordering two statements
+        # (an authorization before a load) is a code change, so no sorting
+        no_code_change = [c for t in h["added"].values() if (c := _code_of(t))] == [
+            c for t in h["removed"].values() if (c := _code_of(t))]
         if line in h["added"]:
             return "comment" if no_code_change or not _code_of(h["added"][line]) else "code"
         if line in h["context"]:

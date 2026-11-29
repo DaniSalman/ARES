@@ -351,3 +351,34 @@ def test_a_deleted_line_of_code_counts_by_its_old_number_and_a_new_file_by_its_l
     removed = "--- a/d.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-x = 1\n-y = 2\n"
     assert changed_line_kind(removed, "d.py", 1) == "code"
     assert changed_line_kind("", "m.py", 1) == "none"
+
+
+# --- QA round 2 (2026-11-29): reordering, an unspaced trailing comment ----------------------
+
+
+def _kind(body: str, line: int) -> str:
+    from ares.blue.arms.v2_sweep import changed_line_kind
+
+    n_old = sum(1 for ln in body.splitlines() if ln[:1] in " -")
+    n_new = sum(1 for ln in body.splitlines() if ln[:1] in " +")
+    return changed_line_kind(
+        f"--- a/app.py\n+++ b/app.py\n@@ -1,{n_old} +1,{n_new} @@\n{body}\n", "app.py", line)
+
+
+def test_moving_an_authorization_before_the_load_is_a_code_change() -> None:
+    """The same lines in another order are not "no code change": order is the fix."""
+    body = "-    item = load(item_id)\n-    authorize(user, item_id)\n" \
+           "+    authorize(user, item_id)\n+    item = load(item_id)\n y = 2"
+    assert _kind(body, 1) == "code"
+
+
+@pytest.mark.parametrize("tail", ["  #fix", " #fix", "  // fix", "  //fix", "  /* fix */"])
+def test_a_trailing_comment_with_no_space_after_the_marker_is_not_a_code_change(
+        tail: str) -> None:
+    body = f" def f():\n-    return doc\n+    return doc{tail}\n y = 2"
+    assert _kind(body, 2) == "comment"
+
+
+def test_a_url_in_a_string_is_not_a_trailing_comment() -> None:
+    body = ' def f():\n-    u = "http://a.example/x"\n+    u = "http://b.example/x"\n y = 2'
+    assert _kind(body, 2) == "code"
