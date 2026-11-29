@@ -111,3 +111,40 @@ def test_a_class_and_a_method_that_span_lines_are_read(tmp_path: Path) -> None:
 def test_an_unindexed_language_gets_no_nodes(tmp_path: Path) -> None:
     g = build_graph(graph_ctx(tmp_path, {"main.go": "func Handler() {}\n"}), "regex").graph
     assert not g.nodes and g.not_indexed == {"go": 1}
+
+
+# --- a bound on the lexical cost (QA, 2026-11-29) --------------------------------------------
+
+
+def test_minified_and_oversized_files_are_not_read_lexically_and_the_build_stays_fast(
+        tmp_path: Path) -> None:
+    """Measured without tree-sitter: an 89 KB minified jQuery took 14 s and a 283 KB one more than
+    100 s in the regex extractor, a 546 KB UMD library 66 s (0.1 to 0.6 s with tree-sitter). A
+    build that reads a vendored bundle must not spend the run's wall time on it: the file is
+    listed as unparsed, its neighbours are read, and the digest stays a function of the files."""
+    import time
+
+    minified = "!function(a){" + "".join(
+        f"var f{i}=function(x){{return g{i}(x,h{i%9}(x))}};" for i in range(2500)) + "}(window);"
+    big = "".join(f"function f{i}(x) {{\n  return g{i}(x);\n}}\n" for i in range(6000))
+    assert len(minified) > 100_000 and "\n" not in minified and len(big) > 120_000
+    files = {"static/jquery.min.js": minified, "static/lib.js": big,
+             "app.js": "app.get('/a', handler);\nfunction handler(req, res) { return 1; }\n"}
+    start = time.monotonic()
+    cg = build_graph(graph_ctx(tmp_path, files), "regex")
+    assert time.monotonic() - start < 5.0
+    g = cg.graph
+    js = g.langs["javascript"]
+    assert g.status == "ok" and (js.seen, js.parsed) == (3, 1)
+    assert "(1/3 files)" in cg.header()
+    assert {n.path for n in g.nodes.values()} == {"app.js"}
+    assert any(n.name == "handler" for n in g.nodes.values())
+    again = build_graph(graph_ctx(tmp_path / "again", files), "regex").graph
+    assert again.digest() == g.digest()
+
+
+def test_ordinary_source_with_long_but_normal_lines_is_still_read(tmp_path: Path) -> None:
+    line = "var s = '" + "x" * 400 + "';"
+    files = {"a.js": f"{line}\nfunction ok() {{ return 1; }}\n"}
+    g = build_graph(graph_ctx(tmp_path, files), "regex").graph
+    assert g.langs["javascript"].parsed == 1 and any(n.name == "ok" for n in g.nodes.values())

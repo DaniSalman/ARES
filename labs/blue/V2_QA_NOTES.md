@@ -13,7 +13,26 @@ Local only: no model, no push. Live checks ran in the sandbox images with `--net
    differing only in Python indentation had one signature (a re-indented retry was answered
    "Same failure ... nothing has changed"). Indentation is now kept.
 
+3. MEDIUM-HIGH. The regex (lexical) extractor is super-linear and the 20 s build cap is only
+   checked between files. Measured without tree-sitter: 89 KB minified jQuery 14 s, 546 KB
+   lodash 66 s, 283 KB forge.min.js over 100 s, 560 KB axe.min.js 90 s (0.1 to 0.6 s with
+   tree-sitter). Vendored bundles are common in the target apps. `extract_file` now lists a file
+   as unparsed instead of reading it lexically when it exceeds 120,000 characters or has a line
+   over 1,000 characters (a pure function of the content, so the digest is unchanged in kind).
+   Tests in `tests/blue/tools/test_code_graph_lexical.py`.
+
 ## Open (not fixed, design decisions)
+
+- HIGH (environment). The main `.venv` does NOT have the `graph` extra (tree-sitter): there,
+  `graph_extractor: auto` falls back to the regex extractor for every non-Python language, which
+  finds different structure and is slow on large files. Nothing in `v2_preflight`, the freeze or
+  the pre-registration pins checks it; the diagnostics note records the extractor per run only
+  after the fact. Install `pip install -e ".[graph]"` (pinned) in the run environment and add a
+  preflight check, or pin `graph_extractor` in the amendment. With the extra: `tests/blue` 1002
+  passed, no skips; without it all pass with 4 skips.
+- LOW. Python files with thousands of routes in ONE file are quadratic (5000 routes, 266 KB:
+  30 s; 2000 routes: 5 s); multi-file scaling is fine (1200 files, 31k nodes: 11.5 s). Not
+  bounded; realistic apps are far below.
 
 - MEDIUM. The repeat guard never fires on `cmd | tail -N` / `cmd | head -N`: bash returns the
   last stage's status (0). Live: `dotnet build 2>&1 | tail -5` twice ran twice (6 s each).

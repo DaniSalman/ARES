@@ -112,9 +112,25 @@ def config_keys(name: str, text: str) -> list[tuple[str, int]]:
     return keys[:MAX_CONFIG_KEYS]
 
 
+# The lexical extractor is super-linear in the size and nesting of a file (measured, QA
+# 2026-11-29: a 546 KB UMD library took 66 s, an 89 KB minified jQuery 14 s and a 283 KB one
+# more than 100 s, against 0.1 to 0.6 s for tree-sitter), and the 20 s wall cap of a build is only
+# checked between files. So it does not read a file past these bounds: the file is listed as
+# unparsed (the header's "n/m files"), which is what the spec asks for a file that times out.
+# The bounds are on the content, so the graph stays a pure function of the files.
+LEXICAL_MAX_CHARS = 120_000
+LEXICAL_MAX_LINE = 1_000  # minified or generated code is one very long line
+
+
+def _too_costly_for_lexical(text: str) -> bool:
+    return len(text) > LEXICAL_MAX_CHARS or max(map(len, text.split("\n")), default=0) \
+        > LEXICAL_MAX_LINE
+
+
 def extract_file(rel: str, text: str, lang: str, mode: str) -> FilePart:
     """The part of one file: tree-sitter or ``ast`` when it parses, the lexical extractor
-    otherwise; a file neither can read is an empty, unparsed part."""
+    otherwise; a file neither can read (or the lexical extractor would take too long on) is an
+    empty, unparsed part."""
     if lang == "python":
         with contextlib.suppress(Exception):  # SyntaxError, RecursionError...: degrade
             return build_part(extract_python.collect(text, rel), lexical=False, extractor="ast")
@@ -124,6 +140,8 @@ def extract_file(rel: str, text: str, lang: str, mode: str) -> FilePart:
 
             return build_part(ts_collect.collect(lang, text, rel), lexical=False,
                               extractor="tree-sitter")
+    if _too_costly_for_lexical(text):
+        return FilePart(rel, lang, "regex", parsed=False)
     try:
         lexical_facts = extract_lexical.collect(lang, text, rel)
         part = build_part(lexical_facts, lexical=True, extractor="regex")
