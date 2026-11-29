@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from bluefakes import calls
-from v2kit import FIX_FILE, make_deps, siblings_task
+from v2kit import FIX_FILE, make_deps, siblings_task, v2cfg
 from v2kit import SUBMIT as SUBMIT_V2
 
 from ares.blue.arms.v2 import V2Arm
@@ -242,7 +242,7 @@ def test_the_v2_arm_shows_the_model_compacted_history_and_still_delivers_the_dif
         tmp_path: Path) -> None:
     task, _ = siblings_task(tmp_path)
     llm = FakeLLM([*_reads(14), calls(FIX_FILE), calls(SUBMIT_V2)])
-    res = V2Arm(make_deps(llm, tmp_path)).remediate(task)
+    res = V2Arm(make_deps(llm, tmp_path), v2cfg()).remediate(task)
     assert res.final_report == "owner check added" and "owner_id != current_user.id" in res.diff
     last = llm.calls[-1][0]
     tools = [m["content"] for m in last if m["role"] == "tool"]
@@ -257,7 +257,7 @@ def test_the_v2_arm_shows_the_model_compacted_history_and_still_delivers_the_dif
 def test_compaction_off_shows_the_whole_history(tmp_path: Path) -> None:
     task, _ = siblings_task(tmp_path)
     llm = FakeLLM([*_reads(14), calls(SUBMIT_V2)])
-    cfg = V2Config.model_validate({"arm": "ares-blue-v2", "compaction": False})
+    cfg = v2cfg(compaction=False)
     V2Arm(make_deps(llm, tmp_path), cfg).remediate(task)
     tools = [m["content"] for m in llm.calls[-1][0] if m["role"] == "tool"]
     assert not any("[ARES context:" in t for t in tools)
@@ -271,7 +271,7 @@ def test_the_sweep_arm_keeps_the_phase_briefs_and_the_plan_whole(tmp_path: Path)
     done = ("finish_sweep", {"triage": [entry(65, "same-bug"), entry(10, "safe")]})
     llm = FakeLLM([calls(ANALYZE), calls(sib), *_reads(12), calls(done), calls(FIX_FILE),
                    calls("finish_patch"), calls(SUBMIT_REPORT)])
-    V2SweepArm(make_deps(llm, tmp_path)).remediate(task)
+    V2SweepArm(make_deps(llm, tmp_path), v2cfg("ares-blue-v2-sweep")).remediate(task)
     last = llm.calls[-1][0]
     users = [m["content"] for m in last if m["role"] == "user"]
     assert sum("Phase " in u for u in users) == 4  # all four briefs, whole
@@ -287,7 +287,7 @@ def test_the_run_meter_and_the_trace_are_unchanged_by_compaction(tmp_path: Path)
     changes only what is forwarded."""
     task, _ = siblings_task(tmp_path)
     llm = FakeLLM([*_reads(10), calls(SUBMIT_V2)])
-    res = V2Arm(make_deps(llm, tmp_path)).remediate(task)
+    res = V2Arm(make_deps(llm, tmp_path), v2cfg()).remediate(task)
     assert res.usage.tool_calls == 11 and res.usage.llm_calls == 11
 
 

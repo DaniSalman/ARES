@@ -21,6 +21,7 @@ from v2kit import (
     siblings_task,
     tool_results,
     triage,
+    v2cfg,
 )
 
 from ares.blue.arms.v2_sweep import V2SweepArm
@@ -32,7 +33,7 @@ from ares.eval.blue.protocol import BlueSystem
 def _run(tmp: Path, script: list[Any], config: V2Config | None = None, **kw: Any):  # type: ignore[no-untyped-def]
     task, original = siblings_task(tmp)
     llm = FakeLLM(script)
-    arm = V2SweepArm(make_deps(llm, tmp), config)
+    arm = V2SweepArm(make_deps(llm, tmp), config or v2cfg("ares-blue-v2-sweep"))
     return arm.remediate(task), llm, task
 
 

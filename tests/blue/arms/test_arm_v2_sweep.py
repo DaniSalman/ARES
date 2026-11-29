@@ -24,6 +24,7 @@ from v2kit import (
     siblings_task,
     tool_results,
     triage,
+    v2cfg,
 )
 
 from ares.blue.arms.v2_sweep import V2SweepArm
@@ -44,7 +45,7 @@ BUDGET_TALK = (r"budget|reserve|limit|remaining|calls? (left|remain)|tokens? (le
 
 
 def _arm(llm: FakeLLM, tmp: Path, **kw: Any) -> V2SweepArm:
-    return V2SweepArm(make_deps(llm, tmp, **kw))
+    return V2SweepArm(make_deps(llm, tmp, **kw), v2cfg("ares-blue-v2-sweep"))
 
 
 def _diag(res) -> dict:  # type: ignore[no-untyped-def,type-arg]
@@ -134,7 +135,8 @@ def test_a_code_change_made_in_verify_is_reverted_and_points_to_back_to_patch(
 
     from dataclasses import replace
 
-    res = V2SweepArm(replace(deps, sandbox_for=sandbox_for)).remediate(task)
+    res = V2SweepArm(replace(deps, sandbox_for=sandbox_for),
+                     v2cfg("ares-blue-v2-sweep")).remediate(task)
     shell = tool_results(llm)[5]
     assert "changed code file(s) routes.py" in shell and "back_to_patch" in shell
     assert "# sneaky" not in (task.workspace / "routes.py").read_text()

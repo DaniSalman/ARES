@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from bluefakes import calls, say
-from v2kit import SUBMIT_REPORT, custom_task, entry, line_of, make_deps
+from v2kit import SUBMIT_REPORT, custom_task, entry, line_of, make_deps, v2cfg
 
 from ares.blue.arms.v2_sweep import V2SweepArm
 from ares.blue.config import V2Config
@@ -112,7 +112,7 @@ def run(tmp: Path, edits: list[Any], patch_args: dict[str, Any], *, triage_hits:
     llm = FakeLLM([calls(ANALYZE_ROUTES), calls(QUERY), calls(("finish_sweep", tri)),
                    *[calls(e) for e in edits], calls(("finish_patch", patch_args)),
                    calls(SUBMIT_REPORT), say(), say(), say()])
-    res = V2SweepArm(make_deps(llm, tmp), cfg).remediate(task)
+    res = V2SweepArm(make_deps(llm, tmp), cfg or v2cfg("ares-blue-v2-sweep")).remediate(task)
     patch_result = next(m for m in llm.calls[-1][0] if m["role"] == "tool"
                         and m["name"] == "finish_patch")["content"]
     return res, llm, [patch_result]
@@ -200,7 +200,7 @@ def test_an_unindexed_language_is_refused_with_the_alternatives(tmp_path: Path) 
                    calls(EDIT_SERVICE),
                    calls(("finish_patch", resolution(legacy_hit, BY_SERVICE, "legacy.rb"))),
                    say(), say(), say()])
-    V2SweepArm(make_deps(llm, tmp_path)).remediate(task)
+    V2SweepArm(make_deps(llm, tmp_path), v2cfg("ares-blue-v2-sweep")).remediate(task)
     msg = next(m for m in llm.calls[-1][0] if m["role"] == "tool"
                and m["name"] == "finish_patch")["content"]
     assert "condition (b) cannot be verified: the language of legacy.rb is not indexed" in msg

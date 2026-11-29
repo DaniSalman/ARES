@@ -158,6 +158,7 @@ class V2Config(BaseModel):
     # round-2 tuning: the finish step in front of ``submit`` (new test files stripped, skip
     # markers refused: tamper); see ares.blue.tools.finish_v2
     finish_step: bool = True
+    variant_probes: int = Field(2, ge=0, le=5)  # own probe runs required before submit (0: off)
 
     @model_validator(mode="before")
     @classmethod

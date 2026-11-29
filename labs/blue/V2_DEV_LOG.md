@@ -216,3 +216,28 @@ no run has used them, so no round block is written and the round count is still 
   `check_tamper`-clean; `tests/blue/test_prompts_v2.py` pins the new text.
 - Cost. A new test file the agent wrote in the repository is no longer part of the delivered diff, so the arms no longer
   emit tests in the repository (`emitted_tests` metrics for the v2 arms will be empty; the secondary metric is not a gate).
+
+### T2.4 Variant left open: fix the class at the sink, then attack the fix with probes of your own
+
+- Change. (a) The v2 role prompt (`ROLE_V2`) says: fix the vulnerability CLASS at the sink, not the reported payload
+  (parameterize the query, authorize by owner, canonicalize the path and check it against the allowed root, encode the
+  output, validate the type at the boundary); a filter or check that matches only the report's example (its string, encoding,
+  parameter name, route or role) leaves a variant open and is not a fix; and before submitting, write at least two probe
+  scripts of your own in the scratch directory, each reaching the sink through a differently shaped input than the
+  report's example, run them against the patched code, fix what gets through, and say in `final_report` what each showed.
+  (b) The sweep arm's Patch phase goal carries the class rule and its Verify phase goal requires the two probes and sends a
+  probe that gets through back to Patch (once, as before). (c) `submit` of both v2 arms (`variant_probes: 2`, the finish step
+  of T2.3) is refused ONCE, with the reminder, until two commands of the agent's own that RUN code (`guard.runs_code`:
+  an interpreter or runner such as `python3`, `node`, `curl`, `pytest`; a command that only reads or writes a script does not count)
+  ran since its last edit or write; probes before the last edit do not count; a guard answer is not a run; the second `submit`
+  goes through. A run that ends at a limit is never held to it (hands-off delivery). The check is off when the guard is off.
+- Why. `variant_open` is the commonest failing stage of every arm.
+- Evidence. In round 1, `variant_open` was the only failing stage of 8 of the 13 non-strict `ares-blue-v2-sweep` runs
+  (12 of the 27 runs had an open variant): the sweep found same-bug sites but the patch was a narrower input check, a symptom
+  fix, not the invariant. Of the 54 v2 runs, the agent's own shell commands that run code after the last edit were not
+  required by anything. Tests: `tests/blue/test_variant_probes.py` (classification, counting, once-only refusal, both arms,
+  the prompt and phase text).
+- Cost. One refused `submit` (one charged call) in a run that submits without probes; two to three extra shell calls per
+  run when the agent complies. Not measured yet; round 2 will show it in tool calls and time.
+- Housekeeping. `labs/blue/tools/v2_freeze.py` scripted runs now include the two probes so the frozen-quantity
+  recomputation still completes; arm tests use `v2kit.v2cfg` (probes off) except where the rule is tested.

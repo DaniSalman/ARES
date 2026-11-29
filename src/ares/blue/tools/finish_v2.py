@@ -1,4 +1,4 @@
-"""The v2 finish step: what ``submit`` checks before it ends a run (round-2 tuning, item 3).
+"""The v2 finish step: what ``submit`` checks before it ends a run (round-2 tuning, items 3, 4).
 
 Round 1: two ``ares-blue-v2`` runs on P2 were scored ``tamper`` because their diff added a
 regression test file to the repository containing ``pytest.importorskip(...)``, which the
@@ -14,11 +14,15 @@ diff the harness will deliver and:
 - REFUSES while the diff holds anything else the tamper rule would flag and the finish step
   must not repair: a new non-test file that skips or alters test collection, a skip marker
   added to an existing test, a deleted test, a protected path changed. It names the file and
-  the reason, so the agent can remove it or revert it.
+  the reason, so the agent can remove it or revert it;
+- (item 4) REFUSES ONCE when fewer than ``probes`` commands that run code ran since the last
+  edit: a fix must be attacked with the agent's own variant probes (inputs shaped differently
+  from the report's example, written under /tmp) before it is submitted.
 
-A refusal is an ordinary tool error, charged as a call; the loop goes on. It fires a bounded
-number of times (:data:`MAX_REFUSALS`), so the run can always end: after that ``submit`` goes
-through with the diff as it stands and the evaluator scores it as it is. The step reads the
+A refusal is an ordinary tool error, charged as a call; the loop goes on. Each kind fires a
+bounded number of times (:data:`MAX_REFUSALS` for the diff checks, once for the probes), so the
+run can always end: after that ``submit`` goes through with the diff as it stands and the
+evaluator scores it as it is. The step reads the
 workspace and writes only the stripped files; it never reads an oracle, a retest result or
 case information, and on any internal error ``submit`` runs unchanged.
 """
@@ -32,6 +36,7 @@ from pydantic import BaseModel
 
 from ares.blue.loop import BlueTool, ToolError, ToolOutput
 from ares.blue.tools.base import ToolContext
+from ares.blue.tools.guard import Guard
 from ares.blue.tools.submit import SubmitArgs, workspace_diff
 from ares.blue.tools.v2_diag import V2Diagnostics
 from ares.eval.blue import safefs
@@ -46,6 +51,7 @@ SHOWN = 6  # paths named in one message
 @dataclass
 class FinishState:
     refusals: int = 0
+    probe_refused: bool = False
     stripped: list[str] = field(default_factory=list)
 
 
@@ -94,6 +100,7 @@ def strip_files(ctx: ToolContext, strip: list[FilePatch], diag: V2Diagnostics) -
 
 
 def v2_submit_tool(ctx: ToolContext, tool: BlueTool, *, diag: V2Diagnostics,
+                   guard: Guard | None = None, probes: int = 2,
                    state: FinishState | None = None) -> BlueTool:
     """``tool`` (the frozen ``submit``) with the v2 finish step in front of it."""
     inner = tool.fn
@@ -133,7 +140,11 @@ def v2_submit_tool(ctx: ToolContext, tool: BlueTool, *, diag: V2Diagnostics,
         refuse = bool(problems) and state.refusals < MAX_REFUSALS
         if refuse:
             state.refusals += 1
-        if refuse:
+        probe_note = _probe_problem(guard, probes, state) if not refuse else None
+        if probe_note is not None:
+            problems.append(probe_note)
+            diag.finish["probe_refusals"] += 1
+        if refuse or probe_note is not None:
             diag.finish["refusals"] += 1
             raise ToolError("refused: submit is not accepted yet. " + "; ".join(problems)
                             + ". Call submit again once this is done.")
@@ -141,3 +152,20 @@ def v2_submit_tool(ctx: ToolContext, tool: BlueTool, *, diag: V2Diagnostics,
 
     return replace(tool, fn=run)
 
+
+def _probe_problem(guard: Guard | None, probes: int, state: FinishState) -> str | None:
+    """The one-time reminder to attack the fix with the agent's own variant probes."""
+    if guard is None or probes <= 0 or state.probe_refused:
+        return None
+    ran = guard.probes_since_edit
+    if ran >= probes:
+        return None
+    state.probe_refused = True
+    return (
+        f"only {ran} command(s) of yours that run code ran since your last edit; before you "
+        f"submit, write at least {probes} variant probes of your own in a scratch directory "
+        f"outside the repository (for example {SCRATCH_HINT}/) and run them against the "
+        "patched code: the same flaw reached through a differently shaped input (another "
+        "encoding, spelling, parameter, role, sibling route or path form) than the report's "
+        "example, because a fix that stops only the reported input is not a fix. Fix what "
+        "they break, and put what they showed in final_report")

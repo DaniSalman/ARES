@@ -368,6 +368,27 @@ def writes_files(cmd: str) -> bool:
         return True
 
 
+_RUNNERS = re.compile(
+    r"^(python[\d.]*|node(js)?|deno|bun|bash|sh|zsh|php|ruby|perl|go|dotnet|java|cargo|npx|npm|"
+    r"pytest|py\.test|curl|http|nc|ncat|flask|uvicorn|gunicorn|make)$")
+
+
+def runs_code(cmd: str) -> bool:
+    """True when ``cmd`` is not read-only and one of its stages starts an interpreter or a
+    runner (``python3 /tmp/probe.py``, ``curl``, ``node``, ``pytest``): a command that RUNS
+    something, as opposed to one that only writes a file or lists a directory. The finish step
+    counts these as the agent's own probes."""
+    try:
+        if is_read_only(cmd):
+            return False
+        parsed = parse_shell(cmd)
+        return any(
+            _RUNNERS.match(os.path.basename(ws[0])) is not None
+            for stage in parsed.stages if (ws := _strip_prefix(stage)))
+    except Exception:  # noqa: BLE001 - a classifier bug must read as "not a probe"
+        return False
+
+
 def _stage_read_only(words: list[str]) -> bool:
     ws = _strip_prefix(words)
     if not ws:
@@ -693,6 +714,7 @@ class Guard:
         self.repeat_limit = repeat_limit
         self.epoch = 0
         self._scratch = 0  # commands that may have written a file the fingerprint cannot see
+        self.probes_since_edit = 0  # commands that ran code since the last edit (the finish step)
         self._tree = TreeHasher(ctx.workspace)
         self._baseline: str | None = self._tree.digest()  # the files as the run starts
         self._seen: dict[tuple[str, str], _Seen] = {}
@@ -713,6 +735,7 @@ class Guard:
         closed by a signature that depends on the project (a package, a target) runs again
         once; the failure counts stay, so the same signature closes it again at once."""
         self.epoch += 1
+        self.probes_since_edit = 0  # the fix changed: earlier probes did not attack this one
         self._baseline = self._tree.digest()  # this change is counted: do not count it twice
         for fam in [f for f, c in self._closed.items() if c.reopen]:
             del self._closed[fam]
@@ -790,6 +813,8 @@ class Guard:
         under the epoch (identical results in one epoch are counted), and count failures per
         (family, environment signature)."""
         before, scratch = self.epoch, self._scratch  # as the call started (``check`` synced)
+        if tool == "shell" and runs_code(command):
+            self.probes_since_edit += 1
         changed = self.sync_epoch()  # a file this very call changed
         no = self.call_no
         # a read-only command (``grep x log | head``, ``cat build.log | tail``) shows text, it does

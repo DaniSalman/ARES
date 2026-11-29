@@ -141,7 +141,9 @@ def open_v2_run(
             guard = Guard(ctx, diag, family_threshold=config.family_threshold)
             tools = noop_guard_edit_tools(ctx, guard_exec_tools(ctx, tools, guard), guard)
         if config.finish_step and SUBMIT in tools:
-            tools[SUBMIT] = replace(v2_submit_tool(ctx, tools[SUBMIT], diag=diag), context=ctx)
+            tools[SUBMIT] = replace(v2_submit_tool(
+                ctx, tools[SUBMIT], diag=diag, guard=guard, probes=config.variant_probes),
+                context=ctx)
         tools["read_many"] = replace(
             read_many_tool(ctx, max_items=config.read_many_max_items, diag=diag), context=ctx)
         graph: CodeGraph | None = None

@@ -19,6 +19,7 @@ from v2kit import (
     make_deps,
     siblings_task,
     tool_results,
+    v2cfg,
 )
 from v2kit import SUBMIT as SUBMIT_V2
 
@@ -36,7 +37,7 @@ BUDGET_TALK = (r"budget|reserve|limit|remaining|calls? (left|remain)|tokens? (le
 
 
 def _arm(llm: FakeLLM, tmp: Path, config: V2Config | None = None, **kw) -> V2Arm:  # type: ignore[no-untyped-def]
-    return V2Arm(make_deps(llm, tmp, **kw), config)
+    return V2Arm(make_deps(llm, tmp, **kw), config or v2cfg())
 
 
 def _diag(result) -> dict:  # type: ignore[no-untyped-def,type-arg]
@@ -175,7 +176,7 @@ def test_an_unavailable_graph_is_reported_and_the_arm_still_runs(
 
 def test_the_repo_map_is_in_the_first_message_only_when_the_switch_is_on(
         tmp_path: Path) -> None:
-    on = V2Config.model_validate({"arm": "ares-blue-v2", "repo_map": True})
+    on = v2cfg(repo_map=True)
     task, _ = siblings_task(tmp_path / "a")
     llm = FakeLLM([calls(SUBMIT_V2)])
     res = _arm(llm, tmp_path / "a", on).remediate(task)
@@ -184,7 +185,7 @@ def test_the_repo_map_is_in_the_first_message_only_when_the_switch_is_on(
     assert "-> update_file" in first and _diag(res)["repo_map"] is True
     task2, _ = siblings_task(tmp_path / "b")
     llm2 = FakeLLM([calls(SUBMIT_V2)])
-    res2 = _arm(llm2, tmp_path / "b").remediate(task2)
+    res2 = _arm(llm2, tmp_path / "b", v2cfg(repo_map=False)).remediate(task2)
     assert "Repo map" not in llm2.calls[0][0][1]["content"] and _diag(res2)["repo_map"] is False
     assert REPORT in llm2.calls[0][0][1]["content"]
 

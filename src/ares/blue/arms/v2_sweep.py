@@ -183,14 +183,22 @@ V2_PHASES: dict[str, Phase] = {p.name: p for p in (
     Phase("patch", "Patch",
           ("read", "read_many", "search", "graph_query", "edit", "write"), (FINISH_PATCH,),
           "Fix the root cause everywhere it occurs, without changing behaviour a legitimate "
-          "caller relies on. If no change is right, call finish_patch with no_change_reason "
+          "caller relies on. Fix the vulnerability class at the sink (parameterize the query, "
+          "authorize by owner, canonicalize the path and check it against the allowed root), "
+          "not the reported payload: a check that matches only the report's example leaves a "
+          "variant open. If no change is right, call finish_patch with no_change_reason "
           "instead."),
     Phase("verify", "Verify and Report",
           ("read", "read_many", "search", "shell", "run_tests", "retest"),
           (SUBMIT, BACK_TO_PATCH),
-          "Check the patch: run the tests (and retest, if offered). If it is wrong, go back to "
-          "Patch with the reason (once). When it is verified, submit your structured report, "
-          "with what you ran and what it showed in final_report."),
+          "Check the patch: run the tests (and retest, if offered). Then attack your own fix: "
+          "write at least two probe scripts of your own in a scratch directory outside the "
+          "repository (/tmp/verify/), each reaching the sink through a differently shaped input "
+          "than the report's example (another encoding or spelling, parameter, role, sibling "
+          "route or path form), and run them against the patched code. If a probe gets through, "
+          "or the fix only stops the reported input, go back to Patch with the reason (once). "
+          "When it is verified, submit your structured report, with what you ran and what each "
+          "probe showed in final_report."),
 )}
 
 

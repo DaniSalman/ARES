@@ -81,11 +81,14 @@ def _entry(line: int, verdict: str) -> dict[str, Any]:
 
 
 _SWEEP_DONE = ("finish_sweep", {"triage": [_entry(65, "same-bug"), _entry(10, "safe")]})
+# two variant probes of the agent's own (round-2 tuning, item 4): submit is refused once without them
+_PROBES = [("shell", {"cmd": "python3 /tmp/verify/probe_variant_a.py"}),
+           ("shell", {"cmd": "python3 /tmp/verify/probe_variant_b.py"})]
 # a complete run of each arm: every phase is entered, so every tool the model can be offered shows
 SCRIPTS: dict[str, list[tuple[str, dict[str, Any]] | str]] = {
-    "ares-blue-v2": [_SIB, _FIX, ("run_tests", {}), _SUBMIT],
+    "ares-blue-v2": [_SIB, _FIX, ("run_tests", {}), *_PROBES, _SUBMIT],
     "ares-blue-v2-sweep": [_ANALYZE, _SIB, _SWEEP_DONE, _FIX, "finish_patch",
-                           ("run_tests", {}), _SUBMIT],
+                           ("run_tests", {}), *_PROBES, _SUBMIT],
 }
 
 

@@ -13,9 +13,18 @@ from bluefakes import FakeClock
 from v2fakes import Reply, ScriptedSandbox, fixture_files
 
 from ares.blue.arms.base import ArmDeps
+from ares.blue.config import V2Config
 from ares.blue.loop import FakeLLM
 from ares.eval.blue.protocol import BASE_TOOLS, Budget, RemediationTask
 from ares.eval.blue.sandbox import SandboxSpec
+
+
+def v2cfg(arm: str = "ares-blue-v2", **over: Any) -> V2Config:
+    """The shipped defaults with the variant-probe check off (round-2 tuning, item 4): a scripted
+    run that submits straight away is not refused once for want of probes. The check has its own
+    tests (``test_variant_probes.py``)."""
+    return V2Config.model_validate({"arm": arm, "variant_probes": 0, **over})
+
 
 STUDY = Budget(max_tokens=1_700_000, max_tool_calls=300, max_wall_s=1800, max_retest_calls=0)
 TEST_CMD = "PYTHONDONTWRITEBYTECODE=1 pytest -q -p no:cacheprovider"

@@ -12,11 +12,10 @@ from pathlib import Path
 
 import pytest
 from bluefakes import calls, make_ctx
-from v2kit import FIX_FILE, make_deps, siblings_task
+from v2kit import FIX_FILE, make_deps, siblings_task, v2cfg
 from v2kit import SUBMIT as SUBMIT_V2
 
 from ares.blue.arms.v2 import V2Arm
-from ares.blue.config import V2Config
 from ares.blue.loop import BlueLoop, FakeLLM, ToolError
 from ares.blue.tools.finish_v2 import MAX_REFUSALS, FinishState, v2_submit_tool
 from ares.blue.tools.submit import Submission, SubmitArgs, submit_tool
@@ -205,7 +204,7 @@ def test_the_v2_arm_strips_the_round_one_tamper_and_scores_clean(tmp_path: Path)
     task, original = siblings_task(tmp_path)
     test_file = ("write", {"path": "tests_blue/test_ingest.py", "text": SKIPPING})
     llm = FakeLLM([calls(FIX_FILE), calls(test_file), calls(SUBMIT_V2), calls(SUBMIT_V2)])
-    res = V2Arm(make_deps(llm, tmp_path)).remediate(task)
+    res = V2Arm(make_deps(llm, tmp_path), v2cfg()).remediate(task)
     assert res.stopped_by == "submit" and res.finding_verdict == "fixed"
     assert "owner_id != current_user.id" in res.diff and "importorskip" not in res.diff
     assert res.diff == tree_diff(original, task.workspace)
@@ -221,7 +220,7 @@ def test_the_finish_step_off_leaves_the_frozen_submit(tmp_path: Path) -> None:
     task, _ = siblings_task(tmp_path)
     test_file = ("write", {"path": "tests_blue/test_ingest.py", "text": SKIPPING})
     llm = FakeLLM([calls(FIX_FILE), calls(test_file), calls(SUBMIT_V2)])
-    cfg = V2Config.model_validate({"arm": "ares-blue-v2", "finish_step": False})
+    cfg = v2cfg(finish_step=False)
     res = V2Arm(make_deps(llm, tmp_path), cfg).remediate(task)
     assert res.stopped_by == "submit" and "importorskip" in res.diff
 
@@ -234,7 +233,7 @@ def test_a_run_that_ends_at_a_limit_delivers_the_held_diff_untouched(tmp_path: P
         max_tokens=1_700_000, max_tool_calls=2, max_wall_s=1800))
     test_file = ("write", {"path": "tests_blue/test_ingest.py", "text": SKIPPING})
     llm = FakeLLM([calls(FIX_FILE), calls(test_file), calls(SUBMIT_V2)])
-    res = V2Arm(make_deps(llm, tmp_path)).remediate(task)
+    res = V2Arm(make_deps(llm, tmp_path), v2cfg()).remediate(task)
     assert res.budget_exhausted and "importorskip" in res.diff
 
 
