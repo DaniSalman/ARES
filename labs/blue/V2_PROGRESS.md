@@ -1,7 +1,7 @@
 # Blue v2 progress (openspec change `add-blue-v2-budget-efficiency`)
 
 Resume note for the implementing agent (updated per task group). No model runs, no pushes,
-no tags. Held-out rule: never read `labs/xben/**`, fresh HTB or private cases, or anything
+no tags. Held-out rule: never read the XBEN case tree, fresh HTB or private cases, or anything
 `labs/blue/heldout_cases.yaml` names.
 
 Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
@@ -25,10 +25,34 @@ Environment: `.venv/bin/python -m pytest ...`, `.venv/bin/ruff check .`,
 - 0.3 held-out register: `labs/blue/heldout_cases.yaml` (DEFAULT, `confirmed: false`),
   `tests/blue/test_heldout_isolation.py`.
 
+- 1.1 `V2Config` + `load_v2_config` (`src/ares/blue/config.py`, additive; `load_config` returns a
+  `V2Config` for a v2 arm file so `--blue-config configs/blue/v2/` works without touching
+  `cli.py`), `configs/blue/v2/ares-blue-v2{,-sweep}.yaml`, `tests/blue/test_v2_config.py`.
+- 1.2 `ROLE_V2`, `system_prompt_v2` (`prompts.py`, additive), `tests/blue/test_prompts_v2.py`.
+- 1.3 `src/ares/blue/tools/v2_diag.py`, `tests/blue/tools/test_v2_diag.py` (+ protocol schema
+  snapshot `tests/blue/fixtures/protocol_schema_snapshot.json`, recorded before any v2 code).
+- 1.4 registry: `V2_ARMS`, `REAL_ARMS`, `v2_config`, `config_identity` in
+  `src/ares/eval/blue/arms/__init__.py`; `src/ares/blue/arms/v2_build.py` (stub arms raising
+  `NotBuiltError` until 5.1/5.4); `tests/eval/blue/test_v2_registry.py`.
+- 1.5 `configs/blue/v2-study/{budget,ceilings}.yaml`, `tests/eval/blue/test_v2_study_budget.py`.
+
+## Spend amendment (coordinator, from the user's DeepSeek balance of about 16 USD)
+
+Applied to the spec, `configs/blue/v2-study/budget.yaml` and the tests: per-run token ceiling
+**1,700,000** (not 3,000,000), so each attempt's worst-case reservation is **2.04 USD**; dev cap
+**6.00 USD**, confirmatory cap **9.00 USD**. Consequences stated in design §11 (not hidden):
+admitted spend is cap minus 2.04, i.e. 3.96 dev and 6.96 confirmatory. At planning rates the dev
+cap affords smoke + reference pass + ONE round (3.56), not the ablation or a second round; the
+confirmatory cap admits about 11 complete cases at the planning rate (12 need 7.45, so a cap of
+at least 9.50, or measured costs about 7% under planning), so the 12-case minimum for a claim
+is NOT affordable as things stand: the user decides (raise the cap or a declared descriptive
+study) before the amendment is committed (spec scenario "A cap that cannot cover the planned
+cases").
+
 ## Next
 
-1.x scaffolding, then 2.x guard, 3.x graph and locating tools, 4.x delivery and recorder,
-5.x arms, 6.x evaluation plumbing.
+2.x guard, 3.x graph and locating tools, 4.x delivery and recorder, 5.x arms, 6.x evaluation
+plumbing.
 
 ## Blockers and open items for the user
 

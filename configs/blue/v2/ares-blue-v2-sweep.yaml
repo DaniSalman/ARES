@@ -1,0 +1,13 @@
+# ares-blue-v2-sweep: the slim sweep (Analyze, Sweep, Patch, Verify and Report) with the same
+# guard, read_many and graph tools plus a capped sweep_query (design §3, §6). Not a champion
+# candidate. No model, temperature or budget setting here (see ares-blue-v2.yaml).
+arm: ares-blue-v2-sweep
+comment_policy: raw
+guard: true
+graph: true
+graph_extractor: auto
+repo_map: false
+read_many_max_items: 8
+sweep_query_cap: 4
+fast_fail_s: 1.0
+family_threshold: 2

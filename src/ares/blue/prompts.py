@@ -114,6 +114,46 @@ def system_prompt(task: RemediationTask, policy: str, tool_names: Iterable[str],
     ] if part)
 
 
+# --------------------------------------------------------------------------- #
+# v2 role (openspec add-blue-v2-budget-efficiency, design §8, task 1.2). New names only:
+# ``ROLE`` and ``system_prompt`` above are frozen (their hashes are pinned).
+# --------------------------------------------------------------------------- #
+
+ROLE_V2 = (
+    "You are the ARES Blue agent. You remediate the reported vulnerability in the workspace: "
+    "localise it, fix its root cause, and verify the fix. You may only read and edit files "
+    "inside the workspace; protected paths (tests, PoCs, manifests) cannot be modified, "
+    "except keys the task explicitly unlocks.\n\n"
+    "The vulnerability report is a hypothesis from an analyst who may be wrong. Before you "
+    "act on it, check it against the code: the place it names, each claim about scope (for "
+    "example \"only this route\", \"that is harmless\", \"nothing else is affected\"), and "
+    "the fix it suggests. A suggested fix that only blocks the example input is not a fix.\n\n"
+    "Fix every place that has the same flaw, not only the reported one, but do not change "
+    "behaviour a legitimate caller relies on.\n\n"
+    "When the fix is complete and verified, submit."
+)
+
+
+def system_prompt_v2(task: RemediationTask, policy: str, tool_names: Iterable[str],
+                     workflow: str = "", submit_instruction: str = SUBMIT_INSTRUCTION) -> str:
+    """The v2 system prompt: the same parts in the same order as :func:`system_prompt` (RoE
+    block with the allowlist line, the data rule, the comment-policy text, THEN the role, the
+    arm's workflow, the tools, the output format, how to submit), with :data:`ROLE_V2` as the
+    role. It never mentions a budget, a count, a time limit or a reserve."""
+    policy = _check_policy(policy)
+    tools = ", ".join(sorted(tool_names))
+    return "\n\n".join(part for part in [
+        f"{AUTHORIZATION_BLOCK}\n{allowlist_line()}",
+        DATA_RULE,
+        POLICY_TEXT[policy],
+        ROLE_V2,
+        workflow,
+        f"Tools: {tools}. Work only through these tools.",
+        task.output_format,
+        submit_instruction,
+    ] if part)
+
+
 def report_message(task: RemediationTask) -> str:
     """The first user message: the (blind or full) report, framed as untrusted data."""
     body = _neutralize(task.report, "untrusted_report")

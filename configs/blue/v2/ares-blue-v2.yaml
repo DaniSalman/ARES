@@ -1,0 +1,14 @@
+# ares-blue-v2: one ReAct loop over the frozen toolkit with the guarded tools, read_many and
+# graph_query (openspec add-blue-v2-budget-efficiency, design §3). Not a champion candidate.
+# Model and temperature come from the evaluator (ArmContext); there is NO budget, reserve or
+# limit setting here: the study budget is configs/blue/v2-study/budget.yaml, applied by the
+# evaluator to every arm alike, and the v2 arms show the model no budget information.
+arm: ares-blue-v2
+comment_policy: raw
+guard: true              # fail-fast guard + no-op edit rejection (ablation only)
+graph: true              # semantic application graph + graph_query (ablation only)
+graph_extractor: auto    # auto: tree-sitter when the "graph" extra is installed, else regex
+repo_map: false          # pre-seed the repo map: decided in dev (tunable)
+read_many_max_items: 8
+fast_fail_s: 1.0         # guard family rule: a "fast" failure (measured max 0.24 s, task 0.2)
+family_threshold: 2      # fast identical failures that close a toolchain family

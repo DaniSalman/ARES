@@ -68,34 +68,34 @@
 
 ## 1. Scaffolding
 
-- [ ] 1.1 Add `V2Config` in `src/ares/blue/config.py` (additive; `BlueConfig` and
+- [x] 1.1 Add `V2Config` in `src/ares/blue/config.py` (additive; `BlueConfig` and
       `ArmName` untouched) with the knobs of design §3 (`guard`, `graph`,
       `graph_extractor`, `repo_map`, `read_many_max_items`, `sweep_query_cap`,
       `fast_fail_s`, `family_threshold`; no budget field), and
       `configs/blue/v2/ares-blue-v2.yaml`, `ares-blue-v2-sweep.yaml`. Reject `model`,
       `temperature` and any budget field. Tests in `tests/blue/test_v2_config.py`.
-- [ ] 1.2 Add `ROLE_V2` and `system_prompt_v2(...)` to `src/ares/blue/prompts.py`
+- [x] 1.2 Add `ROLE_V2` and `system_prompt_v2(...)` to `src/ares/blue/prompts.py`
       (new names; `ROLE`, `system_prompt` unchanged). Tests in
       `tests/blue/test_prompts_v2.py`: no "smallest correct change"; RoE block, data
       rule and policy text precede the role; the report-as-hypothesis sentence is
       present; no mention of a budget, call count, time limit or reserve; the frozen
       prompt hashes still equal task 0.1's pins.
-- [ ] 1.3 Add `src/ares/blue/tools/v2_diag.py`: the diagnostics collector and the
+- [x] 1.3 Add `src/ares/blue/tools/v2_diag.py`: the diagnostics collector and the
       `[ARES v2 diagnostics]` note (design §9.1), plus `ares.v2.*` span attributes.
       Tests in `tests/blue/tools/test_v2_diag.py`: note shape, counters, no new
       `RemediationResult` field (compare with a recorded schema snapshot).
-- [ ] 1.4 Add the arm registration for both v2 names in
+- [x] 1.4 Add the arm registration for both v2 names in
       `src/ares/eval/blue/arms/__init__.py` (`REAL_ARMS`) and the `V2Config`-to-arm
       builder, with stub arms that raise "not built" until 5.1 and 5.4. Tests in
       `tests/eval/blue/test_v2_registry.py`: names registered, `select.ARM_ORDER`
       and the champion files unchanged.
-- [ ] 1.5 Add the study budget files `configs/blue/v2-study/budget.yaml`
-      (`max_wall_s: 1800`, `max_tool_calls: 300`, `max_tokens: 3000000`,
+- [x] 1.5 Add the study budget files `configs/blue/v2-study/budget.yaml`
+      (`max_wall_s: 1800`, `max_tool_calls: 300`, `max_tokens: 1700000`,
       `max_retest_calls: 0`, with a header justifying the values from the 301 s
       maximum, design §2.2) and `configs/blue/v2-study/ceilings.yaml`
       (`max_cost_usd: 0.50`). Tests in `tests/eval/blue/test_v2_study_budget.py`:
       the budget loads with `Budget.model_validate`; its `budget_hash` differs from
-      the REAL-JR budget's; the worst-case reservation computed from it is 3.60 USD
+      the REAL-JR budget's; the worst-case reservation computed from it is 2.04 USD
       at the pinned dearer rate; `configs/blue/dev-screen/budget.yaml` is unchanged.
 
 ## 2. Fail-fast guard (`src/ares/blue/tools/guard.py`)
@@ -293,7 +293,7 @@
 - [ ] 7.1 **(live)** Smoke-run each v2 arm once on one public exposed case with a
       tiny cap on the dev ledger; confirm the diagnostics note, the sidecar, the
       graph header and the trace look as specified, and that no budget text reaches
-      the model. Needs user approval of the dev ledger and its 15.5 USD cap (design
+      the model. Needs user approval of the dev ledger and its 6.00 USD cap (design
       §11.3).
 - [ ] 7.2 **(live)** Reference pass and dev round 1: the frozen `ares-blue-sweep`,
       `ares-blue` and `baseline-harness` under the new regime (81 runs, about 2 USD)
@@ -303,13 +303,15 @@
       `v2_summary.py`; evaluate the freeze gate (design §10.2). Fix defects only (a
       guard false positive, a graph bug), not outcomes; log every change and the
       reason in `labs/blue/V2_DEV_LOG.md` (aggregates and public cases only).
-- [ ] 7.3 **(live)** Dev rounds 2 and 3 as needed, stopping at the gate, the third
+- [ ] 7.3 **(live)** Dev rounds 2 and 3 as needed (the 6.00 USD dev cap plans ONE round,
+      design §11.3: a second round needs the user's decision), stopping at the gate, the third
       round or the dev cap, whichever is first. Tune only the knobs of the §3 table
       marked tunable. The frozen-arm reference of round 1 is reused. If the gate has
       not held when tuning stops, stop and report to the user (nothing is frozen).
 - [ ] 7.4 **(live)** Mechanism ablation, once, after the last round: the v2 arm with
       the guard off and with the graph off, on the four exposed private dev cases, 3
-      repetitions (24 runs, about 0.7 USD). Report which mechanism earned what. The
+      repetitions (24 runs, about 0.7 USD; it does not fit beside round 1 in the 6.00 USD cap,
+      at most one variant does: design §11.3). Report which mechanism earned what. The
       only config change allowed from it is turning off a feature that demonstrably
       hurts.
 - [ ] 7.5 Measure the dev per-run costs per arm from the ledger and replace the

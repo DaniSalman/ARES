@@ -46,9 +46,14 @@ from ares.eval.blue.protocol import (
 from ares.eval.blue.sandbox import Sandbox
 
 if TYPE_CHECKING:
-    from ares.blue.config import BlueConfig
+    from ares.blue.config import BlueConfig, V2Config
 
-REAL_ARMS = ("ares-blue-single", "ares-blue-phased", "ares-blue-sweep", "ares-blue-sample")
+# the v2 arms (openspec add-blue-v2-budget-efficiency): registered and selectable by name, built
+# from a V2Config; NOT champion candidates (select.ARM_ORDER does not list them)
+V2_ARMS = ("ares-blue-v2", "ares-blue-v2-sweep")
+FROZEN_REAL_ARMS = ("ares-blue-single", "ares-blue-phased", "ares-blue-sweep",
+                    "ares-blue-sample")
+REAL_ARMS = (*FROZEN_REAL_ARMS, *V2_ARMS)
 # The frozen champion (explore design §5 step 5): registered from this file, and only
 # when it exists (it is written by task 6.3 before the eval freeze tag).
 CHAMPION_NAME = "ares-blue"
@@ -110,13 +115,34 @@ def blue_config(name: str, settings: dict[str, Any]) -> BlueConfig:
     elif isinstance(given, BlueConfig):
         config = given
     else:
-        config = load_config(Path(given))
+        loaded = load_config(Path(given))
+        if not isinstance(loaded, BlueConfig):
+            raise ValueError(f"{given}: a v2 config cannot configure the frozen arm {name!r}")
+        config = loaded
     if config.arm != name:
         raise ValueError(f"the BlueConfig given for {name!r} is for {config.arm!r}")
     return config
 
 
-def _digest(config: BlueConfig) -> str:
+def v2_config(name: str, settings: dict[str, Any]) -> V2Config:
+    """The ``V2Config`` for the v2 arm ``name`` (``settings["blue_configs"]`` or the defaults,
+    with ``comment_policy`` from ``settings["comment_policy"]``, else ``raw``)."""
+    from ares.blue.config import V2Config, load_v2_config
+
+    given = (settings.get("blue_configs") or {}).get(name)
+    if given is None:
+        config = V2Config.model_validate(
+            {"arm": name, "comment_policy": settings.get("comment_policy", "raw")})
+    elif isinstance(given, V2Config):
+        config = given
+    else:
+        config = load_v2_config(Path(given))
+    if config.arm != name:
+        raise ValueError(f"the V2Config given for {name!r} is for {config.arm!r}")
+    return config
+
+
+def _digest(config: BlueConfig | V2Config) -> str:
     return hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:8]
 
 
@@ -126,6 +152,9 @@ def config_identity(name: str, settings: dict[str, Any]) -> str | None:
     if name == CHAMPION_NAME and name in _CHAMPION:
         c = _CHAMPION[name]
         return f"{CHAMPION_NAME}={c.arm}/{c.comment_policy}@{_digest(c)}"
+    if name in V2_ARMS:
+        v2 = v2_config(name, settings)
+        return f"{name}/{v2.comment_policy}@{_digest(v2)}"
     if name not in REAL_ARMS:
         return None
     config = blue_config(name, settings)
@@ -149,7 +178,6 @@ def _real_arm(name: str, fixed: BlueConfig | None = None) -> ArmFactory:
         from ares.blue.loop import LLMBackend
 
         settings = ctx.settings
-        config = fixed if fixed is not None else blue_config(name, settings)
         make = settings.get("llm_factory")
 
         def llm_factory() -> LLMBackend:
@@ -165,6 +193,11 @@ def _real_arm(name: str, fixed: BlueConfig | None = None) -> ArmFactory:
                        ranker_sandbox_for=settings.get("ranker_sandbox_for"),
                        retest_for=settings.get("retest_for"),
                        trace_dir=Path(trace_dir) if trace_dir is not None else None)
+        if name in V2_ARMS:
+            from ares.blue.arms.v2_build import build_v2_arm
+
+            return build_v2_arm(v2_config(name, settings), deps)
+        config = fixed if fixed is not None else blue_config(name, settings)
         arm = build_arm(config, deps, git_runner=settings.get("git_runner"))
         return arm if fixed is None else _Named(name, arm)
 
@@ -175,9 +208,11 @@ def register_champion(path: Path = CHAMPION_FILE) -> bool:
     """Register ``ares-blue`` from the frozen champion config, if ``path`` exists."""
     if not path.is_file():
         return False
-    from ares.blue.config import load_config
+    from ares.blue.config import BlueConfig, load_config
 
     config = load_config(path)
+    if not isinstance(config, BlueConfig):
+        raise ValueError(f"{path}: the champion config must be a frozen-arm BlueConfig")
     _CHAMPION[CHAMPION_NAME] = config
     register(CHAMPION_NAME, _real_arm(CHAMPION_NAME, config), replace=True)
     return True

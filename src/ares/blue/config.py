@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ares.blue.loop import Allowance
 from ares.blue.tools.base import CommentPolicy
@@ -97,8 +97,13 @@ class ConfigError(ValueError):
     """A Blue configuration file is missing, malformed or invalid."""
 
 
-def load_config(path: str | Path) -> BlueConfig:
-    """Load and validate one ``configs/blue/*.yaml`` file."""
+def load_config(path: str | Path) -> BlueConfig | V2Config:
+    """Load and validate one ``configs/blue/*.yaml`` file.
+
+    A file whose ``arm`` is a v2 arm (``ares-blue-v2``, ``ares-blue-v2-sweep``) is read as a
+    :class:`V2Config` (so ``--blue-config`` can point at ``configs/blue/v2/``); every other
+    file is a :class:`BlueConfig`, exactly as before.
+    """
     p = Path(path)
     try:
         data = yaml.safe_load(p.read_text(encoding="utf-8"))
@@ -106,7 +111,71 @@ def load_config(path: str | Path) -> BlueConfig:
         raise ConfigError(f"{p}: cannot read Blue config: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"{p}: a Blue config must be a YAML mapping")
+    if data.get("arm") in V2_ARM_NAMES:
+        return load_v2_config(p)
     try:
         return BlueConfig.model_validate(data)
     except ValueError as exc:
         raise ConfigError(f"{p}: invalid Blue config: {exc}") from exc
+
+
+# --------------------------------------------------------------------------- #
+# v2 arms (openspec add-blue-v2-budget-efficiency, task 1.1). Additive: BlueConfig
+# and ArmName above are untouched, so the frozen arms' configuration cannot change.
+# --------------------------------------------------------------------------- #
+
+V2ArmName = Literal["ares-blue-v2", "ares-blue-v2-sweep"]
+V2_ARM_NAMES: tuple[str, ...] = V2ArmName.__args__  # type: ignore[attr-defined]
+GraphExtractor = Literal["auto", "regex"]
+# Keys a v2 configuration must NOT carry: the model and temperature come from the evaluator
+# (ArmContext), and the budget is the study's own file (configs/blue/v2-study/); the v2
+# arms show the model no limit, reserve or budget line at all.
+V2_FORBIDDEN_KEYS: tuple[str, ...] = (
+    "model", "model_name", "temperature", "budget", "reserve", "max_tokens",
+    "max_tool_calls", "max_wall_s", "max_retest_calls", "max_cost_usd", "ceilings",
+    "ranker_reserve", "sample_n", "max_loopbacks")
+
+
+class V2Config(BaseModel):
+    """One v2 arm configuration (``configs/blue/v2/*.yaml``): a name, a comment policy and
+    the mechanism switches and knobs of design §3. No model, temperature or budget."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    arm: V2ArmName
+    comment_policy: CommentPolicy = "raw"
+    guard: bool = True  # fail-fast guard and no-op edit rejection
+    graph: bool = True  # build the semantic graph and offer graph_query
+    graph_extractor: GraphExtractor = "auto"  # tree-sitter when installed, else regex
+    repo_map: bool = False  # pre-seed the repo map (decided in dev)
+    read_many_max_items: int = Field(8, ge=1, le=8)
+    sweep_query_cap: int = Field(4, ge=1, le=20)  # ares-blue-v2-sweep only
+    fast_fail_s: float = Field(1.0, gt=0.0, le=10.0)
+    family_threshold: int = Field(2, ge=2, le=5)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_model_or_budget(cls, data: object) -> object:
+        if isinstance(data, dict):
+            bad = sorted(k for k in data if k in V2_FORBIDDEN_KEYS)
+            if bad:
+                raise ValueError(
+                    f"{', '.join(bad)}: not allowed in a v2 configuration (the model and "
+                    "temperature come from the evaluator; the budget is the study's own "
+                    "file; v2 arms have no budget, reserve or limit setting)")
+        return data
+
+
+def load_v2_config(path: str | Path) -> V2Config:
+    """Load and validate one ``configs/blue/v2/*.yaml`` file."""
+    p = Path(path)
+    try:
+        data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"{p}: cannot read v2 config: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{p}: a v2 config must be a YAML mapping")
+    try:
+        return V2Config.model_validate(data)
+    except ValueError as exc:
+        raise ConfigError(f"{p}: invalid v2 config: {exc}") from exc
