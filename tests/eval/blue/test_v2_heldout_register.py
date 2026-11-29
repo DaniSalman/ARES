@@ -70,8 +70,35 @@ def test_every_candidate_is_registered_unexposed_and_stated_as_registered() -> N
 def test_the_stated_counts_are_the_counts_of_the_rows() -> None:
     rows = REG["candidates"]
     assert len({r["id"] for r in rows}) == len(rows) == REG["fresh_candidates"]
-    assert sum(r["oracle_validation"] == "pass" for r in rows) == REG["fresh_validated"]
+    by = {e: [r for r in rows if r["eligibility"] == e]
+          for e in ("confirmatory", "saturated-slice", "pending")}
+    assert sum(map(len, by.values())) == len(rows)  # every row has one of the three eligibilities
+    assert REG["eligibility_counts"] == {"confirmatory": len(by["confirmatory"]),
+                                         "saturated_slice": len(by["saturated-slice"]),
+                                         "pending": len(by["pending"])}
+    assert REG["confirmatory_validated"] == len(by["confirmatory"])
     assert REG["minimum_fresh_cases"] == 12
+
+
+def test_eligibility_follows_the_users_ruling() -> None:
+    """Confirmatory = validated, unseen, private; the public (saturated) cases are the
+    saturated slice only; a case with no validation record is pending, never confirmatory."""
+    for r in REG["candidates"]:
+        assert r["scored"] is False
+        if r["eligibility"] == "confirmatory":
+            assert (r["corpus"], r["tier"], r["oracle_validation"]) == ("C-priv", "unseen", "pass")
+        elif r["eligibility"] == "saturated-slice":
+            assert (r["corpus"], r["tier"], r["oracle_validation"]) == (
+                "C-pub", "saturated", "pass")
+        else:
+            assert r["eligibility"] == "pending" and r["oracle_validation"] == "unrecorded"
+        if r["id"].startswith("xben-"):
+            assert r["eligibility"] != "confirmatory"
+    # the unvalidated public cases are never confirmatory and are not candidate rows
+    assert not set(REG["unregistered_public"]) & {r["id"] for r in REG["candidates"]}
+    nho = REG["not_held_out"]
+    assert sum(len(nho[k]) for k in ("exposed_real_jr_public", "dev_variants_public",
+                                     "exposed_real_jr_private", "dev_variants_private")) == 18
 
 
 def test_every_candidate_id_is_in_the_registers_ids_list_so_the_lint_scans_for_it() -> None:
@@ -116,5 +143,5 @@ def test_every_dev_case_may_be_used_for_tuning_and_none_may_be_confirmatory() ->
 def test_the_shortfall_against_the_minimum_is_derivable_from_the_register() -> None:
     """The register states the minimum and both counts; whether the confirmatory claim is
     affordable is the user's call (a descriptive study below the minimum), never implied."""
-    assert 0 <= REG["fresh_validated"] <= REG["fresh_candidates"]
-    assert max(0, REG["minimum_fresh_cases"] - REG["fresh_validated"]) >= 0
+    assert 0 <= REG["confirmatory_validated"] <= REG["fresh_candidates"]
+    assert max(0, REG["minimum_fresh_cases"] - REG["confirmatory_validated"]) >= 0

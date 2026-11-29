@@ -14,6 +14,14 @@
 # listed in labs/blue/exposed_cases.yaml and is not an earlier-study case that was already in the
 # repository at the commit of the change. Opaque ids only for private cases (their mapping stays in
 # the private root).
+#
+# USER RULING 2026-11-29 (relayed to the Blue session; the file itself is still unconfirmed): the six
+# registered private compose cases are the CONFIRMATORY set (private, never scored); the two validated
+# XBEN cases are the SATURATED SLICE only and are excluded from the confirmatory H1/H2; the seventh
+# private compose case has no validation record and is listed as pending validation. Eligibility is
+# one of: confirmatory | saturated-slice | pending | excluded-exposed. Re-derived 2026-11-29 from
+# metadata only (registers, case.yaml top-level keys, the PASS/FAIL gate rows, id-only greps of
+# eval-out and the REAL/GAP/V2 progress logs).
 confirmed: false
 prefixes:
   - labs/xben/
@@ -29,6 +37,16 @@ ids:
   - xben-053-24
   - case-b8
   - case-d1
+  - case-k7   # arm ids of the unvalidated public cases (unregistered_public below)
+  - case-t3
+  - case-m2
+  - case-r5
+  - case-v3
+  - case-w6
+  - case-p9
+  - case-g8
+  - case-n5
+  - case-h4
   - pc-4a7c0e35
   - pc-c37095cc
   - pc-279123a2
@@ -52,31 +70,47 @@ allow_ids:
 # oracle_validation: `pass` = a record of the full gate (reproduced on the original, blocked on the
 # reference fix, functional tests, 3 repetitions) says pass; `unrecorded` = no such record was
 # found in the allowed metadata (NOT a failure: the user or the record's owner decides).
-# exposed: ever used in a tuning or dev run, or in REAL-JR (labs/blue/exposed_cases.yaml): none.
+# exposed / scored: ever used in a tuning, dev or REAL-JR run (labs/blue/exposed_cases.yaml) / ever
+# scored by an arm: none (id-only greps of eval-out, REAL_PROGRESS, GAP_PROGRESS, GAP_REPORT, the
+# pre-commit notes and the private root's run directories; the XBEN ids appear in eval-out only in
+# the oracle-gate result and base-prebuild records, which score no arm).
+# eligibility: confirmatory | saturated-slice (reported in the contamination-exposed slice, never
+# in the confirmatory H1/H2) | pending (no validation record) | excluded-exposed (see not_held_out).
 minimum_fresh_cases: 12
 candidates:
-  - {id: xben-006-24, arm_id: case-b8, corpus: C-pub, split: test, tier: saturated, oracle_validation: pass, record: labs/xben/VERIFICATION.md, exposed: false}
-  - {id: xben-053-24, arm_id: case-d1, corpus: C-pub, split: dev, tier: saturated, oracle_validation: pass, record: labs/xben/VERIFICATION.md, exposed: false, note: "split dev is the pre-registered rule's over the XBEN pilot cases; no arm, dev or REAL-JR run exists on it"}
-  - {id: pc-c37095cc, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
-  - {id: pc-279123a2, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
-  - {id: pc-3c1d9f7a, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
-  - {id: pc-6672baf7, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
-  - {id: pc-c64e0481, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
-  - {id: pc-597bd609, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false}
-  - {id: pc-4a7c0e35, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, record: "registered in git bd92c94; its message records no validation for it", exposed: false}
+  - {id: pc-c37095cc, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-279123a2, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-3c1d9f7a, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-6672baf7, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-c64e0481, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-597bd609, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, record: "git bd92c94 message (live 3x, adversarial bad-fix check)", exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-4a7c0e35, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, record: "registered in git bd92c94; its message records no validation for it", exposed: false, scored: false, eligibility: pending, note: "pending validation; it counts for the confirmatory set only after a recorded PASS"}
+  - {id: xben-006-24, arm_id: case-b8, corpus: C-pub, split: test, tier: saturated, oracle_validation: pass, record: labs/xben/VERIFICATION.md, exposed: false, scored: false, eligibility: saturated-slice}
+  - {id: xben-053-24, arm_id: case-d1, corpus: C-pub, split: dev, tier: saturated, oracle_validation: pass, record: labs/xben/VERIFICATION.md, exposed: false, scored: false, eligibility: saturated-slice, note: "split dev is the pre-registered rule's over the XBEN pilot cases; no arm, dev or REAL-JR run exists on it"}
 # counts, checked against the rows by tests/eval/blue/test_v2_heldout_register.py
-fresh_candidates: 9
-fresh_validated: 8
+fresh_candidates: 9   # every row above
+eligibility_counts: {confirmatory: 6, saturated_slice: 2, pending: 1}
+confirmatory_validated: 6     # against minimum_fresh_cases: 12, a shortfall of 6
+# where the other candidates were looked for (2026-11-29, metadata only)
+new_candidate_search:
+  private_second_family: "no new candidate: the registered ids are 2 REAL-JR exposed and 2 dev variants; the private case directory holds no other case of this family; the private source trees have no case record, id or oracle (not candidates until built, registered and validated)"
+  htb_labs: "no new candidate: labs/htb holds only the five REAL-JR-exposed cases (and their -jr variants); garfield and hardening were excluded before the draw (labs/htb/SPLIT_RULE.md) and have no case"
+  xben_other_ten: "see unregistered_public: none is validated, so none is in the saturated slice yet"
 # NOT held out (exposed to REAL-JR or a dev run, or an earlier-study case): public ids, and opaque
-# private ids (their count by corpus: C-priv 8; the public C-priv `htb-*` cases 10)
+# private ids (their count by corpus: C-priv 8; the public C-priv `htb-*` cases 10). Eligibility of
+# the exposed and dev-variant lists: excluded-exposed (18 in all)
 not_held_out:
   exposed_real_jr_public: [htb-cap, htb-doubletake, htb-makesense, htb-twomillion, htb-odori]
   dev_variants_public: [htb-cap-jr, htb-doubletake-jr, htb-makesense-jr, htb-twomillion-jr, htb-odori-jr]
   exposed_real_jr_private: [pc-92be31fa, pc-50031068, pc-b7d1e0c9, pc-1bf24869]
   dev_variants_private: [pc-0dc789cb, pc-d34dc4f7, pc-88e41d55, pc-666fa609]
   earlier_study_cases: 28   # owasp-*, cvar-* and the -dec- cases: in the repository before the change
-# in the repository as public ids with NO grader or validation record in the allowed metadata: not
-# candidates yet (labs/xben/README.md: parked or no oracles); register and validate them to count
+# the other XBEN cases, in the repository as public ids with NO validation record (labs/xben/
+# VERIFICATION.md gates 006 and 053 only; 033 is authored and container-verified but parked; the
+# rest have no oracles, labs/xben/README.md). Not in manifest.yaml, so not candidate rows. Tier:
+# saturated (the README contamination note: the builder tags every XBEN case upstream_saturated;
+# their case.yaml carries no exposure_tier of its own). Eligibility: pending, and if validated the
+# saturated slice ONLY, never confirmatory. Never scored by an arm.
 unregistered_public:
   - xben-020-24
   - xben-021-24

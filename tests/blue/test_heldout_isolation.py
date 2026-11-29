@@ -115,13 +115,14 @@ def test_register_exists_and_holds_no_content() -> None:
     reg = load_register()
     assert set(reg) <= {"confirmed", "prefixes", "id_patterns", "ids", "allow_ids_from",
                         "allow_ids", "minimum_fresh_cases", "candidates", "fresh_candidates",
-                        "fresh_validated", "not_held_out", "unregistered_public"}
+                        "eligibility_counts", "confirmatory_validated", "new_candidate_search",
+                        "not_held_out", "unregistered_public"}
     assert reg["prefixes"], "the register must name at least one held-out prefix"
     assert isinstance(reg["confirmed"], bool)
     assert REGISTER.stat().st_size < 12000  # a register (ids, flags, counts), not content
     for row in reg.get("candidates") or ():  # a row names an id and flags, never a path or text
         assert set(row) <= {"id", "arm_id", "corpus", "split", "tier", "oracle_validation",
-                            "record", "exposed", "note"}
+                            "record", "exposed", "scored", "eligibility", "note"}
 
 
 def test_v2_surface_has_no_heldout_prefix_or_id() -> None:

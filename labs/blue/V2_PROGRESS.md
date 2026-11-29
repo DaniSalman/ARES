@@ -266,7 +266,13 @@ pathspec commits (e8ef05b, cdb0561, 2f1e4bb and the 8.1-tooling commit that carr
 
 - CLI hook: applied (7abff17).
 - 0.3: the user has not yet confirmed the held-out register (rows built; `confirmed: false`).
-- 0.4 (private): fresh-case supply count is the user's to report.
+- 0.4 (private): fresh-case supply, re-derived 2026-11-29 from metadata only (register
+  `labs/blue/heldout_cases.yaml`, still `confirmed: false`): confirmatory 6 validated of the 12
+  minimum (shortfall 6); 1 pending validation; 2 XBEN in the saturated slice only (never H1/H2); the
+  other 10 XBEN have no validation record. No new private-second-family or HTB candidate exists. Even
+  if all 10 XBEN validate they stay saturated-slice, so the confirmatory set reaches 7 at most
+  (with the pending one) without new fresh cases. The user rules: descriptive study (design 10.3
+  item 2) or build more fresh cases.
 - Tasks 7.x, 8.1, 9.x, 10.x, 11.1 need scored or LLM runs, a held gate or the fresh cases:
   not started.
 
