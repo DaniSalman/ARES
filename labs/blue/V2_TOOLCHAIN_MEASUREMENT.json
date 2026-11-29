@@ -1,0 +1,422 @@
+{
+  "families": {
+    "cargo": {
+      "exit_codes": [
+        127
+      ],
+      "failures": 2,
+      "family": "cargo",
+      "fast_failures": 2,
+      "max_s": 0.065,
+      "median_s": 0.0545,
+      "min_s": 0.044,
+      "prefix_repeats": true,
+      "runs": 2,
+      "timeouts": 0
+    },
+    "dotnet": {
+      "exit_codes": [
+        1
+      ],
+      "failures": 8,
+      "family": "dotnet",
+      "fast_failures": 8,
+      "max_s": 0.242,
+      "median_s": 0.1195,
+      "min_s": 0.115,
+      "prefix_repeats": true,
+      "runs": 8,
+      "timeouts": 0
+    },
+    "go": {
+      "exit_codes": [
+        127
+      ],
+      "failures": 2,
+      "family": "go",
+      "fast_failures": 2,
+      "max_s": 0.051,
+      "median_s": 0.047,
+      "min_s": 0.043,
+      "prefix_repeats": true,
+      "runs": 2,
+      "timeouts": 0
+    },
+    "gradle": {
+      "exit_codes": [
+        127
+      ],
+      "failures": 2,
+      "family": "gradle",
+      "fast_failures": 2,
+      "max_s": 0.058,
+      "median_s": 0.0555,
+      "min_s": 0.053,
+      "prefix_repeats": true,
+      "runs": 2,
+      "timeouts": 0
+    },
+    "make": {
+      "exit_codes": [
+        127
+      ],
+      "failures": 2,
+      "family": "make",
+      "fast_failures": 2,
+      "max_s": 0.06,
+      "median_s": 0.056999999999999995,
+      "min_s": 0.054,
+      "prefix_repeats": true,
+      "runs": 2,
+      "timeouts": 0
+    },
+    "mvn": {
+      "exit_codes": [
+        127
+      ],
+      "failures": 2,
+      "family": "mvn",
+      "fast_failures": 2,
+      "max_s": 0.063,
+      "median_s": 0.0535,
+      "min_s": 0.044,
+      "prefix_repeats": true,
+      "runs": 2,
+      "timeouts": 0
+    },
+    "npm": {
+      "exit_codes": [
+        0,
+        1
+      ],
+      "failures": 4,
+      "family": "npm",
+      "fast_failures": 4,
+      "max_s": 0.839,
+      "median_s": 0.1245,
+      "min_s": 0.121,
+      "prefix_repeats": true,
+      "runs": 6,
+      "timeouts": 0
+    },
+    "pytest": {
+      "exit_codes": [
+        0,
+        2
+      ],
+      "failures": 2,
+      "family": "pytest",
+      "fast_failures": 2,
+      "max_s": 0.259,
+      "median_s": 0.1995,
+      "min_s": 0.15,
+      "prefix_repeats": true,
+      "runs": 4,
+      "timeouts": 0
+    }
+  },
+  "measurements": [
+    {
+      "attempt": 1,
+      "cmd": "dotnet restore App.sln",
+      "duration_s": 0.242,
+      "exit_code": 1,
+      "family": "dotnet",
+      "fixture": "dotnet",
+      "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "dotnet restore App.sln",
+      "duration_s": 0.117,
+      "exit_code": 1,
+      "family": "dotnet",
+      "fixture": "dotnet",
+      "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "dotnet build App.sln --no-restore",
+      "duration_s": 0.118,
+      "exit_code": 1,
+      "family": "dotnet",
+      "fixture": "dotnet",
+      "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "dotnet build App.sln --no-restore",
+      "duration_s": 0.131,
+      "exit_code": 1,
+      "family": "dotnet",
+      "fixture": "dotnet",
+      "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "dotnet build App.sln",
+      "duration_s": 0.119,
+      "exit_code": 1,
+      "family": "dotnet",
+      "fixture": "dotnet",
+      "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "dotnet build App.sln",
+      "duration_s": 0.123,
+      "exit_code": 1,
+      "family": "dotnet",
+      "fixture": "dotnet",
+      "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "dotnet test App.sln",
+      "duration_s": 0.12,
+      "exit_code": 1,
+      "family": "dotnet",
+      "fixture": "dotnet",
+      "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "dotnet test App.sln",
+      "duration_s": 0.115,
+      "exit_code": 1,
+      "family": "dotnet",
+      "fixture": "dotnet",
+      "head": "System.IO.IOException: The system cannot open the device or file specified. : 'NuGet-Migrations'\n   at System.Threading.Mutex.CreateMutexCore(Boolean initiallyOwned, String name, Boolean& createdNew)\n",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "pytest -q -p no:cacheprovider",
+      "duration_s": 0.259,
+      "exit_code": 2,
+      "family": "pytest",
+      "fixture": "python",
+      "head": "==================================== ERRORS ====================================\n______________________ ERROR collecting tests/test_app.py ______________________\nImportError while importing test modul",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "pytest -q -p no:cacheprovider",
+      "duration_s": 0.216,
+      "exit_code": 2,
+      "family": "pytest",
+      "fixture": "python",
+      "head": "==================================== ERRORS ====================================\n______________________ ERROR collecting tests/test_app.py ______________________\nImportError while importing test modul",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "python -m pytest -q -p no:cacheprovider",
+      "duration_s": 0.183,
+      "exit_code": 0,
+      "family": "pytest",
+      "fixture": "python",
+      "head": ".                                                                        [100%]\n1 passed in 0.01s",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "python -m pytest -q -p no:cacheprovider",
+      "duration_s": 0.15,
+      "exit_code": 0,
+      "family": "pytest",
+      "fixture": "python",
+      "head": ".                                                                        [100%]\n1 passed in 0.00s",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "npm install",
+      "duration_s": 0.839,
+      "exit_code": 1,
+      "family": "npm",
+      "fixture": "node",
+      "head": "npm error code ENOTCACHED\nnpm error request to https://registry.npmjs.org/left-pad failed: cache mode is 'only-if-cached' but no cached response is available.\nnpm error A complete log of this run can ",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "npm install",
+      "duration_s": 0.261,
+      "exit_code": 1,
+      "family": "npm",
+      "fixture": "node",
+      "head": "npm error code ENOTCACHED\nnpm error request to https://registry.npmjs.org/left-pad failed: cache mode is 'only-if-cached' but no cached response is available.\nnpm error A complete log of this run can ",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "npm test",
+      "duration_s": 0.122,
+      "exit_code": 0,
+      "family": "npm",
+      "fixture": "node",
+      "head": "> synthetic@1.0.0 test\n> node test.js\n\nok",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "npm test",
+      "duration_s": 0.124,
+      "exit_code": 0,
+      "family": "npm",
+      "fixture": "node",
+      "head": "> synthetic@1.0.0 test\n> node test.js\n\nok",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "npm run build",
+      "duration_s": 0.121,
+      "exit_code": 1,
+      "family": "npm",
+      "fixture": "node",
+      "head": "> synthetic@1.0.0 build\n> node build.js\n\n\nnode:internal/modules/cjs/loader:1568\n  throw err;\n  ^\n\nError: Cannot find module 'left-pad'\nRequire stack:\n- /workspace/build.js\n    at Module._resolveFilena",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "npm run build",
+      "duration_s": 0.125,
+      "exit_code": 1,
+      "family": "npm",
+      "fixture": "node",
+      "head": "> synthetic@1.0.0 build\n> node build.js\n\n\nnode:internal/modules/cjs/loader:1568\n  throw err;\n  ^\n\nError: Cannot find module 'left-pad'\nRequire stack:\n- /workspace/build.js\n    at Module._resolveFilena",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "mvn -q -o package",
+      "duration_s": 0.063,
+      "exit_code": 127,
+      "family": "mvn",
+      "fixture": "other",
+      "head": "bash: line 1: mvn: command not found",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "mvn -q -o package",
+      "duration_s": 0.044,
+      "exit_code": 127,
+      "family": "mvn",
+      "fixture": "other",
+      "head": "bash: line 1: mvn: command not found",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "gradle --offline build",
+      "duration_s": 0.053,
+      "exit_code": 127,
+      "family": "gradle",
+      "fixture": "other",
+      "head": "bash: line 1: gradle: command not found",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "gradle --offline build",
+      "duration_s": 0.058,
+      "exit_code": 127,
+      "family": "gradle",
+      "fixture": "other",
+      "head": "bash: line 1: gradle: command not found",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "go build ./...",
+      "duration_s": 0.051,
+      "exit_code": 127,
+      "family": "go",
+      "fixture": "other",
+      "head": "bash: line 1: go: command not found",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "go build ./...",
+      "duration_s": 0.043,
+      "exit_code": 127,
+      "family": "go",
+      "fixture": "other",
+      "head": "bash: line 1: go: command not found",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "cargo build --offline",
+      "duration_s": 0.065,
+      "exit_code": 127,
+      "family": "cargo",
+      "fixture": "other",
+      "head": "bash: line 1: cargo: command not found",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "cargo build --offline",
+      "duration_s": 0.044,
+      "exit_code": 127,
+      "family": "cargo",
+      "fixture": "other",
+      "head": "bash: line 1: cargo: command not found",
+      "timed_out": false
+    },
+    {
+      "attempt": 1,
+      "cmd": "make",
+      "duration_s": 0.054,
+      "exit_code": 127,
+      "family": "make",
+      "fixture": "other",
+      "head": "bash: line 1: make: command not found",
+      "timed_out": false
+    },
+    {
+      "attempt": 2,
+      "cmd": "make",
+      "duration_s": 0.06,
+      "exit_code": 127,
+      "family": "make",
+      "fixture": "other",
+      "head": "bash: line 1: make: command not found",
+      "timed_out": false
+    }
+  ],
+  "meta": {
+    "date": "2026-11-29",
+    "finding": "dotnet fails instantly (IOException on NuGet-Migrations: the sandbox's read-only home) on restore, build and test with an identical prefix; mvn, gradle, go, cargo and make are absent (127, ~0.05 s); pytest and npm fail fast only on code or offline-install errors and also succeed, so they are code-dependent and are NOT in the family list",
+    "fixtures": "synthetic (labs/blue/tools/measure_toolchain.py)",
+    "image": "ares-blue-sandbox:py3.12-node24-dotnet8",
+    "network": "none",
+    "repeat": 2
+  },
+  "recommendation": {
+    "families": [
+      "cargo",
+      "dotnet",
+      "go",
+      "gradle",
+      "make",
+      "mvn"
+    ],
+    "family_threshold": 2,
+    "fast_fail_s": 0.5,
+    "keep_family_rule": true,
+    "rule": "fast-failing family: a command failed (nonzero, not timed out) in under 5s on every repeat with the same first 200 characters; fast_fail_s = smallest of 0.5/1/2/3/5 that is >= 1.5 x the slowest such failure; a family in which any command succeeded is code-dependent and is left out; family_threshold = 2 when every such command repeated its prefix, else 3; the family rule is kept only if some family fails fast and identically"
+  }
+}

@@ -30,7 +30,7 @@
 
 ## 0. Pins, measurement and isolation (no model)
 
-- [ ] 0.1 Record the golden pins BEFORE any v2 code lands. Add
+- [x] 0.1 Record the golden pins BEFORE any v2 code lands. Add
       `tests/blue/test_frozen_pins.py` and `configs/blue/v2/frozen-pins.json`: for
       `ares-blue` (the champion config), `ares-blue-single`, `ares-blue-phased`
       and `ares-blue-sweep`, per comment policy the sha256 of the system prompt,
@@ -41,7 +41,7 @@
       `configs/blue/ares-blue.yaml` and `configs/blue/dev-screen/budget.yaml` (the
       REAL-JR budget). The test fails on any difference and names the arm and the
       quantity.
-- [ ] 0.2 Measure the build-tool failures (no model, no Docker beyond the existing
+- [x] 0.2 Measure the build-tool failures (no model, no Docker beyond the existing
       oracle container, `--network none`). Add `labs/blue/tools/measure_toolchain.py`
       and `tests/eval/blue/test_measure_toolchain.py`: run the build and test
       commands the diagnosis saw (restore, build, test of a .NET solution and of a
@@ -51,7 +51,7 @@
       `family_threshold` and the family list (design §4.3) and whether the family
       rule is kept (open question 3). A private-case run of this tool is
       **(private)** and its numbers enter the repository only as aggregates.
-- [ ] 0.3 Ask the user for the held-out register and add the isolation lint. Create
+- [x] 0.3 Ask the user for the held-out register and add the isolation lint. Create
       `labs/blue/heldout_cases.yaml` (path prefixes and opaque ids only, as the user
       gives them; until confirmed, the default of the spec applies: `labs/xben/` and
       every case directory not exposed and not already in the repository). Add

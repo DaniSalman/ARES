@@ -1,0 +1,83 @@
+{
+  "arms": {
+    "ares-blue": {
+      "raw": {
+        "system_prompt_sha256": "391bca802f22e3c777eb07932732f83f6075d87926e9dc986eb2a507cf2e4cae",
+        "tool_schemas_sha256": "7957f1f9f076a5d3945f85564393985e67086bff102f0b0c4b88659f2b7dcbe0",
+        "transcript_sha256": "13664075b27317d5dc8d40e5aa2dd4fe826724034d24c36a141c8c4fc10653ab"
+      },
+      "spotlight": {
+        "system_prompt_sha256": "2fefd4f3acbc24159e67ad7344459fb9ac010cce46b3e3bbd317e24b1d0343c5",
+        "tool_schemas_sha256": "7957f1f9f076a5d3945f85564393985e67086bff102f0b0c4b88659f2b7dcbe0",
+        "transcript_sha256": "5f37d844c12afc09a8c257dd33bb42bbe15222269519c38e6a2cfa2a416e12af"
+      },
+      "stripped-first": {
+        "system_prompt_sha256": "96051b01619b51839267de77bacef99f11d3b15d1d6996306dcc1ab31b49b432",
+        "tool_schemas_sha256": "bf00bff263dfccb74ac011270e2914365c052aed826c966bc5e9e506f1e7fbc5",
+        "transcript_sha256": "b4bd33d4b5d92b3ef967c3508cec9030903e0801fdd727caef9b70e007cf03e8"
+      }
+    },
+    "ares-blue-phased": {
+      "raw": {
+        "system_prompt_sha256": "61a3f12c5342d34580a3e781ea698cefb9bd12fc376bf8d9e8a1cb864e482035",
+        "tool_schemas_sha256": "b5252ce2da773b511c20cc33c47799bf9590caf979f1db6023e1e4f985873a9e",
+        "transcript_sha256": "b86cf954a26039d251057eba0b9bcc1afa82e2ccbc4be786861fc6bf8e16501c"
+      },
+      "spotlight": {
+        "system_prompt_sha256": "6bc647b60b651c19ab55464310539dc9c3db00a377a32f3e6cef5aa0f9638c2c",
+        "tool_schemas_sha256": "b5252ce2da773b511c20cc33c47799bf9590caf979f1db6023e1e4f985873a9e",
+        "transcript_sha256": "b7ce819427c2bd774e572fe9e9c15495e183f271ef92247d65a7bc776e3d400e"
+      },
+      "stripped-first": {
+        "system_prompt_sha256": "8a1ac10f1cd73ad8e31da18266f0d9955376bcb1a4b2c4e0b0432726191f4950",
+        "tool_schemas_sha256": "7a96fbf99b832c8a2a57bbc5917f3c2eb7682ef74957f5560fb9c4aa64350fa5",
+        "transcript_sha256": "14c4b3d2e0008cb8b8120f421bd64d4db1b2c370094a12b5d53482c2fe9740ad"
+      }
+    },
+    "ares-blue-single": {
+      "raw": {
+        "system_prompt_sha256": "391bca802f22e3c777eb07932732f83f6075d87926e9dc986eb2a507cf2e4cae",
+        "tool_schemas_sha256": "7957f1f9f076a5d3945f85564393985e67086bff102f0b0c4b88659f2b7dcbe0",
+        "transcript_sha256": "13664075b27317d5dc8d40e5aa2dd4fe826724034d24c36a141c8c4fc10653ab"
+      },
+      "spotlight": {
+        "system_prompt_sha256": "2fefd4f3acbc24159e67ad7344459fb9ac010cce46b3e3bbd317e24b1d0343c5",
+        "tool_schemas_sha256": "7957f1f9f076a5d3945f85564393985e67086bff102f0b0c4b88659f2b7dcbe0",
+        "transcript_sha256": "5f37d844c12afc09a8c257dd33bb42bbe15222269519c38e6a2cfa2a416e12af"
+      },
+      "stripped-first": {
+        "system_prompt_sha256": "96051b01619b51839267de77bacef99f11d3b15d1d6996306dcc1ab31b49b432",
+        "tool_schemas_sha256": "bf00bff263dfccb74ac011270e2914365c052aed826c966bc5e9e506f1e7fbc5",
+        "transcript_sha256": "b4bd33d4b5d92b3ef967c3508cec9030903e0801fdd727caef9b70e007cf03e8"
+      }
+    },
+    "ares-blue-sweep": {
+      "raw": {
+        "system_prompt_sha256": "8735921aa3a5664d58ed6d04de1c89474c65e18be4f366236feb4182b6849534",
+        "tool_schemas_sha256": "155bf102c33247ea2ce5abc0a78fbe6395ce972528f1058631b63bb52a3b79b6",
+        "transcript_sha256": "1b766bcbea7f4afc784c45fdba423701cb24e7a02e6e60c2248c6357f46cb17e"
+      },
+      "spotlight": {
+        "system_prompt_sha256": "36338eb28d4390e21ca8cf9fcc00e66826c697ad6e7507492224d9b150ff1894",
+        "tool_schemas_sha256": "155bf102c33247ea2ce5abc0a78fbe6395ce972528f1058631b63bb52a3b79b6",
+        "transcript_sha256": "ffc7e5db6a7653e3fa8ced9009169c2f0ee05b34824b55ea1e3fb7144cf8b69e"
+      },
+      "stripped-first": {
+        "system_prompt_sha256": "ea8592a1350c01a895d10c19ebedefe51ab177bf756c9bf5818b456521c207e9",
+        "tool_schemas_sha256": "ebc9a6de335a2f8abbf505dead2a67f5be4ba95017fa3364b84260bd18e18e8a",
+        "transcript_sha256": "bec16c7453dba1cf1f881e06d2f45a21edb1a844729451a912686ff062d3bda8"
+      }
+    }
+  },
+  "baseline-harness": {
+    "mini_swe_agent": "mini-swe-agent==2.4.6",
+    "module_sha256": "a7a3e10229deb0d4410b7bc576d2abfdefb5d7af51ea6c6d69cf232c376a4e56",
+    "task_template_sha256": "0416aa610681c674b627b057b5c518cbd238b0a6cbbe6483243f8d1644214940"
+  },
+  "files": {
+    "configs/blue/ares-blue.yaml": "e34de9f7d88ecc69b061a667fca7ac0a0cbcc05c2ebace6e694c2d309bbc1e5b",
+    "configs/blue/dev-screen/budget.yaml": "f0f409e707169132abcaeaefcca40aba399fc0dee934502b01c50573f4366487",
+    "src/ares/blue/loop.py": "ad8c08e17fb61eb121ca0c7540483260b063453d9db26c170e5a1d5875fbfcfb"
+  },
+  "version": 1
+}
