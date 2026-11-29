@@ -127,7 +127,7 @@
 
 ## 3. Locating tools and the semantic application graph
 
-- [ ] 3.1 Add `src/ares/blue/tools/read_many.py` (design §5.1). Tests in
+- [x] 3.1 Add `src/ares/blue/tools/read_many.py` (design §5.1). Tests in
       `tests/blue/tools/test_read_many.py`: three items in one call; per-item error
       (missing, directory, `../escape`, symlink escape); shared cap with a
       continuation marker; `spotlight` envelope; `stripped-first` raw-read
