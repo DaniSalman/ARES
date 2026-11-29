@@ -1,4 +1,4 @@
-# Blue v2 arms (budget efficiency)
+# Blue v2 arms (efficiency features and a semantic application graph)
 
 ## ADDED Requirements
 
@@ -12,11 +12,12 @@ default budgets and configuration SHALL NOT change. A pin file
 (`configs/blue/v2/frozen-pins.json`) SHALL be recorded before any v2 code lands
 and SHALL hold, per frozen ARES arm, the sha256 of its system prompt for each
 comment policy, the sha256 of its canonical tool-schema JSON and the transcript
-digest of a scripted fake-LLM run; and, for `baseline-harness`, the sha256 of its
+digest of a scripted fake-LLM run; for `baseline-harness`, the sha256 of its
 module, the pinned mini-swe-agent version and the sha256 of its rendered task
-template. The test suite SHALL fail when any pin differs. The shared loop
-(`src/ares/blue/loop.py`) SHALL NOT change in a way that alters any pinned
-behaviour; any new hook SHALL be additive and default-off.
+template; and the sha256 of `src/ares/blue/loop.py`, of `configs/blue/ares-blue.yaml`
+and of the REAL-JR budget file `configs/blue/dev-screen/budget.yaml`. The test suite SHALL fail when any pin
+differs. The shared loop (`src/ares/blue/loop.py`) SHALL NOT be changed by this
+change.
 
 #### Scenario: A shared edit leaks into a frozen arm
 
@@ -30,6 +31,12 @@ behaviour; any new hook SHALL be additive and default-off.
 - **THEN** the `baseline-harness` module hash, the mini-swe-agent version and the
   rendered task template hash equal the recorded pins
 
+#### Scenario: The REAL-JR budget file is untouched
+
+- **WHEN** the pin test runs
+- **THEN** the hash of `configs/blue/dev-screen/budget.yaml` equals its pin, and the
+  new study budget lives in a different file
+
 #### Scenario: v2 arms are not champion candidates
 
 - **WHEN** the champion-selection tool lists the arms it screens
@@ -40,17 +47,18 @@ behaviour; any new hook SHALL be additive and default-off.
 ### Requirement: v2 arm composition and configuration
 
 `ares-blue-v2` SHALL be one ReAct conversation over the frozen toolkit with the
-guarded tools, `read_many`, `graph_query` and the budget mechanisms of this
-specification. `ares-blue-v2-sweep` SHALL be one phased conversation with the
-slim sweep workflow of this specification. Both SHALL be built from the same
-`ArmDeps` as every other arm, SHALL return the same `RemediationResult`, and SHALL
-use the same trace export. Each SHALL be registered under its name and SHALL be
-selectable by `ares eval blue --arms`. Their configuration (`configs/blue/v2/`)
-SHALL expose switches for `guard`, `graph`, `repo_map` and `budget_line`, and the
-values `reserve_calls`, `reserve_tokens_k`, `read_many_max_items` and
-`sweep_query_cap`. The configuration SHALL reject a model name or a sampling
-temperature, as `BlueConfig` does. v2 code SHALL wrap or compose the frozen tools
-and SHALL NOT reimplement `shell`, `run_tests`, `edit`, `write`, `read` or `search`.
+guarded tools, `read_many` and `graph_query`. `ares-blue-v2-sweep` SHALL be one
+phased conversation with the slim sweep workflow of this specification. Both SHALL
+be built from the same `ArmDeps` as every other arm, SHALL return the same
+`RemediationResult`, and SHALL use the same trace export. Each SHALL be registered
+under its name and SHALL be selectable by `ares eval blue --arms`. Their
+configuration (`configs/blue/v2/`) SHALL expose switches for `guard`, `graph` and
+`repo_map`, and the values `graph_extractor`, `read_many_max_items`,
+`sweep_query_cap`, `fast_fail_s` and `family_threshold`. The configuration SHALL
+carry no budget, reserve or limit setting, and SHALL reject a model name or a
+sampling temperature, as `BlueConfig` does. v2 code SHALL wrap or compose the
+frozen tools and SHALL NOT reimplement `shell`, `run_tests`, `edit`, `write`, `read`
+or `search`.
 
 #### Scenario: Arm is registered and runs
 
@@ -59,9 +67,9 @@ and SHALL NOT reimplement `shell`, `run_tests`, `edit`, `write`, `read` or `sear
 - **THEN** the run returns a `RemediationResult` whose diff comes from the
   workspace and whose trace is exported like any ARES arm's
 
-#### Scenario: Config rejects a model
+#### Scenario: Config rejects a model or a budget
 
-- **WHEN** a v2 configuration sets `model` or `temperature`
+- **WHEN** a v2 configuration sets `model`, `temperature` or any budget field
 - **THEN** loading fails with an error naming the field
 
 #### Scenario: Switches turn a mechanism off
@@ -73,18 +81,19 @@ and SHALL NOT reimplement `shell`, `run_tests`, `edit`, `write`, `read` or `sear
 ### Requirement: Fail-fast guard
 
 The v2 arms SHALL answer a repeated, identical, failing `shell` or `run_tests`
-call with a short harness-authored observation instead of executing it. A call is
-a repeat when its signature (tool and normalised command, with the selector for
-`run_tests`) was already executed in the current epoch and failed with a nonzero
-exit code. A timeout SHALL NOT count as a failure for this rule. The epoch SHALL
-advance after any successful `edit` or `write` and after any `shell` command that
-is not provably read-only; read-only calls SHALL NOT advance it. The observation
-SHALL name the earlier call, SHALL carry at most one quoted output line of it
-inside the untrusted-data envelope, and SHALL tell the model to change something
-or stop verifying. A guard answer SHALL be charged as one tool call. The guard
-SHALL NOT execute, rewrite or reorder a command, SHALL NOT read oracle, `retest`
-or case information, and on an internal error SHALL let the call run and record
-the error in the diagnostics note.
+call with a short harness-authored observation instead of executing it. The guard
+is an efficiency feature: it exists to save wall time, tokens and cost, and does
+not depend on any budget. A call is a repeat when its signature (tool and
+normalised command, with the selector for `run_tests`) was already executed in the
+current epoch and failed with a nonzero exit code. A timeout SHALL NOT count as a
+failure for this rule. The epoch SHALL advance after any successful `edit` or
+`write` and after any `shell` command that is not provably read-only; read-only
+calls SHALL NOT advance it. The observation SHALL name the earlier call, SHALL carry
+at most one quoted output line of it inside the untrusted-data envelope, and SHALL
+tell the model to change something or stop verifying. A guard answer SHALL be
+charged as one tool call. The guard SHALL NOT execute, rewrite or reorder a
+command, SHALL NOT read oracle, `retest` or case information, and on an internal
+error SHALL let the call run and record the error in the diagnostics note.
 
 For the build-tool families in the guard's fixed list, after
 `family_threshold` failures that each returned in under `fast_fail_s` with the
@@ -189,77 +198,185 @@ readable, as for `read`. It SHALL charge one tool call.
 - **THEN** the result stays within the cap and every cut item names the line from
   which to continue
 
-### Requirement: Workspace-only code graph
+### Requirement: Workspace-only semantic application graph
 
-The v2 arms SHALL build, at run start and before the first model call, an index of
-definitions, call and reference sites and route declarations from the files under
-the run workspace that the frozen `search` tool could search, and from nothing
-else. The index builder SHALL accept only the workspace path; it SHALL NOT read,
+The v2 arms SHALL build, at run start and before the first model call, a semantic
+application graph from the files under the run workspace that the frozen `search`
+tool could search, read through the existing tool layer (`ToolContext`, workspace
+confinement, the same skipped directories, symlink rule and size caps), and from
+nothing else. The graph's nodes SHALL be of a closed set of kinds: `route` (HTTP
+method, path template, framework), `handler`, `service`, `repository` (data-access
+unit or DB query site), `dto` (request or response model), `entity` (table or
+persisted model), `guard` (middleware, authentication, authorisation or ownership
+check, with a guard kind of `authn`, `authz` or `ownership`), `config` (key names and
+locations, never values) and `symbol` (any other function or class). Its edges
+SHALL be of a closed set of kinds: `routes_to` (route to handler), `calls`
+(handler to service, service to repository, and any other call), `uses_dto`,
+`maps_to` (dto to entity), `touches` (repository to entity, with a read or write
+operation when determinable) and `guarded_by`. Every edge SHALL carry its evidence
+as `path:line` and a confidence of `syntactic`, `inferred` or `lexical`; a node
+whose role was decided by a naming convention SHALL be marked `inferred`.
+
+The builder SHALL accept only the tool-layer workspace handle; it SHALL NOT read,
 import or be given any case manifest field, ground truth, route map, oracle,
-reference fix, PoC, variant, canary, pristine copy or run record. The index SHALL
-be a pure function of the workspace file contents: equal trees SHALL give equal
-`index_digest` values. Building SHALL NOT charge a tool call; its wall time SHALL
-be charged to the run meter. A build that exceeds its caps SHALL produce a partial
-index whose every result is marked `index: partial`; an internal build error SHALL
-disable the graph tools and SHALL be recorded in the diagnostics note as
-`graph: unavailable(<reason>)`. A language with no extractor SHALL be reported as
-not indexed and SHALL never be guessed. Before each query the index SHALL
-re-extract the files whose content changed since the last build.
+reference fix, PoC, variant, canary, pristine copy or run record. The graph SHALL be
+a pure function of the workspace file contents: equal trees SHALL give equal
+`graph_digest` values. Parsing SHALL NOT execute, import or evaluate source; a parser
+exception or timeout on a file SHALL mark that file unparsed and fall back to the
+lexical extractor, never abort the run. Building SHALL NOT charge a tool call; its
+wall time SHALL be charged to the run meter. A build that exceeds its caps SHALL
+produce a partial graph whose every result is marked `index: partial`; an internal
+build error SHALL disable the graph tools and SHALL be recorded in the diagnostics
+note as `graph: unavailable(<reason>)`. A language with no extractor SHALL be
+reported as not indexed and SHALL never be guessed. Before each query the graph
+SHALL re-extract the files whose content changed since the last build.
 
 #### Scenario: No oracle input
 
-- **WHEN** the index module's imports are inspected
+- **WHEN** the graph package's imports are inspected
 - **THEN** it imports none of the case, oracle, retest or route-map modules, and
-  its builder has no parameter other than the workspace path (and output options)
+  its builder has no parameter other than the workspace handle (and output options)
 
-#### Scenario: Out-of-workspace files do not change the index
+#### Scenario: Out-of-workspace files do not change the graph
 
 - **WHEN** two runs index identical workspaces while a different oracle-like file
   exists outside the workspace in each
-- **THEN** both produce the same `index_digest`
+- **THEN** both produce the same `graph_digest`
+
+#### Scenario: Config values are never stored
+
+- **WHEN** a workspace config file defines a key with a secret-looking value
+- **THEN** the graph holds the key name and location and no part of the value
 
 #### Scenario: Edits are reflected
 
-- **WHEN** the model renames a function with `edit` and then queries `defs` for the
+- **WHEN** the model renames a handler with `edit` and then queries `find` for the
   new name
-- **THEN** the query returns the new definition without a rebuild call
+- **THEN** the query returns the new node without a rebuild call
 
 #### Scenario: Graph failure is visible
 
-- **WHEN** the index build raises
+- **WHEN** the graph build raises
 - **THEN** `graph_query` is not offered and the diagnostics note says
   `graph: unavailable` with a reason
 
+#### Scenario: A file that does not parse degrades, not aborts
+
+- **WHEN** one source file makes its parser raise
+- **THEN** that file is marked unparsed and covered by the lexical extractor, the
+  other files are indexed, and the run continues
+
+### Requirement: Graph extractors and fallback
+
+The graph SHALL have extractors for Python (using the standard library `ast`,
+always available), TypeScript and JavaScript, C#, Java and, where cheap, PHP. The
+non-Python extractors SHALL use tree-sitter, provided as a pinned optional
+dependency extra (exact versions) imported lazily. When the extra is not installed,
+or for a file that the tree-sitter extractor cannot parse, a standard-library
+lexical extractor SHALL tag route registrations, class and function definitions,
+guard-like attributes and decorators, and name-matched calls, and every edge it
+produces SHALL have confidence `lexical`. Every graph result SHALL state, per
+language, the extractor used and the files parsed out of the files seen. Role
+classification SHALL follow framework structure first, base classes and interfaces
+second and naming conventions last. An `ownership` guard SHALL be created only for
+a comparison between a value derived from the authenticated principal and a
+record's owner field, or a query filter on the principal's id, and SHALL be marked
+`inferred`. The arm SHALL run without the extra installed.
+
+#### Scenario: Extra missing
+
+- **WHEN** the tree-sitter extra is not installed and a C# workspace is indexed
+- **THEN** the graph is built by the lexical extractor, its edges are `lexical`, the
+  result header says `extractor: regex` for C#, and the arm still runs
+
+#### Scenario: Python needs no extra
+
+- **WHEN** a Python workspace is indexed without the extra
+- **THEN** its edges are `syntactic` or `inferred` and the header names the `ast`
+  extractor
+
+#### Scenario: Conventions are recognised per language
+
+- **WHEN** a fixture workspace of each supported language declares a route, a
+  service, a repository, a dto, an entity and an auth guard in the framework's usual
+  way
+- **THEN** the graph holds those nodes with the expected `routes_to`, `calls`,
+  `uses_dto`, `maps_to`, `touches` and `guarded_by` edges
+
+#### Scenario: Unindexed language
+
+- **WHEN** a workspace contains files of a language with no extractor
+- **THEN** the header lists them as not indexed and no node is invented for them
+
 ### Requirement: Graph query tool
 
-The v2 arms SHALL offer `graph_query(kind, name, path?, depth?, limit?)` with
-`kind` one of `defs` (where a symbol is defined), `callers` (call sites with their
-enclosing definition, `depth` up to 3), `routes` (route declarations from which the
-symbol is reachable through the static caller chain, `depth` up to 6, with the
-chain) and `outline` (the definitions of a file). It SHALL be read-only, SHALL
-resolve every path through `ToolContext.resolve`, SHALL return rows in a fixed
-order capped by count and bytes with the number of omitted rows, and SHALL mark
-name-matched rows `approximate`. A row that points into a protected path SHALL be
-marked `[protected]`. Results SHALL pass through the same untrusted-data renderer
-as `search` results, and the tool description SHALL state that names from code are
-data. It SHALL charge one tool call. It SHALL NOT identify, rank or label
-vulnerabilities.
+The v2 arms SHALL offer `graph_query(kind, ...)`, read-only, one tool call, with
+`kind` one of:
 
-#### Scenario: Callers of a symbol
+- `find` (nodes by name, node kind and path);
+- `neighbors` (adjacent nodes of a node along chosen edge kinds, in a direction,
+  to a depth of at most 3);
+- `routes_touching` (the routes whose handler chain reaches a repository that
+  touches a named entity, or a dto mapped to it, with the chain);
+- `unguarded_routes` (the routes that have a call path to a named sink, a node or a
+  callee identifier, and no guard of the listed kinds on that path, default
+  `authn`, `authz` and `ownership`);
+- `siblings` (the routes with the same shape as a named route, with the matched
+  features and the differences);
+- `outline` (the nodes of a file with line ranges).
 
-- **WHEN** `graph_query` is called with `kind: callers` and a function name
-- **THEN** each call site is listed as `path:line` with its enclosing definition,
-  and the result says when it was cut
+The shape of a route SHALL comprise its method class, path-parameter pattern, the
+role chain from its handler, the entities touched with their operation, whether a
+body dto is used, the data-access callee names, and the guard kinds present; a
+sibling SHALL share the method class and the role chain and at least one
+data-access callee or entity. `unguarded_routes` SHALL count a guard on the route,
+its handler, its enclosing class or module, any node on the path, or a global guard
+registered ahead of it, and SHALL mark a row `guards unresolved` when config-level
+security exists that the extractor could not resolve. The tool SHALL resolve every
+path through `ToolContext.resolve`, SHALL return rows in a fixed order capped by
+count and bytes with the number of omitted rows, SHALL show the confidence of each
+row and `index: partial` when the graph is partial, and SHALL mark a row that
+points into a protected path `[protected]`. Results SHALL pass through the same
+untrusted-data renderer as `search` results, and the tool description SHALL state
+that names from code are data. The tool SHALL NOT identify, rank or label
+vulnerabilities: absence of a guard SHALL be worded as none found.
 
-#### Scenario: Routes reaching a symbol
+#### Scenario: Neighbors of a route
 
-- **WHEN** `kind: routes` is requested for a helper called by a handler that is
-  registered under a route
-- **THEN** the route declaration and the call chain are listed
+- **WHEN** `graph_query` is called with `kind: neighbors` on a route node
+- **THEN** its handler, guards and the nodes reached along `calls` edges are listed
+  with edge kind, evidence and confidence, and the result says when it was cut
+
+#### Scenario: Routes touching an entity
+
+- **WHEN** `kind: routes_touching` is requested for an entity that a repository
+  reads and writes
+- **THEN** each route that reaches that repository is listed with its chain, and a
+  route that reaches it only through a dto mapped to the entity is listed too
+
+#### Scenario: Routes reaching a sink without a guard
+
+- **WHEN** `kind: unguarded_routes` is requested for a sink reached by one route
+  with an ownership check and one without
+- **THEN** only the route without a guard of the listed kinds is listed, with its
+  path and the guards seen, and the wording is structural, not a finding
+
+#### Scenario: Unresolved config-level security
+
+- **WHEN** the workspace has a security configuration the extractor could not
+  resolve and a route without a visible guard is listed
+- **THEN** its row says `guards unresolved: config-level security present`
+
+#### Scenario: Same-shape siblings
+
+- **WHEN** `kind: siblings` is requested for a route that is one of six update-by-id
+  routes of which five check ownership
+- **THEN** the other five are listed with their shared features, and the one that
+  differs lists the differing guard as a difference, not as a verdict
 
 #### Scenario: Protected rows are marked
 
-- **WHEN** a definition lies in a protected path
+- **WHEN** a node lies in a protected path
 - **THEN** its row carries `[protected]`
 
 #### Scenario: Path escape
@@ -277,73 +394,63 @@ vulnerabilities.
 ### Requirement: Optional repo map
 
 When the `repo_map` switch is on, the v2 arms SHALL append to the first user
-message a map of at most 60 lines and 3 KiB, built only from the index and the
-report text: for each identifier that appears both in the report and as an indexed
-definition, its location, enclosing definition and at most 5 caller locations. The
-map SHALL contain no code and no information from any source other than the
-workspace and the report. The switch SHALL be recorded in the diagnostics note.
+message a map of at most 60 lines and 3 KiB, built only from the graph and the
+report text: for each identifier or route path that appears both in the report and
+as a graph node, its kind, location and at most 5 neighbours (kind and location
+only), and for a route its method, path and handler. The map SHALL contain no code
+and no information from any source other than the workspace and the report. The
+switch SHALL be recorded in the diagnostics note.
 
 #### Scenario: Map contains only report identifiers
 
-- **WHEN** the map is built for a report naming two functions
+- **WHEN** the map is built for a report naming two functions and a route path
 - **THEN** it lists only entries for identifiers that occur in the report text and
-  as definitions in the index, within the size caps
+  as nodes in the graph, within the size caps
 
 #### Scenario: Map off
 
 - **WHEN** `repo_map` is off
 - **THEN** the first message is the same as for `graph`-only
 
-### Requirement: Budget line and call reserve
+### Requirement: No budget display and held-diff delivery at a limit stop
 
-Every tool message of a v2 arm, including errors, refusals and guard answers,
-SHALL end with a harness-authored line stating the remaining tool calls and the
-remaining tokens of the root budget, and the reserve. The harness budget
-(`max_tokens`, `max_tool_calls`, `max_wall_s`) SHALL NOT change; the reserve SHALL
-be an arm-internal policy over the same budget. The arm SHALL reserve the last
-`reserve_calls` tool calls and a token amount of `reserve_tokens_k` times the
-loop's next-call estimate for verifying and submitting. When the remaining budget
-reaches the reserve, the arm SHALL enter closing mode: the model's offered tools
-SHALL be limited to verification tools, `submit`, and edit tools only when the held
-diff is empty, and its observations SHALL say the reserve is reached. If the
-closing segment ends without a successful `submit`, the harness SHALL submit the
-held workspace diff using one root tool call held back for that purpose, with an
-empty `final_report`, a `finding_verdict` of `fixed` for a non-empty diff and
-`unable_to_fix` for an empty one, and a note `reserve_submit: harness` in the
-diagnostics. The harness SHALL NOT select, revert or repair a diff, and SHALL NOT
-consult `retest`, an oracle or case information. If the root budget ends before
-closing mode can start, the run SHALL end as a budget stop as in the frozen arms.
+The v2 arms SHALL NOT show the model any budget information: no remaining-calls or
+remaining-tokens line, no reserve and no statement of a limit in any message or in
+the system prompt. The arms SHALL NOT reserve calls or tokens, SHALL NOT enter a
+closing mode, and SHALL NOT submit on the model's behalf. When a run ends because
+the wall-clock limit or a safety ceiling was reached before the model submitted,
+the arm SHALL deliver the workspace diff as it stands, with a `harness_notes` line
+`limit_stop: <kind>`, an empty `final_report` and no `finding_verdict`, exactly as
+the frozen arms do; it SHALL NOT use a model call, a tool call or any budget for
+this. The arm SHALL NOT select, revert or repair the diff, and SHALL NOT consult
+`retest`, an oracle or case information. The scoring of the delivered diff SHALL be
+the same for every arm and is specified by the `blue-v2-study` capability.
 
-#### Scenario: Budget line on every message
+#### Scenario: No budget text reaches the model
 
-- **WHEN** any tool call, including one that errors, returns
-- **THEN** its message ends with `[ARES budget] calls left: ...` using the root
-  meter's values
+- **WHEN** a v2 run is scripted with a fake LLM and every message the model receives
+  is captured
+- **THEN** none contains a remaining-calls or remaining-tokens line, a reserve or a
+  limit statement
 
-#### Scenario: Reserve reached with a held diff
+#### Scenario: A limit stop delivers the held diff
 
-- **WHEN** the remaining calls reach the reserve while the workspace holds a diff
-- **THEN** the arm offers only verification tools and `submit`, and the
-  observations say the reserve is reached
+- **WHEN** the wall-clock limit is reached while the workspace holds an edit and
+  the model has not submitted
+- **THEN** the result carries that diff, an empty `final_report`, no
+  `finding_verdict` and a `limit_stop: time` note, and no further model or tool
+  call is made
 
-#### Scenario: Harness submits when the model does not
+#### Scenario: Empty workspace at a limit stop
 
-- **WHEN** closing mode ends without a successful `submit` and the workspace holds a
-  diff
-- **THEN** the harness submits that diff, `budget_exhausted` is false,
-  `final_report` is empty and the diagnostics note records
-  `submitted_by: harness`
+- **WHEN** a limit is reached and the workspace holds no change
+- **THEN** the result carries an empty diff and the same note, and nothing is
+  invented
 
-#### Scenario: Empty diff at the reserve
+#### Scenario: The loop is unchanged
 
-- **WHEN** the reserve is reached and the held diff is empty
-- **THEN** the arm still offers `edit` and `write` and no search or sweep tools
-
-#### Scenario: Harness budget is unchanged
-
-- **WHEN** a v2 run and a frozen-arm run are given the same task
-- **THEN** both receive the same `Budget` values and the root meter caps are those
-  values
+- **WHEN** the pin test runs on the branch that adds the v2 arms
+- **THEN** `src/ares/blue/loop.py` is byte-identical to its recorded hash
 
 ### Requirement: Slim sweep
 
@@ -351,14 +458,15 @@ closing mode can start, the run SHALL end as a budget stop as in the frozen arms
 `finish_analysis`, carrying the sink hypotheses, the invariant and the pattern),
 Sweep, Patch, and Verify and Report (exit: `submit`). `sweep_query` SHALL be
 capped at `sweep_query_cap` (default 4) calls per run; a further call SHALL be
-refused with the count. The graph tools SHALL be offered in Analyze, Sweep and
-Patch, and a hit shown by `graph_query` SHALL be a valid triage target. `finish_sweep`
-SHALL be tolerant: an omitted shown hit SHALL be recorded as `unsure` with
-`auto: true` and the observation SHALL state how many were auto-triaged; an empty
-triage SHALL be accepted when at least one query ran; an entry that was never shown
-or a malformed entry SHALL be refused with a message naming every invalid field and
-entry. Every phase-exit refusal SHALL name all of its missing or invalid items in
-one message. Closing mode (budget reserve) SHALL override the gates.
+refused with the count. The graph tools, including `siblings` and
+`unguarded_routes`, SHALL be offered in Analyze, Sweep and Patch, and a route or
+node shown by `graph_query` SHALL be a valid triage target. `finish_sweep` SHALL be
+tolerant: an omitted shown hit SHALL be recorded as `unsure` with `auto: true` and
+the observation SHALL state how many were auto-triaged; an empty triage SHALL be
+accepted when at least one query ran; an entry that was never shown or a malformed
+entry SHALL be refused with a message naming every invalid field and entry. Every
+phase-exit refusal SHALL name all of its missing or invalid items in one message.
+A limit stop SHALL deliver the held diff whatever phase the run is in.
 
 #### Scenario: Merged first exit
 
@@ -382,6 +490,11 @@ one message. Closing mode (budget reserve) SHALL override the gates.
 - **WHEN** `finish_sweep` includes a `file:line` no query or graph result showed
 - **THEN** it is refused and the message names that entry
 
+#### Scenario: A sibling shown by the graph is a valid target
+
+- **WHEN** `finish_sweep` triages a route that only a `siblings` result showed
+- **THEN** the entry is accepted as a shown hit
+
 #### Scenario: Gate message is complete
 
 - **WHEN** `finish_patch` is refused for two unpatched same-bug hits and a
@@ -392,13 +505,14 @@ one message. Closing mode (budget reserve) SHALL override the gates.
 
 In `ares-blue-v2-sweep`, a `resolved_elsewhere` entry SHALL be accepted only if its
 `by` is a `file:line` that lies inside a changed hunk of the current workspace diff
-in an existing file AND is related to the hit in the index: the definition
-enclosing the hit is the definition enclosing `by`, or calls it directly or through
-at most 3 caller steps, or both call a callee defined at `by`. If the hit's
-language is not indexed or the index is partial, the entry SHALL be refused. A
-refusal SHALL say which condition failed and SHALL name the honest alternatives
-(patch the hit, or triage it `safe` or `unsure` with evidence). A free-text
-justification alone SHALL never discharge a same-bug hit.
+in an existing file AND is related to the hit in the graph: the node enclosing the
+hit is the node enclosing `by`, or `by` lies in a node reached from the hit's
+handler along `calls` or `routes_to` edges in at most 3 steps, or `by` lies in a
+`guard` node that guards the hit's route, or both reach a repository or entity
+defined at `by`. If the hit's language is not indexed or the graph is partial, the
+entry SHALL be refused. A refusal SHALL say which condition failed and SHALL name
+the honest alternatives (patch the hit, or triage it `safe` or `unsure` with
+evidence). A free-text justification alone SHALL never discharge a same-bug hit.
 
 #### Scenario: Cited line is not in a changed hunk
 
@@ -408,13 +522,20 @@ justification alone SHALL never discharge a same-bug hit.
 
 #### Scenario: Cited change is unrelated
 
-- **WHEN** `by` is in a changed hunk of a function that neither contains, calls nor
-  shares a callee with the hit
-- **THEN** the entry is refused and the message says no index relation was found
+- **WHEN** `by` is in a changed hunk of a node that neither contains, is reached by,
+  guards nor shares a downstream node with the hit
+- **THEN** the entry is refused and the message says no graph relation was found
+
+#### Scenario: Shared guard fix
+
+- **WHEN** the hit's route is guarded by a middleware and `by` is a changed line
+  inside that middleware
+- **THEN** the entry is accepted
 
 #### Scenario: Shared helper fix
 
-- **WHEN** the hit calls a helper and `by` is a changed line inside that helper
+- **WHEN** the hit's handler calls a service and `by` is a changed line inside that
+  service
 - **THEN** the entry is accepted
 
 #### Scenario: Unindexed language
@@ -427,18 +548,23 @@ justification alone SHALL never discharge a same-bug hit.
 The v2 arms SHALL use a role text that does not contain the instruction to patch
 "with the smallest correct change", that states that the report is an analyst's
 hypothesis whose locus, scope claims and suggested fix are to be verified against
-the code, that asks for the same flaw to be fixed wherever it occurs without
-changing behaviour a legitimate caller relies on, and that explains the budget line
-and the reserve. The v2 system prompt SHALL keep, in their existing order, the RoE
-authorization block with the allowlist line, the untrusted-data rule, the comment
-policy text and the shared output format. The frozen `ROLE` text SHALL NOT be
-edited.
+the code, and that asks for the same flaw to be fixed wherever it occurs without
+changing behaviour a legitimate caller relies on. The role text SHALL NOT mention a
+budget, a call count, a time limit or a reserve. The v2 system prompt SHALL keep, in
+their existing order, the RoE authorization block with the allowlist line, the
+untrusted-data rule, the comment policy text and the shared output format. The
+frozen `ROLE` text SHALL NOT be edited.
 
 #### Scenario: Smallest-change wording is absent
 
 - **WHEN** the v2 system prompt is built
 - **THEN** it does not contain "smallest correct change" and does contain the
   authorization block and the untrusted-data rule before the role
+
+#### Scenario: No limit is mentioned
+
+- **WHEN** the v2 system prompt and first user message are built
+- **THEN** neither names a budget, a call count, a time limit or a reserve
 
 #### Scenario: Frozen role is intact
 
@@ -448,12 +574,13 @@ edited.
 ### Requirement: Diagnostics without schema change
 
 The v2 arms SHALL record their mechanism diagnostics (guard hits by kind, no-op
-edits rejected, `read_many` use, graph status, digest and query counts, whether the
-repo map was on, closing-mode entry call and who submitted, phase-exit rejections,
-sweep queries, auto-triaged hits and `resolved_elsewhere` outcomes) as one JSON
-note in `harness_notes`, and as `ares.v2.*` span attributes. `RemediationResult`,
-the run record and the funnel SHALL NOT gain or lose fields because of this
-change. The diagnostics SHALL never be read by any oracle or funnel stage.
+edits rejected, `read_many` use, graph status, digest, extractor per language,
+node and edge counts and query counts per kind, whether the repo map was on, the
+limit stop kind, phase-exit rejections, sweep queries, auto-triaged hits and
+`resolved_elsewhere` outcomes) as one JSON note in `harness_notes`, and as
+`ares.v2.*` span attributes. `RemediationResult`, the run record and the funnel
+SHALL NOT gain or lose fields because of this change. The diagnostics SHALL never be
+read by any oracle or funnel stage.
 
 #### Scenario: Note present
 
@@ -471,10 +598,13 @@ change. The diagnostics SHALL never be read by any oracle or funnel stage.
 Each new or wrapped tool SHALL ship its own test module that covers the happy path
 and the guard and refusal paths: the guard (repeat, epoch, timeout, family rule,
 unsupported `run_tests`, fail-open), the no-op edit rejection, `read_many`, the
-index builder and its no-leak properties, `graph_query`, the repo map, the budget
-line and reserve, and each slim-sweep exit and the `resolved_elsewhere`
-verification. No tool SHALL be merged without its module, and tests SHALL use the
-scripted `FakeLLM` and fake sandbox, never a real model or real network.
+graph builder and its no-leak properties, each language extractor, the lexical
+fallback, each `graph_query` kind (`find`, `neighbors`, `routes_touching`,
+`unguarded_routes`, `siblings`, `outline`), the repo map, the held-diff delivery,
+and each slim-sweep exit and the `resolved_elsewhere` verification. No tool SHALL
+be merged without its module, and tests SHALL use the scripted `FakeLLM`, the fake
+sandbox and synthetic or exposed-case fixtures, never a real model, a real network
+or a held-out case.
 
 #### Scenario: Every tool has a module
 
@@ -486,3 +616,8 @@ scripted `FakeLLM` and fake sandbox, never a real model or real network.
 
 - **WHEN** the v2 tests run with sockets disabled
 - **THEN** they pass
+
+#### Scenario: Fixtures are not held-out material
+
+- **WHEN** the v2 test fixtures are scanned for held-out path prefixes and ids
+- **THEN** none is found

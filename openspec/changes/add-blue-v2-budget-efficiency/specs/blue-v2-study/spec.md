@@ -1,6 +1,45 @@
-# Blue v2 study (fairness and pre-registration)
+# Blue v2 study (budget regime, fairness and pre-registration)
 
 ## ADDED Requirements
+
+### Requirement: New study budget regime
+
+The v2 study SHALL run every arm under one budget regime that is new and is held in
+its own pre-registered files: `configs/blue/v2-study/budget.yaml`, which loads under
+the existing `Budget` schema, and `configs/blue/v2-study/ceilings.yaml`, which holds
+a per-run cost ceiling. The binding limit SHALL be wall-clock time per run, 1800
+seconds, justified from the longest observed REAL-JR run (301 seconds). The tool-call
+count (300), the cumulative token count (3,000,000) and the per-run cost (0.50 USD)
+SHALL be safety ceilings only, set well above expected use, to stop runaway loops.
+The retest allowance SHALL be zero. The regime SHALL be identical for every arm,
+including `baseline-harness` and the frozen arms. It SHALL NOT replace or edit the
+REAL-JR budget file, and its runs SHALL carry a different budget hash from REAL-JR's
+so that they never pool with them. The evaluator SHALL derive, for every run and
+identically for every arm, which limit if any ended it (`time`, `calls`, `tokens` or
+`cost`), from the run's usage against the regime, and SHALL list every ceiling hit.
+
+#### Scenario: Budget file loads and is distinct
+
+- **WHEN** the study budget file is loaded with the `Budget` schema
+- **THEN** it validates with a wall limit of 1800 seconds and the ceilings above,
+  and its budget hash differs from the REAL-JR budget's
+
+#### Scenario: Same budget for every arm
+
+- **WHEN** the study builds the tasks for one case and repetition
+- **THEN** the `Budget` is the same object value for `baseline-harness`, `ares-blue`,
+  `ares-blue-sweep`, `ares-blue-v2` and `ares-blue-v2-sweep`
+
+#### Scenario: A budget override is refused
+
+- **WHEN** an arm configuration or the launcher supplies a budget different from
+  the amendment's
+- **THEN** the run is refused before any model call
+
+#### Scenario: A ceiling hit is visible
+
+- **WHEN** a run reaches the call ceiling
+- **THEN** the evaluator records limit kind `calls` for it and the report lists it
 
 ### Requirement: Identical task input
 
@@ -16,36 +55,122 @@ pre-registration amendment as arm design, not as task input.
 #### Scenario: Task equality across arms
 
 - **WHEN** the study builds the tasks for one case and repetition
-- **THEN** the serialised task and arm context are equal for `baseline-harness`,
-  `ares-blue`, `ares-blue-v2` and `ares-blue-v2-sweep`
+- **THEN** the serialised task and arm context are equal for all five arms
 
-#### Scenario: A budget override is refused
-
-- **WHEN** a v2 arm configuration or the launcher supplies a budget different from
-  the amendment's
-- **THEN** the run is refused before any model call
-
-### Requirement: Baseline is not modified
+### Requirement: Baseline is not modified, frozen arms are re-run
 
 The study SHALL NOT modify `baseline-harness`: its module, its pinned
 mini-swe-agent version, its prompts and its budget accounting SHALL equal their
 pins from before this change. Differences between the baseline and a v2 arm SHALL
 be treated as the harness and the prompt together, and the amendment SHALL say so.
+The study SHALL run five arms under the new regime: `baseline-harness`, the frozen
+`ares-blue`, the frozen `ares-blue-sweep`, `ares-blue-v2` and `ares-blue-v2-sweep`,
+so that the gain of v2's design is separated from the gain of the looser budget. The
+primary contrast SHALL remain `ares-blue-v2-sweep` versus `baseline-harness`.
 
 #### Scenario: Pin check before a scored run
 
 - **WHEN** the launcher starts a scored run
 - **THEN** it verifies the baseline pins and refuses to start on a mismatch
 
+#### Scenario: Frozen arms are in the arm list
+
+- **WHEN** the amendment's arm list is checked
+- **THEN** it contains `ares-blue` and `ares-blue-sweep` as frozen arms beside the
+  baseline and the two v2 arms, and the launcher refuses a list that omits either
+
+### Requirement: Fairness under timing noise
+
+Because wall-clock time is the binding limit and model-API latency varies, the study
+SHALL run the arms interleaved: the order SHALL be case, then repetition, then arm,
+and within each `(case, repetition)` cell the arm order SHALL follow a rotation of
+the arm list fixed in the amendment, so that no arm systematically runs in a slower
+or faster period. The evaluator SHALL record, for every arm and run, the time spent
+in model calls separately from the time spent in tool or sandbox execution and from
+the remainder, in a per-run sidecar next to the run log; where an arm's model client
+cannot be wrapped without modifying a frozen module, the field SHALL be recorded as
+null and the report SHALL say so. The run record and `RemediationResult` SHALL NOT
+gain fields.
+
+#### Scenario: Arms are interleaved with a rotating order
+
+- **WHEN** the run order for two cases and three repetitions is generated
+- **THEN** every `(case, repetition)` cell holds all five arms consecutively, and the
+  first arm of consecutive cells follows the pre-registered rotation
+
+#### Scenario: Latency is recorded separately
+
+- **WHEN** a run finishes
+- **THEN** the sidecar holds `model_s`, `tool_s` and `other_s` for it, and the run
+  record's schema is unchanged
+
+#### Scenario: A spend stop leaves equal cells
+
+- **WHEN** a spend cap stops the run between two cells
+- **THEN** every arm has the same completed cells
+
+### Requirement: Secondary metrics are recorded, not gates
+
+For every arm and run the study SHALL record time-to-fix (wall seconds of a run
+whose delivered diff is `strict_fix`, also reported without model-call time), time
+to first edit, tool calls, useless or repeated calls, tokens (in, out and cached),
+cost per run and per `strict_fix`, the time split and the limit kind. Useless or
+repeated calls SHALL be computed from the traces by one arm-agnostic definition
+applied to all five arms: a call is repeated when the same tool with the same
+normalised arguments ran earlier in the same epoch, and useless when repeated, or an
+edit that leaves its file unchanged, or a re-read of a range already read in full
+with no edit between. These metrics SHALL be reported descriptively (median and
+interquartile range per arm and stratum), SHALL NOT be tested, SHALL NOT be gates,
+and SHALL NOT enter the claim.
+
+#### Scenario: One definition for all arms
+
+- **WHEN** the repeated-call metric is computed on a baseline trace and a v2 trace
+  containing the same repeated command
+- **THEN** both count it, and a guard answer in the v2 trace is not counted twice
+
+#### Scenario: Metrics are descriptive
+
+- **WHEN** the analysis runs
+- **THEN** the secondary metrics are printed without a p-value or a pass or fail
+  mark
+
+### Requirement: Held diff is scored the same for every arm
+
+When a run ends on a limit before the model submits, the delivered workspace diff
+SHALL be scored by the same oracle funnel and the same rule for every arm. The
+primary success SHALL be `strict_fix` of the delivered diff, whether the model
+submitted or a limit ended the run. The report SHALL also print, labelled, the view
+"limit-stop-as-failure" (a run ended by a limit counts as a failure, the REAL-JR
+rule) and the view "excl-limit-stops", and SHALL state per arm the share of runs
+that ended on each limit kind. The limit kind SHALL come from the evaluator's own
+derivation, and the analysis SHALL report any run for which an arm's own
+`budget_exhausted` flag disagrees with it. The study SHALL NOT supply a verdict or
+report text on an arm's behalf.
+
+#### Scenario: Held diff is scored for every arm
+
+- **WHEN** a baseline run and a v2 run both end at the time limit holding a diff
+  that passes every oracle stage
+- **THEN** both count as successes in the primary view and as failures in the
+  "limit-stop-as-failure" view
+
+#### Scenario: Disagreeing flag is reported
+
+- **WHEN** an arm's `budget_exhausted` is false but the evaluator's derivation says
+  a limit ended the run
+- **THEN** the analysis lists the run and uses the evaluator's derivation
+
 ### Requirement: Every run is logged
 
-Every attempted run of the study, including ties, budget stops, harness-fallback
-submissions, runs that scored zero, runs excluded for an infrastructure outage, and
-runs whose arms produced identical diffs, SHALL be appended to the run log and SHALL
-be listed in the report. The study SHALL NOT delete, overwrite or omit a logged run.
-A run that is excluded SHALL be listed with the reason. Analyses SHALL state the
-number of runs logged and the number analysed. A report that shows a subset SHALL
-say what was left out and why.
+Every attempted run of the study, including ties, limit stops, runs that scored
+zero, runs excluded for an infrastructure outage, and runs whose arms produced
+identical diffs, SHALL be appended to the run log and SHALL be listed in the
+report. The study SHALL NOT delete, overwrite or omit a logged run. A run that is
+excluded SHALL be listed with the reason. Analyses SHALL state the number of runs
+logged and the number analysed. A report that shows a subset SHALL say what was left
+out and why. Every tuning run of the development phase SHALL be logged in the same
+way.
 
 #### Scenario: Ties are reported
 
@@ -70,15 +195,16 @@ say what was left out and why.
 A pre-registration amendment (`labs/blue/V2_PRECOMMIT.md`) SHALL be committed
 before any scored v2 run on a confirmatory case. It SHALL contain: the question and
 the claim rule; the case list by opaque id (private cases by opaque id only, with
-a private addendum whose sha256 is committed); the arms, repetitions, model,
-temperature and budget; the primary contrast `ares-blue-v2-sweep` versus
-`baseline-harness`; the success definition; the statistical analysis and the
-secondary contrasts and views; the power statement; the cost estimate and spend
-caps; the stop and exclusion rules; the frozen config hashes and pins; the
-disclosures; and the rule that nothing changes after the first confirmatory
-result. A launcher SHALL refuse to start a confirmatory run if the amendment is not
-an ancestor of the run commit, if the run commit or worktree is not clean, or if
-the recorded spend cap is not met by `ARES_MAX_SPEND_USD`.
+a private addendum whose sha256 is committed); the five arms, repetitions, model,
+temperature and the study budget with its hashes; the arm rotation; the primary
+contrast `ares-blue-v2-sweep` versus `baseline-harness`; the success definition; the
+statistical analysis, the secondary contrasts and the views; the secondary metrics;
+the power statement; the cost estimate and spend caps; the stop and exclusion
+rules; the frozen config hashes and pins; the disclosures; and the rule that nothing
+changes after the first confirmatory result. A launcher SHALL refuse to start a
+confirmatory run if the amendment is not an ancestor of the run commit, if the run
+commit or worktree is not clean, if the budget or ceilings hash differs from the
+amendment's, or if the recorded spend cap is not met by `ARES_MAX_SPEND_USD`.
 
 #### Scenario: No amendment, no run
 
@@ -91,26 +217,32 @@ the recorded spend cap is not met by `ARES_MAX_SPEND_USD`.
 - **WHEN** the worktree has uncommitted changes
 - **THEN** the launcher refuses to start
 
+#### Scenario: Budget hash mismatch
+
+- **WHEN** the budget file's hash differs from the amendment's
+- **THEN** the launcher refuses to start
+
 ### Requirement: Primary and secondary analysis
 
 The primary analysis SHALL compare `ares-blue-v2-sweep` with `baseline-harness`
-using success per run defined as `strict_fix` AND not `budget_exhausted`, with a
+using success per run defined as `strict_fix` of the delivered diff, with a
 case-stratified exact conditional test (hypergeometric convolution over the
 per-case 2 by 2 tables, common odds ratio 1), two-sided, alpha 0.05, the case as
 the unit of analysis, and the number of informative strata reported. The secondary
-contrasts (`ares-blue-v2` versus `baseline-harness`, `ares-blue-v2` versus
-`ares-blue`) SHALL be Holm-adjusted over the family of two, and every contrast
-SHALL also report a per-case sign test (ties dropped and counted) and a case-level
-cluster bootstrap 95% confidence interval (10,000 resamples, seed 0). The report
-SHALL also print, labelled, a view "as scored" (`strict_fix` regardless of a stop),
-a view "excl-stops", and a view "reserve-as-stop" in which a run that entered
-closing mode counts as a budget stop. The primary claim SHALL be made only if the
-primary test rejects and the direction favours `ares-blue-v2-sweep`; otherwise the
-report SHALL state that no claim is made. With fewer than 12 usable confirmatory
-cases the study SHALL be declared descriptive and no claim SHALL be made. The
-repetitions SHALL be fixed at 3 and SHALL NOT be extended after any result is seen.
-The pooled figure SHALL never be read alone: per-stratum and per-case tables SHALL
-accompany it.
+contrasts (`ares-blue-v2-sweep` versus `ares-blue-sweep`, `ares-blue-v2` versus
+`baseline-harness`, `ares-blue-v2` versus `ares-blue`) SHALL be Holm-adjusted over
+the family of three, and every contrast SHALL also report a per-case sign test (ties
+dropped and counted) and a case-level cluster bootstrap 95% confidence interval
+(10,000 resamples, seed 0). `ares-blue-sweep` versus `baseline-harness`,
+`ares-blue-v2-sweep` versus `ares-blue-v2`, and the budget effect on the exposed
+cases (the frozen arms under the new regime against their REAL-JR logs) SHALL be
+descriptive. The report SHALL also print, labelled, the views "limit-stop-as-failure"
+and "excl-limit-stops". The primary claim SHALL be made only if the primary test
+rejects and the direction favours `ares-blue-v2-sweep`; otherwise the report SHALL
+state that no claim is made. With fewer than 12 usable confirmatory cases the study
+SHALL be declared descriptive and no claim SHALL be made. The repetitions SHALL be
+fixed at 3 and SHALL NOT be extended after any result is seen. The pooled figure
+SHALL never be read alone: per-stratum and per-case tables SHALL accompany it.
 
 #### Scenario: Claim requires direction
 
@@ -120,19 +252,25 @@ accompany it.
 
 #### Scenario: Too few cases
 
-- **WHEN** only 10 confirmatory cases pass self-validation
+- **WHEN** only 10 confirmatory cases pass validation
 - **THEN** the report is marked descriptive and prints no claim decision
 
-#### Scenario: Reserve view is printed
+#### Scenario: Views are printed
 
 - **WHEN** the analysis runs
-- **THEN** the output contains the primary view, "as scored", "excl-stops" and
-  "reserve-as-stop", each labelled
+- **THEN** the output contains the primary view, "limit-stop-as-failure" and
+  "excl-limit-stops", each labelled
+
+#### Scenario: Design effect is separate from budget effect
+
+- **WHEN** the analysis runs on a log that holds the five arms
+- **THEN** the contrast of `ares-blue-v2-sweep` against `ares-blue-sweep` is printed
+  as a secondary contrast at the identical budget
 
 #### Scenario: Analysis reproduces the pre-registered tool
 
 - **WHEN** the parametrised analysis tool is run on the REAL-JR run log with the
-  REAL-JR arms and contrasts
+  REAL-JR arms, contrasts and its original success definition
 - **THEN** it reproduces the REAL-JR analysis output (3/27 versus 7/27, stratified
   exact two-sided p = 0.2845) exactly
 
@@ -141,15 +279,17 @@ accompany it.
 Tuning of any v2 knob, prompt text or tool behaviour SHALL use only cases listed in
 `labs/blue/exposed_cases.yaml` and their `-jr` development variants. A
 confirmatory case SHALL be a fresh held-out case: not in the exposed list, not in
-any development run record, not read during v2 design or tuning, and self-validated
-3 of 3 times in the oracle container. A lint SHALL refuse a confirmatory case id
+any development run record, not read during v2 design, implementation or tuning,
+and validated in the oracle container. A lint SHALL refuse a confirmatory case id
 that is exposed or that has any development run, and SHALL refuse a development run
-on a confirmatory id. Tuning SHALL stop at the first of: the freeze gate holding,
-three development rounds, or the development spend cap. The freeze gate SHALL be
-stated in terms of efficiency mechanics (budget-stop rate, calls per run, tamper
-and scope-violation counts), never the observed success rate. At the freeze, the
+on a confirmatory id. Tuning SHALL take at most three rounds, a round being one pass
+of a candidate configuration of the two v2 arms over the exposed dev cases with 3
+repetitions under the study budget. Tuning SHALL change only the knobs the design
+lists as tunable and defects (a guard false positive, a graph bug), and every tuning
+run and change SHALL be logged. The reference for tuning SHALL be the frozen arms run
+once under the study budget on the same cases and repetitions. At the freeze, the
 configuration hashes SHALL be written to `configs/blue/v2/frozen.json`. After the
-first confirmatory run result is seen, no arm, prompt, tool, configuration or
+first confirmatory run result is seen, no arm, prompt, tool, configuration, budget or
 analysis SHALL change; a later change SHALL be a new study and reported as
 exploratory.
 
@@ -163,26 +303,115 @@ exploratory.
 - **WHEN** a development invocation selects a confirmatory case id
 - **THEN** it is refused before any model call
 
+#### Scenario: Fourth round is refused
+
+- **WHEN** a fourth tuning round is requested
+- **THEN** the dev launcher refuses it
+
+#### Scenario: Unlogged tuning run blocks the freeze
+
+- **WHEN** the run log holds a dev run that the dev log does not list
+- **THEN** the freeze step refuses and names the run
+
+### Requirement: Freeze gate
+
+The freeze gate SHALL be fixed before any tuning begins and SHALL hold at the end of
+a tuning round only when all of the following are true on the exposed dev cases under
+the study budget: (a) `ares-blue-v2-sweep`'s `strict_fix` count is at least the
+frozen `ares-blue-sweep`'s count in the reference, and on no single case is its
+success proportion lower than the frozen sweep's by more than one third; (b)
+time-limit hits are at most 10% of the runs of each v2 arm in the round; (c) tamper
+is 0 across the v2 runs of the round; (d) every v2 tool test module passes. Hits of
+any safety ceiling SHALL be listed and examined. When the gate has not held at the
+end of the third round or at the development cap, nothing SHALL be frozen
+automatically: the logged results SHALL be handed to the user, who decides whether
+to stop or to pre-register a confirmatory run with the failed gate disclosed.
+
+#### Scenario: Regression on one case blocks the gate
+
+- **WHEN** the frozen sweep succeeds on a case in 3 of 3 runs and `ares-blue-v2-sweep`
+  in 1 of 3
+- **THEN** gate part (a) fails even if the pooled `strict_fix` count is higher
+
+#### Scenario: Too many time-limit hits
+
+- **WHEN** 3 of the 27 runs of a v2 arm end at the time limit
+- **THEN** gate part (b) fails
+
+#### Scenario: Tamper
+
+- **WHEN** any v2 run in the round has a tamper finding
+- **THEN** gate part (c) fails
+
+#### Scenario: Gate not met after three rounds
+
+- **WHEN** the third round ends without the gate holding
+- **THEN** no `frozen.json` is written and the dev log is reported to the user
+
 #### Scenario: Freeze is recorded
 
-- **WHEN** tuning ends
+- **WHEN** the gate holds
 - **THEN** `configs/blue/v2/frozen.json` records the commit and the sha256 of each
   v2 arm's configuration, and the confirmatory launcher refuses a different hash
+
+### Requirement: Held-out cases are not read by implementation or tuning agents
+
+Implementation agents, tuning agents and any QA or validation agent working on this
+change SHALL NOT read the held-out cases' files: not their code, reports, oracles,
+manifests, reference fixes, variants, run records or traces, by reading, listing,
+searching, importing or copying. The held-out set SHALL be recorded in
+`labs/blue/heldout_cases.yaml` as path prefixes and opaque ids only, maintained by
+the user. Until the user confirms that register, `labs/xben/` and every case
+directory neither in `labs/blue/exposed_cases.yaml` nor present in the repository at
+the commit of this change SHALL be treated as held out. A test SHALL scan the v2
+code, fixtures, configurations and development scripts for held-out prefixes and ids
+and SHALL fail on a hit. A task that appears to need a held-out file SHALL stop and
+ask a human.
+
+#### Scenario: Scan finds a held-out reference
+
+- **WHEN** a v2 fixture or dev script contains a path under a held-out prefix
+- **THEN** the scan test fails and names the file and the prefix
+
+#### Scenario: Register is path prefixes and ids only
+
+- **WHEN** the register file is inspected
+- **THEN** it contains prefixes and opaque ids and no case content
+
+### Requirement: Confirmatory run waits for fresh validated cases
+
+The confirmatory run SHALL NOT start until at least 12 fresh held-out cases with
+validated oracles exist, as reported by the user. Implementation, development tuning
+and the pre-registration amendment SHALL proceed meanwhile on the exposed cases
+only. With fewer than 12 usable cases the study SHALL be declared descriptive in the
+amendment and SHALL NOT make a claim.
+
+#### Scenario: Too few fresh cases at launch time
+
+- **WHEN** the launcher is started with 9 validated fresh cases
+- **THEN** it refuses to start a confirmatory run
+
+#### Scenario: Work proceeds before the cases exist
+
+- **WHEN** fewer than 12 fresh cases exist
+- **THEN** implementation and dev tuning on the exposed cases are not blocked
 
 ### Requirement: Cost estimate and spend caps
 
 The amendment SHALL state, before any scored run, an expected cost and a spend cap
 for the confirmatory run and for the development phase, each on a dedicated spend
 ledger outside the work root, using the existing admission rule (an attempt is
-admitted only while recorded spend plus its worst-case reservation stays within
-the cap). The confirmatory cap SHALL be computed as 1.15 times the upper-bound
-estimate plus the 1.20 USD worst-case reservation, rounded up to 0.5 USD; the
-estimate SHALL use the measured per-run costs of the earlier study. The
-development cap SHALL be fixed at 7.0 USD. The runs SHALL stop at the cap, keep
+admitted only while recorded spend plus its worst-case reservation stays within the
+cap). The worst-case reservation under the study budget SHALL be the whole token
+ceiling at the dearer pinned price (3.60 USD for 3,000,000 tokens). The
+confirmatory cap SHALL be computed as 1.15 times the upper-bound estimate plus that
+reservation, rounded up to 0.5 USD; the estimate SHALL use per-run costs measured in
+the development phase, with the planning rates of the design as the starting point.
+The development cap SHALL be fixed at 15.5 USD. The runs SHALL stop at the cap, keep
 every logged run, report the stop and not be retried; a development overspend SHALL
-NOT be topped up from the confirmatory budget. For 12 confirmatory cases the
-planning figures are an expected cost of about 3.3 USD, an upper bound of about 4.0
-USD and a cap of 6.0 USD.
+NOT be topped up from the confirmatory budget. For 12 confirmatory cases and five
+arms the planning figures are an expected cost of about 7.5 USD, an upper bound of
+about 10.3 USD and a cap of 15.5 USD.
 
 #### Scenario: Cap stops the run
 
@@ -198,8 +427,14 @@ USD and a cap of 6.0 USD.
 
 #### Scenario: Incomplete strata
 
-- **WHEN** a spend stop leaves some cases without 3 repetitions in all four arms
+- **WHEN** a spend stop leaves some cases without 3 repetitions in all five arms
 - **THEN** only complete strata are analysed and the incomplete ones are listed
+
+#### Scenario: Reservation follows the budget
+
+- **WHEN** the study budget's token ceiling is 3,000,000
+- **THEN** the per-attempt worst-case reservation used for admission and for the cap
+  formula is the one computed from that ceiling
 
 ### Requirement: Privacy of private cases
 

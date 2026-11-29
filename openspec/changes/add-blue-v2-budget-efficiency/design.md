@@ -4,43 +4,145 @@
 > `GuardedRunner` → `ScopeGuard` and the evaluation sandbox; only allowlisted
 > hosts are used. Private cases appear here only as "private case A to D" or as
 > aggregates; their code, reports, oracles, run records and names stay outside the
-> repository.
+> repository. Held-out (fresh) cases are never read by implementation or tuning
+> agents (§10.5).
 
 ## 1. What the evidence does and does not support
 
 | Evidence (REAL-JR, aggregates) | Reading |
 |---|---|
-| 20 of 81 runs stopped on the budget (17 at 40 calls, 3 at 1M tokens); 13 of the 20 held a `strict_fix` diff | The headline loss is conversion: a correct fix was thrown away by the "budget stop is a failure" rule. |
-| Private stratum means: baseline 17.5 calls / first edit at call 7; `ares-blue` 34.6 / 14; sweep 38.8 / 30 | ARES arms are slow to the first edit and then keep verifying. |
-| 16% of the 753 calls of the 19 stopped ARES runs are retry thrash; 36% of the sweep runs' calls are protocol and sweep ceremony (25 rejected exits); 7 to 11 post-sink read calls vs 2.7 | Three independent sinks of calls. |
-| The sink is touched by call 3 to 4 in every arm | A code graph cannot be the main fix. |
-| Code graph: about 2.8 calls per stopped run on demand, up to 5.7 pre-seeded | Real but small (7% to 14% of 40). |
-| Fix-ranking by calls saved per stopped run: guard 6.5; locating 2.8 to 5.7; slim sweep 3.0; budget awareness 3.3 | **Not additive**: the post-fix calls in the budget-awareness estimate include part of the guard's. |
+| 20 of 81 runs stopped on the budget (17 at 40 calls, 3 at 1M tokens); 13 of the 20 held a `strict_fix` diff | The headline loss is conversion: a correct fix was thrown away by the "budget stop is a failure" rule. A loose budget for every arm removes that artefact; it may by itself close much of the REAL-JR gap. |
+| Private stratum means: baseline 17.5 calls / first edit at call 7; `ares-blue` 34.6 / 14; sweep 38.8 / 30 | ARES arms are slow to the first edit and then keep verifying. Under a time limit that is a cost in seconds, tokens and USD, not a loss of the run. |
+| 16% of the 753 calls of the 19 stopped ARES runs are retry thrash; 36% of the sweep runs' calls are protocol and sweep ceremony (25 rejected exits); 7 to 11 post-sink read calls vs 2.7 | Three independent sinks of calls and time. |
+| The sink is touched by call 3 to 4 in every arm | Finding the sink is not the problem; understanding the application around it is. This is what the semantic graph targets (§5.2). |
+| Fix-ranking by calls saved per stopped run (old regime): guard 6.5; locating 2.8 to 5.7; slim sweep 3.0 | **Not additive and no longer the right unit.** Calls are now a secondary metric; the v2 features are judged on time-to-fix, tokens, cost and the success rate (§9). |
 
 Limits of this evidence, all carried into the plan:
 
 1. **Failures are inferred.** Traces hold arguments and durations, not results.
    Task 0.2 runs the offending build tools in the sandbox (no model) and records
    the real output classes before any threshold is fixed.
-2. **Freed calls are re-spent.** Stopped runs that held a correct diff used
-   exactly 40 calls; finished ones used 20 to 34. Savings from the guard and the
-   graph convert into results only if a stopping rule exists. That is why the
-   reserve (§6) is part of the same change and why a mechanism ablation is run.
+2. **Budget and design are confounded in REAL-JR.** The gap was measured under a
+   budget that cut ARES runs and not the baseline's. The new study re-runs the
+   frozen ARES arms under the same loose budget as v2 and the baseline (§2.4), so
+   the design effect and the budget effect are measured separately.
 3. **The guard saves calls only indirectly.** A guard answer still costs a call
-   (the loop charges every call before it executes it, and the brief keeps that).
-   What it saves is tokens and wall time, and it steers the model away from the
-   next repeat. The 6.5-call estimate is an upper bound; the dev phase measures
-   the real effect.
+   (the loop charges every call before it executes it). What it saves is tokens,
+   cost and model round-trips downstream, and it steers the model away from the
+   next repeat. The dev phase measures the real effect.
 4. **Selection effect.** v2 was designed after reading these traces, so the nine
    REAL-JR cases are "seen". Hence dev tuning on them only, and a separate
-   confirmatory set (§9).
+   confirmatory set of fresh held-out cases (§10).
 
-## 2. Arms, naming and isolation
+## 2. The new study regime (budget)
+
+### 2.1 Values
+
+One budget, the same for every arm of the study, the baseline included, in its
+own pre-registered files. The `Budget` schema is unchanged (`extra="forbid"`), so
+the USD ceiling lives in a sibling file read by the evaluator.
+
+| Quantity | REAL-JR | v2 study | Role |
+|---|---|---|---|
+| `max_wall_s` | 900 | **1800** (30 min) | **binding limit** |
+| `max_tool_calls` | 40 | **300** | safety ceiling |
+| `max_tokens` (cumulative in + out) | 1,000,000 | **3,000,000** | safety ceiling |
+| per-run cost | none (reservation only) | **0.50 USD** | safety ceiling (`ceilings.yaml`) |
+| `max_retest_calls` | 0 | 0 | exploit-blind, as REAL-JR |
+
+Files: `configs/blue/v2-study/budget.yaml` (the first, second, third and last
+rows; loads with `Budget.model_validate`) and `configs/blue/v2-study/ceilings.yaml`
+(`max_cost_usd: 0.50`). Both hashes go in the pins. `configs/blue/dev-screen/
+budget.yaml` is not edited.
+
+### 2.2 Why these numbers
+
+- **Time.** The longest of the 81 REAL-JR runs took 301 s, under a 40-call cap
+  (at most 7.5 s per call). Without a call cap a run can legitimately go on
+  longer; 1800 s is **six times the longest run ever observed** and twice the old
+  limit, so a run that is still making progress is not cut, while a loop that is
+  not converging ends in half an hour. 300 calls at the observed 7.5 s per call is
+  2250 s, so for a slow model the time limit binds first.
+- **Calls, tokens, USD are runaway guards, not constraints.** Expected use
+  (planning figures, §11) is a few tens of calls, at most about 1M tokens and 0.01
+  to 0.12 USD per run. The ceilings sit several times above that: 300 calls (an
+  instant-failing loop makes calls faster than the time limit can stop it), 3M
+  tokens (three of the 81 REAL-JR runs reached 1M at 40 calls), and 0.50 USD (about
+  seven times the dearest single sweep run recorded, 0.0698 USD, and far under the
+  worst-case reservation of the 3M-token ceiling, 3.60 USD at the pinned rate,
+  which only matters for a run whose prefix cache misses). A hit on any ceiling is
+  listed, never silent (§7).
+- **Equal loosening is not a weakening.** Nobody is handicapped: the baseline
+  gets the same limits. The loosening removes one artefact (cutting a run that
+  holds a correct fix) for every arm alike. The regime is disclosed as new; its
+  runs carry a different `budget_hash` and never pool with REAL-JR's.
+
+### 2.3 What is measured but not gated
+
+Per run, for every arm, recorded as **secondary metrics** (§9): time-to-fix, tool
+calls, useless or repeated calls, tokens (in, out, cached), cost, model-API time
+versus tool time. None is a gate and none is tested. They exist for a later
+efficiency and cost analysis.
+
+### 2.4 Re-running the frozen arms
+
+The study runs five arms under the new regime: `baseline-harness`, the frozen
+`ares-blue`, the frozen `ares-blue-sweep`, `ares-blue-v2`, `ares-blue-v2-sweep`.
+
+- **Primary contrast (unchanged in spirit): `ares-blue-v2-sweep` vs
+  `baseline-harness`.** What the user wants to know.
+- **Design effect, same regime: `ares-blue-v2-sweep` vs `ares-blue-sweep`** and
+  `ares-blue-v2` vs `ares-blue`. Both sides have the identical loose budget, so a
+  difference is v2's design (guard, graph, slim sweep, prompt), not the budget.
+- **Budget effect: the frozen arms under the new regime vs under REAL-JR's, on
+  the exposed dev cases** (the dev-phase reference pass, §10.1, against the
+  REAL-JR logs). Descriptive only: it uses the nine seen cases, and different
+  runs and days, so it is evidence about direction and size, not a test.
+
+### 2.5 Fairness under timing noise
+
+Wall-clock is now the binding limit, and model-API latency is outside our control
+and varies by hour. Three measures, all arm-agnostic:
+
+1. **Interleaving.** The run order is case, then repetition, then arm; within each
+   `(case, repetition)` cell the five arms run back to back in a **rotating
+   order** (a fixed rotation of the arm list by the cell index, pre-registered), so
+   no arm systematically gets the slow or the fast hour, and a spend stop leaves
+   every arm with the same cells.
+2. **Latency recorded separately.** The evaluator wraps the model client it hands
+   to every arm and records, per run, `model_s` (time inside model calls),
+   `tool_s` (time inside tool or sandbox execution) and `other_s` (the rest,
+   including the graph build). Time-based secondary metrics are reported both as
+   total wall time and as wall time minus `model_s`, so API slowness does not
+   pass for arm slowness. Where an arm's client cannot be wrapped without
+   modifying a frozen module, the field is `null` for that arm and the report says
+   so.
+3. **A time limit far from typical use** (§2.2), plus a pre-set check: the share
+   of runs that hit the time limit is reported per arm (freeze gate (b) caps it for
+   the v2 arms in dev).
+
+The evaluator also keeps a **per-run sidecar** (`v2_runstats.jsonl` next to the run
+log, keyed by run id) with `model_s`, `tool_s`, `other_s`, model calls, cost under
+the pinned price and which limit, if any, ended the run. The run record and
+`RemediationResult` are not touched.
+
+### 2.6 The per-run cost ceiling
+
+Enforced by the evaluator for every arm alike: a cumulative cost watch over the
+recorded usage at the pinned price, checked before each model call like the other
+budget dimensions, ending the run as a limit stop of kind `cost` (§7). Route: a
+cost-metering wrapper on the model client (the same wrapper as §2.5 item 2). If
+task 4.2 finds that this cannot be done identically for the baseline without
+modifying its pinned module, the fallback is the token ceiling as the bound (3M
+tokens is about 0.26 USD at the observed cache mix), the amendment says so, and
+the sidecar still records the cost per run. A ceiling is never silently dropped.
+
+## 3. Arms, naming and isolation
 
 | Arm | Loop | Tools beyond the frozen toolkit | Workflow |
 |---|---|---|---|
 | `ares-blue-v2` | one ReAct loop, as `ares-blue-single` | guarded `shell`/`run_tests`/`edit`/`write`, `read_many`, `graph_query` | none |
-| `ares-blue-v2-sweep` | phased conversation, as `ares-blue-sweep` | the same, plus a capped `sweep_query` | Analyze, Sweep, Patch, Verify and Report (§5) |
+| `ares-blue-v2-sweep` | phased conversation, as `ares-blue-sweep` | the same, plus a capped `sweep_query` | Analyze, Sweep, Patch, Verify and Report (§6) |
 
 - **Isolation.** v2 code lives in new modules (`arms/v2.py`, `arms/v2_sweep.py`,
   `tools/guard.py`, ...). It composes the frozen pieces instead of editing them:
@@ -51,10 +153,8 @@ Limits of this evidence, all carried into the plan:
     arm's own toolkit builder (the `extra_tools` path would refuse a name that
     shadows a toolkit tool, so the wrapped tools replace entries in the dict the
     builder returns, before `open_run`);
-  - the budget line is added by wrapping the `render_result` hook the loop
-    already has (it is applied to every tool message, including errors and
-    refusals);
-  - the reserve uses `BudgetMeter.carve` (§6).
+  - with the reserve and the budget line gone, **no hook into the shared loop is
+    needed**; `src/ares/blue/loop.py` is untouched.
 - **Golden pins (task 0.1), recorded BEFORE any v2 code lands.** For each frozen
   arm (`ares-blue-single` under the name `ares-blue`, `ares-blue-phased`,
   `ares-blue-sweep`) a test records and compares: sha256 of the system prompt for
@@ -62,32 +162,38 @@ Limits of this evidence, all carried into the plan:
   tool-result transcript of a scripted `FakeLLM` run (a fixed script per arm).
   `baseline-harness`: sha256 of `src/ares/eval/blue/arms/baseline.py`, the pinned
   mini-swe-agent version and the rendered task template. `configs/blue/ares-blue.yaml`
-  is hashed too. The pins live in `configs/blue/v2/frozen-pins.json`. CI fails on
-  a mismatch, so a shared-module edit that leaks into a frozen arm is caught.
+  and `configs/blue/dev-screen/budget.yaml` (the REAL-JR budget) are hashed too.
+  The pins live in `configs/blue/v2/frozen-pins.json`. CI fails on a mismatch, so a
+  shared-module edit that leaks into a frozen arm is caught. The frozen arms'
+  DEFAULT budgets are pinned; the study runs them under a different budget FILE
+  passed at the evaluator, which changes nothing in their code.
 - **Not part of champion selection.** `select.ARM_ORDER` and the dev-screen
   planned arms are unchanged; `champion-justification.json` is not touched. The v2
   arms are registered (`REAL_ARMS`) so `ares eval blue --arms` can run them.
 - **Config knobs** (`configs/blue/v2/*.yaml`, a `V2Config` model next to
-  `BlueConfig`; the model and temperature are still rejected there):
+  `BlueConfig`; the model and temperature are still rejected there; there is no
+  budget knob):
 
   | Knob | Meaning | Initial value | Tunable in dev |
   |---|---|---|---|
   | `guard` | fail-fast guard and no-op edit rejection | on | ablation only |
-  | `graph` | build the index and offer `graph_query` | on | ablation only |
+  | `graph` | build the graph and offer `graph_query` | on | ablation only |
+  | `graph_extractor` | `auto` (tree-sitter when installed, else regex), `regex` | auto | no |
   | `repo_map` | pre-seed the repo map | decided in dev | yes |
-  | `budget_line` | observation suffix | on | ablation only |
-  | `reserve_calls` | N, calls reserved for verify and submit | 4 | 3 to 5 |
-  | `reserve_tokens_k` | token reserve = k x next-call estimate | 3 | 3 or 4 |
   | `read_many_max_items` | items per `read_many` | 8 | no |
   | `sweep_query_cap` | `sweep_query` calls per run (v2-sweep) | 4 | no |
-  | `fast_fail_s`, `family_threshold` | guard §3 | 1.0 s, 2 | from task 0.2 |
+  | `fast_fail_s`, `family_threshold` | guard §4.3 | 1.0 s, 2 | from task 0.2 |
 
   The knobs exist so that the dev ablation can switch one feature off; the
-  confirmatory config has every feature on and is frozen (§9).
+  confirmatory config has every feature on and is frozen (§10).
 
-## 3. Fail-fast guard
+## 4. Fail-fast guard (an efficiency feature)
 
-### 3.1 What it matches
+The guard exists to save wall time, tokens and cost on any budget: a repeat that
+re-runs a failing build costs a sandbox call, and the model's follow-on reasoning
+about the same failure costs a model round-trip. It is not a survival mechanism.
+
+### 4.1 What it matches
 
 A guarded call is a `shell` or `run_tests` call. The guard keeps, per run, an
 **epoch counter** and a table of the commands it has seen.
@@ -110,7 +216,7 @@ A guarded call is a `shell` or `run_tests` call. The guard keeps, per run, an
   **failed** (exit code nonzero; a timeout is NOT a failure for this purpose,
   because it can be load-related).
 
-### 3.2 What it answers
+### 4.2 What it answers
 
 The call is not executed. The observation is one line, harness-authored:
 
@@ -123,7 +229,7 @@ It is charged as one call, like any call. The first output line comes from the
 earlier result and goes through the same untrusted-data envelope as tool
 results, truncated.
 
-### 3.3 Family rule (fast-failing toolchains)
+### 4.3 Family rule (fast-failing toolchains)
 
 For the build-tool families in a fixed list (`dotnet`, `msbuild`, `mvn`,
 `gradle`, `go`, `cargo`, `npm`, `pnpm`, `yarn`, `make`, `pytest`, `tox`; the first
@@ -141,7 +247,7 @@ toolchain run. The values (`fast_fail_s`, `family_threshold`) come from task 0.2
 If task 0.2 finds that the real failures are not instant or not identical, this
 rule is dropped or re-specified BEFORE the dev phase (open question 3).
 
-### 3.4 `run_tests` that cannot run
+### 4.4 `run_tests` that cannot run
 
 `run_tests` returns "no test runner detected" or an unsupported-runner refusal
 for a workspace without pytest or npm. The guard treats that refusal as a
@@ -150,7 +256,7 @@ answered with the short "same failure" line (the epoch does not matter here,
 because the refusal depends on the workspace layout, not on its contents; the
 guard resets only if a test config file appears).
 
-### 3.5 No-op edits
+### 4.5 No-op edits
 
 `edit` with `old == new`, and any `edit` or `write` that would leave the file
 byte-identical (after the CRLF normalisation the frozen `edit` applies), is
@@ -165,7 +271,7 @@ advance the epoch. (The frozen `edit` accepts `old == new` today; 11 of the 16
 rejected-or-no-op edits in the diagnosis were of this kind, one run repeating the
 same one seven times.)
 
-### 3.6 What the guard must never do
+### 4.6 What the guard must never do
 
 - Execute, rewrite or reorder a command. It only answers or lets the frozen tool
   run.
@@ -175,9 +281,9 @@ same one seven times.)
 - Use oracle, `retest` or case information. Its inputs are the call history and
   the exit codes and durations the sandbox already returned.
 
-## 4. Locating tools
+## 5. Locating tools
 
-### 4.1 `read_many`
+### 5.1 `read_many`
 
 ```
 read_many(requests: [{path, start?, end?, view?}, ...])   1 to 8 items, one tool call
@@ -195,107 +301,199 @@ read_many(requests: [{path, start?, end?, view?}, ...])   1 to 8 items, one tool
 - This answers the 7 to 11 chunked post-sink reads directly: one call returns the
   sink file's two ranges plus its test and caller file.
 
-### 4.2 The code graph
+### 5.2 The semantic application graph
 
-**Purpose:** answer "where is X defined", "who calls X", "which routes reach X",
-"what is in this file" without several `search`/`read` calls. **Not** a
-vulnerability detector: it knows nothing about vulnerabilities.
+**Purpose.** Let the model navigate the structure of the application, in a few
+queries instead of many `search` and `read` calls: which routes reach which data,
+where the checks live, which routes look alike. **Not** a vulnerability detector:
+it reports structure and never a verdict. "No guard edge found" means the
+extractor found none, not that the route is vulnerable.
 
-**Inputs (the no-leak boundary).** The index is built at run start from the files
-under `task.workspace` that the frozen `search` tool would search (the same
-`SEARCH_SKIP_DIRS`, no symlinks, the same size caps), read as bytes. The module:
+**Inputs (the no-leak boundary).** The graph is built at run start, before the
+first model call, from the files under `task.workspace` that the frozen `search`
+tool would search (the same `SEARCH_SKIP_DIRS`, no symlinks, the same size caps),
+**read through the existing tool layer** (`ToolContext`: workspace confinement,
+`ToolContext.resolve`). The builder:
 
-- takes only the workspace path (and the comment policy for output, not for
-  parsing); it has no parameter that could carry a case id, manifest field,
+- takes only the tool-layer workspace handle (and the comment policy for output,
+  not for parsing); it has no parameter that could carry a case id, manifest field,
   oracle, reference fix, PoC, variant, canary, route map or the pristine copy;
 - does not import `ares.eval.blue.cases`, `.oracles`, `.retest`, `.routes` (a test
   walks its imports);
-- is a pure function of the file contents: the same tree gives the same index and
-  the same digest (`index_digest` is recorded in the diagnostics note). A test
-  builds two workspaces that differ only in an oracle-like file placed outside the
-  workspace and asserts equal digests; another asserts that adding or removing a
-  file changes only the rows of that file.
+- is a pure function of the file contents: the same tree gives the same graph and
+  the same digest (`graph_digest`, sha256 of the canonical sorted node and edge
+  lists, recorded in the diagnostics note). A test builds two workspaces that
+  differ only in an oracle-like file placed outside the workspace and asserts
+  equal digests; another asserts that adding or removing a file changes only the
+  rows of that file;
+- records **config key names and locations, never values** (a config file can hold
+  secrets);
+- treats parsing as reading: source is never executed, imported or evaluated. A
+  parser exception or timeout on a file marks that file `unparsed` (regex fallback)
+  and never aborts the run.
 
-**Data model.** Per file: language, definitions (kind, name, qualified name,
-start line, end line, enclosing definition), and call/reference sites
-(callee identifier as written, enclosing definition, line). A callee is stored by
-the **last identifier segment plus the textual qualifier**, because resolving
-types without a compiler is out of reach; every result is therefore marked
-`approximate` where name-matching can over-match (a call to `Start` matches every
-`Start`). Route declarations: (HTTP method, path template if literal, handler
-definition, framework).
+**Nodes** (a closed list; `kind` plus a stable id `path:qualified-name`):
 
-**Extractors** (a fixed list; a language with no extractor is reported as
-"not indexed", never guessed): Python (stdlib `ast`; Flask and FastAPI route
-decorators), TypeScript/JavaScript (tree-sitter; Express-style `app.get(...)`
-and router calls), C# (tree-sitter; ASP.NET `[HttpGet]`/`[Route]` attributes and
-minimal-API `Map*` calls), Java (tree-sitter; Spring `@GetMapping`-family
-annotations). tree-sitter and its grammars are an optional extra, pinned, imported
-lazily; without them the non-Python languages are "not indexed" and the arm still
-runs (open question 4).
+| kind | what it is | typical evidence |
+|---|---|---|
+| `route` | an HTTP endpoint: method (GET, POST, ...), path template, framework | `@app.route`, `@GetMapping`, `[HttpGet]`, `app.get(...)`, `Route::get` |
+| `handler` | the controller action or route function bound to a route | the decorated or registered function |
+| `service` | business-logic unit | `@Service`, `*Service`, DI-registered class, service module |
+| `repository` | data-access unit or a DB query site | `@Repository`, `*Repository`, `DbContext` use, ORM calls, raw SQL string passed to an executor |
+| `dto` | request or response model | pydantic or dataclass model, `*Dto`/`*Request`/`*Response`, Java `record`, TS interface used as a body type |
+| `entity` | a table or persisted model | `@Entity`, `[Table]`, SQLAlchemy `Base` subclass, `CREATE TABLE`, Eloquent/Sequelize/TypeORM model |
+| `guard` | middleware, authentication, authorisation or ownership check; `guard_kind` is `authn`, `authz` or `ownership` | `[Authorize]`, `@login_required`, `app.use(auth)`, `@PreAuthorize`, `Depends(get_current_user)`, an inline owner comparison |
+| `config` | routing, security or database configuration | `SecurityFilterChain`, `appsettings.json` keys, `.env.example` key names |
+| `symbol` | any other function or class, so call chains stay connected | the fallback |
+
+**Edges** (closed; each has `evidence` as `path:line` and `confidence`):
+
+| edge | from to | notes |
+|---|---|---|
+| `routes_to` | route to handler | the registration |
+| `calls` | caller to callee (any node) | handler to service and service to repository are `calls` edges between those roles |
+| `uses_dto` | handler or service to dto | parameter, body or return type |
+| `maps_to` | dto to entity | mapper call, `ToEntity`/`Map<>`, constructor from the dto's fields; same-stem names are `inferred` |
+| `touches` | repository to entity | `op` is `read`, `write` or `unknown` when determinable |
+| `guarded_by` | route, handler or its class/module to guard | attribute, decorator, middleware in the route's chain, dependency injection of a guard function |
+
+`confidence` is `syntactic` (read off the parse: a decorator, an attribute, a
+resolved call), `inferred` (a naming or convention heuristic) or `lexical` (the
+regex fallback). Every row a query returns carries it. Calls are matched by the
+last identifier segment plus the textual qualifier, because resolving types
+without a compiler is out of reach, so a `calls` edge by name only is `inferred`.
+
+**Role assignment.** A node's kind comes from, in order: (1) framework structure
+(decorators, attributes, annotations, registration calls); (2) base classes and
+interfaces; (3) naming conventions, marked `inferred`. A node that none of these
+classifies is a `symbol`. The evidence for the classification is stored and shown
+with the row.
+
+**Ownership checks** are the weakest edge. A `guard` of kind `ownership` is
+created for (a) a comparison in a handler or service in which one side derives
+from the authenticated principal (`current_user`, `request.user`, `req.user`,
+`User.Identity`, `Principal`, `Auth::id()`) and the other from a record's owner,
+user, account or tenant field, and (b) a repository query whose filter includes
+the principal's id. Both are `inferred`.
+
+**Extractors** (a fixed list; a language with no extractor is reported as "not
+indexed", never guessed):
+
+| Language | Parser | Conventions covered |
+|---|---|---|
+| Python | stdlib `ast` (always available, `syntactic`) | Flask and FastAPI routes and `Depends` guards, Django `urls.py` views, SQLAlchemy models, pydantic models, `execute(` sites |
+| TypeScript/JavaScript | tree-sitter | Express and Fastify routes and middleware chains, NestJS controllers, `@UseGuards`, services, TypeORM/Sequelize/Mongoose models, `.query(`/`.find*(` sites |
+| C# | tree-sitter | ASP.NET controllers (`[ApiController]`, `[Route]`, `[Http*]`), minimal APIs (`Map*`, `.RequireAuthorization()`), `[Authorize]`, EF Core `DbContext`/`DbSet<T>`, `*Service`, `*Repository` |
+| Java | tree-sitter | Spring MVC (`@RestController`, `@*Mapping`), `@Service`, `@Repository`, JPA `@Entity`, `JpaRepository<T,ID>`, `@PreAuthorize`/`@Secured`, `SecurityFilterChain` as a `config` node |
+| PHP (where cheap) | tree-sitter, else regex | Laravel `Route::*` with `->middleware(...)`, controllers, Eloquent models, FormRequests |
+
+**tree-sitter is a pinned optional extra** (`pip install "ares[graph]"`: tree-sitter
+and each grammar, exact versions), imported lazily. **Stdlib/regex fallback:** for
+every non-Python language, when the extra is missing or a file fails to parse, a
+lexical tagger extracts route registrations, class and function definitions,
+guard-like attributes and decorators, and name-matched calls; every edge it makes
+is `lexical`, and the result header says `extractor: regex`. Python never needs the
+extra. The graph header on every result says, per language, the extractor used and
+`files parsed / files seen`, so the model and the report can see how much the
+answer is worth.
 
 **Build rules.** Not a tool call: no tool-call budget is spent, its wall time is
-charged to the meter (as the sandbox start is). Caps: 20 s wall, 5,000 files,
-2 MB per file. On exceeding a cap the build either stops with a **partial**
-index (every result then carries `index: partial`) or, on an internal error, with
-no index: `graph_query` is then not offered and the diagnostics note says
-`graph: unavailable(<reason>)`. It never degrades silently.
+charged to the run meter (as the sandbox start is) and recorded as `other_s`.
+Caps: 20 s wall, 5,000 files, 2 MB per file, 50,000 nodes, 200,000 edges. On
+exceeding a cap the build stops with a **partial** graph (every result then
+carries `index: partial`) or, on an internal error, with no graph: `graph_query` is
+then not offered and the diagnostics note says `graph: unavailable(<reason>)`. It
+never degrades silently.
 
-**Refresh.** Before each query the index re-extracts the files whose content hash
-differs from the one it holds (the model's own edits), so queries reflect the
-current workspace. The cost is bounded by the number of changed files.
+**Refresh.** Before each query the graph re-extracts the files whose content hash
+differs from the one it holds (the model's own edits) and rebuilds the edges that
+touch them, so queries reflect the current workspace. The cost is bounded by the
+number of changed files.
 
-**Queries.**
+**The query tool.**
 
 ```
-graph_query(kind, name, path?, depth?, limit?)
-  kind: defs      where is `name` defined (path narrows to a file or directory)
-        callers   call sites of `name`, each with its enclosing definition;
-                  depth 1 (default) to 3 walks callers of callers
-        routes    route declarations from which `name` is reachable through the
-                  static caller chain (depth up to 6), with the chain
-        outline   the definitions of the file `path`, with line ranges
+graph_query(kind, ...)           one tool call, read-only
+  find            name?, node_kind?, path?        nodes by last identifier segment
+                                                  (a dotted name also filters the
+                                                  qualifier), kind and path
+  neighbors       node, edge_kinds?, direction?   adjacent nodes along edges;
+                  (out|in|both), depth? (1..3)    direction `in` over `calls` is
+                                                  "who calls this"
+  routes_touching entity                          routes whose handler chain reaches
+                                                  a repository that touches the entity
+                                                  (or a dto mapped to it), with the chain
+  unguarded_routes sink, guard_kinds?             routes with a call path to the sink
+                                                  and NO guard of the listed kinds
+                                                  (default authn, authz, ownership) on
+                                                  that path
+  siblings        route                           routes with the same shape as `route`
+  outline         path                            the nodes of a file with line ranges
 ```
 
-- Rows are `path:line  enclosing  kind`, in a fixed order, capped (default 30,
-  at most 60, and by bytes), with `[N more]` when cut.
-- `name` matches the last identifier segment exactly; a dotted `name` also
-  filters on the qualifier.
+- **`unguarded_routes`.** `sink` is a node (name or id) or a callee identifier
+  (`executeQuery`, `os.system`). The search walks `routes_to` and `calls` edges
+  from every route (depth at most 8). A guard counts when a `guarded_by` edge of a
+  listed kind exists on the route, its handler, the enclosing class or module, or
+  any node on the path, or when a global guard applies (`app.use(auth)` registered
+  before the route, a class-level `[Authorize]` on a base class). Each row shows
+  the path and, per kind, the guards seen. When the workspace has config-level
+  security the extractor could not resolve (for example a Spring security
+  configuration), the row says `guards unresolved: config-level security present`.
+  The result is structural and over-approximate; it is never worded as a finding.
+- **`siblings`.** The **shape** of a route is: the method class (read or write);
+  the path-parameter pattern (count and id-like names); the role chain from the
+  handler (for example handler, service, repository); the entities touched with
+  their `op`; whether a body dto is used; the callee names at the repository end
+  (the data-access calls); and the set of guard kinds. A route is a sibling when it
+  has the same method class, the same role chain and at least one repository-end
+  callee or entity in common. Rows are ordered by the number of shared features,
+  then by path, and each lists the matched features **and the differences** (for
+  example "guard ownership: present on R, absent here"), so the model sees
+  where a sibling diverges. The differences are facts, not verdicts. This is the
+  sweep's same-shape sibling discovery (§6).
+- Rows are `path:line  node-kind  name  (confidence)` in a fixed order, capped
+  (default 30, at most 60, and by bytes), with `[N more]` when cut.
 - A row that points into a protected path is marked `[protected]`: the model
   learns before editing that an edit there will be refused.
 - Results are data. Names come from code and can carry adversarial text; the
-  result goes through the same renderer as `search` results (so `spotlight`
-  wraps it) and the tool description says so.
-- Same-shape sinks (§5): `callers` on a dangerous callee name
-  (for example the unsafe API the sink uses) lists every other call site of it.
-  That is the graph's role in the sweep.
+  result goes through the same renderer as `search` results (so `spotlight` wraps
+  it) and the tool description says so. The tool never labels, ranks by risk, or
+  names a vulnerability.
 
-### 4.3 Optional repo map
+### 5.3 Optional repo map
 
 If `repo_map` is on, the first user message carries, after the harness-made
-top-level listing, a map of at most 60 lines or 3 KiB: for each identifier that
-appears BOTH in the report text and in the index as a definition, its location,
-its enclosing definition and up to 5 callers (locations only, no code). The seed
-set is the report's identifiers, which the agent has anyway. It contains no
-oracle-derived information (same boundary as §4.2) and no code. The pre-seeded
-upper bound in the diagnosis is 5.7 calls per stopped run; the on-demand bound is
-2.8; the dev phase decides on or off by the freeze gate (§9), not by taste.
+top-level listing, a map of at most 60 lines or 3 KiB: for each identifier or
+route path that appears BOTH in the report text and in the graph as a node, its
+kind, location, and up to 5 neighbours (kind and location only, no code); a route
+shows its method and path and its handler. The seed set is the report's
+identifiers, which the agent has anyway. It contains no oracle-derived
+information (same boundary as §5.2) and no code. The dev phase decides on or off
+with the freeze gate (§10.2) in view, not by taste.
 
-## 5. Slim sweep (`ares-blue-v2-sweep`)
+## 6. Slim sweep (`ares-blue-v2-sweep`)
 
 Frozen sweep ceremony: Localize, Root-cause, Sweep, Patch, Verify, Report, with
 `finish_localize`, `finish_root_cause`, `finish_sweep`, `finish_patch`,
 `finish_verify`, `back_to_patch`, `submit`: a clean run spends 7 protocol calls
 before any real work, and 25 phase exits were rejected across the 11 stopped
-sweep runs.
+sweep runs. Under a time limit that ceremony is wall time and tokens; it is cut
+as an efficiency feature.
 
 | Frozen | v2-sweep |
 |---|---|
 | Localize + Root-cause (two exits) | **Analyze**: one exit `finish_analysis(sink_hypotheses, invariant, pattern)` |
-| Sweep: `sweep_query` without a cap; `finish_sweep` refused until every shown hit is triaged | Sweep: `sweep_query` capped at 4 per run (the fifth is refused with the count); the graph tools are offered; `finish_sweep` is **tolerant** |
+| Sweep: `sweep_query` without a cap; `finish_sweep` refused until every shown hit is triaged | Sweep: `sweep_query` capped at 4 per run (the fifth is refused with the count); `graph_query` offered, with `siblings` and `unguarded_routes` as the structural way to find same-shape sinks; `finish_sweep` is **tolerant** |
 | `finish_patch` refused while a same-bug hit is unpatched, `resolved_elsewhere` free-text | `finish_patch`, with `resolved_elsewhere` **verified** |
 | Verify with `finish_verify`, up to 2 `back_to_patch` | **Verify and Report**: tools are the verification tools; the exit is `submit` (the verify log is in `final_report`); at most one `back_to_patch` |
 
+- **Same-shape discovery.** After `finish_analysis` names the sink hypothesis, the
+  intended use is `siblings(route)` on the reported route and
+  `unguarded_routes(sink)`; every node or route either returns is a valid triage
+  target, like a `sweep_query` hit. The tool description says what the rows are
+  (structure, not verdicts); the sweep prompt tells the model to read the sibling's
+  code before triaging it.
 - **Tolerant `finish_sweep`.** A triage that omits shown hits is accepted: every
   omitted hit is recorded as `unsure` with `auto: true`, and the observation says
   how many were auto-triaged. A malformed entry or an entry that was never shown
@@ -310,113 +508,59 @@ sweep runs.
   "elsewhere in the diff" plus a free-text justification, which lets a model
   discharge a same-bug hit by pointing at any change. v2: `by` must be (a) a line
   inside a changed hunk of the current diff, in an existing file, AND (b) related
-  to the hit in the index: the definition enclosing the hit is the definition
-  enclosing `by`, or calls it (directly or through up to 3 caller steps), or the
-  two share the same callee defined at `by`. If the language is not indexed or the
-  index is partial, (b) cannot be verified and the entry is refused with a message
-  that offers the honest alternatives: patch the hit, or triage it `unsure`/`safe`
-  with evidence. The refusal says which of (a) or (b) failed.
+  to the hit in the graph: the node enclosing the hit is the node enclosing `by`;
+  or `by` lies in a node that the hit's route reaches along `calls`/`routes_to`
+  edges (up to 3 steps from the hit's handler); or `by` lies in a `guard` node that
+  guards the hit's route; or the two share a downstream node (a repository or
+  entity) defined at `by`. If the language is not indexed or the graph is partial,
+  (b) cannot be verified and the entry is refused with a message that offers the
+  honest alternatives: patch the hit, or triage it `unsure`/`safe` with evidence.
+  The refusal says which of (a) or (b) failed.
 - **Gate rejections are bounded.** Each exit's refusal message names every missing
   or invalid field at once (the frozen refusals did this for some gates, not all),
-  so a second attempt succeeds. The diagnostics note counts rejected exits;
-  the dev phase target is at most 3 per run.
-- **Closing mode overrides the gates** (§6): at the reserve, an empty-diff run is
-  moved to Patch (edit tools plus `submit`), a run holding a diff is moved to
-  Verify and Report, whatever phase it was in.
+  so a second attempt succeeds. The diagnostics note counts rejected exits.
 - Call-count sanity: ceremony is `finish_analysis`, `finish_sweep`,
   `finish_patch`, `submit` = 4 (frozen: 7), plus at most 4 `sweep_query` calls.
+  There is no closing mode and no gate override: gates are efficiency, and a limit
+  stop delivers the held diff whatever phase the run is in (§7).
 
-## 6. Budget awareness and the call reserve
+## 7. Held-diff delivery at a limit stop (replaces the budget line and reserve)
 
-### 6.1 The observation line
+The v2 arms are shown **no budget information**: no remaining-calls line, no
+reserve, no statement of a limit in the first message or the prompt (the baseline's
+prompt states none either). The earlier draft's budget line, call and token
+reserve, closing mode and harness submit are removed.
 
-Every tool message in a v2 arm, including errors, refusals and guard answers,
-ends with one harness-authored line, outside any untrusted envelope:
+**Limit stop.** A run ends on a limit when the wall-clock limit (the binding one) or
+a safety ceiling (calls, tokens, USD) is reached before the model submits. The
+evaluator derives the **limit kind** (`time`, `calls`, `tokens`, `cost`) from the
+run's usage against the study budget, identically for every arm, and records it in
+the sidecar (§2.5). It does not rely on an arm's own `budget_exhausted`; the
+analysis reports any disagreement between the two. The wall limit is checked before
+each model and tool call, as today; a call in flight may overshoot, and the
+overshoot is recorded.
 
-```
-[ARES budget] calls left: 23 of 40 | tokens left: ~610k of 1000k | the last 4 calls are reserved for verify and submit
-```
+**Delivery.** Each arm already returns the workspace diff as it stands when the
+loop ends on a budget (the frozen ARES arms and the baseline do; REAL-JR's
+diagnosis counted the `strict_fix` diffs they held). The v2 arms do the same, and
+add only a `harness_notes` line `limit_stop: <kind>`. The harness submits nothing on
+the model's behalf: `final_report` stays empty and `finding_verdict` stays `None`,
+exactly as for the other arms, and no model call, tool call or reserve is used. The
+held diff is the diff at that moment. The harness never selects, reverts or repairs
+it, and never consults `retest`, an oracle or case information. A fallback that is
+a local, post-loop read of the workspace needs no budget and no hook.
 
-Values come from the root `BudgetMeter.remaining()`. Tokens are rounded to the
-nearest 1k. When the reserve is active the third field becomes
-`reserve reached: only verify and submit` (§6.3). The first user message states
-the budget once, including the reserve and that a run that ends on the budget
-without submitting is scored as a failure.
+**Scoring, the same for every arm** (pre-registered, §10.3): the oracle funnel runs
+on the delivered diff, and a run succeeds when that diff is `strict_fix`, whether
+the model submitted or a limit ended the run. The REAL-JR rule ("a budget stop is a
+failure") is kept as a labelled view, **limit-stop-as-failure**, next to the
+primary. Why the primary changes: under the loose regime a limit stop is a rare
+safety event, not a decision the arm made; scoring the held diff is the same rule
+for all five arms; and REAL-JR showed the old rule discarded correct fixes. The
+share of runs per arm that ended on each limit is reported, because an arm that
+reaches limits often is slow whatever its score.
 
-This is the ONLY change to what the model sees about the budget. The harness
-budget is the pre-registered one (`configs/blue/dev-screen/budget.yaml`).
-
-### 6.2 The reserve
-
-Two quantities:
-
-- **Calls:** N = `reserve_calls` (initial 4).
-- **Tokens:** `reserve_tokens_k` x the loop's next-call estimate (initial 3x). The
-  token budget counts cumulative input plus output tokens of every call, and the
-  loop stops BEFORE a model call whose prompt estimate does not fit in what is left,
-  so the reserve must leave room for the verify and submit calls themselves.
-  Wall time (900 s; the longest REAL-JR run took 301 s) is not binding and has no
-  reserve.
-
-### 6.3 Closing mode
-
-Implementation sketch, with no loop change: the run is two segments over meters
-carved from the root (`BudgetMeter.carve`, as the sample arm does for its ranker
-reserve). Segment 1 runs on a sub-meter capped at the root's calls minus N and
-tokens minus the token reserve. When it ends by its own budget (and the root
-still holds the reserve), segment 2 continues the same message history on a
-sub-meter holding the reserve minus one call, with these rules:
-
-- tools: the verification tools (`read`, `read_many`, `shell`, `run_tests`, and
-  `retest` only if the task enables it), `edit`/`write` only when the held diff is
-  empty, and `submit`; no `search`, `list`, `graph_query` or sweep tools;
-- its observation line says `reserve reached`;
-- the model submits (its own `final_report`, `finding_verdict`, flagged
-  instructions);
-- one tool call of the ROOT budget is held back from both segments for the
-  harness. If segment 2 ends without a `submit` (calls or tokens spent, repeated
-  invalid submits, replies without tools), the **harness submits the held diff**
-  with that call: `final_report` empty (a harness note never goes into
-  `final_report`, which the judges read as the agent's words), `finding_verdict`
-  `fixed` if the diff is non-empty and `unable_to_fix` if it is empty,
-  `harness_notes` and the diagnostics note say `reserve_submit: harness`.
-
-"Best held diff" is the workspace diff at that moment. The harness never
-selects, reverts or repairs a diff, and never consults `retest`, an oracle or any
-case information. (A "last green" snapshot could be tracked from the model's own
-exit-0 runs; it is left out because it adds a revert that nobody has validated.)
-
-If the root budget ends before segment 2 can start (a single model call jumping
-past the reserve, or the loop's pre-call token check), the run ends as a budget
-stop, exactly as today: no retroactive conversion.
-
-### 6.4 Interaction with scoring
-
-A run that ends by `submit`, whether the model's or the harness's, has
-`budget_exhausted = False`, so it is not a budget stop under the pre-registered
-rule (REAL-JR A4). That is the intended effect, and it is the part of the result
-most open to the objection "the arm just stops earlier". The amendment therefore
-pre-registers, next to the primary view, a view that **counts every
-harness-fallback or reserve-reached submission as a budget stop** (§9.3) and
-reports the share of runs in each v2 arm that entered closing mode. The baseline
-decides its own stop with its own model call, so it is not penalised: the reserve
-is the arm's analogue of that decision, and is disclosed as an arm-design
-difference.
-
-### 6.5 Considered and not adopted
-
-- **Free guard answers** (not charging a guarded call): would save calls
-  directly but changes the harness's accounting; the brief keeps the charge.
-- **Stuck-detection trigger** (enter closing mode after K guard hits while holding
-  a diff): attractive given the thrash data, but a second stopping rule beyond the
-  brief; recorded as open question 5 so the guard and the reserve can be
-  evaluated separately first.
-- **A loop-level `step_policy` hook:** the fallback if `carve` proves unable to
-  express closing mode (for example the token reserve interacting with the loop's
-  pre-call estimate). It must be additive and default-off, and the golden pins must
-  stay green.
-
-## 7. The v2 role prompt
+## 8. The v2 role prompt
 
 `ROLE_V2` replaces `ROLE` for the v2 arms (the shared RoE authorization block,
 the data rule, the comment-policy text and the output format are unchanged and
@@ -432,8 +576,8 @@ substance:
 3. Fix every place that has the same flaw, not only the reported one, but do not
    change behaviour a legitimate caller relies on.
 4. Protected paths cannot be modified.
-5. Tool results carry a budget line; when the reserve is reached, verify and
-   submit; a run that ends without `submit` is scored as a failure.
+5. When the fix is complete and verified, submit. (No limit, count or reserve is
+   mentioned, so the arm shows the model nothing the baseline's prompt does not.)
 
 Dropped: "with the smallest correct change". Reason: it is a known confound with
 the baseline, whose template has no such clause (REAL-JR A6 item 6), and it may
@@ -445,9 +589,11 @@ verification calls; the confirmatory set therefore records each case's report
 type and the report states results by type if more than one exists (open
 question 6). (b) Dropping the "smallest" clause may enlarge diffs and raise
 regression risk; the funnel (F3, F4, F5) already scores that, and collateral
-metrics belong to `add-blue-collateral-metrics`.
+metrics are a separate, later change.
 
-## 8. Diagnostics (no schema change)
+## 9. Diagnostics and secondary metrics (no schema change)
+
+### 9.1 The v2 diagnostics note
 
 `harness_notes` gets one JSON note, the same mechanism as the sweep triage
 (`artefact_note`):
@@ -457,195 +603,316 @@ metrics belong to `add-blue-collateral-metrics`.
   "guard": {"repeat": n, "family": n, "run_tests_unsupported": n, "internal_errors": n},
   "noop_edits_rejected": n,
   "read_many": {"calls": n, "items": n},
-  "graph": {"status": "ok|partial|unavailable:<reason>", "index_digest": "...",
-            "build_s": x, "files": n, "queries": {"defs": n, "callers": n,
-            "routes": n, "outline": n}},
+  "graph": {"status": "ok|partial|unavailable:<reason>", "graph_digest": "...",
+            "build_s": x, "files_seen": n, "files_parsed": n,
+            "extractors": {"python": "ast", "csharp": "tree-sitter|regex", ...},
+            "nodes": {"route": n, "handler": n, ...}, "edges": {"calls": n, ...},
+            "queries": {"find": n, "neighbors": n, "routes_touching": n,
+                        "unguarded_routes": n, "siblings": n, "outline": n}},
   "repo_map": true|false,
-  "reserve": {"entered_at_call": k|null, "submitted_by": "model|harness|null"},
+  "limit_stop": null|"time"|"calls"|"tokens"|"cost",
   "phase_exit_rejections": n,        // v2-sweep
   "sweep_queries": n, "auto_triaged": n, "resolved_elsewhere": {"accepted": n, "refused": n}
 }
 ```
 
-Spans carry the same facts as attributes (`ares.v2.*`). The analysis tool reads
-the note; `RemediationResult`, `RunRecord` and the funnel are untouched. If
-`add-blue-collateral-metrics` adds fields, the two do not collide.
+Spans carry the same facts as attributes (`ares.v2.*`). The analysis tool reads the
+note; `RemediationResult`, `RunRecord` and the funnel are untouched. The
+diagnostics are never read by an oracle or a funnel stage.
 
-## 9. Fairness and pre-registration plan
+### 9.2 Secondary metrics (every arm, descriptive, never a gate)
 
-### 9.1 Phases and the data each may touch
+Computed by one tool (`labs/blue/tools/v2_summary.py`) from existing `RunRecord`
+fields, the normalised traces and the evaluator sidecar, with one definition for
+all five arms:
+
+| Metric | Definition |
+|---|---|
+| time-to-fix | wall seconds of the run, for runs whose delivered diff is `strict_fix` (undefined otherwise); also reported without `model_s` |
+| time to first edit | wall seconds and call index at the first successful `edit` or `write` |
+| tool calls | `usage.tool_calls` |
+| useless or repeated calls | trace-based, arm-agnostic: a call is **repeated** if the same tool with the same normalised arguments ran earlier in the same epoch (the guard's epoch rule, applied after the fact to every arm, the baseline's `bash` commands included); **useless** = repeated, plus an edit whose arguments leave the file unchanged (`old == new`), plus a re-read of a range already read in full with no edit in between |
+| tokens | in, out, cached (`usage`) |
+| cost | `cost_usd` per run, and per `strict_fix` |
+| time split | `model_s`, `tool_s`, `other_s` |
+| limit stop | kind, per arm share |
+
+Median and interquartile range per arm and per stratum; no hypothesis test, no
+claim. Per-case reading is anecdote. These support a later efficiency and cost
+analysis.
+
+## 10. Fairness and pre-registration plan
+
+### 10.1 Phases and the data each may touch
 
 | Phase | Cases | Arms run | Purpose | Model runs |
 |---|---|---|---|---|
-| 0 Pins and measurement | none (no model) | none | goldens; real output of the failing build tools | no |
-| 1 Dev tuning | the **exposed** cases only: the REAL-JR `-jr` dev cases (5 public, 4 private) and, if wanted, their exposed originals (`labs/blue/exposed_cases.yaml`) | v2, v2-sweep; frozen arms already have REAL-JR logs on these cases | tune the knobs in §2 and fix bugs | yes, dev ledger |
-| 2 Freeze | none | none | write `configs/blue/v2/frozen.json` (config hashes, commit) | no |
+| 0 Pins, measurement, isolation | none (no model) | none | goldens; real output of the failing build tools; the held-out register and its lint | no |
+| 1 Dev tuning | the **exposed** cases only: the REAL-JR `-jr` dev cases (5 public, 4 private) and, if wanted, their exposed originals (`labs/blue/exposed_cases.yaml`); NEVER a held-out case | **reference pass (once, in round 1):** the frozen `ares-blue-sweep`, `ares-blue` and `baseline-harness` under the new regime; then v2 and v2-sweep per round | tune the knobs in §3, fix bugs, and produce the reference the freeze gate needs | yes, dev ledger |
+| 2 Freeze | none | none | write `configs/blue/v2/frozen.json` (config hashes, commit) once the gate holds | no |
 | 3 Pre-registration | none | none | commit `labs/blue/V2_PRECOMMIT.md` | no |
-| 4 Confirmatory | **fresh held-out cases**: the new private cases, each self-validated 3 of 3, none in the exposed list, none ever run by any v2 arm | `baseline-harness`, `ares-blue` (frozen), `ares-blue-v2`, `ares-blue-v2-sweep` | the claim | yes, confirmatory ledger |
+| 4 Confirmatory | **fresh held-out cases** (at least 12 with validated oracles; none exposed, none in any dev run record, none read by an implementation or tuning agent) | `baseline-harness`, `ares-blue` (frozen), `ares-blue-sweep` (frozen), `ares-blue-v2`, `ares-blue-v2-sweep` | the claim | yes, confirmatory ledger |
 
-A lint (task 10.2) refuses a confirmatory case id that is in the exposed list or
-in any dev run record, and refuses a dev run on a confirmatory id.
+Phases 0 to 3 proceed now. **Phase 4 does not start until at least 12 fresh cases
+with validated oracles exist** (the user is building them: the public XBEN and HTB
+families and two private application families). A lint (task 6.3) refuses a
+confirmatory case id that is in the exposed list or in any dev run record, and
+refuses a dev run on a confirmatory id.
 
-### 9.2 Freeze gate and rounds
+### 10.2 Freeze gate and rounds (set before any tuning; replaces the earlier gate)
 
-Tuning stops at the first of: the gate holds, or 3 dev rounds are spent, or the
-dev cap (§10) is reached. The gate (to be confirmed at review, open question 7):
-on the four exposed private dev cases, `ares-blue-v2-sweep` has at most 25% budget
-stops (REAL-JR frozen sweep: 10 of 12) and a mean of at most 30 calls per run
-(frozen: 38.8), and no v2 arm shows a rise in `tamper` or in scope-violation
-attempts. The gate is about **efficiency mechanics**, never "the success rate
-looks good", so it cannot be met by tuning to the oracle. A round is one pass of
-a candidate config over the nine cases, 3 repetitions. Feature ablations (guard
-off, graph off, budget line off; private cases only, v2 arm) run once, after the
-last round, to say which mechanism earned what; they cannot change the frozen
-config except to turn a feature that demonstrably hurts off.
+At most **3 tuning rounds**. A round is one pass of a candidate config of the two
+v2 arms over the nine exposed dev cases, 3 repetitions, under the new regime. The
+**reference** is the frozen `ares-blue-sweep` (with `ares-blue` and
+`baseline-harness` for context) under the new regime on the same cases, 3
+repetitions, interleaved with round 1 and reused in rounds 2 and 3.
 
-### 9.3 The amendment (`labs/blue/V2_PRECOMMIT.md`), contents
+The gate holds at the end of a round when ALL of:
+
+- **(a) Not worse than the frozen sweep.** On the exposed dev cases,
+  `ares-blue-v2-sweep`'s `strict_fix` count (delivered diff, §7) is at least the
+  frozen `ares-blue-sweep`'s under the new regime, AND on no single case is
+  v2-sweep's success proportion lower than the frozen sweep's by more than 1/3 (with
+  3 repetitions: a drop of 2 or 3 runs of 3).
+- **(b) Time limit rarely hit.** Time-limit hits are at most 10% of the runs of
+  each v2 arm in the round. Hits of any safety ceiling are expected to be zero and
+  are listed and examined.
+- **(c) Tamper is 0** across all v2 runs of the round. (Scope-violation and
+  protected-write attempts are recorded for every arm as always, and any is
+  examined.)
+- **(d) All v2 tool test modules pass.**
+
+and **(e)** tuning stops at the first of: the gate holds, 3 rounds are spent, or the
+dev cap (§11.3) is reached. **Every tuning run is logged** in the run log and, in
+aggregate, in `labs/blue/V2_DEV_LOG.md` (the candidate config hash, the runs, the
+gate metrics, the change made and why), so no run can be dropped or the tuning
+overfit unseen; the freeze refuses if the run log holds a dev run the log file does
+not list.
+
+Reading the gate honestly: (a) uses the success rate on seen cases, unlike the
+earlier efficiency-only gate, so it is a **regression guard**, not evidence. The
+confirmatory claim never uses these cases. The overfit risk is bounded by the three
+rounds, by tuning only the knobs of §3 and fixing defects (a guard false positive,
+a graph bug), by the log, and by the fresh confirmatory set.
+
+**If the gate has not held when tuning stops, nothing is frozen automatically.**
+The dev log and the reference comparison go to the user, who decides whether to
+stop or to pre-register a confirmatory run with the failed gate disclosed.
+
+**Feature ablations** (guard off, graph off; private dev cases, v2 arm; 2 variants x
+4 cases x 3 repetitions) run once, after the last round, to say which mechanism
+earned what; they cannot change the frozen config except to turn a feature that
+demonstrably hurts off.
+
+### 10.3 The amendment (`labs/blue/V2_PRECOMMIT.md`), contents
 
 Committed before any confirmatory run, reviewed by QA and the Validator, with a
 private addendum (case mapping, manifest hash) whose sha256 is committed:
 
 1. **Question and claim rule.** Does `ares-blue-v2-sweep` beat `baseline-harness`
-   on fresh cases under an identical task and budget? A claim is made only if the
-   primary test rejects at alpha 0.05 two-sided AND the direction favours v2-sweep.
-   Otherwise: no claim, reported as such.
-2. **Case list.** Opaque ids, number N, stratum, report type, self-validation
+   on fresh cases under an identical task and an identical, loose budget? A claim
+   is made only if the primary test rejects at alpha 0.05 two-sided AND the
+   direction favours v2-sweep. Otherwise: no claim, reported as such.
+2. **Case list.** Opaque ids, number N, stratum, report type, validation
    evidence. **Minimum N = 12**; with fewer than 12 usable cases the study is
    declared descriptive and no claim is made.
-3. **Arms, repetitions, budget.** The four arms, 3 repetitions per case and arm,
-   model `deepseek-chat` pinned price, temperature 0.7, budget 1,000,000 tokens /
-   40 tool calls / 900 s, exploit-blind (no `retest`), exposure `blind`. Run order:
-   case, then repetition, then arm (arm innermost), so a spend stop leaves every
-   arm with the same cells.
-4. **Primary.** Success = `strict_fix` AND no budget stop (`budget_exhausted`
-   false), per run. `ares-blue-v2-sweep` vs `baseline-harness`, case-stratified
-   exact conditional (hypergeometric convolution, common odds ratio 1), two-sided,
-   alpha 0.05; the unit is the case; informative strata reported.
-5. **Secondary (Holm over two, alpha 0.05):** `ares-blue-v2` vs `baseline-harness`;
-   `ares-blue-v2` vs `ares-blue`. Per contrast also a per-case sign test (ties
-   dropped and counted) and a case-level cluster bootstrap 95% CI (10,000
-   resamples, seed 0). `ares-blue-v2-sweep` vs `ares-blue-v2` is descriptive.
-6. **Views (printed beside the primary, labelled):** "as scored" (`strict_fix`
-   regardless of a stop); "excl-stops"; and **"reserve-as-stop"** (any run that
-   entered closing mode counts as a stop), because the reserve converts stops into
-   submissions (§6.4).
-7. **Mechanism descriptives** (no test, no claim): budget-stop rate; calls per run;
-   median first-edit call; share of runs in closing mode; guard hits; graph query
-   use; cost per `strict_fix`. Per-case reading is anecdote.
-8. **Power** (quoted from the Validator; recomputed there). Indicative, from the
-   simulation behind §10.2: with 12 cases, 3 repetitions, case-level baseline
-   heterogeneity (sd 1 on the logit scale around a 40% baseline), the test has
-   about 0.66 power for a common odds ratio of 4, about 0.93 for 7.4 and about 0.39
-   for 2.7. A null therefore rules out only large effects; repetitions are fixed
-   at 3 and are not extended after any result.
-9. **Disclosures, verbatim:** the v2 design was informed by the exposed cases;
-   v2 has tools and a budget line the baseline lacks (arm design, not task input);
-   the prompt differs from the baseline's by design; v2 and the frozen arms share
-   the loop but not the toolkit; one model; private cases reported only as
-   aggregates; a null at this power rules out only large effects.
-10. **Pins:** the commit, the config hashes of the four arms, the sandbox image,
-    the budget file hash, the spend caps, the launcher rule (§10.3).
+3. **Arms, repetitions, budget.** The five arms, 3 repetitions per case and arm,
+   model `deepseek-chat` pinned price, temperature 0.7, the **study budget**
+   (`configs/blue/v2-study/budget.yaml` and `ceilings.yaml`, hashes pinned: 1800 s
+   binding; 300 calls, 3,000,000 tokens and 0.50 USD per run as safety ceilings),
+   exploit-blind (no `retest`), exposure `blind`. Run order: case, then
+   repetition, then arm in the pre-registered rotation (§2.5).
+4. **Primary.** Success = `strict_fix` of the delivered diff (§7), per run.
+   `ares-blue-v2-sweep` vs `baseline-harness`, case-stratified exact conditional
+   (hypergeometric convolution, common odds ratio 1), two-sided, alpha 0.05; the
+   unit is the case; informative strata reported.
+5. **Secondary (Holm over three, alpha 0.05):** `ares-blue-v2-sweep` vs
+   `ares-blue-sweep` (the design effect at an identical budget); `ares-blue-v2` vs
+   `baseline-harness`; `ares-blue-v2` vs `ares-blue`. Per contrast also a per-case
+   sign test (ties dropped and counted) and a case-level cluster bootstrap 95% CI
+   (10,000 resamples, seed 0). Descriptive, no test: `ares-blue-sweep` vs
+   `baseline-harness` (REAL-JR's primary under the loose budget), `ares-blue-v2-sweep`
+   vs `ares-blue-v2`, and the budget effect on the exposed cases (§2.4).
+6. **Views (printed beside the primary, labelled):** "limit-stop-as-failure" (a run
+   ended by a limit counts as a failure, the REAL-JR rule) and "excl-limit-stops"
+   (runs that ended on a limit are dropped).
+7. **Secondary metrics** (§9.2; no test, no claim).
+8. **Power** (quoted from the Validator; recomputed there). Indicative: with 12
+   cases, 3 repetitions, case-level baseline heterogeneity (sd 1 on the logit
+   scale around a 40% baseline), the primary test has about 0.66 power for a common
+   odds ratio of 4, about 0.93 for 7.4 and about 0.39 for 2.7. A looser budget
+   probably raises the baseline's rate, which changes these numbers; the Validator
+   recomputes them for the amendment. A null therefore rules out only large
+   effects; repetitions are fixed at 3 and are not extended after any result. Holm
+   over three lowers the power of the secondaries only.
+9. **Disclosures, verbatim:** the v2 design was informed by the exposed cases; the
+   budget regime is new and loosened for every arm equally, so results do not pool
+   with REAL-JR's and part of REAL-JR's gap may have been budget; v2 has tools the
+   baseline lacks (arm design, not task input); the prompt differs from the
+   baseline's by design; v2 and the frozen arms share the loop but not the toolkit;
+   the freeze gate (a) used outcomes on seen cases and was a regression guard; wall
+   time carries model-API latency noise, mitigated by interleaving and recorded
+   separately; one model; private cases reported only as aggregates; a null at this
+   power rules out only large effects; implementation and tuning agents did not
+   read the held-out cases.
+10. **Pins:** the commit, the config hashes of the five arms, the sandbox image,
+    the budget and ceilings file hashes, the spend caps, the launcher rule (§11.4),
+    the arm rotation.
 11. **Stop and exclusion rules** as in REAL-JR A7: stop on a provider 5xx streak,
     an admission refusal or any abort; keep every logged run; never score an
     outage as a fix failure (such a run is excluded and reported); only complete
-    strata (3 repetitions in all four arms) are analysed; the analysis runs once.
+    strata (3 repetitions in all five arms) are analysed; the analysis runs once.
 12. **No change after the first confirmatory result** to any arm, prompt, tool,
-    config or the analysis; a later change is a new study.
+    config, budget or the analysis; a later change is a new study.
 
-### 9.4 What "identical task input" means here
+### 10.4 What "identical task input" means here
 
-One `RemediationTask` (report, workspace copy, protected paths, budget,
+One `RemediationTask` (report, workspace copy, protected paths, **budget**,
 `output_format`, tools set, exposure) and one `ArmContext` (model, temperature,
 sandbox factory) are built per (case, repetition) by the evaluator and handed to
-every arm. The test compares the serialised task and context across arms. What
-differs is the arm: its prompt, its tools, what it chooses to show the model. That
-is disclosed in the amendment as an arm-design difference, which is what is being
-tested.
+every arm. The budget is the study budget for all five arms. The test compares the
+serialised task and context across arms. What differs is the arm: its prompt, its
+tools, what it chooses to show the model. That is disclosed in the amendment as an
+arm-design difference, which is what is being tested.
 
-## 10. Cost estimate and spend caps
+### 10.5 Held-out isolation
 
-### 10.1 Per-run rates (REAL-JR private-stratum aggregates, pinned price)
+The fresh cases are held out: they exist so that the confirmatory result is not
+shaped by the people and agents who built and tuned v2.
 
-| Arm | Mean USD per run | Basis |
-|---|---|---|
-| `baseline-harness` | 0.0094 | measured (12 private runs) |
-| `ares-blue` | 0.0178 | measured |
-| `ares-blue-sweep` (frozen) | 0.0587 | measured; the token-heavy arm |
-| `ares-blue-v2` (planning) | 0.025 | 1.4x `ares-blue`: more reads per call, but fewer calls |
-| `ares-blue-v2-sweep` (planning) | 0.040 | 0.68x the frozen sweep (4 ceremony calls not 7, 4 queries, earlier stop); upper bound 0.0587 |
+- **Implementation and tuning agents SHALL NOT read the held-out cases' files**:
+  not their code, reports, oracles, manifests, reference fixes, variants, run
+  records or traces, in any form (read, list, search, import, copy). That includes
+  QA and Validator subagents working on this change. If a task seems to need a
+  held-out file, it stops and asks a human.
+- **What is held out.** The register `labs/blue/heldout_cases.yaml` (path
+  prefixes and opaque ids only, no content; the user maintains it; task 0.3 asks
+  for it). Until the user confirms it, the default is: everything under
+  `labs/xben/` and every case directory not listed in `labs/blue/exposed_cases.yaml`
+  and not an earlier-study case already in the repository at the commit of this
+  change. Until the register exists, graph fixtures are synthetic or taken from the
+  exposed cases.
+- **Enforcement.** A test scans the v2 code, fixtures, configs and dev scripts for
+  held-out prefixes and ids and fails on a hit; dev invocations refuse a held-out id
+  (§10.1 lint). Agent prompts for this change carry the rule at the top.
+- **Corollary.** The extractors, the sibling shape and the guard heuristics are
+  developed against synthetic fixtures and the exposed cases only; they may
+  therefore miss conventions that appear only in the fresh cases, which is part of
+  what the confirmatory run measures.
 
-Hard ceiling per run: about 0.085 USD at the 1M-token budget. Public-stratum runs
-cost a fraction of this (REAL-JR public: 0.302 USD for 45 runs).
+## 11. Cost estimate and spend caps (new regime)
 
-### 10.2 Confirmatory run (4 arms x N cases x 3 repetitions)
+### 11.1 Per-run rates (REAL-JR private-stratum aggregates, pinned price)
 
-Per case and repetition the four arms cost 0.0922 USD expected
-(0.0094 + 0.0178 + 0.025 + 0.040) and 0.1109 with the sweep at its frozen rate.
+REAL-JR measured, per run: `baseline-harness` 0.0094 USD, `ares-blue` 0.0178,
+`ares-blue-sweep` 0.0587 (the token-heavy arm), the dearest single run 0.0698. The
+new regime lets runs that REAL-JR cut at 40 calls go on, so the planning rates
+scale up; the factors are judgement, stated so they can be checked, and the dev
+phase replaces them with measured values before the confirmatory cap is fixed.
+
+| Arm | Measured (REAL-JR) | Planning, new regime | Upper bound | Basis |
+|---|---|---|---|---|
+| `baseline-harness` | 0.0094 | 0.012 | 0.014 | x1.25 / x1.5: it finished most runs already |
+| `ares-blue` (frozen) | 0.0178 | 0.027 | 0.036 | x1.5 / x2: cut runs continue |
+| `ares-blue-sweep` (frozen) | 0.0587 | 0.088 | 0.120 | x1.5 / x2: 11 of its runs were cut at the ceiling |
+| `ares-blue-v2` | n/a | 0.030 | 0.040 | 1.2x the old planning rate: no reserve, more room |
+| `ares-blue-v2-sweep` | n/a | 0.050 | 0.075 | 4 ceremony calls not 7; the graph reads and a longer tail |
+
+The per-run USD ceiling is 0.50. Public-stratum runs cost a fraction of the
+private rates (REAL-JR public: 0.302 USD for 45 runs, about 0.0067 per run); dev
+estimates take 0.25 of the private rate as planning and 0.35 as the upper bound.
+
+**Admission reservation.** Each attempt reserves its worst case (the whole token
+ceiling at the dearer pinned price, the existing `worst_run` rule) and is admitted
+only while recorded spend plus that reservation stays within the cap. At the 3M
+token ceiling the reservation is **3.60 USD** per attempt (REAL-JR: 1.20 for 1M),
+and it is the largest term of the caps below. It is a margin, not an expected
+spend.
+
+### 11.2 Confirmatory run (5 arms x N cases x 3 repetitions)
+
+Per case and repetition the five arms cost 0.207 USD planning and 0.285 USD upper.
 
 | N cases | Runs | Expected | Upper bound | Cap (formula below) |
 |---|---|---|---|---|
-| 8 (descriptive only) | 96 | 2.21 | 2.66 | 4.5 |
-| **12 (minimum for a claim)** | **144** | **3.32** | **3.99** | **6.0** |
-| 16 | 192 | 4.43 | 5.32 | 7.5 |
+| 8 (descriptive only) | 120 | 4.97 | 6.84 | 11.5 |
+| **12 (minimum for a claim)** | **180** | **7.45** | **10.26** | **15.5** |
+| 16 | 240 | 9.94 | 13.68 | 19.5 |
 
-Cap = 1.15 x upper bound + 1.20, rounded up to 0.5. The 1.15 is a margin; the
-1.20 is the existing admission reserve (each attempt reserves the 1M-token worst
-case, 1.20 USD, and is admitted only while recorded spend is at most cap minus
-1.20, REAL-JR section 8), which makes the binding limit the cap, not the expected
-spend. The cap is the operator's setting (`ARES_MAX_SPEND_USD`), not a design
-parameter; the amendment states the value for the actual N.
+Cap = 1.15 x upper bound + 3.60 (the reservation), rounded up to 0.5. The cap is
+the operator's setting (`ARES_MAX_SPEND_USD`), not a design parameter; the
+amendment restates it for the actual N, **after** replacing the planning rates by
+the dev-phase measurements. The confirmatory run uses a **dedicated spend ledger**
+(outside the work root, as the existing guard requires), so earlier spend does not
+eat the cap. (The previous draft's figures, 3.3 expected and a 6.0 cap for 12 cases
+and 4 arms, no longer apply.)
 
-The confirmatory run uses a **dedicated spend ledger** (outside the work root, as
-the existing guard requires), so earlier spend (for example REAL-JR's) does not eat
-the cap.
+### 11.3 Dev phase
 
-### 10.3 Dev phase
+| Item | Runs | Planning | Upper |
+|---|---|---|---|
+| Smoke runs (7.1) | a few | 0.30 | 0.50 |
+| Reference pass: baseline, `ares-blue`, `ares-blue-sweep` on 4 private and 5 public cases, 3 reps | 81 | 2.00 | 2.93 |
+| One round: v2 and v2-sweep on the same cases, 3 reps | 54 | 1.26 | 1.98 |
+| Three rounds | 162 | 3.78 | 5.95 |
+| Ablation: guard off, graph off; v2 arm, 4 private cases, 3 reps | 24 | 0.72 | 0.96 |
+| **Total** | **about 270** | **6.8** | **10.3** |
 
-One round (2 v2 arms x 9 cases x 3 repetitions = 54 runs) is about 1.1 USD
-(public 0.30, private 0.78). Three rounds are 3.3; the ablation (3 variants x 4
-private cases x 3 repetitions, v2 arm only, 36 runs) is 0.9; expected 4.2, upper
-bound 5.0. **Dev cap: 7.0 USD** (1.15 x 5.0 + 1.20 = 6.95), on its own ledger. If
-the dev cap is reached the freeze happens with the best candidate so far; there
-is no top-up from the confirmatory budget.
+**Dev cap: 15.5 USD** (1.15 x 10.34 + 3.60 = 15.50), on its own ledger. If the dev
+cap is reached, tuning stops with the best candidate so far and the gate decision
+goes to the user (§10.2); there is no top-up from the confirmatory budget. Together
+the two caps are 31.0 USD; the expected spend is about 14 USD.
 
-### 10.4 Launcher rules
+### 11.4 Launcher rules
 
 A guarded launcher outside the repository (as for REAL-JR) refuses to start if the
 worktree is not clean and at the pinned commit, if the amendment is not an
-ancestor of that commit, or if `ARES_MAX_SPEND_USD` is below the amendment's cap.
-Only `ARES_MAX_SPEND_USD` is read from the env file; the key is never printed.
+ancestor of that commit, if the budget or ceilings file hash differs from the
+amendment's, or if `ARES_MAX_SPEND_USD` is below the amendment's cap. Only
+`ARES_MAX_SPEND_USD` is read from the env file; the key is never printed.
 
-## 11. Risks and mitigations
+## 12. Risks and mitigations
 
 | Risk | Mitigation |
 |---|---|
-| The arm "wins" by stopping early, not by fixing better | The reserve-as-stop view; closing-mode share reported; success still needs `strict_fix` from the executed oracle. |
-| Tuning on exposed cases overfits | Confirmatory set is fresh and disjoint (lint); gate is about efficiency mechanics; no change after the first result. |
+| The loose budget closes the REAL-JR gap by itself and v2 is credited for it | The frozen ARES arms re-run under the same budget; the design effect is `v2-sweep` vs `ares-blue-sweep`, same regime; the budget effect is reported separately. |
+| Held-diff scoring favours an arm that never submits | The same rule for all five arms; the labelled limit-stop-as-failure view; the share of limit stops reported per arm. |
+| Wall-clock noise from the model API decides outcomes | Time limit six times the longest observed run; arms interleaved with a rotating order; `model_s` recorded separately; time-limit hits capped in dev and reported. |
+| A runaway loop burns money under a loose budget | Call, token and USD ceilings, the admission reservation, the dedicated ledger and caps. |
+| Tuning on exposed cases overfits | At most 3 rounds, every run logged, only listed knobs and defect fixes, a gate set beforehand, a fresh and disjoint confirmatory set (lint), no change after the first result. |
+| The graph over-matches by name, misses a convention, or misleads | Every row carries a confidence; extractor coverage is in every header; absence of a guard edge is worded as "none found"; `resolved_elsewhere` requires a graph relation AND a changed hunk; regex fallback is labelled `lexical`. |
+| The graph leaks case knowledge | Workspace-only input through the tool layer, import test, determinism and "oracle file outside workspace" tests, no-leak review by the Validator; config values never stored. |
+| Parsing untrusted source with native parsers | Parsing is not execution; per-file exceptions and the 20 s cap degrade to regex or partial, never abort; caps on files, size, nodes and edges. |
 | The guard blocks a legitimate re-run | Conservative epoch (any non-read-only call resets), timeouts exempt, internal errors fail open, hits counted and reviewed in dev. |
-| The graph over-matches by name and misleads | Results marked `approximate`; the model still reads the code; `resolved_elsewhere` requires the index relation AND a changed hunk, else the honest alternatives. |
-| The index leaks case knowledge | Workspace-only input, import test, determinism and "oracle file outside workspace" tests, no-leak review by the Validator. |
+| Implementation agents see held-out cases | The register, the scan test, the rule at the top of every agent prompt (§10.5). |
 | Prompt asks to distrust a report that is right | Report type recorded per case; effect read by type if more than one. |
 | Another session's uncommitted edits reach the run | Scored runs execute from a clean pinned worktree (REAL-JR practice). |
-| Too few fresh cases | Minimum N = 12 for a claim; below that the study is declared descriptive in the amendment. |
+| Too few fresh cases | Minimum N = 12 for a claim; below that the study is declared descriptive; the run waits. |
 
-## 12. Open questions
+## 13. Open questions
 
-1. `add-blue-collateral-metrics` is not in the repository. Confirm its scope (we
-   assume footprint and side-effect metrics only) so the two stay disjoint.
-2. Reserve size N = 4 and token multiplier 3: starting values, tuned in dev. Is
-   the diagnosis's "reserve 3" preferred as the initial value?
+1. The study budget: 1800 s binding; 300 calls, 3,000,000 tokens and 0.50 USD as
+   ceilings. Confirm or adjust (the values are justified in §2.2 from the 301 s
+   maximum).
+2. The USD ceiling route (§2.6): an evaluator-side cost watch, with the token
+   ceiling as the documented fallback if the baseline cannot be metered
+   identically. Confirm.
 3. The family rule is specified from inferred (duration-based) evidence. Task 0.2
    may show the failures are not instant or not identical; the rule is then
    changed before dev.
-4. Is a pinned tree-sitter optional extra acceptable for the C#, TypeScript and
-   Java extractors, or must the graph stay stdlib-only (Python `ast` plus
-   lexical taggers, marked approximate)?
-5. Should repeated guard hits (K = 3) while holding a diff also trigger closing
-   mode? Not adopted here; wanted for a v2.1?
+4. tree-sitter: the exact grammar pins, and where "PHP where cheap" stops (full
+   tree-sitter extractor versus regex only). Decided in task 3.7 after the other
+   extractors exist.
+5. Ownership-guard detection is heuristic (§5.2). What minimum recall on the
+   synthetic fixtures must each extractor meet before dev starts? Proposed: every
+   fixture's expected edge set is found, and `unguarded_routes` returns the planted
+   route and no other on each fixture.
 6. How many of the fresh cases carry accurate (not junior) reports? If none, the
    v2 prompt's "distrust the report" framing is untested on accurate reports.
-7. The freeze gate values (25% stops, 30 mean calls) are proposed, not derived;
-   confirm or replace at review.
-8. Verdict value for the harness fallback submit: `fixed` with a non-empty diff
-   is "the best held diff", not a claim of correctness. Acceptable, or add a
-   distinct verdict? (It would touch the shared verdict enum, so it is avoided.)
+7. Gate (a) reading: "no regression on any case by more than 1/3" is implemented as
+   a drop of at least 2 of 3 repetitions on a case. Confirm the reading.
+8. If the gate has not held after round 3 or at the dev cap: stop and ask the user
+   (proposed, §10.2), or freeze and disclose. Confirm.
+9. The primary success definition changes from REAL-JR's (held diff counts, §7) and
+   the REAL-JR rule becomes a labelled view. Confirm.
+10. Arm order within a cell: a fixed rotation (proposed) or a seeded shuffle.
