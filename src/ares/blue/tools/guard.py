@@ -27,11 +27,14 @@ repeat, and anything in between that may change files makes it run again (conser
 in doubt the epoch advances and the command runs).
 
 The family rule closes a toolchain whose failures are environmental. Task 0.2 measured the
-real sandbox (``labs/blue/V2_TOOLCHAIN_MEASUREMENT.json``): ``dotnet`` fails on restore, build
-and test in 0.1 to 0.25 s with one output prefix, and ``mvn``, ``gradle``, ``go``, ``cargo``
-and ``make`` are absent (exit 127). ``pytest`` and ``npm`` also succeed and their fast
-failures depend on the code, so they are NOT in :data:`FAMILIES` (design §4.3 listed them; the
-measurement decides, open question 3).
+real sandbox (``labs/blue/V2_TOOLCHAIN_MEASUREMENT.json``): ``mvn``, ``gradle``, ``go``, ``cargo``
+and ``make`` are absent from the images (exit 127), and Maven in the jdk17 image fails at once on
+its read-only repository. ``dotnet`` is NOT in the list: it failed instantly only before task
+0.5b (``XDG_RUNTIME_DIR``), and since then it RUNS, so a fast failure of it is a compile or test
+error in the model's code (measured live: two ``error CS1002`` builds at 0.5 s with one output
+prefix closed the family and then refused a build that would have passed; QA, 2026-11-29).
+``pytest`` and ``npm`` also run and their fast failures depend on the code, so they are NOT in
+:data:`FAMILIES` either (design §4.3 listed them; the measurement decides, open question 3).
 """
 
 from __future__ import annotations
@@ -51,7 +54,7 @@ from ares.blue.tools.exec import detect_runner
 from ares.blue.tools.v2_diag import V2Diagnostics
 
 # Environment-bound toolchains (task 0.2 measurement); first word of a pipeline stage.
-FAMILIES: tuple[str, ...] = ("dotnet", "msbuild", "mvn", "gradle", "go", "cargo", "make")
+FAMILIES: tuple[str, ...] = ("msbuild", "mvn", "gradle", "go", "cargo", "make")
 _FAMILY_ALIASES = {"mvnw": "mvn", "gradlew": "gradle", "gmake": "make"}
 PREFIX_CHARS = 200
 QUOTED_LINE_CHARS = 160
@@ -224,24 +227,27 @@ _ERR_TO_OUT = re.compile(r"\s*2>&1\s*$")
 
 
 def _collapse(cmd: str) -> str:
-    """Runs of spaces and tabs outside quotes become one space; newlines stay."""
+    """Runs of spaces and tabs between words outside quotes become one space; newlines stay.
+    The whitespace at the START of a line is kept as written: a here-document or a multi-line
+    script is whitespace-significant (Python), and two scripts that differ only in indentation
+    are not the same command."""
     out: list[str] = []
     quote = ""
-    pending = False
+    pending = ""
     for ch in cmd:
         if quote:
             out.append(ch)
             if ch == quote:
                 quote = ""
             continue
+        if ch in " \t\r":
+            pending += ch
+            continue
+        if pending and out and ch != "\n":
+            out.append(" " if out[-1] != "\n" else pending.replace("\r", ""))
+        pending = ""
         if ch in "'\"":
             quote = ch
-        if ch in " \t\r":
-            pending = True
-            continue
-        if pending and out and out[-1] != "\n" and ch != "\n":
-            out.append(" ")
-        pending = False
         out.append(ch)
     return "".join(out).strip()
 

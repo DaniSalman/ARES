@@ -100,32 +100,47 @@ def test_a_quoted_operator_is_not_an_operator() -> None:
 
 
 @pytest.mark.parametrize("cmd,want", [
-    ("dotnet build App.sln", ["dotnet"]),
-    ("cd src && dotnet test", ["dotnet"]),
-    ("env DOTNET_CLI_HOME=/tmp dotnet restore", ["dotnet"]),
-    ("DOTNET_NOLOGO=1 dotnet build", ["dotnet"]),
+    ("cargo build --locked", ["cargo"]),
+    ("cd src && cargo test", ["cargo"]),
+    ("env CARGO_HOME=/tmp cargo fetch", ["cargo"]),
+    ("CARGO_TERM_COLOR=never cargo build", ["cargo"]),
     ("cd a && env X=1 Y=2 mvn -q package", ["mvn"]),
-    ("./mvnw package", ["mvn"]), ("/usr/bin/dotnet build", ["dotnet"]),
-    ("gradlew build", ["gradle"]), ("timeout 60 dotnet build", ["dotnet"]),
-    ("bash -lc 'cd x && dotnet build'", ["dotnet"]),
-    ("dotnet restore && dotnet build", ["dotnet", "dotnet"]),
+    ("./mvnw package", ["mvn"]), ("/usr/bin/cargo build", ["cargo"]),
+    ("gradlew build", ["gradle"]), ("timeout 60 cargo build", ["cargo"]),
+    ("bash -lc 'cd x && cargo build'", ["cargo"]),
+    ("cargo fetch && cargo build", ["cargo", "cargo"]),
     ("go build ./... | tail -5", ["go"]), ("cargo build", ["cargo"]), ("make test", ["make"]),
-    ("ls", []), ("cd src", []), ("pytest -q", []), ("npm test", []), ("echo dotnet", []),
-    ("python -m dotnet", []),
+    ("ls", []), ("cd src", []), ("pytest -q", []), ("npm test", []), ("echo cargo", []),
+    ("python -m cargo", []),
+    # since task 0.5b dotnet RUNS in the sandbox: its fast failures are compile errors in the
+    # model's code, never an environment fault, so it is not a family (QA live finding)
+    ("dotnet build App.sln", []), ("cd src && dotnet test", []), ("dotnet restore", []),
 ])
 def test_family_detection(cmd: str, want: list[str]) -> None:
     assert command_families(cmd) == want
 
 
 def test_a_command_with_two_families_is_ambiguous() -> None:
-    assert single_family("dotnet build && make") is None
-    assert single_family("dotnet restore && dotnet build") == "dotnet"
+    assert single_family("cargo build && make") is None
+    assert single_family("cargo fetch && cargo build") == "cargo"
     assert single_family("ls") is None
 
 
 def test_the_family_list_follows_the_measurement() -> None:
-    assert set(FAMILIES) == {"dotnet", "msbuild", "mvn", "gradle", "go", "cargo", "make"}
-    assert not {"pytest", "npm", "tox", "pnpm", "yarn"} & set(FAMILIES)
+    assert set(FAMILIES) == {"msbuild", "mvn", "gradle", "go", "cargo", "make"}
+    assert not {"pytest", "npm", "tox", "pnpm", "yarn", "dotnet"} & set(FAMILIES)
+
+
+def test_indentation_is_part_of_a_multi_line_signature() -> None:
+    """A here-document script whose lines differ only in indentation is a different command
+    (Python: the statement moves out of the loop); runs of blanks between words still collapse."""
+    inside = "python - <<'EOF'\nfor i in range(3):\n    print(i)\nEOF"
+    outside = "python - <<'EOF'\nfor i in range(3):\nprint(i)\nEOF"
+    deeper = "python - <<'EOF'\nfor i in range(3):\n        print(i)\nEOF"
+    assert len({normalise_command(c) for c in (inside, outside, deeper)}) == 3
+    assert normalise_command(inside) == normalise_command(inside.replace("print(i)", "print(i)  "))
+    assert normalise_command("python  -   <<'EOF'\nx  =  1\nEOF") == "python - <<'EOF'\nx = 1\nEOF"
+    assert normalise_command("a  \n  b   c \n\n  d") == "a\n  b c\n\n  d"
 
 
 # --- totality ------------------------------------------------------------------------

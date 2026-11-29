@@ -270,6 +270,14 @@ toolchain run. The values (`fast_fail_s`, `family_threshold`) come from task 0.2
 If task 0.2 finds that the real failures are not instant or not identical, this
 rule is dropped or re-specified BEFORE the dev phase (open question 3).
 
+As implemented: the list is `msbuild`, `mvn`, `gradle`, `go`, `cargo`, `make` (absent from the
+images, or failing on a read-only repository: exit 127 or an instant, identical error).
+`npm`, `pnpm`, `yarn`, `pytest` and `tox` are out (task 0.2: they run and an edit can change
+their failures). `dotnet` is out too (QA, 2026-11-29): it failed instantly only until task
+0.5b; since then it runs, and two fast builds with the same compile error closed the family
+and then refused a build that would have passed. A slow, certain environment failure (`dotnet`
+restore of a package, NU1301, 6 to 12 s) is covered by the repeat rule only.
+
 ### 4.4 `run_tests` that cannot run
 
 `run_tests` returns "no test runner detected" or an unsupported-runner refusal

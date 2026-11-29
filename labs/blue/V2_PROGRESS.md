@@ -200,3 +200,7 @@ pathspec commits (e8ef05b, cdb0561, 2f1e4bb and the 8.1-tooling commit that carr
 - Guard family list trimmed to environment-bound toolchains by the 0.2 measurement (design
   §4.3 lists `npm pnpm yarn pytest tox` too; open question 3 and task 0.2 allow the list to
   change from the measurement).
+- QA 2026-11-29: `dotnet` removed from the guard's family list (it runs since 0.5b; two fast
+  compile errors closed it live, then a build that would pass was refused); `normalise_command`
+  keeps line-leading indentation (a here-document script differing only in indentation is a
+  different command). See labs/blue/V2_QA_NOTES.md.
