@@ -6,6 +6,7 @@ the log-completeness check). Synthetic records only; no model."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -115,26 +116,37 @@ def v2_table(n: int = 12, **ks: list[int]) -> dict[str, list[int]]:
     return table
 
 
+def side_for(recs: list[Any]) -> dict[str, dict[str, Any]]:
+    """A run-stats sidecar row per run (the v2 study refuses to analyse without one)."""
+    return {r.run_id: {"run_id": r.run_id, "arm": r.arm,
+                       "limit_kind": "budget" if r.result.budget_exhausted else None}
+            for r in recs}
+
+
+def v2_analyse(recs: list[Any], **kw: Any) -> dict[str, Any]:
+    return ra.analyse(recs, ra.V2, sidecar=side_for(recs), **kw)  # type: ignore[no-any-return]
+
+
 def test_a_claim_needs_a_rejecting_primary_test_and_the_direction_for_v2_sweep(
         make_record: RecordFactory) -> None:
     better = v2_table(ares_blue_v2_sweep=[3] * 8 + [0] * 4)
-    rep = ra.analyse(build(make_record, better, V2_CASES), ra.V2)
+    rep = v2_analyse(build(make_record, better, V2_CASES))
     assert rep["n_cases"] == 12 and not rep["descriptive"]
     d = rep["decision"]
     assert d["claim"] is True and d["p"] < 0.05 and d["direction_favours_primary_arm"]
     assert "direction favours ares-blue-v2-sweep" in d["reason"]
     worse = v2_table(baseline_harness=[3] * 8 + [0] * 4)  # significant, but the wrong way
-    rep2 = ra.analyse(build(make_record, worse, V2_CASES), ra.V2)
+    rep2 = v2_analyse(build(make_record, worse, V2_CASES))
     d2 = rep2["decision"]
     assert d2["p"] < 0.05 and d2["claim"] is False and not d2["direction_favours_primary_arm"]
     assert "direction favours baseline-harness: no claim" in d2["reason"]
-    null = ra.analyse(build(make_record, v2_table(), V2_CASES), ra.V2)
+    null = v2_analyse(build(make_record, v2_table(), V2_CASES))
     assert null["decision"]["claim"] is False and "does not reject" in null["decision"]["reason"]
 
 
 def test_holm_runs_over_the_three_secondary_contrasts_only(make_record: RecordFactory) -> None:
     table = v2_table(ares_blue_v2_sweep=[3] * 6 + [0] * 6, ares_blue_v2=[2, 3, 3, 0, 0, 0] * 2)
-    rep = ra.analyse(build(make_record, table, V2_CASES), ra.V2)
+    rep = v2_analyse(build(make_record, table, V2_CASES))
     block = rep["views"]["held-diff"]
     sec = {f"{a} vs {b}" for a, b in ra.V2.secondary}
     assert sec == {"ares-blue-v2-sweep vs ares-blue-sweep", "ares-blue-v2 vs baseline-harness",
@@ -153,7 +165,7 @@ def test_holm_runs_over_the_three_secondary_contrasts_only(make_record: RecordFa
 def test_fewer_than_twelve_complete_cases_is_descriptive_and_never_a_claim(
         make_record: RecordFactory) -> None:
     table = v2_table(8, ares_blue_v2_sweep=[3] * 8)
-    rep = ra.analyse(build(make_record, table, V2_CASES[:8]), ra.V2)
+    rep = v2_analyse(build(make_record, table, V2_CASES[:8]))
     assert rep["descriptive"] and rep["decision"]["p"] < 0.05
     assert rep["decision"]["claim"] is False and "descriptive study" in rep["decision"]["reason"]
     assert "DESCRIPTIVE: fewer than 12 complete cases" in ra.render(rep, ra.V2)
@@ -166,9 +178,11 @@ def test_a_missing_cell_refuses_to_report(tmp_path: Path, make_record: RecordFac
                    and r.repetition == 1)
     recs.remove(dropped)
     with pytest.raises(ra.IncompleteLogError, match="missing cell"):
-        ra.analyse(recs, ra.V2)
+        v2_analyse(recs)
     (tmp_path / "runs.jsonl").write_text(
         "\n".join(r.model_dump_json() for r in recs) + "\n", encoding="utf-8")
+    (tmp_path / "v2_runstats.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in side_for(recs).values()) + "\n", encoding="utf-8")
     assert ra.main_v2([str(tmp_path)]) == 2
     assert "REFUSED" in capsys.readouterr().out
 
@@ -178,7 +192,7 @@ def test_incomplete_strata_are_excluded_and_listed_and_planned_cases_too(
     recs = build(make_record, v2_table(11), V2_CASES[:11])
     two = {arm: [0] for arm in V2_ARMS}
     recs += build(make_record, two, [V2_CASES[11]], reps=2)  # a spend stop: 2 of 3 in all arms
-    rep = ra.analyse(recs, ra.V2, planned=[*V2_CASES, "htb-never-ran"])
+    rep = v2_analyse(recs, planned=[*V2_CASES, "htb-never-ran"])
     assert rep["n_cases"] == 11 and rep["descriptive"]
     assert rep["incomplete"][V2_CASES[11]] == "2 of 3 repetitions in every arm"
     assert rep["incomplete"]["htb-never-ran"] == "no runs in the log"
@@ -187,7 +201,7 @@ def test_incomplete_strata_are_excluded_and_listed_and_planned_cases_too(
 
 def test_the_design_effect_contrast_and_the_views_are_printed(make_record: RecordFactory) -> None:
     table = v2_table(ares_blue_v2_sweep=[3] * 6 + [1] * 6, ares_blue_sweep=[1] * 12)
-    text = ra.render(ra.analyse(build(make_record, table, V2_CASES), ra.V2), ra.V2)
+    text = ra.render(v2_analyse(build(make_record, table, V2_CASES)), ra.V2)
     assert "PRIMARY  ares-blue-v2-sweep vs baseline-harness:" in text
     assert "ares-blue-v2-sweep vs ares-blue-sweep:" in text
     assert "(the design effect at an identical budget)" in text
@@ -249,4 +263,50 @@ def test_the_v2_spec_is_the_preregistered_one() -> None:
 def test_arms_outside_the_spec_are_ignored(make_record: RecordFactory) -> None:
     recs = build(make_record, v2_table(), V2_CASES)
     recs += [rec(make_record, "ares-blue-sample", V2_CASES[0], r, True) for r in range(3)]
-    assert ra.analyse(recs, ra.V2)["n_cases"] == 12
+    assert v2_analyse(recs)["n_cases"] == 12
+
+
+# --- the v2 study never falls back to the arm's own budget flag --------------------------------
+
+
+def test_a_missing_sidecar_is_an_error_not_a_silent_fallback(
+        tmp_path: Path, make_record: RecordFactory, capsys: pytest.CaptureFixture[str]) -> None:
+    recs = build(make_record, v2_table(), V2_CASES)
+    with pytest.raises(ra.MissingSidecarError, match="no v2_runstats.jsonl was found"):
+        ra.analyse(recs, ra.V2)
+    with pytest.raises(ra.MissingSidecarError, match="no v2_runstats.jsonl was found"):
+        ra.analyse(recs, ra.V2, sidecar={})
+    (tmp_path / "runs.jsonl").write_text(
+        "\n".join(r.model_dump_json() for r in recs) + "\n", encoding="utf-8")
+    assert ra.main_v2([str(tmp_path)]) == 2  # no sidecar file next to the runs
+    out = capsys.readouterr().out
+    assert "REFUSED" in out and "does not fall back to the arm's own budget flag" in out
+    assert "--runstats" in out
+
+
+def test_a_sidecar_that_misses_some_runs_names_how_many(make_record: RecordFactory) -> None:
+    recs = build(make_record, v2_table(), V2_CASES)
+    side = side_for(recs)
+    for r in recs[:5]:
+        del side[r.run_id]
+    with pytest.raises(ra.MissingSidecarError, match=r"5 of 180 run\(s\) have no row"):
+        ra.analyse(recs, ra.V2, sidecar=side)
+    side.update(side_for(recs[:5]))
+    assert ra.analyse(recs, ra.V2, sidecar=side)["n_cases"] == 12  # complete: analysed
+
+
+def test_the_judge_and_the_limit_shares_do_not_fall_back_either(
+        make_record: RecordFactory) -> None:
+    r = rec(make_record, "ares-blue-v2", V2_CASES[0], 0, True, stopped=True)
+    with pytest.raises(ra.MissingSidecarError, match="no v2_runstats.jsonl row for run"):
+        ra.v2_outcome_for(None)(r, "held-diff")
+    with pytest.raises(ra.MissingSidecarError):
+        ra.limit_kind_of(r, {}, required=True)
+    assert ra.limit_kind_of(r, {}) == "budget"  # the REAL-JR default is unchanged
+
+
+def test_real_jr_needs_no_sidecar(make_record: RecordFactory) -> None:
+    recs = build(make_record, {"baseline-harness": JR_BASE, "ares-blue": JR_BLUE,
+                               "ares-blue-sweep": JR_SWEEP}, JR_CASES)
+    assert ra.analyse(recs, ra.REAL_JR)["n_cases"] == 9 and not ra.REAL_JR.requires_sidecar
+    assert ra.V2.requires_sidecar

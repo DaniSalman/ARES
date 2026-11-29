@@ -595,7 +595,8 @@ a safety ceiling (calls, tokens, USD) is reached before the model submits. The
 evaluator derives the **limit kind** (`time`, `calls`, `tokens`, `cost`) from the
 run's usage against the study budget, identically for every arm, and records it in
 the sidecar (§2.5). It does not rely on an arm's own `budget_exhausted`; the
-analysis reports any disagreement between the two. The wall limit is checked before
+analysis reports any disagreement between the two, and refuses to run (an error, not a
+fallback to the arm's flag) when the sidecar is missing or lacks a row for a run. The wall limit is checked before
 each model and tool call, as today; a call in flight may overshoot, and the
 overshoot is recorded.
 

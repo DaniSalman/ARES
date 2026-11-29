@@ -267,23 +267,34 @@ class IncompleteLogError(RuntimeError):
     case): the report is refused rather than analysed around the hole."""
 
 
-def limit_kind_of(rec: RunRecord, sidecar: Sidecar | None) -> str | None:
+class MissingSidecarError(RuntimeError):
+    """The v2 study's run-stats sidecar (``v2_runstats.jsonl``) is missing, or lacks a row for
+    a run: the limit that ended a run cannot be derived, and the arm's own ``budget_exhausted``
+    flag is NOT a substitute (it is the REAL-JR signal the v2 study replaced)."""
+
+
+def limit_kind_of(rec: RunRecord, sidecar: Sidecar | None, *, required: bool = False
+                  ) -> str | None:
     """The limit that ended the run: the evaluator's derived kind (sidecar) when present,
-    else REAL-JR's only signal, the arm's own `budget_exhausted` ("budget")."""
+    else REAL-JR's only signal, the arm's own `budget_exhausted` ("budget"). With ``required``
+    (the v2 study) a run without a sidecar row is an error, never that fallback."""
     row = (sidecar or {}).get(rec.run_id)
     if row is not None:
         return row.get("limit_kind") or None
+    if required:
+        raise MissingSidecarError(f"no v2_runstats.jsonl row for run {rec.run_id}")
     return "budget" if rec.result.budget_exhausted else None
 
 
 def v2_outcome_for(sidecar: Sidecar | None) -> Judge:
-    """The v2 success definition by view. PRIMARY `held-diff`: `strict_fix` of the delivered
+    """The v2 success definition by view (a run without a sidecar row raises
+    :class:`MissingSidecarError`). PRIMARY `held-diff`: `strict_fix` of the delivered
     diff, whether the model submitted or a limit ended the run, identically for every arm.
     `limit-stop-as-failure` (the REAL-JR rule, labelled): a run ended by a limit is a failure.
     `excl-limit-stops`: runs ended by a limit are dropped."""
     def judge(rec: RunRecord, view: str) -> bool | None:
         ok = bool(funnel(rec).strict_fix)
-        stopped = limit_kind_of(rec, sidecar) is not None
+        stopped = limit_kind_of(rec, sidecar, required=True) is not None
         if view == "held-diff":
             return ok
         if view == "limit-stop-as-failure":
@@ -308,6 +319,7 @@ class StudySpec:
         stratum_of: Callable[[str], str] = stratum,
         strata: tuple[str, ...] = ("public", "private"),
         judge: Callable[[Sidecar | None], Judge] | None = None, alpha: float = ALPHA,
+        requires_sidecar: bool = False,
     ) -> None:
         self.name, self.arms = name, arms
         self.primary = primary  # (arm A, arm B): A is the arm the claim is about
@@ -319,6 +331,7 @@ class StudySpec:
         self.stratum_of, self.strata = stratum_of, strata
         self.judge = judge  # None: this module's `outcome`
         self.alpha = alpha
+        self.requires_sidecar = requires_sidecar  # a run without a sidecar row is an error
 
 
 REAL_JR = StudySpec(
@@ -339,7 +352,21 @@ V2 = StudySpec(
                  "limit-stop-as-failure": "labelled view: a run ended by a limit is a failure "
                                           "(the REAL-JR rule)",
                  "excl-limit-stops": "labelled view: runs ended by a limit are dropped"},
-    judge=v2_outcome_for, min_cases=12)
+    judge=v2_outcome_for, min_cases=12, requires_sidecar=True)
+
+
+def check_sidecar(recs: list[RunRecord], sidecar: Sidecar | None) -> None:
+    """Every run needs a row in the run-stats sidecar (the evaluator writes one per run for every
+    arm alike). Raises :class:`MissingSidecarError` naming how many are missing."""
+    missing = [r.run_id for r in recs if r.run_id not in (sidecar or {})]
+    if not missing:
+        return
+    what = ("no v2_runstats.jsonl was found in the run directories" if not sidecar else
+            f"{len(missing)} of {len(recs)} run(s) have no row in v2_runstats.jsonl "
+            f"(first: {missing[0]})")
+    raise MissingSidecarError(
+        f"{what}: the v2 analysis derives each run's limit from the evaluator's sidecar and does "
+        "not fall back to the arm's own budget flag; re-run the study with --runstats")
 
 
 def complete_cases(recs: list[RunRecord], spec: StudySpec, planned: list[str] | None = None
@@ -381,6 +408,8 @@ def analyse(recs: list[RunRecord], spec: StudySpec, *, sidecar: Sidecar | None =
     """The full pre-registered analysis of ``recs`` under ``spec`` (a data structure;
     :func:`render` prints it). Raises :class:`IncompleteLogError` on a missing cell."""
     recs = [r for r in recs if r.arm in spec.arms]
+    if spec.requires_sidecar:
+        check_sidecar(recs, sidecar)
     cases, incomplete = complete_cases(recs, spec, planned)
     judge: Judge = spec.judge(sidecar) if spec.judge is not None else outcome
     descriptive = len(cases) < spec.min_cases
@@ -413,7 +442,8 @@ def analyse(recs: list[RunRecord], spec: StudySpec, *, sidecar: Sidecar | None =
     shares: dict[str, dict[str, Any]] = {}
     for a in spec.arms:
         rs = [r for r in recs if r.arm == a and r.case_id in cases]
-        kinds = collections.Counter(k for r in rs if (k := limit_kind_of(r, sidecar)))
+        kinds = collections.Counter(
+            k for r in rs if (k := limit_kind_of(r, sidecar, required=spec.requires_sidecar)))
         shares[a] = {"runs": len(rs), "by_kind": dict(kinds),
                      "share": (sum(kinds.values()) / len(rs)) if rs else 0.0}
     out["limit_shares"] = shares
@@ -478,7 +508,7 @@ def main_v2(dirs: list[str]) -> int:
     recs = load(dirs)
     try:
         rep = analyse(recs, V2, sidecar=load_sidecar(dirs))
-    except IncompleteLogError as exc:
+    except (IncompleteLogError, MissingSidecarError) as exc:
         print(f"REFUSED: {exc}")
         return 2
     print(render(rep, V2))
