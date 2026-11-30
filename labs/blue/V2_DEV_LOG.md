@@ -360,22 +360,23 @@ and the round count stays 1 of 3.
 
 ## Dev spend cap amendment and round-2 setup (2026-11-30)
 
-- **Dev cap: 6.00 USD (spec) -> 7.50 USD -> 8.50 USD (two user decisions on 2026-11-30, recorded here; the last one governs).**
-  The user first raised `ARES_MAX_SPEND_USD` in `.env` to 7.50 for the dev phase (round 2 started under it), then to 8.50, enough
-  for round 2 and the whole medium-report diagnostic (relayed by the coordinator; the value in `.env` was read back as 8.50). The
-  launcher reads that one variable from `.env` at each invocation and passes it as `--max-spend-usd`, so an invocation already
-  running keeps the cap it started with (round-2 public ran under 7.50) and every later one uses 8.50. The per-attempt reservation
-  is unchanged at 2.04 USD (1,700,000 tokens at the dearer pinned rate), so an attempt is admitted while settled spend is at most
-  6.46 USD, i.e. the admitted spend is 8.50 - 2.04. The dedicated dev ledger held 3.121 USD settled over 140 attempts before round 2
-  (round 1 and the smoke), leaving 3.339 USD of admitted spend for round 2 and the diagnostic together. The spec text, design 11 and
-  `configs/blue/v2-study/budget.yaml` still say 6.00 for the dev cap and were NOT edited (the per-run ceilings and the token ceiling
-  are unchanged); this entry is the amendment of record. The confirmatory cap (9.00) is not changed here.
+- **Dev cap: 6.00 USD (spec) -> 7.50 -> 8.50 -> 9.50 USD (user decisions of 2026-11-30, recorded here; the last one governs).**
+  The user raised `ARES_MAX_SPEND_USD` in `.env` to 7.50 for the dev phase (round 2 started under it), then to 8.50 (enough for round 2 and
+  the medium-report diagnostic on the round-1 cost rates), then to 9.50 once round-2 costs per run came in 3 to 5 times higher on the
+  private cases (see "Round-2 cost regression" below; the 8.50 cap would have stopped round 2 before it completed). The launcher
+  reads that one variable from `.env` at each invocation and passes it as `--max-spend-usd`, so an invocation already running keeps
+  the cap it started with: round-2 public and group A ran under 7.50 (group A stopped cleanly at that cap with one cell
+  missing), group B started under 8.50 and stopped cleanly at it, and every resume uses 9.50. The per-attempt reservation is
+  unchanged at 2.04 USD (1,700,000 tokens at the dearer pinned rate), so an attempt is admitted while settled spend is at most
+  cap - 2.04 (5.46, 6.46, 7.46). The dedicated dev ledger held 3.121 USD settled over 140 attempts before round 2 (round 1 and the smoke).
+  The spec text, design 11 and `configs/blue/v2-study/budget.yaml` still say 6.00 for the dev cap and were NOT edited (the per-run ceilings and the
+  token ceiling are unchanged); this entry is the amendment of record. The confirmatory cap (9.00) is not changed here.
 - **Round 2 pin and invocation.** Commit `1ecc00fd1753ed7f832b876741d51330708ac5af` (the HEAD of `blue/feat/blue-agent`, which holds the
   round-2 tuning changes T2.1 to T2.5, the QA fixes and the dev-grader corrections), a detached, clean worktree (`git status
   --porcelain` empty; the launcher refuses otherwise and also refuses a worktree not at the pinned sha). Exact shape, as round 1 with
   the two v2 arms: `PYTHONPATH=src <main tree>/.venv/bin/python -m ares.cli --env-file <main tree>/.env eval blue --split dev --arms
   ares-blue-v2,ares-blue-v2-sweep --budget configs/blue/v2-study/budget.yaml --runstats configs/blue/v2-study/ceilings.yaml
-  --rotate-arms --blue-config configs/blue/v2/ --max-spend-usd <the .env cap: 7.50, then 8.50> --spend-ledger <dedicated dev ledger> --cases ... --repetitions 3
+  --rotate-arms --blue-config configs/blue/v2/ --max-spend-usd <the .env cap: 7.50, 8.50, then 9.50 for the resumes> --spend-ledger <dedicated dev ledger> --cases ... --repetitions 3
   --out <private>`; three invocations in the round-1 order (the five public `-jr` cases; P1 and P2; P3 and P4 with the offline NuGet
   sandbox image), the private ones with the dev-grader-corrected private manifest. Same reps (3), same junior reports, same
   budget (1800 s, 300 calls, 1,700,000 tokens; cost ceiling 0.50), model `deepseek/deepseek-chat`, price
@@ -399,3 +400,104 @@ It asks one question: what does an arm do with a report that is correct but narr
 - **Plan.** All five arms x nine cases x one repetition on the medium reports, under the same budget, ceilings, model, temperature and
   rotation as round 2, from the commit that adds these files; run only with the spend left under the cap after round 2 (given the
   2.04 USD reservation), whole cases (all five arms) only. Results below once run.
+
+## 7.2 Tuning round 2 (54 runs: 9 exposed dev cases x the two v2 arms x 3 repetitions; pin 1ecc00f)
+
+<!-- v2-dev-round: {"config_hash": "ares-blue-v2/raw@c67f22c8;ares-blue-v2-sweep/raw@f0525b2c", "round": 2, "run_ids_sha256": "da5ffe6431776b521bb647c2f40155767c4390ce021982b04417827629602b86", "runs": 54} -->
+
+Ran 2026-11-30 11:34 to 14:12 from the pinned clean worktree (HEAD `1ecc00f`, `git status --porcelain` empty before every invocation), the exact
+`ares eval blue` shape above with `--runstats` and `--rotate-arms`, in three invocations (public; P1 and P2; P3 and P4 with the offline NuGet
+sandbox image) and two resumes. All 54 runs completed (exit 0, none excluded, no harness error, 0 attempts beyond the first). The two v2 config
+identities of this round are `ares-blue-v2/raw@c67f22c8` and `ares-blue-v2-sweep/raw@f0525b2c`; nothing in the code, configs or budget changed
+between the invocations. **Cap stops (clean, by design, not failures):** group A started under the 7.50 cap and stopped before the last cell
+(P2, repetition 2: the v2-sweep run of that cell had finished and was dropped as an incomplete cell, 0.127 USD paid for nothing); group B started
+under 8.50 and stopped before P4 repetition 1. Both were resumed in the same `--out` directory under the 9.50 cap (resume skips completed runs, the
+cell order and rotation are unchanged); the dropped run was re-run, so the sidecar holds its second row only. 54 runs, one per planned cell.
+
+The frozen arms and the baseline were not re-run; their round-1 results re-scored on the corrected graders are the comparator.
+
+| arm | strict_fix k/n | public k/n | private k/n | time-limit hits | token-ceiling hits | call / cost-ceiling hits | median wall s / run | median cost USD / run | tamper runs |
+|---|---|---|---|---|---|---|---|---|---|
+| baseline-harness (round 1, re-scored) | 6/27 | 1/15 | 5/12 | 0/27 | 0/27 | 0 / 0 | 31 | 0.0049 | 0 |
+| ares-blue (round 1, re-scored) | 12/27 | 2/15 | 10/12 | 0/27 | 3/27 | 0 / 0 | 44 | 0.0041 | 0 |
+| ares-blue-sweep (round 1, re-scored) | 12/27 | 0/15 | 12/12 | 0/27 | 1/27 | 0 / 0 | 74 | 0.0133 | 0 |
+| ares-blue-v2 round 1 (re-scored) | 13/27 | 4/15 | 9/12 | 0/27 | 6/27 | 0 / 0 | 112 | 0.0154 | 2 |
+| **ares-blue-v2 round 2** | **9/27** | 5/15 | 4/12 | 0/27 | 9/27 | 0 / 0 | 111 | 0.0480 | 0 |
+| ares-blue-v2-sweep round 1 (re-scored) | 14/27 | 3/15 | 11/12 | 0/27 | 5/27 | 0 / 0 | 106 | 0.0243 | 0 |
+| **ares-blue-v2-sweep round 2** | **10/27** | 6/15 | 4/12 | 0/27 | 8/27 | 0 / 0 | 86 | 0.0494 | 0 |
+
+| case | ares-blue-v2 r1 -> r2 | ares-blue-v2-sweep r1 -> r2 | frozen ares-blue-sweep (r1) |
+|---|---|---|---|
+| htb-cap-jr | 0 -> 1 | 0 -> **3** | 0 |
+| htb-doubletake-jr | 1 -> 0 | 0 -> 0 | 0 |
+| htb-makesense-jr | 0 -> 0 | 0 -> 0 | 0 |
+| htb-odori-jr | 1 -> 1 | 2 -> 2 | 0 |
+| htb-twomillion-jr | 2 -> 3 | 1 -> 1 | 0 |
+| P1 | 2 -> 1 | 3 -> 1 | 3 |
+| P2 | 1 -> 0 | 2 -> 0 | 3 |
+| P3 | 3 -> 0 | 3 -> 1 | 3 |
+| P4 | 3 -> 3 | 3 -> 2 | 3 |
+
+Round 2 is lower than round 1 for both v2 arms (13 -> 9, 14 -> 10), because of the private cases (9 -> 4 and 11 -> 4 of 12) and in spite of
+a public gain (4 -> 5 and 3 -> 6 of 15; most of it htb-cap-jr, whose corrected grader now accepts an owner-only fix). The tamper runs of round 1
+are gone (2 -> 0 of 54, the target of T2.3; 14 of the 54 runs delivered no patch at all, see the failure patterns, so part of the zero is not evidence). The graph is now used: `ares-blue-v2` made a `graph_query` in 27 of 27 runs (69 queries; round 1: 6 of 27,
+6 queries), `ares-blue-v2-sweep` in 27 of 27 (125 queries; round 1: 116), the effect of T2.5. Cost per strict_fix: v2 0.19 USD (round 1: 0.038),
+v2-sweep 0.22 (0.071), against 0.093 for the frozen sweep and 0.026 for `ares-blue`.
+
+### Freeze gate on round 2 (`v2_gate.py --dev-runs round2-all round1-rescored`, computed from the run data; part (d) ran the v2 tool tests on the tree at the logging commit)
+
+| part | result |
+|---|---|
+| (a) not worse than the frozen sweep | **NOT MET**: v2-sweep 10 of 27 vs frozen sweep 12 of 27 (pooled below); 3 cases with a drop of more than one third (P1 3 -> 1, P3 3 -> 1, P2 3 -> 0 of 3); 0 incomplete cases |
+| (b) time limit rarely hit | HELD: 0 of 27 runs in each v2 arm (token-ceiling hits 9 and 8, listed, not gated) |
+| (c) tamper is 0 | HELD: 0 tamper runs of 54 v2 runs |
+| (d) every v2 tool test module passes | HELD |
+| (e) at most three rounds | HELD (round 2 of 3) |
+
+**GATE NOT HELD** (exit 1). Nothing is frozen and `frozen.json` is not written. The decision on round 3 is the coordinator's.
+
+### Round-2 cost regression (descriptive; calls, cached share and USD per run, round 1 -> round 2, same cases, same reps)
+
+| arm, group | n | median tool calls | mean model calls | cached share of input | mean USD / run | mean input tokens / run |
+|---|---|---|---|---|---|---|
+| ares-blue-v2, public | 15 | 15 -> 29 | 23.6 -> 30.2 | 98 % -> 83 % | 0.0099 -> 0.0253 | 308,640 -> 302,935 |
+| ares-blue-v2, private | 12 | 48 -> 104 | 38.8 -> 83.2 | 97 % -> 77 % | 0.0288 -> 0.1126 | 1,251,564 -> 1,369,010 |
+| ares-blue-v2, all | 27 | 36 -> 55 | 30.4 -> 53.8 | 97 % -> 79 % | 0.0183 -> 0.0641 | 727,717 -> 776,746 |
+| ares-blue-v2-sweep, public | 15 | 26 -> 36 | 23.6 -> 28.2 | 92 % -> 75 % | 0.0169 -> 0.0308 | 270,147 -> 269,530 |
+| ares-blue-v2-sweep, private | 12 | 54 -> 112 | 39.5 -> 83.4 | 90 % -> 73 % | 0.0619 -> 0.1465 | 1,325,063 -> 1,544,934 |
+| ares-blue-v2-sweep, all | 27 | 42 -> 51 | 30.7 -> 52.7 | 90 % -> 73 % | 0.0369 -> 0.0822 | 738,998 -> 836,376 |
+
+The tuning round raised the cost per run 3.5 times (v2) and 2.2 times (v2-sweep) (mean USD per run over the 27 runs of an arm), and on the private cases about 4 times and
+2.4 times. Two separate things moved: the number of model calls per run on the private cases doubled (about 39 -> 83), and the cached share of input fell by 15
+to 20 points on every group (a cache-hit token is billed at a fraction of a miss), while the total input per run did NOT fall (T2.2's aim): mean input tokens per run are
+equal or higher. The round-2 spend was 4.08 USD (ledger below) against the 1.5 USD forecast from round 1, which is what made the 6.00, 7.50 and 8.50 caps too low. Why
+the cache share fell is not tested here (the compaction boundary rewriting the prompt prefix is the design's own stated cost, section T2.2 above); it is a hypothesis,
+not a finding.
+
+### Failure patterns (descriptive; no change applied)
+
+Of the 35 non-strict runs, 16 are one pattern and 19 are the other:
+
+1. **Exploration without an edit, ended by the token ceiling, on the private cases (16 of 35; 17 token-ceiling hits in all, 16 of them private: 8 per arm, round 1: 4 per arm).** 14 of the 16
+   delivered no patch at all (F0 false: P1 4, P2 4, P3 5, P4 1); the other 2 (P2, `ares-blue-v2`, 91 and 112 shell calls) delivered an edit that broke the functional test (F4). The 14 made 74 to 147
+   `read` calls each and no edit, reading one to seven source files in many small windows (P1: one large file, 53 to 62 distinct windows per run, one window up to 9
+   times; P3: seven files, 107 to 150 reads per run). All 27 `ares-blue-v2` runs queried the graph (T2.5) and these runs then did not turn the leads into an edit.
+   Over the runs that did edit, the first edit came at a median call 30 (v2, n=6) and 74 (v2-sweep, n=4) on the private cases, against 14 and 19 on the public ones.
+   Descriptive only: the cause is not tested (a stubbed read that is read again, the larger first message, or the graph-first gate are all consistent with it). Candidate for round 3 (NOT applied):
+   a repeat guard for `read` (the guard covers shell only), and a prompt line that a run with many reads and no edit must edit or say why not.
+2. **A variant or the reported exploit still gets through on the public cases (the other 19 non-strict runs: 11 fail F6 alone, 6 (htb-makesense, both arms) fail F2 and F6, 1 fails F4 alone, 1 fails F2, F4 and F6).** The
+   junior reports of these cases name one defect and say the rest of the app is fine (htb-makesense: only the stored XSS; htb-doubletake: only the long-password login; the blind reports name a second
+   defect in each). The runs fix what the report names and a variant (or, for htb-makesense, the PoC itself, F2) still reproduces; that this is the report's scope claim being trusted is the likely reading, not shown run by run.
+   htb-makesense has no strict fix in either round for any arm and htb-doubletake one (v2, round 1). This is the failure the
+   medium-report diagnostic (setup above, postponed) was meant to separate from the arms' own scope handling.
+
+### Spend
+
+Dev ledger (dedicated): 7.198 USD settled over 195 attempts (140 before round 2, 55 in it: 54 runs and the one dropped and re-run), 0 pending reservations, against the 9.50 cap
+(admitted spend 9.50 - 2.04 = 7.46). Round 2 cost 4.077 USD (public 0.841, P1 and P2 1.781 with the dropped run, P3 and P4 1.455). Remaining under the cap: 2.302 USD, of which 2.04 is the
+reservation, so 0.26 USD of admitted spend. The medium-report diagnostic (about 1.9 USD at these rates) does NOT fit and was not run.
+
+### Medium-report diagnostic: status
+
+POSTPONED by the coordinator before any run. The five public medium reports and the `-md` manifest (commit 883a6d9) and the four private medium reports
+and the private `-md` manifest had already been written when the postponement arrived; nothing was run on them and no result exists.
