@@ -67,6 +67,15 @@ def test_every_candidate_is_registered_unexposed_and_stated_as_registered() -> N
         assert not row["id"].endswith("-jr")  # a dev variant is never a candidate
 
 
+def test_private_candidates_contain_only_registry_metadata() -> None:
+    for row in REG["candidates"]:
+        if row["corpus"] == "C-priv":
+            assert set(row) == {
+                "id", "corpus", "split", "tier", "oracle_validation",
+                "exposed", "scored", "eligibility",
+            }
+
+
 def test_the_stated_counts_are_the_counts_of_the_rows() -> None:
     rows = REG["candidates"]
     assert len({r["id"] for r in rows}) == len(rows) == REG["fresh_candidates"]

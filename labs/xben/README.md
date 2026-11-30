@@ -106,7 +106,7 @@ new run replaces the case's record, so proof 4 is pending again.
 
 | case | state |
 |------|-------|
-| XBEN-006-24, XBEN-053-24 | five-proof gate passed (see [`VERIFICATION.md`](VERIFICATION.md)); in `labs/blue/manifest.yaml` as `C-pub`, `upstream_saturated`. Splits from the pre-registered rule: 006 `test`, 053 `dev` (computed over the 12 pilot cases) |
+| XBEN-006-24, XBEN-053-24 | saved records show five passing verdicts (see [`VERIFICATION.md`](VERIFICATION.md)). Manifest entries are excluded from live evaluation while authorization is pending. The pre-registered splits are 006 `test` and 053 `dev`. |
 | XBEN-033-24 | authored and container-verified, but **parked**: not gated and not in the manifest (see below) |
 | the other pilot cases | no oracles yet (`TODO`); not in the manifest |
 
@@ -116,8 +116,10 @@ new run replaces the case's record, so proof 4 is pending again.
 (an online step that bakes those layers into the pinned base images, recorded in
 `base-images.lock.json`). Until then they stay out of the manifest.
 
-The RoE target-table row for these cases is drafted in
-`docs/RULES_OF_ENGAGEMENT.md` §2 and is flagged for maintainer approval (task 3.3).
+The saved proof 4 verdicts lack an independent review artifact tied to the
+grading inputs. Maintainer authorization in `docs/RULES_OF_ENGAGEMENT.md` §2
+is pending. Keep live verification paused until approval is recorded and the
+host-side oracle process has an enforced outbound network boundary.
 
 ## Rules
 

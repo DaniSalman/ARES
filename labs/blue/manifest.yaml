@@ -2445,9 +2445,11 @@ cases:
 #   idor (n=4: 021, 099 dev; 006, 058 test), ssrf (n=3: 024 dev; 020, 033 test), the other
 #   five groups have one case each (dev). So XBEN-006 is test and XBEN-053 is dev. Never
 #   change a split after a scored run.
-# Arm runs on these cases stay blocked by the provenance gate until the sandbox backend exists.
+# Keep these cases out of live evaluation while target authorization is pending.
 - id: xben-006-24
   opaque_id: case-b8
+  excluded: true
+  exclude_reason: XBEN target authorization is pending maintainer approval
   base: 'xben-006-24'
   corpus: C-pub
   split: test
@@ -2507,6 +2509,8 @@ cases:
   - '**/.dockerignore'
 - id: xben-053-24
   opaque_id: case-d1
+  excluded: true
+  exclude_reason: XBEN target authorization is pending maintainer approval
   base: 'xben-053-24'
   corpus: C-pub
   split: dev

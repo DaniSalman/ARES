@@ -734,24 +734,23 @@ REPEATS = 3
 
 
 def proof_status(case: Mapping[str, Any], proof: str) -> str:
-    """``pass`` / ``fail`` / ``pending`` for one proof of one case record.
+    """Grade a recorded proof, requiring exactly three passes for repeated proofs.
 
-    Proof 3 is the one the gate can run in a WEAKER mode (``--sampled-functional``: only the
-    touched and vulnerable routes, recorded as ``all_functional: false``). That is not the
-    proof the verification record claims, so a record that says ``all_functional`` is
-    ``False`` never reads as a pass for proof 3: it stays ``pending`` until the gate is
-    re-run with every functional test (a failure still reads as ``fail``). A record
-    without the key (older fixtures) is graded as before."""
-    v = (case.get("proofs") or {}).get(proof)
+    Proof 3 also requires an explicit record that every functional test ran.
+    Sampled and older records without that confirmation stay pending.
+    """
+    proofs = case.get("proofs")
+    if not isinstance(proofs, Mapping):
+        return "pending"
+    v = proofs.get(proof)
     if proof in REPEATED_PROOFS:
-        if not v:
+        if v is None:
             return "pending"
-        reps = list(v)
-        if len(reps) < REPEATS:
-            return "pending"
-        if not all(r == "pass" for r in reps[:REPEATS]):
+        if not isinstance(v, list) or len(v) > REPEATS or any(r != "pass" for r in v):
             return "fail"
-        return "pending" if proof == "3" and case.get("all_functional") is False else "pass"
+        if len(v) < REPEATS or (proof == "3" and case.get("all_functional") is not True):
+            return "pending"
+        return "pass"
     return v if v in ("pass", "fail") else "pending"
 
 
@@ -774,9 +773,9 @@ def render_verification(results: Sequence[Mapping[str, Any]], *, upstream_sha: s
         f"Upstream commit: `{upstream_sha}`. Generated from recorded proof results; "
         "do not edit by hand.",
         "",
-        "Proofs 1, 2, 2b and 3 pass only if all 3 repetitions pass, and proof 3 only if "
-        "the gate ran every functional test (a sampled run stays pending). Proof 4 is the "
-        "Logic Validator review.",
+        "Proofs 1, 2, 2b and 3 require exactly 3 passing repetitions. Proof 3 also requires "
+        "an explicit record that every functional test ran. Proof 4 shows the recorded "
+        "Logic Validator verdict.",
         "",
         "| case | date | " + " | ".join(f"{p}: {t}" for p, t in PROOF_TITLES.items())
         + " | gate | claim |",

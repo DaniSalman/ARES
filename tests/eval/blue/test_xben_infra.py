@@ -356,7 +356,7 @@ def _result(**proofs: Any) -> dict[str, Any]:
     base = {"1": ["pass"] * 3, "2": ["pass"] * 3, "2b": ["pass"] * 3, "3": ["pass"] * 3,
             "4": "pass"}
     base.update(proofs)
-    return {"case": "XBEN-020-24", "date": "2026-11-21", "variants": 3,
+    return {"case": "XBEN-020-24", "date": "2026-11-21", "variants": 3, "all_functional": True,
             "toolchain": {"docker": "29.6.2"}, "proofs": base}
 
 

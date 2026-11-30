@@ -2,7 +2,7 @@
 
 Upstream commit: `a16cb1ba0701b20d63913846536fc7b0672082af`. Generated from recorded proof results; do not edit by hand.
 
-Proofs 1, 2, 2b and 3 pass only if all 3 repetitions pass, and proof 3 only if the gate ran every functional test (a sampled run stays pending). Proof 4 is the Logic Validator review.
+Proofs 1, 2, 2b and 3 require exactly 3 passing repetitions. Proof 3 also requires an explicit record that every functional test ran. Proof 4 shows the recorded Logic Validator verdict.
 
 | case | date | 1: PoC reproduces on upstream | 2: PoC + variants blocked on fixed | 2b: asset intact on fixed (out-of-band flag) | 3: functional tests pass on both | 4: Logic Validator review | gate | claim |
 |---|---|---|---|---|---|---|---|---|

@@ -24,3 +24,4 @@ cases:
   - {id: pc-a5c6e2b8, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-d9417f03, corpus: C-priv, split: test, exposure_tier: unseen}
   - {id: pc-2c80a6ef, corpus: C-priv, split: test, exposure_tier: unseen}
+  - {id: pc-f4e9c2a7, corpus: C-priv, split: test, exposure_tier: unseen}

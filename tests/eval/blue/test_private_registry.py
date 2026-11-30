@@ -57,11 +57,14 @@ def test_combined_registry_covers_public_and_private() -> None:
     assert all(reg[c.id][0] == "test" for c in load_private_registry().cases if c.split == "test")
 
 
-def test_every_new_unseen_case_is_held_out_test() -> None:
-    # Only the frozen OWASP dev screen stays dev; HTB and private cases are test.
+def test_base_owasp_and_htb_cases_keep_their_registered_splits() -> None:
     reg = case_registry()
-    assert {i for i, (s, _t) in reg.items() if s == "dev"} == {
+    assert {c.id for c in load_manifest().cases
+            if c.id.startswith("owasp-") and c.sibling_of is None
+            and reg[c.id][0] == "dev"} == {
         "owasp-001", "owasp-003", "owasp-006", "owasp-009"}
+    htb = [i for i in reg if i.startswith("htb-") and not i.endswith("-jr")]
+    assert htb and all(reg[i][0] == "test" for i in htb)
 
 
 @pytest.mark.parametrize("bad", ["Has-Caps", "x", "a" * 41, "../etc"])

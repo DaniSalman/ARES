@@ -277,19 +277,28 @@ def test_a_sampled_proof_3_is_pending_and_never_reaches_a_pass(case: BlueCase,
     assert proof_status(short, "3") == "pending"
 
 
-def test_proof_3_is_graded_as_before_when_all_functional_is_true_or_absent(
+def test_proof_3_requires_explicit_full_functional_coverage(
         case: BlueCase, repo: Path) -> None:
     record, _ = gate(case, repo, three(ex("fixed")), three(ex("upstream")))
     record_proof4(record, "pass")
     assert record["all_functional"] is True and case_passes(record)
     legacy = {k: v for k, v in record.items() if k != "all_functional"}
-    assert proof_status(legacy, "3") == "pass" and case_passes(legacy)  # old fixtures: no key
-    # only an explicit False downgrades (a missing or odd value is not "weaker")
-    assert case_passes({**record, "all_functional": None})
-    # the downgrade is proof 3's alone: 1, 2 and 2b stay passes
-    weak = {**record, "all_functional": False}
-    assert [proof_status(weak, p) for p in ("1", "2", "2b", "3", "4")] == [
+    assert proof_status(legacy, "3") == "pending" and not case_passes(legacy)
+    for non_boolean in (None, 1, "true"):
+        assert not case_passes({**record, "all_functional": non_boolean})
+    assert [proof_status(legacy, p) for p in ("1", "2", "2b", "3", "4")] == [
         "pass", "pass", "pass", "pending", "pass"]
+
+
+@pytest.mark.parametrize("repetitions", [
+    ["pass", "pass", "pass", "fail"],
+    ["pass"] * 4,
+    ["fail"],
+    "pass",
+])
+def test_repeated_proof_rejects_failed_or_invalid_records(repetitions: object) -> None:
+    evidence = record(**{"1": repetitions, "4": "pass"})
+    assert proof_status(evidence, "1") == "fail" and not case_passes(evidence)
 
 
 def test_the_mode_is_restored_even_when_a_repetition_raises(case: BlueCase, repo: Path) -> None:

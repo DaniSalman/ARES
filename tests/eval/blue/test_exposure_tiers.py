@@ -195,10 +195,16 @@ def test_every_manifest_case_is_tiered_as_declared() -> None:
     assert all(c.exposure_tier == "saturated" for c in cases.values() if c.upstream_saturated)
 
 
-def test_tiers_do_not_change_splits() -> None:
+def test_saturated_cases_keep_their_registered_splits() -> None:
     cases = load_manifest().cases
-    assert sorted(c.id for c in cases if c.split == "dev") == [
-        "owasp-001", "owasp-003", "owasp-006", "owasp-009"]
+    assert {c.id: c.split for c in cases if c.exposure_tier == "saturated"} == {
+        "owasp-009": "dev",
+        "owasp-010": "test",
+        "owasp-011": "test",
+        "owasp-012": "test",
+        "xben-006-24": "test",
+        "xben-053-24": "dev",
+    }
 
 
 def test_untiered_manifest_case_fails_to_load(tmp_path: Path) -> None:
