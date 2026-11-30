@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ARES | Hybrid memory readiness</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #fff;
+      --back: #f1f5f5;
+      --ink: #19313d;
+      --muted: #46606e;
+      --accent: #136359;
+      --line: #d3e0e3;
+      --warn: #704107;
+      --warn-bg: #fff1d9;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--back); color: var(--ink);
+      font: 16px/1.59 "Segoe UI", system-ui, sans-serif; overflow-wrap: break-word;
+    }
+    .wrap { max-width: 965px; width: calc(100% - 48px); margin-inline: auto; }
+    header { background: #112f3b; color: #f4fbfb; padding: 35px 0 33px; }
+    header p { color: #d2e6e8; margin: .5em 0 0; max-width: 720px; }
+    header .meta { color: #afc9ce; margin: 0 0 8px; }
+    h1, h2, h3 { line-height: 1.23; margin: 0 0 .44em; }
+    h1 { font-size: clamp(2.05rem, 6vw, 3.5rem); letter-spacing: -.05em; }
+    h2 { font-size: 1.46rem; letter-spacing: -.025em; }
+    h3 { font-size: 1.04rem; }
+    p { margin: .56em 0; }
+    main { display: grid; gap: 15px; padding: 22px 0 38px; }
+    section { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 21px 23px; }
+    a { color: var(--accent); text-underline-offset: .18em; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .meta, .refs { font-size: .83rem; color: var(--muted); }
+    .refs { margin: .72rem 0 0; }
+    .key { background: var(--warn-bg); color: var(--warn); border-left: 4px solid #b37a31; padding: 9px 13px; }
+    .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+    .card { border: 1px solid var(--line); background: #f7fafa; border-radius: 8px; padding: 12px 14px; }
+    .card p { margin: .42em 0; }
+    ul { padding-left: 1.25rem; margin: .55em 0; }
+    li { margin: .35em 0; }
+    code {
+      background: #edf3f3; border-radius: 4px; padding: .1em .25em;
+      font: .88em ui-monospace, Consolas, monospace;
+    }
+    @media (max-width: 650px) {
+      .wrap { width: calc(100% - 26px); }
+      header { padding: 29px 0; }
+      section { padding: 15px 16px; }
+      .cards { grid-template-columns: 1fr; }
+    }
+    @media print {
+      body, header { background: white; color: var(--ink); }
+      header p, header .meta { color: var(--ink); }
+      .wrap { width: 100%; }
+      main { padding: 10px 0 0; }
+      .card { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p class="meta">ARES repository check · 29 November 2026</p>
+      <h1>What’s missing from the full hybrid?</h1>
+      <p>The SDK already uses the exploration DAG and records an asset inventory.
+        The remaining gap is trustworthy evidence that connects those two sets of
+        records during a normal run.</p>
+    </div>
+  </header>
+  <main class="wrap">
+    <section aria-labelledby="state">
+      <h2 id="state">Where the foundation stands</h2>
+      <p>The current checkout supports a baseline with the SDK, DAG memory, and asset references.
+        Calling it the <strong>fully linked hybrid</strong> would overstate what the recorder writes.
+        A live run can fill both panes while leaving <strong>Tested assets</strong> and
+        <strong>Asset links</strong> at zero.</p>
+      <div class="cards">
+        <article class="card"><h3>Verified offline</h3><p>The SDK writes directed lineage, checks
+          grounding before dispatch, and reads a summary of the graph back into the model’s next
+          turn. The store rejects cycles, keeps fact and producer-edge writes together, and
+          preserves the confirmer’s ownership of finding verdicts.</p></article>
+        <article class="card"><h3>Verified with supplied anchors</h3><p>The store and viewer can show
+          a link between an observation and an asset. The store now requires the asset to be
+          registered in the observation’s run. A synthetic browser fixture demonstrated those links.</p></article>
+      </div>
+      <p class="meta">Reviewed the working tree on <code>red/story/artex-asset-graph</code> at
+        <code>c622dff</code>. The last QA pass recorded 129 passing offline tests and clean SQLite
+        integrity and foreign-key checks on a stubbed SDK run. It used synthetic observations.</p>
+      <p class="refs"><a href="ares-memory-foundation.html">How ARES remembers a run</a> ·
+        <a href="../../tests/test_dag_loop_integration.py">SDK integration test</a> ·
+        <a href="../../tests/test_graph_viewer.py">Viewer and run-isolation tests</a></p>
+    </section>
+
+    <section aria-labelledby="links">
+      <h2 id="links">1. Verified links between observations and assets</h2>
+      <p class="key"><strong>This is the blocker for the full dual-graph claim.</strong>
+        An anchor should tell you which asset a saved observation concerns. The ordinary SDK
+        recorder registers URL mentions as references and leaves anchors empty. A process exit
+        status and a URL in text cannot establish that the endpoint was reached.</p>
+      <p><strong>What would settle it.</strong> One end-to-end audit shows a valid observation,
+        its registered asset, the recorded link, and the same tested count in the store and
+        viewer. The audit also includes a URL mention without endpoint evidence, a refused action,
+        and a shared asset in a second run. Each of those must retain its correct evidence status.
+        A manually populated fixture can verify the viewer while leaving live recorder behavior
+        unverified.</p>
+      <p><strong>Why it matters for later comparisons.</strong> A zero tested count currently
+        means that the database has no qualifying same-run anchor. It cannot tell you how many
+        endpoints were actually reached.</p>
+      <p class="refs"><a href="../../src/ares/red/sdk_engine.py">What the recorder writes</a> ·
+        <a href="../../src/ares/red/graph/store.py">Same-run anchor and coverage rules</a> ·
+        <a href="../../openspec/changes/wire-artex-asset-graph/specs/red-asset-graph/spec.md">Intended asset behavior</a></p>
+    </section>
+
+    <section aria-labelledby="memory">
+      <h2 id="memory">2. Evidence quality within the DAG</h2>
+      <div class="cards">
+        <article class="card">
+          <h3>What a grounding link means</h3>
+          <p>The store requires a qualifying predecessor. The SDK normally chooses the latest
+            eligible fact automatically. That satisfies the existing structural check and records
+            the order of events. It leaves open whether that fact actually supports the action.</p>
+          <p><strong>Evidence still needed for a stronger claim.</strong> A review can distinguish
+            an unrelated predecessor from a relevant one and trace the decision to the specific
+            evidence. Structural grounding and evidence relevance are separate claims.</p>
+        </article>
+        <article class="card">
+          <h3>What the model sees on later turns</h3>
+          <p>The digest includes recent facts, open intents, and aggregate asset coverage.
+            Older evidence can remain saved after it drops out of the digest. Individual asset
+            records and their anchors are absent from that summary.</p>
+          <p><strong>Evidence still needed for a memory-quality claim.</strong> A long-running
+            synthetic case shows which earlier observations remain available to the model and
+            which are available only for audit. Saving the full history establishes persistence,
+            while the digest determines what the next model turn can use.</p>
+        </article>
+      </div>
+      <p class="refs"><a href="../../src/ares/red/sdk_engine.py">Grounding and model input</a> ·
+        <a href="../../src/ares/red/graph/digest.py">What the digest selects</a> ·
+        <a href="../decisions/0015-intentest-fact-intent-dag.md">Intentest adoption scope</a></p>
+    </section>
+
+    <section aria-labelledby="reliability">
+      <h2 id="reliability">3. Integrity across failures and saved runs</h2>
+      <ul>
+        <li><strong>Interrupted runs.</strong> Existing tests verify rollback when a fact’s
+          producer edge cannot be saved. The audit still lacks evidence covering the entire run
+          across an unexpected interruption, including how partially updated records are presented
+          after the file is reopened.</li>
+        <li><strong>Consistent reporting.</strong> Reviewed tests show that coverage stays with
+          the correct run and that old conflicting finding states cannot override the stored
+          verdict in the viewer. A full run-level check should reconcile the resulting facts,
+          findings, anchors, and UI counts in the same saved file.</li>
+        <li><strong>Sensitive artifacts.</strong> The browser receives only display fields. The
+          database can still contain replay credentials and needs to be treated as sensitive.
+          Browser redaction and database confidentiality are separate properties.</li>
+      </ul>
+      <p class="refs"><a href="../../tests/test_graph_invariants.py">Rollback and DAG checks</a> ·
+        <a href="../../tests/test_graph_findings.py">Verdict tests</a> ·
+        <a href="../../src/ares/graph_viewer/snapshot.py">Browser display projection</a></p>
+    </section>
+
+    <section aria-labelledby="interpretation">
+      <h2 id="interpretation">4. A comparison with a clear interpretation</h2>
+      <p>The current A/B compares the older transcript-only loop with the SDK loop and its graph.
+        It changes both the engine and the memory, so the result describes those two configurations.
+        The reported step count is the total for a successful run, which can differ from steps to
+        the first confirmation. The checkout contains no recorded result for a controlled benchmark
+        of the current hybrid.</p>
+      <p><strong>What would make the result interpretable.</strong> The report for each comparison
+        states what changed and which conditions stayed fixed. It defines each measured outcome
+        and distinguishes recorded coverage from independently verified results. A comparison of
+        today’s baseline can be useful if it is labeled SDK + DAG + asset references and keeps
+        unverified coverage out of the conclusion.</p>
+      <p class="refs"><a href="../../src/ares/eval/ab.py">Current comparison harness</a> ·
+        <a href="../decisions/0015-intentest-fact-intent-dag.md">Evaluation caveat</a></p>
+    </section>
+
+    <section aria-labelledby="scope">
+      <h2 id="scope">Deliberately deferred features</h2>
+      <p>The proposed v1 scope defers ARTEX’s planner/worker loop and Intentest’s five-stage
+        retrieval and multi-worker scheduler. The larger Red–Blue patch-and-retest loop is also a
+        separate milestone. The existing SDK can remain the engine for the v1 memory design.</p>
+      <p>ADR-0015 and ADR-0016 are still proposed, and ADR-0017 for the viewer is accepted.
+        The asset spec still describes automatic links, so the discrepancy between the spec and
+        the implementation stays open for review.</p>
+      <p class="refs"><a href="../DECISIONS.md">Decision status</a> ·
+        <a href="../ITERATION_PLAN.md">Project milestones</a> ·
+        <a href="literature/intentest-deep-dive.md">Intentest evaluation limits</a></p>
+    </section>
+  </main>
+</body>
+</html>

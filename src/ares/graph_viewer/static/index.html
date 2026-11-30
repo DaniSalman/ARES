@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ARES Graph Monitor</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>ARES</span>
+        <span class="brand-divider"></span>
+        <span class="brand-subtitle">Graph Monitor</span>
+      </div>
+      <div class="connection">
+        <span id="status" class="status" data-state="waiting" role="status">Waiting</span>
+        <time id="refreshed"></time>
+      </div>
+    </div>
+  </header>
+  <main>
+    <div class="heading">
+      <h1>Run graph</h1>
+      <div class="controls">
+        <label for="run-select">Run</label>
+        <select id="run-select" disabled><option value="">Waiting for records</option></select>
+        <button id="pause" type="button" aria-pressed="false">
+          <span class="pause-symbol" aria-hidden="true"></span><span id="pause-label">Pause</span>
+        </button>
+      </div>
+    </div>
+
+    <dl class="metrics" aria-label="Selected run totals">
+      <div><dt>Registered assets</dt><dd id="count-assets">—</dd></div>
+      <div><dt>Tested assets</dt><dd id="count-tested">—</dd></div>
+      <div><dt>Exploration records</dt><dd id="count-nodes">—</dd></div>
+      <div><dt>Asset links</dt><dd id="count-anchors">—</dd></div>
+    </dl>
+    <div class="workspace">
+      <section class="panel assets-panel" aria-labelledby="assets-title">
+        <header class="panel-heading">
+          <h2 id="assets-title">Asset graph</h2>
+          <span class="panel-meta">By asset type</span>
+        </header>
+        <div id="asset-list" class="asset-list">
+          <p class="empty">Asset references will appear here.</p>
+        </div>
+      </section>
+
+      <section class="panel graph-panel" aria-labelledby="graph-title">
+        <header class="panel-heading">
+          <h2 id="graph-title">Exploration DAG</h2>
+          <div class="legend" aria-label="Node types">
+            <span data-kind="fact">Fact</span><span data-kind="intent">Intent</span>
+            <span data-kind="finding">Finding</span>
+          </div>
+        </header>
+        <div id="graph-scroll" class="graph-scroll" tabindex="0" aria-label="Exploration records">
+          <p id="graph-empty" class="empty">Waiting for a file-backed graph.</p>
+          <div id="graph-board" class="graph-board" hidden>
+            <canvas id="edges" aria-hidden="true"></canvas>
+            <div id="graph-nodes"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section class="panel inspector-panel" aria-labelledby="inspector-title">
+      <header class="panel-heading"><h2 id="inspector-title">Record details</h2></header>
+      <div id="record-details" class="record-details">
+        <p class="empty">Select an asset or exploration record to follow its stored links.</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,9 +1,15 @@
-"""The DAG on/off A/B: run the graph-backed and transcript-only engines head to head.
+"""The engine A/B: run the graph-backed (sdk) and transcript-only (react) engines head to head.
 
-ADR-0015 predicts the DAG drives *solvability* (does a run find and confirm the bug) and, on
-chained targets, *efficiency* (fewer rounds to get there). This drives both engines over one
-authorized target for N trials and reports each arm's confirmed-PoC success rate and
-rounds-to-success — the measurement ADR-0015 asks for before ratification.
+This compares two whole engine *configurations* that differ in BOTH the loop and the memory
+(react is the hand-rolled transcript-only loop; sdk is the Agents SDK loop with the graph
+digest). A difference here is therefore a configuration difference, NOT an isolated measure of
+the DAG — a clean ablation would hold the loop fixed and toggle only the memory. ADR-0015
+*hypothesizes* the graph helps solvability/efficiency; this harness is a first comparison
+toward that, not a controlled test of it.
+
+For each arm it reports the confirmed-PoC success rate and rounds-to-success (``rounds`` is the
+total trajectory steps on a successful trial, which is not the same as steps-to-first-
+confirmation).
 
 It executes nothing itself: it calls whatever engine the factory returns, so scope stays with
 the GuardedRunner inside each engine, and "success" means a finding the confirmer marked

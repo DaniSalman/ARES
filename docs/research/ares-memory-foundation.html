@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How ARES remembers a run</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17303b;
+      --muted: #4d6570;
+      --brand: #0d5e56;
+      --teal: #e7f5ef;
+      --line: #d6e0e3;
+      --paper: #fff;
+      --page: #f2f5f6;
+      --amber: #71420a;
+      --amber-paper: #fff2de;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 18px; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--page);
+      font: 16px/1.65 "Segoe UI", system-ui, sans-serif;
+      overflow-wrap: break-word;
+    }
+    .frame { width: min(1000px, calc(100% - 48px)); margin-inline: auto; }
+    .hero { padding: 45px 0 37px; background: #102f3b; color: #effcfb; }
+    .hero .date { color: #b8d1d3; font-size: .85rem; margin: 0 0 10px; }
+    h1, h2, h3, h4 { margin: 0; line-height: 1.25; }
+    h1 { font-size: clamp(2.1rem, 6vw, 3.85rem); letter-spacing: -.055em; }
+    .hero p:last-child { max-width: 730px; margin: 12px 0 0; color: #e4f1f1; font-size: 1.08rem; }
+    nav { background: var(--paper); border-bottom: 1px solid var(--line); padding: 13px 0; }
+    nav .frame { display: flex; flex-wrap: wrap; gap: 7px 17px; }
+    nav a { font-size: .9rem; font-weight: 650; }
+    main { display: grid; gap: 17px; padding: 22px 0 40px; }
+    section { border: 1px solid var(--line); background: var(--paper); border-radius: 11px; padding: 24px; }
+    h2 { font-size: 1.55rem; letter-spacing: -.025em; margin-bottom: .45em; }
+    h3 { font-size: 1.06rem; }
+    p { margin: .58em 0; }
+    a { color: var(--brand); text-underline-offset: .2em; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+    .lead { font-size: 1.07rem; }
+    .sources, .meta { color: var(--muted); font-size: .85rem; }
+    .sources { margin: .9rem 0 0; }
+    .callout { margin: 14px 0; padding: 11px 14px; border-left: 4px solid #379582; background: var(--teal); border-radius: 4px; }
+    .callout.warning { border-color: #bf8233; background: var(--amber-paper); }
+    .callout.warning strong { color: var(--amber); }
+    .callout p { margin: 0; }
+    .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin: 14px 0; }
+    .card { padding: 13px; border: 1px solid var(--line); border-radius: 7px; background: #f5f9f9; }
+    .card p { margin: .35em 0 0; }
+    .definitions { margin: 8px 0 0; }
+    .definitions > div { padding: 9px 0; border-bottom: 1px solid #e5ecee; }
+    .definitions > div:last-child { border-bottom: 0; }
+    dt { font-weight: 700; }
+    dd { margin: 2px 0 0; }
+    ol, ul { padding-left: 1.25rem; margin: .65rem 0; }
+    li { margin: .42em 0; }
+    .steps { padding-left: 1.45rem; }
+    .steps li { padding-left: .2em; margin: .85rem 0; }
+    .steps li::marker { color: var(--brand); font-weight: 700; }
+    .steps p { margin: .22em 0; }
+    code { font: .88em ui-monospace, Consolas, monospace; padding: .12em .28em; background: #edf3f3; border-radius: 4px; }
+    pre { padding: 12px 15px; white-space: pre-wrap; background: #173642; color: #f1fbfa; border-radius: 7px; }
+    pre code { background: transparent; padding: 0; }
+    .diagram {
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      margin: 13px 0; padding: 11px; background: var(--teal); border: 1px solid #c5dfd7; border-radius: 7px;
+      color: #205f54; font-size: .88rem;
+    }
+    .diagram b { padding: 4px 7px; background: white; border: 1px solid #c6dfd8; border-radius: 5px; }
+    .diagram span { font-size: .81rem; }
+    .checklist { display: grid; gap: 10px; list-style: none; padding: 0; }
+    .checklist li { padding: 10px 12px; margin: 0; background: #f5f9fa; border-left: 3px solid #b8d3d3; }
+    details { margin-top: 13px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; }
+    summary { cursor: pointer; font-weight: 650; color: var(--brand); }
+    figcaption { font-size: .86rem; color: var(--muted); }
+    figure { margin: .7rem 0; }
+    @media (max-width: 640px) {
+      .frame { width: calc(100% - 28px); }
+      .hero { padding: 30px 0; }
+      section { padding: 16px; }
+      .cards { grid-template-columns: 1fr; }
+    }
+    @media print {
+      body, .hero, nav { background: white; color: var(--ink); }
+      .frame { width: 100%; }
+      .hero { padding: 0 0 10px; }
+      .hero .date, .hero p:last-child { color: var(--ink); }
+      main { padding: 0; gap: 10px; }
+      section { padding: 11px; }
+      h2, h3 { break-after: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="frame">
+      <p class="date">ARES architecture walkthrough · 29 November 2026</p>
+      <h1>How ARES remembers a run</h1>
+      <p>The OpenAI Agents SDK runs the conversation and tool calls. ARES supplies the memory,
+        decides what can be recorded as evidence, and reads that memory back into the next model
+        turn. Here’s how those pieces fit together, and where the current implementation stops.</p>
+    </div>
+  </header>
+  <nav aria-label="On this page">
+    <div class="frame">
+      <a href="#engine">Which engine?</a>
+      <a href="#memory">What is the memory?</a>
+      <a href="#example">One run, step by step</a>
+      <a href="#rules">What the DAG enforces</a>
+      <a href="#benefits">Why keep it?</a>
+      <a href="#remaining">What still needs work?</a>
+      <a href="#viewer">What you see in the UI</a>
+    </div>
+  </nav>
+  <main class="frame">
+    <section id="engine" aria-labelledby="engine-title">
+      <h2 id="engine-title">Which engine does ARES use?</h2>
+      <p class="lead"><strong>The SDK engine is ARES’s chosen engine for the graph-backed Red agent.</strong>
+        The CLI still defaults to the older <code>react</code> engine. That version keeps the conversation
+        as its working history. The two engines therefore behave differently even with the same model.</p>
+      <dl class="definitions">
+        <div><dt>Model</dt><dd>The language model that interprets the current input and returns either text
+          or a request to use a tool. ARES uses LiteLLM as the adapter to the selected model provider.
+          Using the OpenAI Agents SDK leaves that provider choice with ARES.</dd></div>
+        <div><dt>Engine</dt><dd>The program that repeats the interaction. It sends input to the model,
+          receives the model’s response, dispatches a requested tool through ARES’s code, and returns the
+          result to the loop. In the graph-backed engine the SDK supplies the loop. ARES supplies the tools,
+          the model adapter, and the graph recording and reading logic.</dd></div>
+        <div><dt>Tool and scope guard</dt><dd>A tool is an action the engine exposes to the model. ARES’s
+          scope guard is code that checks whether the declared destination is authorized. The memory check
+          answers a separate question about the recorded evidence attached to an intent.</dd></div>
+      </dl>
+      <div class="cards">
+        <article class="card"><h3>What comes from ARTEX</h3><p>ARTEX organizes assets and exploration
+          records separately and links them when appropriate. Its own platform uses PostgreSQL and a
+          planner/worker loop. ARES adapted the two kinds of memory to SQLite.</p></article>
+        <article class="card"><h3>What comes from Intentest</h3><p>Intentest keeps observations and
+          proposed actions in a directed graph. Its system is built on Cairn and has a scheduler
+          coordinating workers. ARES adapted the evidence-to-action relationships, grounding check,
+          and graph summary to its single SDK loop.</p></article>
+      </div>
+      <p>The memory ideas fit inside ARES’s engine. Adopting them did not require adopting either
+        reference system’s runtime or worker scheduler.</p>
+      <p class="sources"><a href="../decisions/0014-red-loop-substrate-sdk.md">ARES engine decision</a> ·
+        <a href="../../src/ares/cli.py">Current engine selection</a> ·
+        <a href="artex-idea-catalog.md">ARTEX research notes, sections 1 and 2</a> ·
+        <a href="literature/intentest-deep-dive.md">Intentest research notes, sections 3–5</a></p>
+    </section>
+
+    <section id="memory" aria-labelledby="memory-title">
+      <h2 id="memory-title">What does “dual graph memory” mean?</h2>
+      <p>A <strong>graph</strong> is a collection of records and connections between them. A record is a
+        <em>node</em>. A connection is an <em>edge</em>. ARES keeps two related collections because each
+        answers a different question.</p>
+      <div class="cards">
+        <article class="card">
+          <h3>Asset inventory — what did this run refer to?</h3>
+          <p>An <strong>asset</strong> is a resource or address recorded by ARES, such as a service, host,
+            or endpoint. An endpoint is one URL and HTTP method. Repeated references to that same
+            combination reuse the same record, and ARES separately records which runs referenced it.</p>
+          <p>ARES’s implementation is a typed inventory. There is no stored hierarchy of arrows
+            from host to service to endpoint. The UI groups assets by their type.</p>
+        </article>
+        <article class="card">
+          <h3>Exploration DAG — what happened in this run?</h3>
+          <p>A <strong>goal</strong> says what the run was trying to establish. An <strong>intent</strong>
+            records an action under consideration and its current status. A <strong>fact</strong> records
+            starting information or an observation. A <strong>finding</strong> records a proposed issue
+            and its verification verdict.</p>
+          <p><strong>Lineage</strong> is the trail formed by the arrows. It lets you trace which earlier
+            record was attached to an intent and what the intent produced.</p>
+        </article>
+      </div>
+      <dl class="definitions">
+        <div><dt>SQLite database and the Store</dt><dd>SQLite keeps the records in tables. <code>Store</code>
+          is the Python class ARES uses to read and write those tables and enforce their rules. Both
+          collections use one database. The SDK can keep it in memory for one run or save it to a file
+          that another process can read. The browser viewer needs the file.</dd></div>
+        <div><dt>Run ID</dt><dd>A new SDK run gets a fresh identifier. When several runs share a database
+          file, they can share an asset record. Their intent histories and model summaries stay separate.</dd></div>
+        <div><dt>Anchor</dt><dd>A saved connection from a specific exploration record to an asset. An
+          anchor lets you select a fact and jump to the resource it concerns. Under the current coverage
+          rule, an asset counts as <em>Tested</em> for a run when a fact from that run is anchored to it.
+          An inventory entry on its own is <em>Referenced</em>.</dd></div>
+      </dl>
+      <p class="sources"><a href="../../src/ares/red/graph/store.py">Database schema and coverage rule</a> ·
+        <a href="../../src/ares/red/graph/identity.py">How asset identity works</a> ·
+        <a href="../../src/ares/red/graph/types.py">Kinds of records and arrows</a></p>
+    </section>
+
+    <section id="example" aria-labelledby="example-title">
+      <h2 id="example-title">Follow one run from start to screen</h2>
+      <p>Imagine a scripted demo that reads a made-up catalog. Its fake tool returns the text
+        “catalog has 12 entries.” The example illustrates what the engine saves and what it can
+        legitimately conclude from that data.</p>
+      <ol class="steps">
+        <li><h3>The SDK starts the run.</h3><p>ARES opens the database, creates a run ID, and saves a
+          <strong>goal</strong> and an <strong>origin fact</strong>. The origin fact is protected
+          starting information from the setup, such as the given context. It gives the first intent
+          something to refer back to before there are any tool observations.</p></li>
+        <li><h3>A tool request becomes an intent.</h3><p>When the model requests an action, ARES records an
+          <code>open</code> intent. The recorder links it to the origin fact on the first turn or
+          to the latest qualifying observation on a later turn. The store checks that link before it
+          lets the intent move to <code>running</code>. Target authorization is a separate check.</p></li>
+        <li><h3>The result becomes a record in the history.</h3><p>The fixture returns successfully.
+          ARES stores its output as an <code>observed</code> fact and saves a <code>produces</code> edge
+          from the intent in the same database transaction. The intent becomes <code>done</code>.
+          In this code, <em>observed</em> means that the tool process returned that text. It establishes
+          what the process reported.</p><p>A refusal becomes <code>blocked</code> and an unsuccessful
+          command becomes <code>stopped</code>. ARES keeps a record of either result for review, but
+          it does not use that record as the next supporting fact.</p></li>
+        <li><h3>The same result can add asset references.</h3><p>After a successful result, if the command text mentioned a URL,
+          ARES can register an endpoint plus its enclosing service and host context. Seeing the URL
+          in text still leaves contact with that endpoint unverified. You can therefore see
+          <strong>Fact 4</strong> in the exploration pane and <strong>Endpoint 1</strong> in the asset
+          pane with no connection between them. That is the expected result for the current recorder.</p></li>
+        <li><h3>The next model call gets a fresh summary.</h3><p>Before the SDK asks the model again,
+          ARES reads the current run’s records and builds a <strong>digest</strong>, a compact text
+          summary. The model receives that summary alongside its standing instructions and recent
+          messages. The browser independently reads committed records from the file. It never supplies
+          input to the model.</p></li>
+      </ol>
+      <figure>
+        <div class="diagram" aria-label="The recorded chain starts at an origin fact, points to an intent, then to a new observation">
+          <b>Origin fact</b><span>derived from →</span><b>Intent</b><span>produces →</span><b>New observation</b>
+        </div>
+        <figcaption>The stored <code>derived_from</code> arrow points from the earlier evidence to
+          the intent that was derived from it. The new observation can then support another intent.
+          The next arrow points from that observation to the new intent.</figcaption>
+      </figure>
+      <p><strong>If a possible finding is reported:</strong> ARES calls its confirmer, which determines
+        whether the required effect can be verified. The graph saves the verdict
+        <code>confirmed</code>, <code>needs_validation</code>, or <code>rejected</code>.
+        The recorder attaches the finding to the latest completed intent when one exists.
+        That association is a record of context. The confirmer’s result is what gives the finding
+        its verdict.</p>
+      <details>
+        <summary>What exactly goes into the next model turn?</summary>
+        <p>The digest includes the open goal, up to 12 eligible recent facts, up to eight open or
+          running intents, up to six active hints if there are any, and summarized asset counts. A
+          hint is a saved note for the model. The normal SDK recorder does not create hints today.
+          Origin facts and observations are eligible. Inferred-only and dismissed facts are left
+          out. A separate tail keeps up to eight recent non-system messages. Older records can
+          remain in the database after they drop out of the model’s input.</p>
+        <p>The summary includes asset counts by type. Individual asset entries and their links
+          stay in the database. The model sees the selected record text. The viewer serves a
+          separate, display-safe view of saved IDs, statuses, and relationships.</p>
+      </details>
+      <p class="sources"><a href="../../src/ares/red/sdk_engine.py">SDK loop, recorder, and model adapter</a> ·
+        <a href="../../src/ares/red/graph/digest.py">Digest selection</a> ·
+        <a href="../../src/ares/findings.py">Finding and verdict types</a></p>
+    </section>
+
+    <section id="rules" aria-labelledby="rules-title">
+      <h2 id="rules-title">What does the DAG enforce?</h2>
+      <p><strong>DAG</strong> stands for <strong>directed acyclic graph</strong>. Directed means that each
+        arrow has a start and an end. Acyclic means that following the arrows can never bring you
+        back to the record you started from. A later observation can support another intent because
+        that intent is a new record. It cannot be used to make its own cause depend on itself.</p>
+      <ul class="checklist">
+        <li><strong>A runnable intent needs a qualifying predecessor.</strong> The store accepts a
+          protected origin fact, an observed fact that has not been dismissed, or a confirmed finding.
+          An inferred-only fact does not satisfy the check. An intent cannot start directly in
+          <code>running</code> to skip the check. In practice, the SDK recorder uses the origin fact
+          and then the latest recorded observation.</li>
+        <li><strong>A relationship must belong to the same run and cannot close a loop.</strong>
+          Before inserting an exploration edge, the store checks that it does not connect a record
+          to itself or another run. It also checks whether the proposed destination already leads
+          back to the source. If it does, the extra edge would form a cycle and is rejected.</li>
+        <li><strong>An observation with a producer is saved as one unit.</strong> The new fact and
+          its edge from the producing intent both commit or both roll back. An interrupted write
+          should not leave a fact with its required source missing.</li>
+      </ul>
+      <div class="callout"><p><strong>Grounding currently means a valid recorded predecessor.</strong>
+        The recorder automatically attaches the latest eligible fact. The store checks the fact’s
+        kind, status, and link. It does not assess whether the fact explains this particular proposed
+        action, and it does not authenticate the contents of tool output. The target scope guard
+        and finding confirmer have separate roles.</p></div>
+      <p class="sources"><a href="../../src/ares/red/graph/store.py">Store checks and writes</a> ·
+        <a href="../../src/ares/red/graph/states.py">Allowed intent states</a> ·
+        <a href="../../tests/test_graph_invariants.py">Regression tests</a></p>
+    </section>
+
+    <section id="benefits" aria-labelledby="benefits-title">
+      <h2 id="benefits-title">Why keep memory this way?</h2>
+      <dl class="definitions">
+        <div><dt>Less reliance on the model’s recent conversation</dt><dd>A long transcript mixes
+          instructions, guesses, observations, and replies. The database lets ARES retain observations
+          and their status independently. A compact digest gives the model structured context while the
+          full record stays available for inspection. The current digest uses recency, so important older
+          evidence can still fall out of the prompt.</dd></div>
+        <div><dt>A trail someone else can inspect</dt><dd>You can distinguish what was proposed,
+          what happened, and what passed independent verification. In a demo, the arrows let you ask
+          where a result came from. The automatic predecessor choice limits what you can infer about
+          the model’s reasons.</dd></div>
+        <div><dt>Counts that stay tied to the right run</dt><dd>Repeated mentions share an asset entry.
+          Saved facts belong to their own run. This lets the UI count an asset reference separately from
+          evidence that the same run tested it.</dd></div>
+      </dl>
+      <p>These are architectural advantages. Whether they improve ARES’s success rate or reduce the
+        work it takes remains an empirical question. Intentest’s paper changed its retrieval module
+        while keeping both the graph and scheduler in place. That comparison does not isolate the
+        benefit of the DAG alone, and ARES does not include that retrieval module.</p>
+      <p class="sources"><a href="literature/intentest-deep-dive.md">Intentest evaluation, sections 6.4 and 7.3</a> ·
+        <a href="../decisions/0015-intentest-fact-intent-dag.md">What ARES chose to adopt</a></p>
+    </section>
+
+    <section id="remaining" aria-labelledby="remaining-title">
+      <h2 id="remaining-title">What works today, and what is still missing?</h2>
+      <div class="callout warning"><p><strong>The two collections are live. The automatic link between
+        them is still missing.</strong> The store supports anchors and the viewer displays real saved
+        anchors. The SDK recorder has no live anchor writer. This is the biggest difference between
+        the intended ARTEX-style flow and the current checkout.</p></div>
+      <ol class="steps">
+        <li><h3>Endpoint evidence is the outstanding link.</h3><p>A successful shell exit and a URL
+          mention are too little evidence to mark that endpoint as tested. A prior version did that
+          and inflated coverage. The current code retains the reference and leaves it unanchored.
+          Any follow-up needs an explicit way to establish endpoint contact before the tested count
+          can be interpreted as coverage.</p></li>
+        <li><h3>The meaning of a grounding edge is still limited.</h3><p>The gate runs at the right
+          time and checks the shape of the record. A valid predecessor is not a finding that the
+          chosen action actually follows from that fact. Treat the stored chain as provenance and
+          review it with that limitation in mind.</p></li>
+        <li><h3>Measured gains and the full product loop remain separate work.</h3><p>The existing
+          comparison swaps both the engine and memory, so a difference cannot be assigned to the
+          graph alone. The ARTEX planner/worker loop and Intentest’s retrieval and multi-worker
+          features are deferred. The broader Red–Blue patch-and-retest rounds also remain planned
+          beyond the working Red slice.</p></li>
+      </ol>
+      <p class="meta">Snapshot reviewed on <code>red/story/artex-asset-graph</code> at
+        <code>c622dff</code>, including the working-tree graph fixes and viewer. ADR-0015 and
+        ADR-0016 are proposed. ADR-0017, the viewer decision, is accepted.</p>
+      <p class="sources"><a href="../../src/ares/red/sdk_engine.py">Live recorder</a> ·
+        <a href="../decisions/0016-artex-asset-graph-in-loop.md">Intended asset wiring</a> ·
+        <a href="../../src/ares/eval/ab.py">What the comparison measures</a> ·
+        <a href="../DECISIONS.md">Decision log</a></p>
+    </section>
+
+    <section id="viewer" aria-labelledby="viewer-title">
+      <h2 id="viewer-title">How to read the live viewer</h2>
+      <p>The viewer reads the file that the SDK is already writing. It polls for new saved records,
+        so two updates made between refreshes can appear together. It shows IDs, types, statuses and
+        links. Raw output, commands, and replay credentials stay outside the browser view.</p>
+      <p>With a run already configured to save its graph as <code>demo.db</code>, start the viewer
+        on the same machine and point it at that file.</p>
+      <pre><code>ares graph-view --db demo.db</code></pre>
+      <p>Open <a href="http://127.0.0.1:8765">the local viewer</a> on that machine. If the database and
+        viewer are inside Kali, use Kali’s browser. Look for a starting fact, open or completed
+        intents, and the observations they produced. The asset pane can grow while the tested count
+        stays at zero. Pause holds the current snapshot for a walkthrough.</p>
+      <details>
+        <summary>What was verified for this walkthrough?</summary>
+        <p>126 offline tests passed. The stubbed SDK integration test wrote the expected fact–intent
+          relationships and three asset records, with zero anchors. The viewer read that same
+          database. A separate synthetic database with an explicitly saved anchor confirmed that
+          the link appears and counts only for its own run. These tests used synthetic observations
+          and did not measure performance on live targets.</p>
+      </details>
+      <p class="sources"><a href="../../README.md">Viewer usage</a> ·
+        <a href="../../tests/test_dag_loop_integration.py">SDK integration test</a> ·
+        <a href="../../tests/test_graph_viewer.py">Viewer and snapshot tests</a></p>
+    </section>
+  </main>
+</body>
+</html>

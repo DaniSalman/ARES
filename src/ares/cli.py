@@ -174,6 +174,24 @@ def _cmd_ab(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_graph_view(args: argparse.Namespace) -> int:
+    from ares.graph_viewer.server import create_server
+
+    if not 0 <= args.port <= 65535:
+        print("graph-view: port must be between 0 and 65535.", file=sys.stderr)
+        return 2
+    try:
+        with create_server(Path(args.db), args.port) as server:
+            print(f"ARES Graph Monitor is at http://127.0.0.1:{server.server_port}", flush=True)
+            server.serve_forever()
+    except KeyboardInterrupt:
+        return 0
+    except OSError as exc:
+        print(f"graph-view: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _not_yet(name: str, iteration: str):
     def _run(_args: argparse.Namespace) -> int:
         print(
@@ -255,6 +273,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ab.add_argument("--out", default="ab-report.json", help="Where to write the A/B report JSON.")
     ab.set_defaults(func=_cmd_ab)
+
+    gv = sub.add_parser("graph-view", help="Inspect a saved Red graph in a local browser.")
+    gv.add_argument("--db", required=True, help="Path to the file-backed Red graph.")
+    gv.add_argument("--port", type=int, default=8765, help="Loopback port (default: 8765).")
+    gv.set_defaults(func=_cmd_graph_view)
 
     rb = sub.add_parser("run-blue", help="Run the Blue agent (Iteration 2).")
     rb.set_defaults(func=_not_yet("run-blue", "Iteration 2"))
