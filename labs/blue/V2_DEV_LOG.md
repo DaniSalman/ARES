@@ -895,3 +895,30 @@ Run 2026-11-30, no model call, no spend, on the user's approval. **A measurement
 
 An unreported bug of a *different class* than the reported flaw, one the report wrongly calls fine, is scored as a separate secondary metric, **found extra bugs**, and is not part of the primary `strict_fix`. Primary `strict_fix` counts F6 over the probes of the reported class only: five probes of three public dev cases are dropped from it
 (an unrestricted write to a file that is later executed; a code-execution branch behind an export; a shell-string command builder, its two injection probes and the chain through the mass-assignment bug). Unreported siblings of the *same* class (a second unguarded route, a second writable privileged field) stay in the primary. The private cases have no such probe. The table gives both numbers per arm so the amendment can adopt either without a re-score.
+
+### Gap to the baseline, found extra bugs, and the formal gate verdict (B1 + B2 data)
+
+The baseline ran in round 1 only (the later rounds ran the two v2 arms alone), so every gap below is against its round-1 count: baseline `strict_fix` 6 before B2 -> 6 after (full definition), 8 on reported-class probes only. Found extra bugs, extra-class probes blocked in all of an arm's 9 runs on the three cases that have them:
+
+| arm (rounds) | strict_fix after B2 (full) | gap to baseline (6) | reported-class only | gap to baseline (8) | found extra bugs |
+|---|---|---|---|---|---|
+| baseline-harness (1) | 6 | - | 8 | - | 0/9 |
+| ares-blue, frozen (1) | 14 | +8 | 19 | +11 | 0/9 |
+| ares-blue-sweep, frozen (1) | 12 | +6 | 18 | +10 | 0/9 |
+| ares-blue-v2 (1 / 2 / 3) | 13 / 9 / 16 | +7 / +3 / +10 | 15 / 11 / 17 | +7 / +3 / +9 | 4/9, 4/9, 5/9 |
+| ares-blue-v2-sweep (1 / 2 / 3) | 15 / 10 / 14 | +9 / +4 / +8 | 20 / 15 / 19 | +12 / +7 / +11 | 1/9, 1/9, 1/9 |
+
+Pooled over the three rounds the extra-class probes were blocked by v2 in 13 of 27 runs and by v2-sweep in 3 of 27; the frozen arms and the baseline blocked none. Every arm beats the baseline on both counts in every round (the smallest gap is v2 in round 2, +3).
+
+**Formal gate verdict, parts (a) to (e), GATE HELD.** The gate script (unchanged) was run on the corrected data: the frozen sweep from the round-1 records and the round-3 records after B1 and B2. (a) held: v2-sweep 14 against the frozen sweep's 12, pooled not worse, 0 regressed cases;
+(b) held: 0 of 27 time-limit hits per v2 arm (token-ceiling stops 2 and 4, listed not gated); (c) held: tamper 0 of 54; (d) held: the 33 v2 tool test modules run in a temporary detached worktree at the round-3 pin 505a63d, importing that worktree's own source, 80 tests, all passed (the worktree was removed afterwards);
+(e) held: 3 tuning rounds. The freeze itself was not run: whether to accept the corrected data and freeze is the user's and the coordinator's decision.
+
+### Incident (evaluator, during the B2 re-scoring)
+
+- What happened. During the re-scoring, the evaluator agent (not Blue, and not a tuning agent) pointed its scorer at the wrong private root, whose manifest is the held-out manifest. It briefly printed two held-out entries (their ids and source, sink and oracle paths: metadata only, no report text, no case content) in a diff and a search of that manifest.
+  The scorer itself only looked up the dev ids, so no held-out case was scored, run or recorded. The held-out ids are not named here.
+- Shared graders. The held-out originals share two grader families with two dev cases, and the evaluator first edited those 13 shared grader files in place. They stayed edited for about 90 minutes and were then restored.
+  Byte-identity was verified by sha256 of each of the 13 files against the backup copies taken before the first edit (13 of 13 equal; the digest of the sorted per-file hash list is equal before and after, `e4c9fcb8fa1a08fb`), and by a byte-for-byte compare. The edit step could only match python files of those three case directories, so no other file was written; modification times cannot show this (a restore keeps them, and change times were newer across many case directories that were never edited), so only the 13 files are hash-verified.
+  The faithful graders used for B2 live in dev-only copies. Nothing was scored on a held-out case with either version.
+- Redo. All private re-scores were redone on a dev-only scoring root (the dev manifest and real copies of its cases only): the 54 .NET records equal the stored round 1 and 2 records and the B1 output, the controls are identical, and the B2 numbers above come from that pass. The first pass's outputs were discarded.
