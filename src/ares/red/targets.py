@@ -19,6 +19,7 @@ import httpx
 
 from ares.findings import ReplayIdentity
 from ares.red.engine import Target
+from ares.scope import ScopeGuard
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 LAB001_DIR = (
@@ -78,6 +79,10 @@ def juice_shop_target(
     host = urlparse(base_url).hostname or base_url
     target = Target(base_url=base_url.rstrip("/"), host=host)
     if health_check:
+        # RoE: a scope decision MUST precede any outbound request (QA finding #1). The ordinary
+        # GuardedRunner gates the agent's commands; this gates ARES's own health probe, so an
+        # out-of-scope target is refused before a single packet leaves.
+        ScopeGuard().check(target.base_url)  # raises ScopeError if the host is out of scope
         _wait_until_healthy(target.base_url, timeout)
     return ConfiguredTarget(target=target, identities=list(identities or []))
 

@@ -98,6 +98,24 @@ def test_confirmer_needs_validation_does_not_confirm(tmp_path) -> None:
         assert node["verdict"] != "confirmed"
 
 
+def test_generic_state_change_cannot_override_a_verdict(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        node_id = store.record_finding(
+            _finding_with_poc(),
+            TARGET,
+            "r1",
+            confirm_fn=_fake_confirmer(Verdict.NEEDS_VALIDATION),
+        )
+        with pytest.raises(FindingDiscipline, match="confirmer"):
+            store.set_state(node_id, "confirmed")
+        with pytest.raises(FindingDiscipline, match="only a finding"):
+            store.add_node("r1", NodeKind.FACT, verdict="confirmed")
+
+        node = store.get_node(node_id)
+        assert node["state"] == node["verdict"] == Verdict.NEEDS_VALIDATION
+        assert store.get_finding(node_id).verdict == Verdict.NEEDS_VALIDATION
+
+
 def test_finding_without_poc_is_rejected(tmp_path) -> None:
     # A "looks injectable" suspicion with no PoC cannot be a finding.
     suspicion = Finding(
@@ -117,15 +135,20 @@ def test_finding_without_poc_is_rejected(tmp_path) -> None:
 
 
 def test_finding_round_trips_with_full_payload(tmp_path) -> None:
+    finding = _finding_with_poc().model_copy(
+        update={"title": "Fixture at https://example.invalid/item?credential=fixture-secret"}
+    )
     with Store(tmp_path / "g.db") as store:
         node_id = store.record_finding(
-            _finding_with_poc(),
+            finding,
             TARGET,
             "r1",
             confirm_fn=_fake_confirmer(Verdict.CONFIRMED),
         )
+        assert store.get_node(node_id)["label"] == "Fixture at https://example.invalid/item"
         restored = store.get_finding(node_id)
         assert restored is not None
+        assert restored.title == "Fixture at https://example.invalid/item"
         assert restored.id == "F-IDOR-001"
         assert restored.vuln_class is VulnClass.IDOR
         assert restored.severity == "medium"
@@ -133,6 +156,7 @@ def test_finding_round_trips_with_full_payload(tmp_path) -> None:
         assert restored.poc is not None
         assert restored.poc.replay is not None
         assert restored.poc.replay.assertion.object_path == "/api/documents/2"
+        assert restored.poc.replay.identities[0].header_value == "Bearer tok_alice"
 
 
 def test_get_finding_returns_none_for_a_fact(tmp_path) -> None:

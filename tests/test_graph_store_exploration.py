@@ -74,6 +74,25 @@ def test_anchored_fact_is_returned_for_its_asset(tmp_path) -> None:
         assert anchored[0]["kind"] == "fact"
 
 
+def test_anchor_requires_the_asset_to_be_registered_in_the_nodes_run(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        attrs = {"url": "https://fixture.invalid"}
+        asset = store.upsert_asset(AssetType.SERVICE, attrs, task_id="r1")
+        fact = store.record_fact("r2", confidence="observed", evidence="fixture")
+
+        with pytest.raises(IllegalEdge, match="not registered"):
+            store.add_anchor(fact, asset)
+        assert store.nodes_for_asset(asset) == []
+
+        # A legacy anchor with no matching run membership is still excluded from reads.
+        with store._conn:
+            store._conn.execute(
+                "INSERT INTO exploration_anchors (node_id, asset_id) VALUES (?, ?)",
+                (fact, asset),
+            )
+        assert store.nodes_for_asset(asset) == []
+
+
 def test_edge_rejects_self_loop(tmp_path) -> None:
     with Store(tmp_path / "g.db") as store:
         fact = store.add_node("r1", NodeKind.FACT, state="active")

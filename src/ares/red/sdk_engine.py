@@ -52,7 +52,8 @@ from ares.findings import (
 )
 from ares.red.confirm import confirm
 from ares.red.engine import AttackTrace, Objective, Step, Target, build_prompt
-from ares.red.graph import Store, build_digest
+from ares.red.graph import Store, UngroundedIntent, build_digest, extract_assets
+from ares.red.graph.redaction import redact_graph_text
 from ares.red.graph.types import Confidence, EdgeRelation, NodeKind
 from ares.red.model import ModelClient
 from ares.scope import ScopeError
@@ -65,8 +66,8 @@ _CONTEXT_TAIL = 8
 
 
 def _one_line(text: str, cap: int = 240) -> str:
-    """Flatten whitespace and truncate: node evidence/labels must be single-line, bounded."""
-    flat = " ".join((text or "").split())
+    """Redact before truncation so a credential cannot survive as a partial token."""
+    flat = " ".join(redact_graph_text(text).split())
     return flat[:cap] if flat else "(empty)"
 
 
@@ -339,29 +340,80 @@ class _GraphRecorder:
     already computed by the loop so the live confirmer is not replayed twice.
     """
 
-    def __init__(self, store: Store, task_id: str, origin_fact_id: int) -> None:
+    def __init__(
+        self, store: Store, task_id: str, origin_fact_id: int, target_base_url: str = ""
+    ) -> None:
         self._store = store
         self._task_id = task_id
-        self._last_fact_id = origin_fact_id  # grounding anchor: origin, then the latest fact
+        # Grounding anchor: the origin seed, then the latest OBSERVED fact (not a refusal/failure).
+        self._last_fact_id = origin_fact_id
         self._last_intent_id: int | None = None
+        self._target_base_url = target_base_url  # service/host/domain context for extraction
+        self._pending_intent: int | None = None  # authorized, awaiting its observation
 
-    def record_probe(self, command: str, observation: str) -> None:
+    def authorize_probe(self, command: str) -> bool:
+        """Create, ground and authorize the probe's intent BEFORE it is dispatched (ADR-0015 /
+        G2: authorization precedes execution). Returns True if the intent is grounded in a
+        verified fact and may run, False if it is ungrounded and must NOT be executed."""
         intent_id = self._store.add_node(
-            self._task_id, NodeKind.INTENT, state="open", label=_one_line(command)
+            self._task_id,
+            NodeKind.INTENT,
+            state="open",
+            label=_one_line(command),
         )
-        # Ground the intent in the latest verified fact, then authorize it to run (G2).
         self._store.add_edge(EdgeRelation.DERIVED_FROM, self._last_fact_id, intent_id)
-        self._store.set_state(intent_id, "running")
-        # The observation becomes a new fact the intent produced (G1 back edge).
+        try:
+            self._store.set_state(intent_id, "running")  # grounding gate, before any dispatch
+        except UngroundedIntent:
+            return False
+        self._pending_intent = intent_id
+        return True
+
+    def conclude_probe(self, command: str, observation: str) -> None:
+        """Record the terminal outcome and the audit fact it produced."""
+        intent_id = self._pending_intent
+        self._pending_intent = None
+        if intent_id is None:
+            return
+        if observation.startswith("REFUSED (out of scope)"):
+            outcome = "blocked"
+        elif observation.startswith("[exit 0]"):
+            outcome = "done"
+        else:
+            outcome = "stopped"
         fact_id = self._store.record_fact(
             self._task_id,
-            confidence=Confidence.OBSERVED,
+            confidence=Confidence.OBSERVED if outcome == "done" else Confidence.INFERRED,
             evidence=_one_line(observation),
             produced_by=intent_id,
         )
-        self._store.set_state(intent_id, "done")
-        self._last_fact_id = fact_id
-        self._last_intent_id = intent_id
+        self._store.set_state(intent_id, outcome)
+        if outcome == "done":
+            self._last_fact_id = fact_id
+            self._last_intent_id = intent_id
+            self._record_assets(command)
+
+
+    def record_probe(self, command: str, observation: str) -> None:
+        """Authorize then conclude in one call (tests / any non-split caller)."""
+        if self.authorize_probe(command):
+            self.conclude_probe(command, observation)
+
+    @staticmethod
+    def _safe(fn: Callable[..., Any], *args: Any) -> Any:
+        """Call ``fn``; on ANY error return ``None`` (ADR-0016 / DP3). The asset layer is
+        best-effort working memory — a failure here must never break a run or lose a fact."""
+        try:
+            return fn(*args)
+        except Exception:
+            return None
+
+    def _record_assets(self, command: str) -> None:
+        # Shell output can report arbitrary text. Register URL references, but leave
+        # them unanchored because the runner does not attest which endpoints it reached.
+        registrations = self._safe(extract_assets, command, self._target_base_url)
+        for reg in registrations or []:
+            self._safe(self._store.upsert_asset, reg.asset_type, reg.attrs, self._task_id)
 
     def record_finding(self, finding: Finding, target: Target) -> None:
         node_id = self._store.record_finding(
@@ -372,6 +424,7 @@ class _GraphRecorder:
         )
         if self._last_intent_id is not None:
             self._store.add_edge(EdgeRelation.YIELDS, self._last_intent_id, node_id)
+
 
 
 def _build_tools(
@@ -391,10 +444,18 @@ def _build_tools(
     @function_tool
     def run_command(command: str, target: str) -> str:
         """Run a shell command (e.g. curl) against the authorized target and observe it."""
+        # Authorization (grounding) precedes dispatch (ADR-0015 / G2). Scope is a separate,
+        # unchanged gate inside _run_command_body (GuardedRunner).
+        if graph is not None and not graph.authorize_probe(command):
+            return _obs(
+                "[graph] this probe is not grounded in a verified fact; it was NOT executed. "
+                "Observe or confirm a fact that justifies it first, then retry."
+            )
         out = _run_command_body(runner, command, target)
         if graph is not None:
-            graph.record_probe(command, out)
+            graph.conclude_probe(command, out)
         return _obs(out)
+
 
     @function_tool
     def emit_finding(
@@ -500,10 +561,14 @@ class SdkReActEngine:
             origin_label = f"Authorized target {target.base_url} (host {target.host})."
             if objective.briefing:
                 origin_label += f" Briefing: {objective.briefing}"
+            # Redact credentials from the briefing before it lands in the graph (QA finding #7).
             origin_fact = store.add_node(
-                task_id, NodeKind.FACT, state="origin", label=_one_line(origin_label)
+                task_id,
+                NodeKind.FACT,
+                state="origin",
+                label=_one_line(origin_label),
             )
-            graph_rec = _GraphRecorder(store, task_id, origin_fact)
+            graph_rec = _GraphRecorder(store, task_id, origin_fact, target.base_url)
 
             tools = _build_tools(
                 target,

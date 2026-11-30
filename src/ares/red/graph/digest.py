@@ -62,6 +62,22 @@ def build_digest(store: Store, task_id: str) -> str:
     else:
         lines.append("  (none observed yet)")
 
+    # Surface coverage of the discovered asset graph (ADR-0016 / DP2-A): a floor/progress
+    # signal, not a goal — the agent should prefer depth on promising leads over padding it.
+    cov = store.coverage(task_id)
+    lines.append("")
+    if cov["mentioned"]:
+        by_type = ", ".join(
+            f"{t} {b['reached']}/{b['mentioned']}" for t, b in sorted(cov["by_type"].items())
+        )
+        lines.append(
+            "SURFACE COVERAGE (a floor, not a goal — prefer depth on promising leads): "
+            f"{cov['reached']}/{cov['mentioned']} endpoints reached, "
+            f"{cov['effect_verified']} effect-verified [{by_type}]"
+        )
+    else:
+        lines.append("SURFACE COVERAGE: no assets discovered yet")
+
     intents = [
         i
         for i in store.nodes_by_kind(task_id, NodeKind.INTENT)
