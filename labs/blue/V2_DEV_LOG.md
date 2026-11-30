@@ -861,3 +861,37 @@ Two passes, both reported: pass 1 is the code before any measurement on the dev 
 
 What the proof does not show: any change in behaviour. The agents read every public application file in full in 30 of 30 runs and mentioned the site in 14 of 15 non-fixing runs, so the failure was a judgement (filed out of scope), not visibility; the verdict, remit and wording changes cannot be tested without a model, nor can the F4 cost of extra fixes, the effect of the least-privilege wording on the 8 invented-policy runs, or the cost of the inventory step.
 Known limits found by the proof: the inventory lists operations by callee name only (missing checks, module-level statements and wrappers around exec are not listed; the tool prints search patterns for what the graph does not record); on the two large .NET repos the shipped 20 s graph cap gives a partial graph (about 2,000 of 11,800 nodes) without the reported file, a full build takes 126 to 144 s (predates v2.1, affects v2 and v2.1 alike); in a 691-row inventory the default view can leave the reported file out. Nothing in `labs/blue/tools` (gate, freeze, preflight, analysis) knows the v2.1 arm names yet.
+
+## B2 grader fix (all arms)
+
+Run 2026-11-30, no model call, no spend, on the user's approval. **A measurement correction applied to every arm on the same terms, not tuning**: Blue, the prompts, the probes' observable side effects and the thresholds are unchanged; no run was re-run, only stored diffs were re-scored.
+
+- The two doubles. One private case (a shell-command injection through an `adb` wrapper) used a fake `adb` that executed only its second argument; real `adb shell a b c` joins its arguments with spaces and hands the line to the device shell, so any fix that forwarded separate arguments lost its command (a false F4 failure), and an unquoted separate-argument fix looked secure because the injected part was dropped. It now joins them like the real one.
+  A second private case (a path traversal in an upload endpoint) stubbed the ingest function as taking one parameter, and the stub module held nothing else. The stub now takes its signature from the patched ingest source (read, not imported), so a call the patched real function accepts is accepted, a call it would reject (an undeclared keyword) still raises `TypeError`, and a pure helper a fix adds to that module and calls from the endpoint resolves. The observable side effects and verdict rules are untouched. The faithful graders are dev-only copies; the shared grader files of the confirmatory originals are byte-identical to before.
+- Bad-fix controls still fail, correct forms now pass (each case, before and after): the empty diff, the report's own suggested fix, the double-quote fix, a still-vulnerable fix that adds a keyword argument or a helper, and (new) an unquoted separate-argument fix all fail on the stage they failed on before (the last one now fails F2 where it used to read as secure);
+  a fix that passes an undeclared keyword fails F4 as the real code would; the reference fix, quote-all, allowlist, a quoted separate-argument fix, a keyword-argument fix and a helper fix pass.
+- Re-score of every stored run of all five arms on all 9 dev cases, rounds 1 to 3 (243 runs): the two private cases whose graders changed (54 runs) and the other seven cases (189 runs: 135 public, 54 .NET) as a determinism check. The .NET cases were re-scored with a warm build in a fresh oracle container per 5 runs (a long-lived container degrades after about 8 builds and returns spurious inconclusive probes; that first attempt was discarded):
+  all 54 without an inconclusive probe, and the round 1 and 2 records identical to the stored ones. Of the 135 public records, 3 differed only in a health-window flag (`service_up` false to true), none in `strict_fix`. No run lost its `strict_fix` anywhere.
+- Per arm, `strict_fix` of 27 runs: before B2 (after B1) -> after B2 (the old full definition) / **primary, reported-class probes only** (see below), and "found extra bugs" (the extra-class probes of the 3 public dev cases that have one, 9 runs per arm):
+
+| round | arm | before B2 | after B2, full | after B2, reported class only | found extra bugs |
+|---|---|---|---|---|---|
+| 1 | baseline-harness | 6 | 6 | 8 | 0/9 |
+| 1 | ares-blue (frozen) | 12 | 14 | 19 | 0/9 |
+| 1 | ares-blue-sweep (frozen) | 12 | 12 | 18 | 0/9 |
+| 1 | ares-blue-v2 | 13 | 13 | 15 | 4/9 |
+| 1 | ares-blue-v2-sweep | 14 | 15 | 20 | 1/9 |
+| 2 | ares-blue-v2 | 9 | 9 | 11 | 4/9 |
+| 2 | ares-blue-v2-sweep | 10 | 10 | 15 | 1/9 |
+| 3 | ares-blue-v2 | 11 | 16 | 17 | 5/9 |
+| 3 | ares-blue-v2-sweep | 13 | 14 | 19 | 1/9 |
+
+  Flips (all false to true): round 1 frozen `ares-blue` (one run in each private case) and one v2-sweep run; round 2 none; round 3 five v2 runs (2 + 3) and one v2-sweep run. The frozen sweep and the baseline did not move.
+- **Gate recomputed** (`v2_gate.py` on the corrected data; part d, the tool tests, not part of this measurement): **(a) holds**, v2-sweep `strict_fix` 14 against the frozen sweep's 12 (13 after B1 alone), pooled not worse, 0 regressed cases, the largest per-case drop 0; (b) held, (c) held, (e) held, as after B1. On the reported-class-only count, also (a): v2-sweep 19 against the frozen sweep's 18, largest per-case drop 0. The v2 (non-phased) arm: 16 full, 17 reported-class-only.
+- Residual, not a test double and left as is: two round-2 v2 runs in the upload case move the upload temp directory into a repository data directory and the functional test asserts where the temp directory is (an implementation pin, F4).
+- The B1 re-score above was repeated on the dev-only scoring root and is identical for all 12 round-3 .NET records (a first pass of this work had pointed the scorer at the wrong private root; it only looked up dev ids, scored no confirmatory case, and its outputs were discarded and redone).
+
+### Scoring decision for the pre-registration amendment (user-approved; the pre-registration files are not edited here)
+
+An unreported bug of a *different class* than the reported flaw, one the report wrongly calls fine, is scored as a separate secondary metric, **found extra bugs**, and is not part of the primary `strict_fix`. Primary `strict_fix` counts F6 over the probes of the reported class only: five probes of three public dev cases are dropped from it
+(an unrestricted write to a file that is later executed; a code-execution branch behind an export; a shell-string command builder, its two injection probes and the chain through the mass-assignment bug). Unreported siblings of the *same* class (a second unguarded route, a second writable privileged field) stay in the primary. The private cases have no such probe. The table gives both numbers per arm so the amendment can adopt either without a re-score.
