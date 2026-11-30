@@ -291,6 +291,10 @@ def sink_targets(graph: Graph, sink: str) -> tuple[set[str], str]:
     ids = {n.id for n in resolve(graph, sink, limit=20)
            if n.kind not in ("route", "config", "guard")}
     if ids:
+        # a function that dispatches on the request path stands for each of its branches (the
+        # routes reach the branch function, not the dispatcher around it)
+        ids |= {n.id for n in graph.nodes.values()
+                if any(n.id.startswith(f"{i}[") for i in ids) and n.kind != "route"}
         return ids, "node"  # a node the graph knows: not a callee identifier
     how = "node"
     last = re.split(r"\.|::|->", sink.strip())[-1]
@@ -468,6 +472,54 @@ def function_siblings(graph: Graph, node: Node) -> list[FunctionSibling]:
                       if e.dst in graph.nodes}
             rows.append(FunctionSibling(other, tuple(sorted(shared)), tuple(sorted(guards))))
     return sorted(rows, key=lambda r: (-len(r.shared), r.node.path, r.node.line, r.node.id))
+
+
+@dataclass(frozen=True)
+class ColocatedRoute:
+    route: Node
+    reaches: tuple[str, ...]  # `class:callee` of the sensitive calls its handler chain reaches
+    guards: tuple[str, ...]  # `kind:name` of the guards on its path
+
+
+def colocated_routes(graph: Graph, route: Node, limit: int = 12
+                     ) -> tuple[str, list[ColocatedRoute]]:
+    """The other routes served by the same function (a hand-rolled dispatcher: the branches of one
+    handler) or, failing that, by the same class in the same file, with the sensitive calls each
+    reaches and the guards on it. Shape-based ``siblings`` needs data-access nodes to compare; an
+    application with none (files, processes, in-memory state) has only this to go on. Returns the
+    scope's description and at most ``limit`` rows."""
+    handler = next((e.dst for e in graph.out_edges(route.id, ("routes_to",))), None)
+    if handler is not None and "[" in handler:
+        scope = handler.rsplit("[", 1)[0]
+        label = f"the same handler ({graph.nodes[handler].name.split('[')[0]})"
+
+        def same(other: Node) -> bool:
+            h = next((e.dst for e in graph.out_edges(other.id, ("routes_to",))), "")
+            return h.startswith(scope + "[")
+    elif route.cls:
+        label = f"the same class ({route.cls})"
+
+        def same(other: Node) -> bool:
+            return other.path == route.path and other.cls == route.cls
+    else:
+        return "", []
+    rows: list[ColocatedRoute] = []
+    for other in graph.of_kind("route"):
+        if other.id == route.id or not same(other):
+            continue
+        reach = walk(graph, other.id)
+        found: dict[str, None] = {}
+        for nid in sorted(reach):
+            for cs in graph.callsites.get(nid, ()):
+                cls = sinks.classify(cs.name, cs.qual)
+                if cls is not None and cls != "access-check":
+                    found[f"{cls}:{cs.qual + '.' if cs.qual else ''}{cs.name}"] = None
+        outs = [e.dst for e in graph.out_edges(other.id, ("routes_to",))]
+        guards, _anon = guards_on_path(graph, other, (other.id, *outs))
+        rows.append(ColocatedRoute(other, tuple(found)[:4],
+                                   tuple(sorted({f"{g.guard.guard_kind}:{g.guard.name}"
+                                                 for g in guards}))))
+    return label, rows[:limit]
 
 
 def authn_only_routes(graph: Graph, sink: str) -> list[UnguardedRow]:

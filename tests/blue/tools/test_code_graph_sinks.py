@@ -24,6 +24,9 @@ from ares.blue.tools.code_graph import sinks
     ("ReadAllText", "File", "file-path"), ("file_get_contents", "", "file-path"),
     ("loads", "pickle", "deserialization"), ("load", "yaml", "deserialization"),
     ("unserialize", "", "deserialization"), ("parse", "etree", "deserialization"),
+    ("Create", "XmlReader", "deserialization"), ("Load", "XDocument", "deserialization"),
+    ("newInstance", "DocumentBuilderFactory", "deserialization"),
+    ("newInstance", "SAXParserFactory", "deserialization"),
     ("render_template_string", "", "templating"), ("Template", "jinja2", "templating"),
     ("mark_safe", "", "templating"),
     ("get", "requests", "outbound-request"), ("urlopen", "urllib.request", "outbound-request"),
@@ -32,6 +35,9 @@ from ares.blue.tools.code_graph import sinks
     ("compare_digest", "hmac", "crypto"),
     ("require_admin", "", "access-check"), ("is_owner", "self", "access-check"),
     ("login_required", "", "access-check"),
+    ("write_text", "self.helper", "file-path"), ("read_bytes", "path", "file-path"),
+    ("exec_module", "spec.loader", "command-exec"),
+    ("spec_from_file_location", "importlib.util", "command-exec"),
 ])
 def test_the_callees_of_each_class_are_recognised(name: str, qual: str, cls: str) -> None:
     assert sinks.classify(name, qual) == cls
@@ -39,6 +45,7 @@ def test_the_callees_of_each_class_are_recognised(name: str, qual: str, cls: str
 
 
 @pytest.mark.parametrize(("name", "qual"), [
+    ("Create", "Order"), ("newInstance", "Thread"), ("Load", "Config"),
     ("get", "self.cache"), ("query", "self"), ("write", "self.wfile"), ("join", "self.items"),
     ("compile", "re"), ("ensure_directory", ""), ("append", "rows"), ("print", ""),
     ("load", "json"), ("run", "self"), ("start", "thread"), ("read", "reader"),

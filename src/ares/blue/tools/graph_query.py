@@ -272,6 +272,15 @@ class GraphQuery:
             for d in s.differences:
                 rows.append((f"    differs: {d}", None))
         head: list[Row] = [(f"routes shaped like {self.row(route)}", self.at(route))]
+        if self.v21:
+            label, near = queries.colocated_routes(graph, route)
+            if near:
+                rows.append((f"other routes served by {label}, and what each reaches "
+                             "(structure only):", None))
+                for c in near:
+                    rows.append((f"{self.row(c.route)}  reaches: "
+                                 f"{', '.join(c.reaches) or 'no sensitive call found'}; guards: "
+                                 f"{', '.join(c.guards) or 'none found'}", self.at(c.route)))
         return self._clip(rows, a.max_rows * 3, head)
 
     def _siblings_fallback(self, graph: Any, a: GraphQueryArgs) -> str:
@@ -312,6 +321,10 @@ class GraphQuery:
         path = self._resolve_path(a.path) if a.path and not re.search(r"[*?\[]", a.path) \
             else a.path
         rows = sinks.inventory(graph, sink_class=want, path=path if path != "." else None)
+        checks = 0
+        if not want:  # the access checks are not dangerous operations: counted, listed on request
+            checks = sum(1 for r in rows if r.cls == "access-check")
+            rows = [r for r in rows if r.cls != "access-check"]
         limit = a.max_rows * 2
         chosen = self._balanced(rows, limit)
         reach = sum(1 for r in rows if r.routes)
@@ -328,6 +341,9 @@ class GraphQuery:
             shown.append((f"{r.fn.path}:{r.site.line}  sink[{r.cls}]  {callee}  in {r.fn.name}  "
                           f"<- {('routes: ' + by) if by else 'no route found'}",
                           (r.fn.path, r.site.line)))
+        if checks:
+            head.append((f"{checks} access-check call(s) not listed here (they guard operations, "
+                         "they are not operations): sink_class=access-check lists them", None))
         if len(chosen) < len(rows):
             head.append((f"showing {len(chosen)} of {len(rows)} (every class gets a share); "
                          "narrow with sink_class or path for the rest", None))

@@ -32,7 +32,8 @@ _CMD = frozenset({
     "passthru", "proc_open", "pcntl_exec", "startfile", "processbuilder", "execv", "execve",
     "execl", "execlp", "execvp", "execvpe", "spawnl", "spawnv", "runinnewcontext",
     "runinthiscontext", "runincontext", "import_module", "__import__", "load_source",
-    "run_path", "evaluate_script"})
+    "run_path", "evaluate_script", "exec_module", "load_module", "spec_from_file_location",
+    "run_module"})
 _FILE_ALWAYS = frozenset({
     "fopen", "readfile", "readfilesync", "writefile", "writefilesync", "appendfile",
     "appendfilesync", "createreadstream", "createwritestream", "unlinksync", "rmtree",
@@ -41,7 +42,7 @@ _FILE_ALWAYS = frozenset({
     "filestream", "streamreader", "streamwriter", "fileinputstream", "fileoutputstream",
     "filereader", "filewriter", "file_get_contents", "file_put_contents", "unlink", "mkdir",
     "makedirs", "extractall", "scandir", "listdir", "getresourceasstream", "readdir",
-    "readdirsync", "move_uploaded_file"})
+    "readdirsync", "move_uploaded_file", "write_text", "write_bytes", "read_text", "read_bytes"})
 _FILE_QUALIFIED = frozenset({
     "remove", "rename", "move", "copy", "delete", "write", "read", "join", "resolve", "extract",
     "walk", "rmdir", "chmod", "combine", "readstring", "readallbytes", "newinputstream"})
@@ -55,9 +56,12 @@ _DESER = frozenset({
     "saxreader", "saxbuilder", "xmlparser", "yaml_parse", "deserializeobject", "deserialize",
     "binaryformatter", "netdatacontractserializer", "javascriptserializer", "xamlreader"})
 _DESER_QUAL = re.compile(r"(?i)pickle|marshal|dill|jsonpickle|shelve|yaml|etree|\bet\b|minidom|"
-                         r"lxml|xml|documentbuilder|saxparser|serializer|formatter")
+                         r"lxml|xml|documentbuilder|saxparser|serializer|formatter|xdocument|"
+                         r"xelement|xpathdocument|saxparserfactory|transformerfactory|"
+                         r"schemafactory")
 _DESER_QUALIFIED = frozenset({"load", "loads", "load_all", "parse", "fromstring", "parsestring",
-                              "fromfile", "iterparse"})
+                              "fromfile", "iterparse", "create", "newinstance", "newdocument",
+                              "readfromstring"})
 _TEMPLATE = frozenset({
     "render_template_string", "mark_safe", "markup", "safestring", "htmlstring", "renderstring",
     "render_string", "parseexpression", "from_string"})

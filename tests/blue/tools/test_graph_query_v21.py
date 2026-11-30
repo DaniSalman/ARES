@@ -65,6 +65,7 @@ def test_sinks_lists_the_dangerous_calls_with_their_routes_and_says_it_is_not_a_
     text = out.text
     assert text.startswith("index: python: ast (1/1 files)")
     assert "not findings" in text and "command-exec 1" in text
+    assert "access-check call(s) not listed here" in text and "sink[access-check]" not in text
     assert "app.py:" in text and "sink[command-exec]  subprocess.run  in run_job" in text
     assert "sink[file-path]  open  in do_GET[GET /files/*]  <- routes: GET /files/*" in text
     assert "sink[sql]  db.execute  in save_note  <- routes: " in text
@@ -196,3 +197,71 @@ def test_unguarded_routes_on_a_node_dispatcher(tmp_path: Path) -> None:
     out = q(_tool(tmp_path, {"server.js": JS_SERVER}), kind="unguarded_routes",
             sink="runReport").text
     assert "POST /report" in out and "ANY /one" in out and "GET /status" not in out
+
+
+# --- the other routes of the same handler ---------------------------------------------
+
+
+def test_siblings_lists_the_other_routes_of_the_same_dispatcher_and_what_each_reaches(
+        tmp_path: Path) -> None:
+    out = q(_tool(tmp_path, {"app.py": PY_SERVER}), kind="siblings", route="POST /run")
+    text = out.text
+    assert "other routes served by the same handler (do_POST), and what each reaches" in text
+    notes = next(ln for ln in text.splitlines() if "POST /notes" in ln and "reaches:" in ln)
+    assert "sql:db.execute" in notes and "guards: authn:authenticate, authz:require_admin" in notes
+    assert "GET /health" not in text  # another handler (do_GET)
+    shown = {(d["path"], d["line"]) for d in out.data}
+    assert ("app.py", _line_of(PY_SERVER, 'self.path == "/notes"')) in shown  # a triage target
+
+
+def test_the_round_3_tool_does_not_list_them(tmp_path: Path) -> None:
+    tool = _tool(tmp_path, {"app.py": PY_SERVER}, v21=False)
+    assert "other routes served by" not in q(tool, kind="siblings", route="POST /run").text
+
+
+def test_a_route_with_no_neighbour_adds_nothing(tmp_path: Path) -> None:
+    src = ("class H:\n    def do_GET(self):\n        if self.path == '/only':\n"
+           "            go()\n\n\ndef go():\n    return 1\n")
+    text = q(_tool(tmp_path, {"h.py": src}), kind="siblings", route="GET /only").text
+    assert "other routes served by" not in text and text.endswith("(no rows)")
+
+
+def test_routes_of_a_class_in_one_file_are_listed_when_there_is_no_dispatcher(
+        tmp_path: Path) -> None:
+    from v2fakes import fixture_files
+
+    ctx = graph_ctx(tmp_path, fixture_files("csharp"))
+    cg = CodeGraph(ctx)
+    cg.build()
+    g = cg.graph
+    from ares.blue.tools.code_graph import queries
+
+    by_cls: dict[tuple[str, str], list] = {}  # type: ignore[type-arg]
+    for r in g.of_kind("route"):
+        by_cls.setdefault((r.path, r.cls), []).append(r)
+    route = next(rs[0] for (_p, cls), rs in by_cls.items() if cls and len(rs) > 1)
+    label, rows = queries.colocated_routes(g, route)
+    assert label.startswith("the same class (") and rows
+    assert all(r.route.cls == route.cls and r.route.path == route.path for r in rows)
+    assert route.id not in {r.route.id for r in rows}
+
+
+def test_a_dispatcher_function_as_the_sink_reaches_its_routes(tmp_path: Path) -> None:
+    out = q(_tool(tmp_path, {"app.py": PY_SERVER}), kind="unguarded_routes", sink="do_POST",
+            guard_kinds=["ownership"]).text
+    assert "POST /run" in out and "POST /notes" in out and "GET /health" not in out
+    old = q(_tool(tmp_path / "o", {"app.py": PY_SERVER}, v21=False, dispatch=False),
+            kind="unguarded_routes", sink="do_POST").text
+    assert "(no rows)" in old
+
+
+def _line_of(src: str, text: str) -> int:
+    return next(i for i, ln in enumerate(src.splitlines(), 1) if text in ln)
+
+
+def test_access_checks_are_listed_on_request_only(tmp_path: Path) -> None:
+    tool = _tool(tmp_path, {"app.py": PY_SERVER})
+    only = q(tool, kind="sinks", sink_class="access-check").text
+    assert "sink[access-check]  self.authenticate" in only
+    assert "sink[access-check]  require_admin" in only
+    assert "not listed here" not in only
