@@ -134,8 +134,13 @@ def test_replay_confirms_with_verbose_identity_labels():
     )
     poc = ProofOfConcept(reproduction_vector="x", observed_side_effect="y", replay=plan)
     leaked = {"document": {"id": 2, "body": "CONFIDENTIAL"}}
-    # Both identities fetch the victim's object (the IDOR leak); content matches => holds.
-    assert replay(poc, _TARGET, http_get=lambda path, identity: leaked) is True
+    # Both AUTHENTICATED identities fetch the victim's object (the IDOR leak); an unauthenticated
+    # request (identity is None) is denied, so the resource is protected => a real IDOR holds.
+    denied = {"document": None}
+    assert (
+        replay(poc, _TARGET, http_get=lambda path, identity: leaked if identity else denied)
+        is True
+    )
     # And a confirmed Finding can carry it (the schema validator still holds).
     finding = Finding(
         id="F-X",

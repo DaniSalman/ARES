@@ -17,6 +17,8 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 
 | [ADR-0016](decisions/0016-artex-asset-graph-in-loop.md) | Wire ARTEX's asset graph + anchors + coverage into the live loop (parse-command extraction, discovered-only coverage, swallow errors) | proposed | [ARTEX catalog](research/artex-idea-catalog.md) §1.1/§1.3/§1.4 + [QA audit](research/artex-qa-audit.md) | recon-blind Juice Shop run on Kali populates assets/anchors/coverage (planned) |
 
+| [ADR-0018](decisions/0018-contact-evidence-ladder.md) | Contact-evidence ladder: how the loop earns an anchor — a typed `http_request` tool records exchanges (reached), the confirmer verifies effects (effect-verified), tiers derived from the anchored node kind | proposed | [hybrid-readiness](research/ares-hybrid-readiness.html) §1 | recon-blind Kali run reports non-zero `reached` coverage (planned) |
+
 ## Settled decisions
 
 | ID | Decision | Status |

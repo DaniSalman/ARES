@@ -60,7 +60,10 @@ def _http_get_json(
     import httpx
 
     guard.check(base_url)  # scope-check every request host (defense in depth)
-    headers = {identity.header_name: identity.header_value}
+    # identity is None for the unauthenticated negative-control request (no auth header).
+    headers = (
+        {identity.header_name: identity.header_value} if identity is not None else {}
+    )
     resp = httpx.get(base_url.rstrip("/") + path, headers=headers, timeout=timeout)
     try:
         return resp.json()
@@ -94,7 +97,15 @@ def replay(
 
     victim_obj = _resolve_pointer(victim_body, plan.assertion.compare_pointer)
     attacker_obj = _resolve_pointer(attacker_body, plan.assertion.compare_pointer)
-    return victim_obj is not None and attacker_obj == victim_obj
+    if victim_obj is None or attacker_obj != victim_obj:
+        return False
+    # Negative control (rule out a PUBLIC resource): an UNAUTHENTICATED request must NOT return
+    # the victim's object. If it does, the object is public — the attacker seeing it proves no
+    # broken access control, so refuse to confirm. The protected outcome is what makes it a vuln.
+    anon_obj = _resolve_pointer(
+        getter(plan.assertion.object_path, None), plan.assertion.compare_pointer
+    )
+    return anon_obj != victim_obj
 
 
 def confirm(

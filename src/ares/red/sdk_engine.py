@@ -52,9 +52,10 @@ from ares.findings import (
 )
 from ares.red.confirm import confirm
 from ares.red.engine import AttackTrace, Objective, Step, Target, build_prompt
-from ares.red.graph import Store, UngroundedIntent, build_digest, extract_assets
+from ares.red.graph import Store, UngroundedIntent, build_digest, extract_assets, extract_from_url
 from ares.red.graph.redaction import redact_graph_text
-from ares.red.graph.types import Confidence, EdgeRelation, NodeKind
+from ares.red.graph.types import AssetType, Confidence, EdgeRelation, NodeKind
+from ares.red.http_tool import Exchange, http_exchange
 from ares.red.model import ModelClient
 from ares.scope import ScopeError
 from ares.tooling.runner import GuardedRunner
@@ -393,6 +394,32 @@ class _GraphRecorder:
             self._last_intent_id = intent_id
             self._record_assets(command)
 
+    def conclude_exchange(self, exchange: Exchange) -> None:
+        """Record a request/response exchange as an observed fact ANCHORED to the endpoint it
+        reached (ADR-0018, Tier 2). Unlike a shell probe, a recorded exchange attests contact,
+        so the produced fact is anchored to the endpoint asset (coverage counts it 'reached')."""
+        intent_id = self._pending_intent
+        self._pending_intent = None
+        if intent_id is None:
+            return
+        evidence = _one_line(
+            f"{exchange.method} {exchange.url} -> {exchange.status} {exchange.reason}"
+        )
+        fact_id = self._store.record_fact(
+            self._task_id,
+            confidence=Confidence.OBSERVED,
+            evidence=evidence,
+            produced_by=intent_id,
+        )
+        self._store.set_state(intent_id, "done")
+        self._last_fact_id = fact_id
+        self._last_intent_id = intent_id
+        for reg in extract_from_url(exchange.url, exchange.method, str(exchange.status)) or []:
+            asset_id = self._safe(
+                self._store.upsert_asset, reg.asset_type, reg.attrs, self._task_id
+            )
+            if asset_id is not None and reg.asset_type is AssetType.ENDPOINT:
+                self._safe(self._store.add_anchor, fact_id, asset_id)
 
     def record_probe(self, command: str, observation: str) -> None:
         """Authorize then conclude in one call (tests / any non-split caller)."""
@@ -424,7 +451,50 @@ class _GraphRecorder:
         )
         if self._last_intent_id is not None:
             self._store.add_edge(EdgeRelation.YIELDS, self._last_intent_id, node_id)
+        # Tier 3 (ADR-0018): a CONFIRMED finding anchors the endpoint whose effect was verified.
+        if finding.verdict is Verdict.CONFIRMED and finding.poc and finding.poc.replay:
+            plan = finding.poc.replay
+            base = (plan.base_url or target.base_url).rstrip("/")
+            url = base + plan.assertion.object_path
+            for reg in extract_from_url(url, "GET") or []:
+                asset_id = self._safe(
+                    self._store.upsert_asset, reg.asset_type, reg.attrs, self._task_id
+                )
+                if asset_id is None or reg.asset_type is not AssetType.ENDPOINT:
+                    continue
+                # The confirmer made real exchanges with this endpoint, so record a reached fact
+                # (Tier 2) AND anchor the confirmed finding (Tier 3) — keeping reached ⊇ verified.
+                fact_id = self._record_reached_fact(url)
+                if fact_id is not None:
+                    self._safe(self._store.add_anchor, fact_id, asset_id)
+                self._safe(self._store.add_anchor, node_id, asset_id)
 
+    def _record_reached_fact(self, url: str) -> int | None:
+        """Record an observed fact for an endpoint the confirmer reached (returns None on error)."""
+        try:
+            return self._store.record_fact(
+                self._task_id,
+                confidence=Confidence.OBSERVED,
+                evidence=_one_line(f"confirmer verified cross-identity access at {url}"),
+            )
+        except Exception:
+            return None
+
+
+def _identity_by_label(label: str, identities: list[ReplayIdentity]) -> ReplayIdentity | None:
+    """Resolve a label like 'alice' to a provisioned identity (exact, then tolerant contains).
+
+    Mirrors the confirmer's tolerant lookup so the model can name an identity loosely; the raw
+    credential is attached from the matched identity, never typed by the model.
+    """
+    for ident in identities:
+        if ident.label == label:
+            return ident
+    low = (label or "").lower()
+    for ident in identities:
+        if low and ident.label.lower() in low:
+            return ident
+    return None
 
 
 def _build_tools(
@@ -456,6 +526,37 @@ def _build_tools(
             graph.conclude_probe(command, out)
         return _obs(out)
 
+    @function_tool
+    def http_request(method: str, url: str, identity: str = "") -> str:
+        """Probe an endpoint with a REAL, scope-checked HTTP request as a known identity.
+
+        Use THIS (not curl) to actually reach an endpoint: the request/response exchange is
+        recorded as evidence that the endpoint was reached. ``identity`` is a label such as
+        'alice' or 'bob' — its credential is attached for you, so never type a token. Returns
+        the response status and a bounded body.
+        """
+        label = f"{method.upper()} {url} as {identity or 'anon'}"
+        if graph is not None and not graph.authorize_probe(label):
+            return _obs(
+                "[graph] this probe is not grounded in a verified fact; it was NOT executed."
+            )
+        ident = _identity_by_label(identity, identities) if identity else None
+        try:
+            exchange = http_exchange(method, url, ident)
+        except ScopeError as exc:
+            out = f"REFUSED (out of scope): {exc}"
+            if graph is not None:
+                graph.conclude_probe(label, out)  # Tier-1 refusal path; anchors nothing
+            return _obs(out)
+        except ValueError as exc:  # a forbidden (write) method — RoE §4
+            out = f"REFUSED: {exc}"
+            if graph is not None:
+                graph.conclude_probe(label, out)
+            return _obs(out)
+        if graph is not None:
+            graph.conclude_exchange(exchange)
+        # Redact before the model/trace see it: a server may echo an Authorization header.
+        return _obs(redact_graph_text(exchange.summary()))
 
     @function_tool
     def emit_finding(
@@ -487,7 +588,7 @@ def _build_tools(
             graph.record_finding(collector[-1], red_target)
         return _obs(result)
 
-    return [run_command, emit_finding]
+    return [run_command, http_request, emit_finding]
 
 
 # --- Message-content helpers -------------------------------------------------

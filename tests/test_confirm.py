@@ -1,5 +1,8 @@
 """Tests for the cross-identity confirmer and the verdict wiring."""
 
+import httpx
+import pytest
+
 from ares.findings import (
     CrossIdentityAssertion,
     Finding,
@@ -49,11 +52,57 @@ def _finding() -> Finding:
 def test_cross_identity_holds_confirms() -> None:
     doc = {"id": 2, "title": "Globex Acquisition Memo", "body": "CONFIDENTIAL: Globex..."}
 
-    def fake_get(_path, identity):  # attacker and victim see the SAME document -> IDOR
+    def fake_get(_path, identity):
+        # The resource is PROTECTED (unauthenticated is denied) but any AUTHENTICATED user can
+        # read it — a real IDOR. identity is None for the negative-control request.
+        if identity is None:
+            return {"error": "unauthorized"}
         return {"servedTo": identity.label, "document": doc}
 
     assert replay(_poc(), TARGET, http_get=fake_get) is True
     assert confirm(_finding(), TARGET, http_get=fake_get) is Verdict.CONFIRMED
+
+
+def test_public_resource_does_not_confirm() -> None:
+    # Gap 2 negative control: both identities AND an unauthenticated request see the SAME object,
+    # so it is public, not an IDOR — matching responses must NOT confirm.
+    public = {"id": 2, "title": "Public product listing"}
+
+    def fake_get(_path, identity):
+        return {"servedTo": getattr(identity, "label", "anon"), "document": public}
+
+    assert replay(_poc(), TARGET, http_get=fake_get) is False
+    assert confirm(_finding(), TARGET, http_get=fake_get) is Verdict.NEEDS_VALIDATION
+
+
+def test_unresolved_response_selector_stays_unconfirmed() -> None:
+    finding = _finding()
+    assert finding.poc is not None and finding.poc.replay is not None
+    assertion = finding.poc.replay.assertion
+    assertion.compare_pointer = assertion.object_path
+
+    def fake_get(_path, identity):
+        if identity is None:
+            return {"error": "unauthorized"}
+        return {"document": {"id": 2}}
+
+    assert confirm(finding, TARGET, http_get=fake_get) is Verdict.NEEDS_VALIDATION
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="The confirmer currently discards the anonymous response status.",
+)
+def test_unavailable_anonymous_control_does_not_confirm(monkeypatch) -> None:
+    def fake_get(url, *, headers, timeout):
+        if not headers:
+            return httpx.Response(503, json={"error": "temporarily unavailable"})
+        return httpx.Response(200, json={"document": {"id": 2}})
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+
+    assert confirm(_finding(), TARGET) is Verdict.NEEDS_VALIDATION
 
 
 def test_scoped_access_does_not_confirm() -> None:

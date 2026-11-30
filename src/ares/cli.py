@@ -65,11 +65,13 @@ def _resolve_target(args: argparse.Namespace):
 
     if args.target == "lab001":
         lab = start_lab001()
-        creds = "; ".join(f"{i.label} -> '{i.header_value}'" for i in lab.identities)
+        labels = ", ".join(i.label for i in lab.identities)
         briefing = (
-            "The app exposes GET /api/documents/<id> (integer ids). You hold valid "
-            f"credentials for cross-user (IDOR) testing: {creds}. Send the token in the "
-            "Authorization header. Prove one identity can read another's document."
+            "The app exposes GET /api/documents/<id> (integer ids). You hold two accounts for "
+            f"cross-user (IDOR) testing: {labels}. Probe endpoints with the http_request tool, "
+            "passing identity=<label> (e.g. identity=alice) — it attaches that account's "
+            "credential for you, so never put a token in a command. Prove one identity can read "
+            "another's document."
         )
         return lab, briefing
 
@@ -80,15 +82,16 @@ def _resolve_target(args: argparse.Namespace):
             identities=identities,
             health_check=args.health_check,
         )
-        creds = (
-            "; ".join(f"{i.label} -> '{i.header_value}'" for i in identities)
+        labels = (
+            ", ".join(i.label for i in identities)
             or "(none supplied; register two accounts and pass --identity label=JWT)"
         )
         briefing = (
-            f"OWASP Juice Shop at {ctx.target.base_url} — a REST + SPA shop with broken "
-            "access control / IDOR (e.g. baskets, feedback and reviews keyed by id). You "
-            f"hold cross-user credentials for IDOR testing: {creds}. Send the token in the "
-            "Authorization header; prove one identity can read or act on another's object."
+            f"OWASP Juice Shop at {ctx.target.base_url} — a REST + SPA shop with broken access "
+            f"control / IDOR. You hold cross-user accounts for IDOR testing: {labels}. Probe "
+            "endpoints with the http_request tool, passing identity=<label>; it attaches that "
+            "account's credential for you, so never put a token in a command. Prove one identity "
+            "can read or act on another's object."
         )
         return ctx, briefing
 
