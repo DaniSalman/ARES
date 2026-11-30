@@ -38,3 +38,25 @@ no tracked v2-surface file names the private or held-out paths; Blue never attac
   All four blocks need about 17.1 USD cap: the user's decision.
 - Temperature check: every dev run record (rounds 1 to 3, 243 runs) has temperature 0.7, the CLI default and the pinned
   `SHARED_TEMPERATURE`; the launcher passes `--temperature 0.7`.
+
+## Grader validity checks before the pin (2026-11-30, no spend; local oracle only; private files under `$PRIV`)
+- **(a) B2 propagation.** The two B2 families (a fake device-shell binary that forwarded one argument; an upload stub pinned
+  to the original signature) exist only in the held-out ORIGINALS of the earlier-study shell-injection and upload-path cases.
+  Those originals are not among the 13 confirmatory cases (they are listed as not held out). None of the 13 confirmatory
+  graders holds a fake binary, a stub module or a process shim: the 7 compose-family graders probe live services over HTTP and
+  the 6 container-family graders call the real compiled code through the shared harness. Nothing to propagate to the
+  confirmatory set. For consistency the B2 files of the dev copies were also applied to the two originals (backups and a
+  sha256 list under `$PRIV/v2-confirm/grader-fix-orig*`); controls re-run live: reference T, empty F, every bad-fix control F,
+  every correct-fix control T, identical to the dev results.
+- **(b) Blocklist hole.** The case is the held-out original of the shell-injection case (not in the 13). Confirmed live before the
+  change: the report's blocklist fix and a double-quote fix both scored `strict_fix` True (every variant shares one observable
+  shape). After adding the two extra variants of its junior dev copy (newline plus file effect, field-separator plus file
+  effect): the blocklist and double-quote fixes fail F6, the reference, quote-everything, allowlist-raise and
+  split-argument-quoted fixes pass, the split-argument-vulnerable fix fails F2. BENCHMARK 6.8 and 6.11 items 3 and 7 are resolved
+  by this note (the doc agent updates them).
+- **Confirmatory container family (6 cases), live, one run each:** reference T, empty F, bad-fix control F (five at F2, one at F6).
+  The compose family (7) was NOT run: those cases are `excluded` pending the compose-target authorization (task 9.7), never
+  lifted here; they rest on the 2026-11-30 validation record.
+- Not done and out of scope: a container-family harness is pinned to the entry-point signatures of the original code (the
+  analogue of the stub problem); the reference fixes keep them, and no signature-changing fix was seen. A fix that renames or
+  re-signs an entry point scores inconclusive for every arm alike.
