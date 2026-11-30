@@ -50,9 +50,6 @@ def _not_yet(name: str, iteration: str):
 
 def _cmd_eval_blue(args: argparse.Namespace) -> int:
     """``ares eval blue``: run the Blue evaluation, or ``--recompute`` a report offline."""
-    from ares.eval.blue import cases as blue_cases
-    from ares.eval.blue import report
-    from ares.eval.blue.metrics import MixedConfigError
     from ares.tooling.runner import GuardedRunner
 
     out = Path(args.out)
@@ -64,32 +61,167 @@ def _cmd_eval_blue(args: argparse.Namespace) -> int:
 
         freeze = freeze_checker(args.freeze_tag, runner)
     if args.recompute:
-        case_map = {}
-        registry = None
-        try:
-            if manifest.is_file():
-                public = blue_cases.load_manifest(manifest).cases
-                case_map = {c.id: c for c in public}
-                registry = blue_cases.case_registry(public)
-                if args.private_manifest:  # held-out private cases, by opaque id
-                    priv = Path(args.private_manifest).expanduser()
-                    case_map |= {c.id: c for c in blue_cases.load_private_manifest(
-                        priv, repo_root=priv.parent, public=public).cases}
-        except blue_cases.ManifestError as exc:
-            print(f"ares eval blue --recompute: refused: {exc}", file=sys.stderr)
-            return 2
-        try:
-            paths = report.recompute(Path(args.recompute), out, cases=case_map,
-                                     registry=registry,
-                                     descends_from_freeze=freeze,
-                                     spend_cap_usd=_max_spend(args.max_spend_usd),
-                                     spend_ledger=_spend_ledger(args.spend_ledger))
-        except (report.RecomputeRefusedError, MixedConfigError, ValueError) as exc:
-            print(f"ares eval blue --recompute: refused: {exc}", file=sys.stderr)
-            return 2
-        print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
-        return 0
+        return _recompute(args, manifest, out, Path(args.recompute), freeze)
+    if args.jobs != 1 or args.shard:
+        return _run_jobs(args, manifest, out, freeze)
     return _run_blue(args, manifest, out, runner, freeze)
+
+
+def _recompute(args: argparse.Namespace, manifest: Path, out: Path, runs: Path,
+               freeze: Callable[[str], bool] | None) -> int:
+    """``ares eval blue --recompute``: the summary from ``runs`` alone (also the last step of a
+    ``--jobs`` run, over the merged ``runs.jsonl``)."""
+    from ares.eval.blue import cases as blue_cases
+    from ares.eval.blue import report
+    from ares.eval.blue.metrics import MixedConfigError
+
+    case_map = {}
+    registry = None
+    try:
+        if manifest.is_file():
+            public = blue_cases.load_manifest(manifest).cases
+            case_map = {c.id: c for c in public}
+            registry = blue_cases.case_registry(public)
+            if args.private_manifest:  # held-out private cases, by opaque id
+                priv = Path(args.private_manifest).expanduser()
+                case_map |= {c.id: c for c in blue_cases.load_private_manifest(
+                    priv, repo_root=priv.parent, public=public).cases}
+    except blue_cases.ManifestError as exc:
+        print(f"ares eval blue --recompute: refused: {exc}", file=sys.stderr)
+        return 2
+    try:
+        paths = report.recompute(runs, out, cases=case_map, registry=registry,
+                                 descends_from_freeze=freeze,
+                                 spend_cap_usd=_max_spend(args.max_spend_usd),
+                                 spend_ledger=_spend_ledger(args.spend_ledger))
+    except (report.RecomputeRefusedError, MixedConfigError, ValueError) as exc:
+        print(f"ares eval blue --recompute: refused: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps({k: str(v) for k, v in paths.items()}, indent=2))
+    return 0
+
+
+def _shard_main(namespace: dict[str, Any], log: str) -> None:
+    """The entry of one ``--jobs`` child process (``multiprocessing`` ``spawn``): the same
+    ``ares eval blue`` run, over its own ``--out`` and its own cells, with its output in a log
+    file. Exits with the run's return code."""
+    import contextlib
+
+    args = argparse.Namespace(**namespace)
+    with Path(log).open("a", encoding="utf-8") as fh, contextlib.redirect_stdout(fh), \
+            contextlib.redirect_stderr(fh):
+        try:
+            rc = _cmd_eval_blue(args)
+        except SystemExit as exc:
+            rc = exc.code if isinstance(exc.code, int) else 1
+        except BaseException as exc:  # noqa: BLE001 - the parent reads the exit code and the log
+            print(f"shard failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            rc = 1
+    raise SystemExit(rc)
+
+
+def _spawn_shards(namespaces: list[dict[str, Any]], logs: list[Path]) -> list[int]:
+    """Run each shard in its own process and wait for all; their exit codes."""
+    import multiprocessing as mp
+
+    import ares.cli as cli_module  # by its package name, so a child can import the target
+
+    ctx = mp.get_context("spawn")  # a fresh interpreter each: no shared state, no fork of a lock
+    procs = [ctx.Process(target=cli_module._shard_main, args=(ns, str(lg)),
+                         name=f"ares-shard-{i}")
+             for i, (ns, lg) in enumerate(zip(namespaces, logs, strict=True))]
+    try:
+        for p in procs:
+            p.start()
+        for p in procs:
+            p.join()
+    except BaseException:  # Ctrl-C: do not leave children running (their reservations stay
+        for p in procs:  # charged at the worst case, which is the fail-safe direction)
+            if p.is_alive():
+                p.terminate()
+        for p in procs:
+            p.join(10)
+        raise
+    return [p.exitcode if p.exitcode is not None else 1 for p in procs]
+
+
+def _shard_stopped(shard_out: Path) -> str | None:
+    """Why a shard stopped early (its summary's ``stopped``: the spend cap, an abort), if it did."""
+    try:
+        return json.loads((shard_out / "summary.json").read_text(encoding="utf-8")).get("stopped")
+    except (OSError, ValueError):
+        return None
+
+
+def _run_jobs(args: argparse.Namespace, manifest: Path, out: Path,
+              freeze: Callable[[str], bool] | None,
+              spawn: Callable[[list[dict[str, Any]], list[Path]], list[int]] | None = None) -> int:
+    """``ares eval blue --jobs N``: N process shards over one shared spend ledger, then one merged
+    ``--out`` (see :mod:`ares.eval.blue.shards` for why processes and what is shared)."""
+    from ares.eval.blue import shards
+
+    if args.shard:  # a shard child: run the cells it owns, sequentially
+        try:
+            k, n = shards.parse_shard(args.shard)
+        except shards.ShardError as exc:
+            print(f"ABORTED: {exc}", file=sys.stderr)
+            return 2
+        if args.jobs != 1:
+            print("ABORTED: --shard is what --jobs gives each of its processes; do not combine "
+                  "them", file=sys.stderr)
+            return 2
+        from ares.tooling.runner import GuardedRunner
+
+        args.shard_spec = (k, n)
+        return _run_blue(args, manifest, out, GuardedRunner(), freeze)
+    n = args.jobs
+    if not 2 <= n <= shards.MAX_JOBS:
+        print(f"ABORTED: --jobs must be between 1 and {shards.MAX_JOBS}, got {n}", file=sys.stderr)
+        return 2
+    if not args.split:
+        print("ABORTED: --split dev|test is required for a run", file=sys.stderr)
+        return 2
+    problems = shards.layout_problems(out, n)
+    try:  # the checks every shard would make, before any process starts
+        for d in shards.shard_dirs(out, n):
+            _require_ledger_outside_work_root(_spend_ledger(args.spend_ledger), d / "work")
+        _blue_configs(args.blue_config)
+        _require_spend_cap(_model_name(args.model), _budget(args), _max_spend(args.max_spend_usd),
+                           args.allow_unpriced)
+    except ValueError as exc:
+        problems.append(str(exc))
+    if problems:
+        print("ABORTED: " + "; ".join(problems), file=sys.stderr)
+        return 2
+    dirs = shards.shard_dirs(out, n)
+    base = {k: v for k, v in vars(args).items() if k != "func"}
+    namespaces, logs = [], []
+    for k, d in enumerate(dirs):
+        d.mkdir(parents=True, exist_ok=True)
+        namespaces.append({**base, "jobs": 1, "shard": f"{k}/{n}", "out": str(d)})
+        logs.append(d / "shard.log")
+    codes = (spawn or _spawn_shards)(namespaces, logs)
+    summary = {"jobs": n, "shards": [
+        {"dir": str(d), "exit_code": c, "log": str(lg), "stopped": _shard_stopped(d)}
+        for d, c, lg in zip(dirs, codes, logs, strict=True)]}
+    try:
+        merged = shards.merge_shards(out, dirs)
+    except shards.ShardError as exc:
+        print(f"ABORTED: shard merge refused: {exc}", file=sys.stderr)
+        return 2
+    (out / shards.JOBS_FILE).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    bad = [c for c in codes if c != 0]
+    for sh in summary["shards"]:
+        if sh["stopped"]:
+            print(f"shard {sh['dir']}: {sh['stopped']}", file=sys.stderr)
+    if bad:
+        print(f"{len(bad)} of {n} shard(s) did not finish cleanly (exit codes {codes}); see "
+              f"{out / shards.JOBS_FILE} and the shard.log files. The merged --out holds the runs "
+              "of every shard that scored them.", file=sys.stderr)
+    if not merged.read_text(encoding="utf-8").strip():
+        return max(bad) if bad else 0
+    rc = _recompute(args, manifest, out, merged, freeze)
+    return rc if rc != 0 else (max(bad) if bad else 0)
 
 
 def _head_commit(runner: GuardedRunner) -> str:
@@ -393,6 +525,7 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         spend_ledger=_spend_ledger(args.spend_ledger),
         runstats=runstats,
         rotate_arms=args.rotate_arms,
+        shard=getattr(args, "shard_spec", None),
     )
     from ares.eval.blue.arms import ArmContext
     from ares.eval.blue.compose import is_compose_case
@@ -405,6 +538,10 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
               "kind in its own invocation (--cases)", file=sys.stderr)
         return 2
     if kinds == {True}:
+        if cfg.shard is not None:
+            print("ABORTED: compose cases do not run with --jobs (their project names and host "
+                  "ports are shared between processes); run them in one process", file=sys.stderr)
+            return 2
         return _run_blue_compose(args, cases, cfg, out, runner, freeze, blue_configs,
                                  repo_root)
 
@@ -556,6 +693,18 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--rotate-arms", action="store_true",
                     help="v2 study: within each (case, repetition) cell run the arms in a rotation "
                          "of --arms by the cell index (interleaving, design 2.5).")
+    eb.add_argument("--jobs", type=int, default=1, metavar="N",
+                    help="Run N shard processes in parallel (2 to 4): each owns the cells "
+                         "(case, exposure, repetition) with index = K mod N, with its own --out "
+                         "directory (<out>/shards/), oracle container and sandboxes, over ONE "
+                         "shared spend ledger (a reservation is admitted only if settled + all "
+                         "outstanding reservations + its worst case <= the cap). The shards' "
+                         "runs are merged into --out and the summary recomputed. Not for compose "
+                         "cases. Default 1: the sequential run.")
+    eb.add_argument("--shard", default=None, metavar="K/N",
+                    help="What --jobs gives each of its processes: run only the cells with index "
+                         "= K mod N (use --jobs, not this, unless you merge the --out "
+                         "directories yourself).")
     eb.add_argument("--sandbox-image", default="ares-blue-sandbox:py3.12-node24",
                     help="The sandbox image (build: python -m ares.eval.blue.container build).")
     eb.add_argument("--compose-base-pins", default="eval-out/compose-base-pins.json",

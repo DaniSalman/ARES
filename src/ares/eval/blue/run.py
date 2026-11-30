@@ -25,6 +25,11 @@ only complete cells: a (case, exposure, repetition) with a run of every arm.
 A run the executor does not score (scope refusal or an infrastructure error)
 aborts the evaluation rather than silently dropping data.
 
+Parallel runs (``ares eval blue --jobs N``) are N processes of this loop, each running only the
+cells ``index % N == K`` (``RunConfig.shard``) over its own ``--out``, oracle container and
+sandboxes, and all of them reserving on ONE spend ledger under its file lock
+(:mod:`ares.eval.blue.shards`). Nothing in this loop is shared between threads.
+
 Per-run evaluator rules (the same for every arm, baseline included):
 
 - every sandbox an arm starts through ``sandbox_for`` is wrapped so the
@@ -100,6 +105,7 @@ from ares.eval.blue.report import (
 )
 from ares.eval.blue.sandbox import EgressSelfTest, Sandbox, sandbox_counts
 from ares.eval.blue.selfcheck import validate_cases
+from ares.eval.blue.shards import in_shard, validate_shard
 from ares.eval.blue.trace import NormalizedTrace
 from ares.eval.blue.v2_order import rotated
 from ares.eval.blue.v2_runstats import RUNSTATS_FILE, RunStatsConfig, RunStatsRecorder
@@ -155,6 +161,10 @@ class RunConfig:
     # arms run in a ROTATION of ``arms`` by the cell index (ares.eval.blue.v2_order). False (the
     # default, and every earlier study): the listed order in every cell.
     rotate_arms: bool = False
+    # ``--jobs`` (ares.eval.blue.shards): this process owns only the (case, exposure, repetition)
+    # cells whose global index is ``K`` modulo ``N`` (``shard=(K, N)``); every arm of an owned cell
+    # runs here, so a cell is never split. None: every cell (the sequential run).
+    shard: tuple[int, int] | None = None
 
 
 RETRY_BACKOFF_S = (30.0, 120.0)  # infrastructure model errors: retried twice
@@ -382,6 +392,7 @@ def run_eval(
     current: CurrentTask | None = None,
 ) -> dict[str, Path]:
     """Run the evaluation and write the report; see the module docstring."""
+    validate_shard(cfg.shard)
     case_list = list(cases)
     pre_budget = cfg.budget if "retest" in cfg.tools else \
         cfg.budget.model_copy(update={"max_retest_calls": 0})
@@ -550,8 +561,9 @@ def run_eval(
             for exposure in exposures:
                 for rep in range(cfg.repetitions):
                     order = rotated(arms, cell) if cfg.rotate_arms else arms
+                    owned = in_shard(cell, cfg.shard)  # the index is global: a rotation is too
                     cell += 1
-                    for arm in order:
+                    for arm in order if owned else ():
                         run_id = cell_run_id(identities[arm.name] or arm.name, bhash,
                                              case.id, exposure, rep)
                         if run_id not in done:  # resume: a run already in --out

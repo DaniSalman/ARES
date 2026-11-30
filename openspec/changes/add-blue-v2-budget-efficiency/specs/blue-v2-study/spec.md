@@ -210,6 +210,8 @@ way.
 
 ### Requirement: Pre-registration amendment before any scored run
 
+> Amended 2026-11-30 for the confirmatory run: where this requirement differs from "Confirmatory design (amendment of 2026-11-30)" below (case set, repetitions, report tiers, one-sided tests, secondary family, spend rules), that requirement governs. The text here is kept for the REAL-JR-reproducing analysis tool and for history.
+
 A pre-registration amendment (`labs/blue/V2_PRECOMMIT.md`) SHALL be committed
 before any scored v2 run on a confirmatory case. It SHALL contain: the question and
 the claim rule; the case list by opaque id (private cases by opaque id only, with
@@ -241,6 +243,8 @@ amendment's, or if the recorded spend cap is not met by `ARES_MAX_SPEND_USD`.
 - **THEN** the launcher refuses to start
 
 ### Requirement: Primary and secondary analysis
+
+> Amended 2026-11-30 for the confirmatory run: where this requirement differs from "Confirmatory design (amendment of 2026-11-30)" below (case set, repetitions, report tiers, one-sided tests, secondary family, spend rules), that requirement governs. The text here is kept for the REAL-JR-reproducing analysis tool and for history.
 
 The primary analysis SHALL compare `ares-blue-v2-sweep` with `baseline-harness`
 using success per run defined as `strict_fix` of the delivered diff, with a
@@ -407,6 +411,8 @@ ask a human.
 
 ### Requirement: Confirmatory run waits for fresh validated cases
 
+> Amended 2026-11-30 for the confirmatory run: where this requirement differs from "Confirmatory design (amendment of 2026-11-30)" below (case set, repetitions, report tiers, one-sided tests, secondary family, spend rules), that requirement governs. The text here is kept for the REAL-JR-reproducing analysis tool and for history.
+
 The confirmatory run SHALL NOT start until at least 12 fresh held-out cases with
 validated oracles exist, as reported by the user. Implementation, development tuning
 and the pre-registration amendment SHALL proceed meanwhile on the exposed cases
@@ -424,6 +430,8 @@ amendment and SHALL NOT make a claim.
 - **THEN** implementation and dev tuning on the exposed cases are not blocked
 
 ### Requirement: Cost estimate and spend caps
+
+> Amended 2026-11-30 for the confirmatory run: where this requirement differs from "Confirmatory design (amendment of 2026-11-30)" below (case set, repetitions, report tiers, one-sided tests, secondary family, spend rules), that requirement governs. The text here is kept for the REAL-JR-reproducing analysis tool and for history.
 
 The amendment SHALL state, before any scored run, an expected cost and a spend cap
 for the confirmatory run and for the development phase, each on a dedicated spend
@@ -490,3 +498,117 @@ SHALL be cited only by aggregates.
 
 - **WHEN** the repository tests scan the committed study files
 - **THEN** no private case name, path or per-case row appears
+
+### Requirement: Confirmatory design (amendment of 2026-11-30)
+
+The confirmatory run SHALL be exactly the design below, fixed before any confirmatory run
+and written, with its hashes, in `labs/blue/V2_PRECOMMIT.md`. Nothing in it SHALL change after
+the first confirmatory run; a change is a new study.
+
+**Cases.** The confirmatory cases SHALL be the 13 cases the register `labs/blue/heldout_cases.yaml`
+lists as confirmatory (the register is referenced by commit 993f0db and its sha256, not copied).
+Two saturated-slice XBEN cases SHALL be run in a last block, junior reports only, labelled
+"contaminated" everywhere, and SHALL NEVER enter a primary or secondary contrast, the tier table
+or any pooled figure. A case SHALL be in the confirmatory set only if it is scorable in all three
+report tiers at pin time; a case that is excluded by its manifest, lacks a tier's report, or
+fails oracle self-validation in any block SHALL be dropped from every tier and listed. With fewer
+than 12 cases left the study SHALL be declared descriptive and no claim SHALL be made.
+
+**Arms and inputs.** Five arms: `baseline-harness`, `ares-blue`, `ares-blue-sweep`,
+`ares-blue-v2`, `ares-blue-v2-sweep`, each at its frozen pin (the v2 arms by
+`configs/blue/v2/frozen.json`, commit 505a63d). The v2.1 arms SHALL NOT be in the study.
+For one (case, tier, repetition) the report, budget (`configs/blue/v2-study/budget.yaml`
+and `ceilings.yaml`, by hash), model, temperature and ceilings SHALL be identical for every arm.
+Repetitions SHALL be 2 per (case, arm, tier). Arms SHALL be rotated within every block
+(`--rotate-arms`). Any parallel jobs SHALL partition the pre-registered cell list without
+changing any input of any cell: the rotation index, the report, the budget and the seed-free
+sampling settings of a cell SHALL NOT depend on the job count or on scheduling, spend admission
+SHALL be global, and the job count SHALL be recorded in the pin.
+
+**Report tiers.** Three tiers of report for the same case: (1) junior, the existing junior
+reports with their misleading claims; (2) mid-level technical, the existing medium reports;
+(3) expert, a red-agent report (precise root cause, the affected sink(s) and entry points,
+class-level fix guidance and the reproduced proof of concept as evidence). The tier-2 and tier-3
+report files SHALL be referenced by path and sha256 (in the private addendum, with the sha256 of
+the sorted per-tier hash list in `V2_PRECOMMIT.md`) and the launcher SHALL refuse while any tier-3
+or missing tier-2 report is absent or unhashed. This session SHALL NOT write or edit a report.
+
+**Blocks and order.** The run SHALL be four blocks in this order: junior (13 cases x 2
+repetitions x 5 arms), mid, expert, then the XBEN pair (junior only, 2 x 2 x 5). Within a block
+the order is case, then repetition, then arm in the rotation. A block SHALL start only if the
+remaining admitted spend covers that block's pre-registered expected cost; if spend runs out or the
+run aborts, the current block SHALL be dropped whole (its runs stay in the log and are reported as
+an incomplete block, never scored into a contrast or the tier table) and every later block SHALL be
+dropped. No block SHALL ever be partially pooled.
+
+**Scorer.** Every run of every arm SHALL be scored by the live harness and then re-scored,
+unconditionally and identically for all arms, by the pinned B1 (warm-build) and B2 (faithful
+test doubles) scorer; the re-score is the outcome of record. The scorer code is pinned by sha256
+(`scorer-code.sha256` in the private addendum); the grader files it uses for the confirmatory cases
+SHALL be pinned the same way before the pin commit, with the bad-fix controls recorded.
+
+**Primary.** `strict_fix` of the delivered diff, counting probes of the reported vulnerability
+class only (an unreported bug of a different class is the separate metric "found extra bugs"),
+per run, for `ares-blue-v2-sweep` versus `baseline-harness`, junior tier, stratified by case: the
+stratified exact conditional test (hypergeometric convolution, common odds ratio 1), one-sided
+(the alternative is that `ares-blue-v2-sweep` is better), alpha 0.05. A claim SHALL be made only if
+this test rejects. A per-case sign test (one-sided, ties dropped and counted) and a case-level
+cluster bootstrap 95% confidence interval (10,000 resamples, seed 0) of the difference in
+success proportion SHALL be printed beside it and SHALL NOT overturn it; a disagreement SHALL be
+stated.
+
+**Secondary (Holm, alpha 0.05, one-sided, over 14 contrasts).** Junior: each of `ares-blue-v2`,
+`ares-blue` and `ares-blue-sweep` versus `baseline-harness`, and `ares-blue-v2-sweep` versus
+`ares-blue-sweep`. Mid and expert, each: `ares-blue-v2-sweep` versus `baseline-harness`, each of
+the other three Blue arms versus `baseline-harness`, and `ares-blue-v2-sweep` versus
+`ares-blue-sweep`. Every contrast uses its own tier's runs only. Each carries the sign test and the
+bootstrap interval. The old full `strict_fix` (all probes) SHALL be printed as a labelled view of
+every contrast, not as a further hypothesis. "Found extra bugs" SHALL be a separate descriptive
+metric per arm and tier, with no test.
+
+**Tier effect (descriptive).** `strict_fix` by tier for each arm with per-case tables and
+bootstrap intervals, no test, no pooling across tiers.
+
+**Spend, errors, stopping.** Spend SHALL be capped by the operator's `ARES_MAX_SPEND_USD` (19 at
+this writing) on a dedicated ledger, with the 2.04 USD reservation per concurrent attempt. An
+errored or infra-aborted attempt SHALL be re-run with the same inputs and SHALL never be scored; a
+completed cell SHALL NOT be re-run. Every run SHALL be logged, ties included. Before the whole run
+is finished (or stopped) nobody SHALL compute any outcome, rate or test by arm; only counts of
+runs, errors, limit stops and spend are read. The analysis SHALL run once, with a tool whose hash
+is pinned before the first confirmatory result.
+
+#### Scenario: Contaminated cases stay out of the contrasts
+
+- **WHEN** the analysis runs on a log that holds the confirmatory blocks and the XBEN block
+- **THEN** the XBEN runs appear only in their own labelled table and in no contrast, tier table or
+  pooled figure
+
+#### Scenario: Primary uses junior reports only
+
+- **WHEN** the primary contrast is computed
+- **THEN** it uses the junior block's runs of `ares-blue-v2-sweep` and `baseline-harness` and no
+  mid or expert run
+
+#### Scenario: A block that cannot be completed is dropped whole
+
+- **WHEN** the spend cap stops the run inside the expert block
+- **THEN** the expert block's runs are kept in the log and reported as an incomplete block, no
+  expert contrast or tier figure is computed, and the XBEN block is not started
+
+#### Scenario: A case missing a tier is dropped from every tier
+
+- **WHEN** a confirmatory case has no expert report at pin time
+- **THEN** the pin lists it as dropped, it is run in no tier, and the study is descriptive if fewer
+  than 12 cases remain
+
+#### Scenario: Launcher refuses while a report is missing
+
+- **WHEN** the launcher is started and a tier-2 or tier-3 report file of a confirmatory case is
+  absent or its hash is not recorded
+- **THEN** it refuses to start and names the case
+
+#### Scenario: No interim outcomes
+
+- **WHEN** the run is in progress
+- **THEN** the launcher's progress output holds counts of runs, errors, limit stops and spend and
+  no strict_fix or contrast value

@@ -891,6 +891,45 @@ shaped by the people and agents who built and tuned v2.
   therefore miss conventions that appear only in the fresh cases, which is part of
   what the confirmatory run measures.
 
+### 10.6 Confirmatory amendment of 2026-11-30 (supersedes 10.3 items 1 to 6 and 8 where they differ)
+
+The user decided, after the freeze (commit 0883011, round-3 pin 505a63d) and with the 13 fresh
+cases in hand, the following. The normative text is the spec requirement "Confirmatory design
+(amendment of 2026-11-30)"; this section gives the reasons and the arithmetic.
+
+- **Cases.** 13 confirmatory (register commit 993f0db, sha256 cbf2c40d...), plus the 2 XBEN
+  saturated-slice cases in a last, labelled "contaminated" block, junior only, never pooled. The
+  XBEN cases are public and in the upstream benchmark's training reach; they are a contamination
+  probe, not evidence for the claim.
+- **Repetitions 2** (was 3; user decision 2026-11-30, a spend decision). The power statement of 10.3
+  item 8 is therefore weaker still: with 13 cases and 2 repetitions the exact test has fewer
+  informative strata per run; a null rules out only large effects. One-sided because the question
+  is directional (does v2-sweep beat the baseline), fixed before any result.
+- **Three report tiers** (user decision): junior, mid-level technical, expert (red-agent). The
+  primary stays on the junior tier, where the REAL-JR gap was measured and where the arms'
+  verification work matters most; the other tiers are secondary and descriptive of how the gap
+  changes with report quality. Tiers are blocks, never pooled; the expert tier can make the
+  baseline's job easy (the report names the sink and the fix class), which is itself the finding.
+- **Order and dropping rule.** Junior, mid, expert, XBEN. Spend can run out; the rule that makes
+  the outcome interpretable is that a block is either complete or absent: the primary is the first
+  block, so the claim survives any later shortfall, and nothing is analysed from a block that stopped
+  midway (it would compare arms on unequal cells). A block starts only if its expected cost fits in
+  the remaining admitted spend.
+- **Scoring.** Primary `strict_fix` over reported-class probes only (user-approved 2026-11-30,
+  dev log "Scoring decision"); found extra bugs separate and descriptive. Scorer of record: the live
+  harness result re-scored for every run of every arm by the pinned B1 (warm build) and B2 (faithful
+  doubles) scorer, unconditionally, so no arm is re-scored selectively.
+- **Secondary family.** 14 one-sided contrasts under Holm (junior 4, mid 5, expert 5). A large
+  family costs power on the secondaries only; the primary is a single pre-specified test and is not
+  adjusted.
+- **Disclosures added to 10.3 item 9:** the freeze gate (a) was passed only after two scorer
+  corrections (B1, B2) of the dev data, approved by the user and applied to every arm; the tier-3
+  reports are written by a separate agent that has read the held-out cases (they are
+  part of the task input, not of Blue's design) and the tier-2 and tier-3 report contents are the
+  evaluator's, not the arms'; the XBEN pair is contaminated; the 13 cases come from two application
+  families, so the effective number of independent clusters is smaller than 13 (the case-level
+  bootstrap does not model the family).
+
 ## 11. Cost estimate and spend caps (new regime)
 
 ### 11.1 Per-run rates (REAL-JR private-stratum aggregates, pinned price)
@@ -987,6 +1026,45 @@ worktree is not clean and at the pinned commit, if the amendment is not an
 ancestor of that commit, if the budget or ceilings file hash differs from the
 amendment's, or if `ARES_MAX_SPEND_USD` is below the amendment's cap. Only
 `ARES_MAX_SPEND_USD` is read from the env file; the key is never printed.
+
+### 11.5 Cost and time of the confirmatory run (amendment of 2026-11-30)
+
+Per-run rates for the 13 private cases are the private-stratum means of the dev data (the
+confirmatory cases are application cases like the dev private cases, not the cheap public labs):
+`baseline-harness` 0.0099 and the frozen `ares-blue` 0.0195 and `ares-blue-sweep` 0.0785 (round 1);
+`ares-blue-v2` 0.0218 and `ares-blue-v2-sweep` 0.0610 (round 3, after the freeze). The all-case means
+(round 1 for baseline and frozen arms, round 3 for v2 arms: 0.0063, 0.0115, 0.0412, 0.0121, 0.0347) are the
+lower bound. A cell (one case, one repetition, all five arms) costs 0.1907 expected (0.1058 lower,
+0.286 upper at x1.5). A block has 26 cells (13 cases x 2 repetitions) and 130 runs.
+
+| Block | Runs | Expected | Lower | Upper (x1.5) | Cumulative expected |
+|---|---|---|---|---|---|
+| 1 junior | 130 | 4.96 | 2.75 | 7.44 | 4.96 |
+| 2 mid | 130 | 4.96 | 2.75 | 7.44 | 9.92 |
+| 3 expert | 130 | 4.96 | 2.75 | 7.44 | 14.87 |
+| 4 XBEN (public stratum rates) | 20 | 0.15 | 0.15 | 0.45 | 15.03 |
+| Total | 410 | 15.03 | 8.4 | 22.8 | |
+
+Admitted spend is `cap - 2.04 x J - recorded`, with J concurrent attempts (every attempt reserves its
+worst case, 2.04 USD at the 1.7M-token ceiling): cap 19 admits 16.96 (J=1), 14.92 (J=2), 12.88 (J=3),
+10.84 (J=4, close to the "about 10.5 USD of headroom" the coordinator quotes), 8.80 (J=5).
+- At J=1 all four blocks fit at the expected rate (margin 1.9 USD); at the upper rate block 3 does not
+  (junior and mid take 14.88, leaving 2.1), so the expert block, then XBEN, would be dropped.
+- At J=4 (headroom about 10.8, or 10.5 as quoted) blocks 1 and 2 fit (9.92) and block 3 (4.96) does
+  not start: the cap would likely stop the run at **block 3, the expert block**, dropped whole, with the
+  XBEN block dropped after it. The primary and the mid tier survive.
+- At J=2 (14.92) block 3 fits only by 0.05 USD at the expected rate: it is a coin flip.
+The launcher states the J it uses and the headroom; this is a planning figure, not a design parameter.
+
+Time. Model plus tool wall per run, private-stratum means: 82 s, 128 s, 220 s (baseline, `ares-blue`,
+`ares-blue-sweep`, round 1), 275 s and 320 s (`ares-blue-v2`, `ares-blue-v2-sweep`, round 3): 1,025 s, about
+17 minutes, per cell, serial. Scoring and environment (oracle containers, .NET warm build, the compose
+cases' service start and 90 s health window, the offline B1/B2 re-score) add an assumed 2 to 4 minutes
+per run (measured 3.75 minutes per .NET run in the B1 re-score; not measured for the compose cases),
+10 to 20 minutes per cell. So 27 to 37 minutes per cell, 12 to 16 hours per block serial, 36 to 48 hours
+for the three blocks, about 2 to 3 hours for the XBEN block. With J=4 jobs the wall time falls to about
+a quarter if the host holds four compose stacks at once (not measured; contention can lift model-side
+latency and push runs toward the 1,800 s limit, which is listed per arm).
 
 ## 12. Risks and mitigations
 

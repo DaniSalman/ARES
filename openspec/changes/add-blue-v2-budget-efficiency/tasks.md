@@ -385,10 +385,40 @@
       record it in an "amendment run pin" section (a follow-up commit touching only
       that file), and verify with `v2_preflight.py` (no model).
 
+## 9b. Pre-registration amendment of 2026-11-30 (three report tiers; user decisions)
+
+- [x] 9.3 Amend the specs, design (10.6, 11.5) and `labs/blue/V2_PRECOMMIT.md`: 13 cases + XBEN pair,
+      five frozen arms, 2 repetitions, three tiers in blocks, one-sided primary, 14-contrast Holm
+      family, block-dropping rule, scorer pin, cost and time. `openspec validate --all` clean.
+- [x] 9.4 Build the confirmatory manifests (private, outside the repository):
+      `build_manifests.py` and `validate_manifests.py` in the private evaluation store. The junior and
+      mid manifests build for 12 of 13 cases (one case has neither report); the expert manifest is not
+      built (no tier-3 report exists yet). The `excluded` flags are copied, never lifted.
+- [ ] 9.5 **(check)** Tier-1 and tier-2 supply: the one confirmatory case without a junior and a mid
+      report gets them from the report agent; then the junior and mid manifests build for all 13.
+- [ ] 9.6 **(check, other agent)** Tier-3 expert reports for the 13 cases are committed by the agent writing
+      them (this change does not write them); record each file's sha256 in the private addendum, rebuild
+      the expert manifest, run `validate_manifests.py`, and put the sha256 of the sorted per-tier hash
+      lists in the pin.
+- [ ] 9.7 **(user / maintainer)** Authorization for the compose cases. Seven of the 13 confirmatory
+      private cases and both XBEN cases are `excluded` in their manifests ("local compose target
+      authorization pending maintainer approval"). The exclusion is lifted only by the maintainer's
+      recorded approval (the RoE row), in a reviewed change; this change never lifts it. Until then
+      the scorable set is 6 cases and the study is descriptive (below 12).
+- [ ] 9.8 **(evaluator)** Pin the scorer for the confirmatory cases: the code hashes are recorded
+      (`scorer-code.sha256`); the grader files and the confirmatory scoring root (faithful doubles for
+      the two grader families, bad-fix controls) are pinned by hash before the pin commit.
+- [ ] 9.9 **(implementer)** Extend `real_analysis.py` / `v2_summary.py` for the amended analysis
+      (one-sided stratified exact test, sign test, bootstrap, the 14-contrast Holm family, tier blocks,
+      reported-class `strict_fix`, tier-effect table, contaminated table, block-completeness rule), with
+      tests and with the REAL-JR reproduction scenario still passing; pin its hash.
+- [ ] 9.10 Pin commit (task 9.2) with `run_commit`, the manifest hashes (`manifests.sha256`), the jobs
+      count, the scorer and analysis-tool hashes and the tier-report digests; run `v2_preflight.py check`.
+
 ## 10. Confirmatory run (live; fresh held-out cases)
 
-- [ ] 10.1 **(live)(private)** Run the five arms on the N confirmatory cases, 3
-      repetitions, from the pinned worktree, case then repetition then arm in the
+- [ ] 10.1 **(live)(private)** Run the five arms on the N confirmatory cases, 2 repetitions (amendment 9.3), in the
+      four blocks of design 10.6 (junior, mid, expert, XBEN), rotation within each block, from the pinned worktree, case then repetition then arm in the
       pre-registered rotation, on the dedicated ledger and with the cap of the
       amendment. On a provider 5xx streak, an admission refusal or any abort: stop,
       keep every logged run, report, never retry silently. Needs the user's explicit
