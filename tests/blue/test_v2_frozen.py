@@ -66,6 +66,25 @@ def freeze_doc(quantities: dict[str, Any], commit: str = GOOD_COMMIT) -> dict[st
 # --- the quantities ----------------------------------------------------------------------
 
 
+def test_the_offer_hashes_do_not_depend_on_the_environment_or_the_order(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The system prompt embeds the scope allowlist and a scripted arm run leaves the variable set
+    (found 2026-11-30: the sweep hash then differed between a fresh process and one that had hashed
+    the other arm first). The frozen hashes are taken under the compiled default, whatever the
+    environment and the order, and the variable is restored afterwards."""
+    monkeypatch.setenv("ARES_TARGET_ALLOWLIST", "10.9.9.9,example.invalid")
+    sweep_first = fz.scripted_offer("ares-blue-v2-sweep")
+    plain = fz.scripted_offer("ares-blue-v2")
+    sweep_second = fz.scripted_offer("ares-blue-v2-sweep")
+    assert sweep_first == sweep_second
+    monkeypatch.delenv("ARES_TARGET_ALLOWLIST")
+    assert fz.scripted_offer("ares-blue-v2") == plain
+    assert fz.scripted_offer("ares-blue-v2-sweep") == sweep_first
+    import os
+
+    assert "ARES_TARGET_ALLOWLIST" not in os.environ  # restored to what it was (unset)
+
+
 def test_the_quantities_cover_both_v2_arms_and_are_deterministic(
         quantities: dict[str, Any]) -> None:
     assert set(quantities["arms"]) == {"ares-blue-v2", "ares-blue-v2-sweep"}

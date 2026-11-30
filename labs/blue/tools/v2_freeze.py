@@ -29,8 +29,10 @@ Nothing is tagged here.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
+import os
 import sys
 import tempfile
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -57,6 +59,26 @@ BUDGET_FILE = "configs/blue/v2-study/budget.yaml"
 CEILINGS_FILE = "configs/blue/v2-study/ceilings.yaml"
 FIXTURE = "tests/blue/fixtures/graph_core/siblings"  # synthetic: six update-by-id routes
 VERSION = 1
+# The Blue system prompt embeds the scope allowlist (``ares.judge.judge.allowlist_line``), which is
+# read from this variable, else the compiled default. A scripted arm run also sets it as a side
+# effect (found 2026-11-30), so without a pin the prompt hash depended on the process: the first
+# arm hashed under the compiled default and the next under whatever the earlier run had left. The
+# frozen prompt hashes are therefore taken with the variable UNSET (the compiled default
+# allowlist), for every arm, and the variable is restored afterwards. A real launch carries the
+# operator's allowlist in every arm's prompt alike; it is not an arm property and not frozen.
+ALLOWLIST_ENV = "ARES_TARGET_ALLOWLIST"
+
+
+@contextlib.contextmanager
+def _compiled_default_allowlist() -> Any:
+    saved = os.environ.pop(ALLOWLIST_ENV, None)
+    try:
+        yield
+    finally:
+        if saved is None:
+            os.environ.pop(ALLOWLIST_ENV, None)
+        else:
+            os.environ[ALLOWLIST_ENV] = saved
 
 ROUTES = "routes.py"
 REPORT = ("IDOR: PUT /files/<int:item_id> lets any logged in user overwrite another user's file. "
@@ -128,7 +150,13 @@ def _study_budget(repo: Path) -> Budget:
 
 def scripted_offer(arm: str, repo: Path = REPO_ROOT) -> dict[str, str]:
     """The system prompt and tool schemas the model is offered by ``arm``, hashed, from one
-    scripted run of the real arm over the synthetic fixture (no model, no execution)."""
+    scripted run of the real arm over the synthetic fixture (no model, no execution), with the
+    compiled default allowlist (see ``ALLOWLIST_ENV``)."""
+    with _compiled_default_allowlist():
+        return _scripted_offer(arm, repo)
+
+
+def _scripted_offer(arm: str, repo: Path) -> dict[str, str]:
     config: V2Config = load_v2_config(repo / "configs" / "blue" / "v2" / f"{arm}.yaml")
     with tempfile.TemporaryDirectory(prefix="ares-v2-freeze-") as td:
         tmp = Path(td)

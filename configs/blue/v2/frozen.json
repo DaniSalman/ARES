@@ -9,7 +9,7 @@
     "ares-blue-v2-sweep": {
       "config": "configs/blue/v2/ares-blue-v2-sweep.yaml",
       "config_sha256": "25d3881306f5a8ac06be74490c47f0409d7cf5a9219a4f83ae2cba288aec9bd2",
-      "prompt_sha256": "03cb3b6ab74cc080207228e4a93c129313f3fdc22e5525dd235b81951dc5107c",
+      "prompt_sha256": "366e2c39d4888026803f795804e0568d6ebd37118e279e2866300b67499a8790",
       "tool_schemas_sha256": "caa645c1ec4a3721b7319510d7a9163318763b3bbd269cb5f69d6bbfe85197ec"
     }
   },
