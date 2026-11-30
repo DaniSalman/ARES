@@ -539,7 +539,7 @@ the order is case, then repetition, then arm in the rotation. A block SHALL star
 remaining admitted spend covers that block's pre-registered expected cost; if spend runs out or the
 run aborts, the current block SHALL be dropped whole (its runs stay in the log and are reported as
 an incomplete block, never scored into a contrast or the tier table) and every later block SHALL be
-dropped. No block SHALL ever be partially pooled.
+dropped. No block SHALL ever be partially pooled. A block MAY be run as more than one invocation where the harness requires it (parallel shards do not support compose cases, so the compose-case family runs with one job and the container-case family with J jobs); the invocation list and J SHALL be pinned, and the arm rotation is keyed within each invocation.
 
 **Scorer.** Every run of every arm SHALL be scored by the live harness and then re-scored,
 unconditionally and identically for all arms, by the pinned B1 (warm-build) and B2 (faithful

@@ -24,5 +24,6 @@ no tracked v2-surface file names the private or held-out paths; Blue never attac
 - BLOCKERS for the pin (see V2_PRECOMMIT section 9): (1) one confirmatory case has no junior and no mid report;
   (2) no expert report yet; (3) 7 of 13 confirmatory cases and both XBEN cases are `excluded` in their manifests
   pending the maintainer's compose-target authorization (never lifted here); (4) scorer grader pin for the
-  confirmatory cases; (5) analysis tool (one-sided test, tiers, Holm 14) not yet built; (6) `--jobs` is another
-  session's uncommitted work: if used, it must be committed before the run commit and satisfy the inputs rule.
+  confirmatory cases; (5) analysis tool (one-sided test, tiers, Holm 14) not yet built; (6) `--jobs` landed in 1800499 (that commit also swept in this amendment's
+  first staged version: the amendment text first appears in 1800499, final in the next commit); it is not for compose
+  cases, so a tier block is two invocations (compose family with 1 job, container family with J jobs, pinned).

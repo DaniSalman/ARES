@@ -43,9 +43,11 @@ report, the study budget (`configs/blue/v2-study/budget.yaml` sha256
 temperature and ceilings (1800 s binding; 300 calls, 1.7M tokens, 0.50 USD per run as safety ceilings).
 Config identities: `ares-blue=ares-blue-single/raw@ff0d4ee3`, `ares-blue-sweep/raw@cab86e88`,
 `ares-blue-v2/raw@0c3d3f9d`, `ares-blue-v2-sweep/raw@901cfbe2`, baseline none.
-Arm-order rotation (`--rotate-arms`) applies within each block. Parallel jobs, if used, partition the
-fixed cell list and change no input of any cell (rotation index from the cell's position, global spend
-admission, job count recorded in the pin: PENDING).
+Arm-order rotation (`--rotate-arms`) applies within each block. Parallel jobs (`--jobs N`, committed in 1800499: N shard processes over one shared ledger, cell K goes to shard K mod N, all five
+arms of a cell in one shard, the arm rotation keyed on the global cell index) partition the fixed cell list and
+change no input of any cell. `--jobs` is not for compose cases, so each tier block is two invocations, pre-registered:
+the compose-case family first with one job, then the container-case family with J jobs (J in 1 to 4, recorded in the
+pin: PENDING). The rotation is keyed within each invocation.
 
 ## 4. Report tiers, blocks, order
 
@@ -135,6 +137,7 @@ a spend decision; the scorer was developed on dev cases and is ported to the con
 
 ```
 PINNED=<run_commit> run_v2_confirm.sh junior | mid | expert | xben
+# (a tier block = the compose-case family with 1 job, then the container-case family with --jobs J; the launcher does both)
 # each runs: PYTHONPATH=src .venv/bin/python -m ares.cli --env-file .env eval blue \
 #   --arms baseline-harness,ares-blue,ares-blue-sweep,ares-blue-v2,ares-blue-v2-sweep \
 #   --split test --freeze-tag blue-eval-prereg-v1 --exposure blind --repetitions 2 --temperature 0.7 \
