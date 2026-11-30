@@ -77,6 +77,7 @@ CEILINGS_FILE = "configs/blue/v2-study/ceilings.yaml"
 BASELINE_MODULE = "src/ares/eval/blue/arms/baseline.py"
 SPEND_ENV = "ARES_MAX_SPEND_USD"
 MIN_CASES = 12
+PIN_REPETITIONS = (2, 3)  # 2: the amendment of 2026-11-30 (a spend decision); 3: design 10.3
 # the five arms of the study, in the order the amendment lists them (rotation order is the pin's)
 STUDY_ARMS = ("baseline-harness", "ares-blue", "ares-blue-sweep", "ares-blue-v2",
               "ares-blue-v2-sweep")
@@ -170,9 +171,10 @@ def check_pin_shape(pin: Mapping[str, Any]) -> list[str]:
     if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not math.isfinite(cap) \
             or cap <= 0:
         problems.append("pin: spend_cap_usd must be a positive number")
-    if pin["repetitions"] != 3:
-        problems.append(f"pin: repetitions is {pin['repetitions']!r}; the study fixes 3 and "
-                        "never extends them after a result")
+    if pin["repetitions"] not in PIN_REPETITIONS:
+        problems.append(f"pin: repetitions is {pin['repetitions']!r}; the study fixes 2 (the "
+                        "amendment of 2026-11-30; the earlier design said 3) and never extends "
+                        "them after a result")
     if pin.get("min_cases", MIN_CASES) < MIN_CASES:
         problems.append(f"pin: min_cases is below {MIN_CASES}")
     cs = pin.get("cases_sha256")

@@ -155,7 +155,8 @@ def test_two_pin_blocks_are_refused() -> None:
     ({"budget_sha256": "00"}, "budget_sha256 must be a sha256"),
     ({"spend_cap_usd": 0}, "spend_cap_usd must be a positive number"),
     ({"spend_cap_usd": True}, "spend_cap_usd must be a positive number"),
-    ({"repetitions": 5}, "repetitions is 5; the study fixes 3"),
+    ({"repetitions": 5}, "repetitions is 5; the study fixes 2"),
+    ({"repetitions": 1}, "repetitions is 1; the study fixes 2"),
     ({"min_cases": 9}, "min_cases is below 12"),
     ({"cases_sha256": "nope"}, "cases_sha256 must be a sha256"),
     ({"arms": ARMS[:-1]}, "omits the arm 'ares-blue-v2-sweep'"),
@@ -164,6 +165,11 @@ def test_two_pin_blocks_are_refused() -> None:
 def test_a_malformed_pin_names_the_problem(change: dict[str, Any], needle: str) -> None:
     problems = pre.check_pin_shape(good_pin("a" * 40, "b" * 40, **change))
     assert any(needle in p for p in problems), problems
+
+
+@pytest.mark.parametrize("reps", [2, 3])
+def test_the_pin_accepts_the_amendments_two_repetitions_and_the_designs_three(reps: int) -> None:
+    assert pre.check_pin_shape(good_pin("a" * 40, "b" * 40, repetitions=reps)) == []
 
 
 def test_a_pin_missing_a_key_is_refused() -> None:
