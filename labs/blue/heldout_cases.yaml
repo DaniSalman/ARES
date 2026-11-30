@@ -8,16 +8,23 @@
 #
 # STATUS: BUILT 2026-11-29 FROM METADATA ONLY (labs/blue/manifest.yaml, private_cases.yaml, the
 # private root's manifest and id files read for id/corpus/split/tier, labs/xben/VERIFICATION.md and
-# the git log messages); no case directory, report, PoC or source was opened. NOT YET CONFIRMED BY
-# THE USER: `confirmed` stays false until the user reads this and says so (task 0.3). Until then the
-# spec's default also applies: everything under labs/xben/ and every case directory that is not
+# the git log messages); no case directory, report, PoC or source was opened. CONFIRMED BY THE USER
+# 2026-11-30 (task 0.3): `confirmed: true` below. The held-out set is frozen. The spec's default also
+# applies: everything under labs/xben/ and every case directory that is not
 # listed in labs/blue/exposed_cases.yaml and is not an earlier-study case that was already in the
 # repository at the commit of the change. Opaque ids only for private cases (their mapping stays in
 # the private root).
 #
 # Private case evidence stays in the private evidence store. Eligibility below
-# tracks the evidence on record. The register still requires human confirmation.
-confirmed: false
+# tracks the evidence on record. The user confirmed the register on 2026-11-30.
+confirmed: true
+confirmed_by: user          # task 0.3: the human owner confirms, not the building agent
+confirmed_on: 2026-11-30
+confirmed_note: >-
+  The user read this register and directed this session to confirm it on 2026-11-30.
+  The held-out set is frozen: 13 confirmatory private cases (re-validated live 3x after the
+  grader hardening and the hidden-sibling case), 2 saturated-slice XBEN cases, 0 pending.
+  Evidence stays in the private store; no case content was added to the repo at confirmation.
 prefixes:
   - labs/xben/
   - ARES-private/

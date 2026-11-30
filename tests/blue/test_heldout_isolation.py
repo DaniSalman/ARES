@@ -113,7 +113,8 @@ def scan_files(paths: Iterable[Path], reg: dict[str, Any]) -> dict[str, list[str
 
 def test_register_exists_and_holds_no_content() -> None:
     reg = load_register()
-    assert set(reg) <= {"confirmed", "prefixes", "id_patterns", "ids", "allow_ids_from",
+    assert set(reg) <= {"confirmed", "confirmed_by", "confirmed_on", "confirmed_note",
+                        "prefixes", "id_patterns", "ids", "allow_ids_from",
                         "allow_ids", "minimum_fresh_cases", "candidates", "fresh_candidates",
                         "eligibility_counts", "confirmatory_validated", "new_candidate_search",
                         "not_held_out", "unregistered_public"}

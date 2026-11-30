@@ -47,8 +47,15 @@ def _registered() -> dict[str, dict[str, Any]]:
     return out
 
 
-def test_the_register_is_not_confirmed_by_the_agent_that_built_it() -> None:
-    assert REG["confirmed"] is False  # the user confirms (task 0.3)
+def test_the_register_is_confirmed_by_the_user_not_the_building_agent() -> None:
+    # task 0.3: confirmation is the human owner's call, never the building agent's. When the
+    # flag is set, the register records that the user confirmed it and when; the flag is never
+    # carried as true without that human-attributed record.
+    if REG["confirmed"] is True:
+        assert REG.get("confirmed_by") == "user", "confirmation must be attributed to the user"
+        assert REG.get("confirmed_on"), "a confirmed register records when the user confirmed it"
+    else:
+        assert REG["confirmed"] is False
 
 
 def test_every_candidate_is_registered_unexposed_and_stated_as_registered() -> None:
