@@ -79,25 +79,27 @@ allow_ids:
 # in the confirmatory H1/H2) | pending (no validation record) | excluded-exposed (see not_held_out).
 minimum_fresh_cases: 12
 candidates:
-  - {id: pc-c37095cc, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, exposed: false, scored: false, eligibility: pending}
+  - {id: pc-c37095cc, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
   - {id: pc-279123a2, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
   - {id: pc-3c1d9f7a, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
   - {id: pc-6672baf7, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
   - {id: pc-c64e0481, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
   - {id: pc-597bd609, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
-  - {id: pc-4a7c0e35, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, exposed: false, scored: false, eligibility: pending}
-  - {id: pc-7e2a9c41, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, exposed: false, scored: false, eligibility: pending}
-  - {id: pc-3b8f10d6, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, exposed: false, scored: false, eligibility: pending}
-  - {id: pc-a5c6e2b8, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, exposed: false, scored: false, eligibility: pending}
-  - {id: pc-d9417f03, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, exposed: false, scored: false, eligibility: pending}
+  - {id: pc-4a7c0e35, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-7e2a9c41, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-3b8f10d6, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-a5c6e2b8, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
+  - {id: pc-d9417f03, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
   - {id: pc-2c80a6ef, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
-  - {id: pc-f4e9c2a7, corpus: C-priv, split: test, tier: unseen, oracle_validation: unrecorded, exposed: false, scored: false, eligibility: pending}
+  - {id: pc-f4e9c2a7, corpus: C-priv, split: test, tier: unseen, oracle_validation: pass, exposed: false, scored: false, eligibility: confirmatory}
   - {id: xben-006-24, arm_id: case-b8, corpus: C-pub, split: test, tier: saturated, oracle_validation: pass, record: labs/xben/VERIFICATION.md, exposed: false, scored: false, eligibility: saturated-slice}
   - {id: xben-053-24, arm_id: case-d1, corpus: C-pub, split: dev, tier: saturated, oracle_validation: pass, record: labs/xben/VERIFICATION.md, exposed: false, scored: false, eligibility: saturated-slice, note: "split dev is the pre-registered rule's over the XBEN pilot cases; no arm, dev or REAL-JR run exists on it"}
-# Counts reflect evidence on record for the current private graders.
+# Counts reflect evidence on record for the current private graders. The 7 cases whose oracles
+# changed on 2026-11-30 (grader hardening + the new hidden-sibling case) were re-validated live 3x
+# and promoted pending -> confirmatory on user confirmation 2026-11-30; evidence in the private store.
 fresh_candidates: 15
-eligibility_counts: {confirmatory: 6, saturated_slice: 2, pending: 7}
-confirmatory_validated: 6
+eligibility_counts: {confirmatory: 13, saturated_slice: 2, pending: 0}
+confirmatory_validated: 13
 # NOT held out (exposed to REAL-JR or a dev run, or an earlier-study case): public ids, and opaque
 # private ids (their count by corpus: C-priv 8; the public C-priv `htb-*` cases 10). Eligibility of
 # the exposed and dev-variant lists: excluded-exposed (18 in all)
