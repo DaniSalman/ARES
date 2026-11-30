@@ -113,6 +113,8 @@ def load_config(path: str | Path) -> BlueConfig | V2Config:
         raise ConfigError(f"{p}: a Blue config must be a YAML mapping")
     if data.get("arm") in V2_ARM_NAMES:
         return load_v2_config(p)
+    if data.get("arm") in V21_ARM_NAMES:
+        return load_v21_config(p)
     try:
         return BlueConfig.model_validate(data)
     except ValueError as exc:
@@ -196,3 +198,38 @@ def load_v2_config(path: str | Path) -> V2Config:
         return V2Config.model_validate(data)
     except ValueError as exc:
         raise ConfigError(f"{p}: invalid v2 config: {exc}") from exc
+
+
+# --------------------------------------------------------------------------- #
+# v2.1 arms (Blue v2.1, 2026-11-30): the v2 arms plus the general fixes of the round-3 diagnosis
+# (see labs/blue/V2_DEV_LOG.md, "v2.1 changes"). New arm names and a config class of their own, so
+# the round-3 ``ares-blue-v2`` / ``ares-blue-v2-sweep`` (their configs, their identity hashes, their
+# behaviour) stay exactly as they were.
+# --------------------------------------------------------------------------- #
+
+V21ArmName = Literal["ares-blue-v21", "ares-blue-v21-sweep"]
+V21_ARM_NAMES: tuple[str, ...] = V21ArmName.__args__  # type: ignore[attr-defined]
+
+
+class V21Config(V2Config):
+    """One v2.1 arm configuration (``configs/blue/v21/*.yaml``): everything a v2 config has, and
+    the switch of the one extractor change (the prompt, workflow and tool changes are the arm's)."""
+
+    arm: V21ArmName  # type: ignore[assignment]
+    # F2: read routes off hand-rolled dispatch (a branch on the request path or method in code)
+    dispatch_routes: bool = True
+
+
+def load_v21_config(path: str | Path) -> V21Config:
+    """Load and validate one ``configs/blue/v21/*.yaml`` file."""
+    p = Path(path)
+    try:
+        data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"{p}: cannot read v2.1 config: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{p}: a v2.1 config must be a YAML mapping")
+    try:
+        return V21Config.model_validate(data)
+    except ValueError as exc:
+        raise ConfigError(f"{p}: invalid v2.1 config: {exc}") from exc

@@ -57,7 +57,7 @@ class V2Diagnostics:
     progress_nudge: dict[str, int] = field(default_factory=lambda: {"nudges": 0})
     # v2.1 arms only (None: a round-3 v2 run, and the note is then unchanged): what the sink
     # inventory step and the other-defect verdict did
-    v21: dict[str, int] | None = None
+    v21: dict[str, Any] | None = None
 
     # -- counting ----------------------------------------------------------------
 

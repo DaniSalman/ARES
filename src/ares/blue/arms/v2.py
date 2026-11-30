@@ -23,7 +23,7 @@ from ares.blue.arms.base import (
 from ares.blue.arms.v2_common import open_v2_run, v2_finish
 from ares.blue.config import V2Config
 from ares.blue.loop import SUBMIT, BudgetMeter
-from ares.blue.prompts import system_prompt_v2
+from ares.blue.prompts import ROLE_V2, system_prompt_v2
 from ares.blue.tools.v2_diag import V2Diagnostics
 from ares.eval.blue.protocol import RemediationResult, RemediationTask
 
@@ -34,17 +34,24 @@ class V2Arm:
     """``ares-blue-v2`` (a :class:`~ares.eval.blue.protocol.BlueSystem`)."""
 
     name = NAME
+    # what a subclass (the v2.1 arm) changes: its config class, its role prompt, its scratch name
+    config_cls: type[V2Config] = V2Config
+    role = ROLE_V2
+    scratch_prefix = "ares-blue-v2-"
 
     def __init__(self, deps: ArmDeps, config: V2Config | None = None) -> None:
         self.deps = deps
-        self.config = config or V2Config.model_validate({"arm": NAME})
-        if self.config.arm != NAME:
-            raise ValueError(f"{NAME}: given the configuration of {self.config.arm!r}")
+        self.config = config or self.config_cls.model_validate({"arm": self.name})
+        if self.config.arm != self.name:
+            raise ValueError(f"{self.name}: given the configuration of {self.config.arm!r}")
+
+    def new_diag(self) -> V2Diagnostics:
+        return V2Diagnostics()
 
     def remediate(self, task: RemediationTask) -> RemediationResult:
         deps = self.deps
-        diag = V2Diagnostics()
-        with scratch_dir("ares-blue-v2-") as scratch:
+        diag = self.new_diag()
+        with scratch_dir(self.scratch_prefix) as scratch:
             pristine = snapshot(task.workspace, scratch)
             meter = BudgetMeter(task.budget, clock=deps.clock)
             run = open_v2_run(task, deps, self.config, llm=deps.llm_factory(), meter=meter,
@@ -53,12 +60,13 @@ class V2Arm:
             try:
                 names = [n for n in parts.tools if n != SUBMIT]
                 outcome = parts.loop.run(
-                    system_prompt_v2(task, deps.comment_policy, parts.tools),
+                    system_prompt_v2(task, deps.comment_policy, parts.tools, role=self.role),
                     [{"role": "user", "content": run.first_message(task)}],
                     allowed_tools=names, exit_tools=(SUBMIT,))
                 run.finish_graph_note()
-                path = trace_file(deps, task, NAME)
-                export_trace(path, [parts.tracer], run_id=f"{task.case_id}:{NAME}", arm=NAME)
+                path = trace_file(deps, task, self.name)
+                export_trace(path, [parts.tracer], run_id=f"{task.case_id}:{self.name}",
+                             arm=self.name)
                 return v2_finish(parts.ctx, outcome, usage=meter.usage, trace_path=path,
                                  budget=task.budget, diag=diag)
             finally:

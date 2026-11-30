@@ -320,7 +320,11 @@ class CodeGraph:
         """The graph block of the v2 diagnostics note."""
         g = self.graph
         nodes, edges = g.counts()
-        return {
+        extra: dict[str, object] = {}
+        if self._dispatch:  # v2.1 only, so a round-3 note is unchanged
+            extra["dispatch_routes"] = sum(1 for n in g.nodes.values()
+                                           if n.kind == "route" and n.framework == "dispatch")
+        return {**extra,
             "status": g.status, "graph_digest": g.digest() if g.nodes or g.edges else "",
             "build_s": round(self.build_s, 3),
             "files_seen": sum(s.seen for s in g.langs.values()),

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from ares.blue.arms.base import ExtraTools, RunParts, finish_result, first_message
-from ares.blue.config import V2Config
+from ares.blue.config import V2Config, V21Config
 from ares.blue.context_v2 import CompactingLLM, CompactionPolicy
 from ares.blue.loop import SUBMIT, BlueLoop, BudgetMeter, LoopOutcome, ToolOutputHook
 from ares.blue.prompts import result_renderer
@@ -151,12 +151,15 @@ def open_v2_run(
             read_many_tool(ctx, max_items=config.read_many_max_items, diag=diag), context=ctx)
         graph: CodeGraph | None = None
         if config.graph:
-            graph = CodeGraph(ctx, extractor=config.graph_extractor)
+            graph = CodeGraph(ctx, extractor=config.graph_extractor,
+                              dispatch=isinstance(config, V21Config) and config.dispatch_routes)
             graph.build()
             meter.charge(Usage(wall_s=graph.build_s))  # charged to the run meter, as other_s
             diag.set_graph(graph.summary())
             if not graph.graph.status.startswith("unavailable"):
-                tools["graph_query"] = replace(graph_query_tool(ctx, graph, diag), context=ctx)
+                tools["graph_query"] = replace(
+                    graph_query_tool(ctx, graph, diag, v21=isinstance(config, V21Config)),
+                    context=ctx)
         if config.graph_first and graph is not None and graph.graph.nodes:
             # (a graph with no node, e.g. a language no extractor reads, has nothing to query:
             # the gate then stays open instead of forcing a query that can only say "no rows")

@@ -1,0 +1,19 @@
+# ares-blue-v21: Blue v2.1 (non-phased). The round-3 ares-blue-v2 plus the general fixes of the round-3
+# diagnosis: a report-independent sink inventory and the remit "every verified real vulnerability,
+# whatever its class" (prompt, graph_query kind=sinks), route extraction for hand-rolled dispatch,
+# a siblings fallback, and least-privilege wording for fixes. Model and temperature come from the
+# evaluator (ArmContext); there is NO budget, reserve or limit setting here (see ares-blue-v2.yaml).
+arm: ares-blue-v21
+comment_policy: raw
+guard: true
+graph: true
+graph_extractor: auto
+repo_map: true
+read_many_max_items: 8
+family_threshold: 2
+compaction: false
+compaction_keep_full: 4
+finish_step: true
+graph_first: true
+no_progress_nudge: 30
+dispatch_routes: true    # v2.1 (F2): routes read off a branch on the request path or method

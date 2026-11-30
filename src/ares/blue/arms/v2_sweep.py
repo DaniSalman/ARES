@@ -78,7 +78,7 @@ from ares.blue.loop import (
     ToolOutput,
     ToolOutputHook,
 )
-from ares.blue.prompts import system_prompt_v2
+from ares.blue.prompts import ROLE_V2, system_prompt_v2
 from ares.blue.tools.base import ToolContext
 from ares.blue.tools.code_graph import queries
 from ares.blue.tools.code_graph.build import LANG_OF_EXT, CodeGraph
@@ -158,6 +158,10 @@ class V2SweepState:
     resolutions: list[dict[str, Any]] = field(default_factory=list)
     graph: CodeGraph | None = None
     diag: V2Diagnostics = field(default_factory=V2Diagnostics)
+    # v2.1 (unused by the round-3 arm): the inventory the model listed in Analyze (accepted as
+    # triage targets), and the other-defect hits it recorded as not fixed, with the reason
+    inventory: list[dict[str, Any]] = field(default_factory=list)
+    not_fixed: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _sweep(state: PhasedRun) -> V2SweepState:
@@ -209,15 +213,30 @@ class V2SweepArm(PhasedArm):
 
     name = NAME
     phase_order = ("analyze", "sweep", "patch", "verify")
+    # what the v2.1 subclass changes (the round-3 values are the defaults)
+    config_cls: type[V2Config] = V2Config
+    workflow = WORKFLOW
+    submit_text = V2_SWEEP_SUBMIT
+    role = ROLE_V2
+    analysis_args: type[BaseModel] = FinishAnalysisArgs
+    sweep_args: type[BaseModel] = FinishSweepArgs
+    patch_args: type[BaseModel] = SweepFinishPatchArgs
+    analysis_text = "End Analyze with your sink hypotheses, the invariant and the pattern."
+    patch_verdicts: tuple[str, ...] = ("same-bug",)  # triage verdicts Patch must resolve
+    patch_label = "same-bug"  # how the refusals name them
+    verdicts: tuple[str, ...] = ("same-bug", "safe", "unsure")  # the counts in the artefact
 
     def __init__(self, deps: ArmDeps, config: V2Config | None = None) -> None:
         super().__init__(deps, max_loopbacks=MAX_BACKS)
-        self.config = config or V2Config.model_validate({"arm": NAME})
-        if self.config.arm != NAME:
-            raise ValueError(f"{NAME}: given the configuration of {self.config.arm!r}")
+        self.config = config or self.config_cls.model_validate({"arm": self.name})
+        if self.config.arm != self.name:
+            raise ValueError(f"{self.name}: given the configuration of {self.config.arm!r}")
 
     def phases(self) -> dict[str, Phase]:
         return V2_PHASES
+
+    def new_diag(self) -> V2Diagnostics:
+        return V2Diagnostics(sweep=True)
 
     # -- tools -------------------------------------------------------------------------
 
@@ -241,15 +260,14 @@ class V2SweepArm(PhasedArm):
         query = BlueTool(SWEEP_QUERY, "search",
                          "Run one sweep query (regex search); its hits are candidates to "
                          "triage.", SweepQueryArgs, run_query)
-        analysis = _exit(FINISH_ANALYSIS, "End Analyze with your sink hypotheses, the invariant "
-                         "and the pattern.", FinishAnalysisArgs,
-                         self._counted(sweep, lambda a: self._analysis(ctx, a)))
+        analysis = _exit(FINISH_ANALYSIS, self.analysis_text, self.analysis_args,
+                         self._counted(sweep, lambda a: self._analysis(ctx, a, sweep)))
         finish = _exit(FINISH_SWEEP, "End Sweep with the triage of the candidates you judged "
-                       "(hits you leave out are recorded as unsure).", FinishSweepArgs,
+                       "(hits you leave out are recorded as unsure).", self.sweep_args,
                        self._counted(sweep, lambda a: self._finish_sweep(ctx, state, a)))
         patch = _exit(FINISH_PATCH, "End Patch (refused while the workspace diff is empty, "
-                      "unless you give no_change_reason, or while a same-bug hit is unpatched "
-                      "and not verifiably resolved elsewhere).", SweepFinishPatchArgs,
+                      f"unless you give no_change_reason, or while a {self.patch_label} hit is "
+                      "unpatched and not verifiably resolved elsewhere).", self.patch_args,
                       self._counted(sweep, lambda a: self._patch(ctx, state, a)))
         back = _exit(BACK_TO_PATCH, "Go back to Patch (once).", BackToPatchArgs,
                      self._counted(sweep, lambda a: self._back(state, a)))
@@ -294,7 +312,8 @@ class V2SweepArm(PhasedArm):
 
     # -- the exits ---------------------------------------------------------------------
 
-    def _analysis(self, ctx: ToolContext, args: FinishAnalysisArgs) -> ToolOutput:
+    def _analysis(self, ctx: ToolContext, args: Any, sweep: V2SweepState | None = None
+                  ) -> ToolOutput:
         missing, sinks = [], []
         for h in args.sink_hypotheses:
             try:
@@ -311,8 +330,16 @@ class V2SweepArm(PhasedArm):
         return _artefact("analyze", {"sink_hypotheses": sinks, "invariant": args.invariant,
                                      "pattern": args.pattern})
 
-    def _finish_sweep(self, ctx: ToolContext, state: PhasedRun,
-                      args: FinishSweepArgs) -> ToolOutput:
+    def _triage_problems(self, sweep: V2SweepState,
+                         entries: dict[tuple[str, int], dict[str, Any]]) -> list[str]:
+        """Extra reasons to refuse a triage (none in the round-3 arm)."""
+        return []
+
+    def _auto_candidates(self, sweep: V2SweepState) -> set[tuple[str, int]]:
+        """The shown candidates a triage that leaves them out records as ``unsure``."""
+        return set(sweep.hits)
+
+    def _finish_sweep(self, ctx: ToolContext, state: PhasedRun, args: Any) -> ToolOutput:
         sweep = _sweep(state)
         ran = len(sweep.queries) + sweep.graph_queries
         if not ran:
@@ -337,17 +364,17 @@ class V2SweepArm(PhasedArm):
         if dup:
             problems.append(f"hit(s) triaged more than once: {_listed(sorted(set(dup)))}; give "
                             "each one verdict")
+        problems += self._triage_problems(sweep, entries)
         if problems:
             raise ToolError("refused: " + "; ".join(problems))
-        auto = sorted(sweep.hits - set(entries))
+        auto = sorted(self._auto_candidates(sweep) - set(entries))
         triage = [entries[k] for k in sorted(entries)]
         for f, n in auto:
             triage.append({"file": f, "line": n, "verdict": "unsure", "auto": True,
                            "evidence": "not triaged by the model"})
         sweep.triage = sorted(triage, key=lambda t: (t["file"], t["line"]))
         sweep.diag.auto_triaged += len(auto)
-        counts = {v: sum(1 for t in sweep.triage if t["verdict"] == v)
-                  for v in ("same-bug", "safe", "unsure")}
+        counts = {v: sum(1 for t in sweep.triage if t["verdict"] == v) for v in self.verdicts}
         artefact = {"queries": len(sweep.queries), "graph_queries": sweep.graph_queries,
                     "hits": len(sweep.hits), **counts, "auto_triaged": len(auto),
                     "capped": any(q["capped"] for q in sweep.queries),
@@ -355,8 +382,9 @@ class V2SweepArm(PhasedArm):
                     "partial": any(q["partial"] for q in sweep.queries)}
         tail = f" {len(auto)} omitted hit(s) were auto-triaged as unsure." if auto else ""
         return exit_output(
-            f"sweep triage recorded ({counts['same-bug']} same-bug hit(s) to patch).{tail} The "
-            "phase is complete.", {"phase": "sweep", "artefact": artefact},
+            f"sweep triage recorded ({sum(counts[v] for v in self.patch_verdicts)} "
+            f"{self.patch_label} hit(s) to patch).{tail} The phase is complete.",
+            {"phase": "sweep", "artefact": artefact},
             **{"ares.phase": "sweep", "ares.artefact": json_attr(artefact),
                "ares.triage": json_attr(sweep.triage)})
 
@@ -366,7 +394,8 @@ class V2SweepArm(PhasedArm):
         sweep = _sweep(state)
         sweep.resolutions = []
         problems = super().patch_problems(ctx, state, args)
-        same = sorted((t["file"], t["line"]) for t in sweep.triage if t["verdict"] == "same-bug")
+        same = sorted((t["file"], t["line"]) for t in sweep.triage
+                      if t["verdict"] in self.patch_verdicts)
         if not same:
             return problems
         diff, _ = workspace_diff(ctx)
@@ -398,10 +427,14 @@ class V2SweepArm(PhasedArm):
                                  "justification": r.justification, "relation": reason}
         if bad:
             problems.append("resolved_elsewhere: " + "; ".join(bad))
-        left = [k for k in unpatched if k not in resolved]
+        waived, waiver_problems = self._waivers(ctx, sweep, args, [
+            k for k in unpatched if k not in resolved])
+        problems += waiver_problems
+        left = [k for k in unpatched if k not in resolved and k not in waived]
         if left:
             problems.append(
-                f"{len(left)} same-bug hit(s) have no changed line within {PATCH_WINDOW} lines "
+                f"{len(left)} {self.patch_label} hit(s) have no changed line within "
+                f"{PATCH_WINDOW} lines "
                 f"and no verified resolved_elsewhere: {_listed(left)} (patch the hit, or list "
                 "it in resolved_elsewhere with a changed line the graph relates to it, or "
                 "triage it unsure/safe with evidence)")
@@ -409,6 +442,12 @@ class V2SweepArm(PhasedArm):
             sweep.resolutions = [resolved[k] for k in sorted(resolved)]
             sweep.diag.resolved_accepted += len(resolved)
         return problems
+
+    def _waivers(self, ctx: ToolContext, sweep: V2SweepState, args: FinishPatchArgs | None,
+                 unpatched: list[tuple[str, int]]) -> tuple[set[tuple[str, int]], list[str]]:
+        """Hits Patch may leave unpatched on the model's own account, and why a request to was
+        refused. None in the round-3 arm: every same-bug hit is patched or resolved."""
+        return set(), []
 
     def patch_artefact(self, state: PhasedRun, args: FinishPatchArgs) -> dict[str, Any]:
         res = _sweep(state).resolutions
@@ -446,7 +485,7 @@ class V2SweepArm(PhasedArm):
         deps = self.deps
         state = PhasedRun(max_loopbacks=self.max_loopbacks)
         sweep = _sweep(state)
-        diag = sweep.diag = V2Diagnostics(sweep=True)
+        diag = sweep.diag = self.new_diag()
         phases = self.phases()
         with scratch_dir(f"{self.name}-") as scratch:
             pristine = snapshot(task.workspace, scratch)
@@ -464,8 +503,8 @@ class V2SweepArm(PhasedArm):
                 visible = [n for p in self.phase_order for n in (*phases[p].tools,
                                                                  *phases[p].exits)
                            if n in parts.tools]
-                system = system_prompt_v2(task, deps.comment_policy, visible, WORKFLOW,
-                                          V2_SWEEP_SUBMIT)
+                system = system_prompt_v2(task, deps.comment_policy, visible, self.workflow,
+                                          self.submit_text, role=self.role)
                 messages: list[dict[str, Any]] = [
                     {"role": "user", "content": run.first_message(task)}]
                 outcome = self._drive(parts.loop, parts.tools, system, messages, phases, state)
