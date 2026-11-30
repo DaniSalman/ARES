@@ -2,7 +2,7 @@
 
 from ares.red.graph.digest import build_digest
 from ares.red.graph.store import Store
-from ares.red.graph.types import EdgeRelation, NodeKind
+from ares.red.graph.types import AssetType, EdgeRelation, NodeKind
 
 
 def test_digest_includes_goal_and_verified_facts(tmp_path) -> None:
@@ -58,3 +58,38 @@ def test_digest_handles_empty_run(tmp_path) -> None:
         digest = build_digest(store, "empty")
         assert "GOAL:" in digest
         assert "none observed yet" in digest
+
+
+def test_digest_reports_surface_coverage(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        store.add_node("r1", NodeKind.GOAL, state="open", label="goal")
+        a = store.upsert_asset(AssetType.ENDPOINT, {"url": "http://h/a", "method": "GET"}, "r1")
+        store.upsert_asset(AssetType.ENDPOINT, {"url": "http://h/b", "method": "GET"}, "r1")
+        fact = store.record_fact("r1", confidence="observed", evidence="hit a")
+        store.add_anchor(fact, a)
+
+        digest = build_digest(store, "r1")
+        assert "SURFACE COVERAGE" in digest
+        assert "1/2 endpoints reached" in digest
+        assert "effect-verified" in digest
+        assert "floor, not a goal" in digest  # framed as progress, not an objective
+
+
+def test_digest_coverage_safe_when_no_assets(tmp_path) -> None:
+    with Store(tmp_path / "g.db") as store:
+        store.add_node("r1", NodeKind.GOAL, state="open", label="goal")
+        digest = build_digest(store, "r1")
+        assert "no assets discovered yet" in digest
+
+
+def test_digest_retains_an_early_fact_beyond_the_recent_window(tmp_path) -> None:
+    # Gap 4: the digest draws from the graph, so an important early observation stays available to
+    # the model after it would have scrolled out of the bounded recent-message tail (hybrid memory).
+    with Store(tmp_path / "g.db") as store:
+        store.add_node("r1", NodeKind.GOAL, state="open", label="goal")
+        store.record_fact("r1", confidence="observed", evidence="IMPORTANT admin at /api/admin")
+        for n in range(9):  # later facts; the important one is older than any 8-message tail
+            store.record_fact("r1", confidence="observed", evidence=f"routine probe {n}")
+
+        digest = build_digest(store, "r1")
+        assert "IMPORTANT admin at /api/admin" in digest

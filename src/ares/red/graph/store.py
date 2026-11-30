@@ -32,6 +32,7 @@ from ares.findings import Finding
 from ares.red.confirm import confirm as _default_confirm
 from ares.red.graph.identity import natural_key, validate_asset
 from ares.red.graph.lineage import IllegalEdge, validate_edge
+from ares.red.graph.redaction import redact_graph_text
 from ares.red.graph.states import IllegalTransition, legal_states, transition
 from ares.red.graph.types import AssetType, Confidence, EdgeRelation, NodeKind, Verdict
 
@@ -264,6 +265,59 @@ class Store:
         ).fetchall()
         return [r["task_id"] for r in rows]
 
+    def coverage(self, task_id: str) -> dict[str, Any]:
+        """Tiered coverage of a run's discovered asset surface (ADR-0018 contact-evidence ladder).
+
+        Returns ``{"mentioned", "reached", "effect_verified", "by_type": {type: {...}}}``, per run:
+
+        * **mentioned** — every discovered asset (registered in this run).
+        * **reached** — assets with recorded contact: at least one ``fact`` anchored (a recorded
+          exchange, Tier 2). The recorder also records a reached fact when the confirmer verifies
+          an endpoint, so ``effect_verified ⊆ reached`` holds.
+        * **effect_verified** — assets with a ``confirmed`` ``finding`` anchored (Tier 3).
+
+        Tiers are derived from the anchored node's kind/verdict — no schema column — and are
+        run-scoped (a shared asset reached by another run does not count). By construction
+        ``effect_verified ≤ reached ≤ mentioned``. ``{..0.., by_type: {}}`` when nothing is found.
+        """
+        rows = self._conn.execute(
+            "SELECT a.type AS type, "
+            "EXISTS(SELECT 1 FROM exploration_anchors an "
+            "  JOIN exploration_nodes n ON n.id = an.node_id "
+            "  WHERE an.asset_id = a.id AND n.task_id = ? AND n.kind = ?) AS reached, "
+            "EXISTS(SELECT 1 FROM exploration_anchors an "
+            "  JOIN exploration_nodes n ON n.id = an.node_id "
+            "  WHERE an.asset_id = a.id AND n.task_id = ? "
+            "        AND n.kind = ? AND n.verdict = ?) AS verified "
+            "FROM assets a JOIN asset_tasks t ON t.asset_id = a.id "
+            "WHERE t.task_id = ?",
+            (
+                task_id, NodeKind.FACT.value,
+                task_id, NodeKind.FINDING.value, Verdict.CONFIRMED.value,
+                task_id,
+            ),
+        ).fetchall()
+        by_type: dict[str, dict[str, int]] = {}
+        mentioned = reached = verified = 0
+        for row in rows:
+            bucket = by_type.setdefault(
+                row["type"], {"mentioned": 0, "reached": 0, "effect_verified": 0}
+            )
+            bucket["mentioned"] += 1
+            mentioned += 1
+            if row["reached"]:
+                bucket["reached"] += 1
+                reached += 1
+            if row["verified"]:
+                bucket["effect_verified"] += 1
+                verified += 1
+        return {
+            "mentioned": mentioned,
+            "reached": reached,
+            "effect_verified": verified,
+            "by_type": by_type,
+        }
+
     # -- exploration graph -------------------------------------------------
 
     def add_node(
@@ -297,15 +351,25 @@ class Store:
                 "a finding node may only be created via record_finding() so its "
                 "verdict comes from the confirmer; it cannot be written directly"
             )
-        return self._insert_node(
-            task_id,
-            kind,
-            state=state,
-            label=label,
-            confidence=confidence,
-            evidence=evidence,
-            verdict=verdict,
-        )
+        if verdict is not None:
+            raise FindingDiscipline("only a finding can carry a verdict")
+        # An intent may not be minted directly in a runnable state: that would bypass the
+        # grounding precondition (ADR-0015 / G2). It must be created open/paused and moved to
+        # running via set_state, which enforces grounding for every entry to a runnable state.
+        if kind is NodeKind.INTENT and state == "running":
+            raise UngroundedIntent(
+                "an intent cannot be created directly in 'running'; create it 'open' and "
+                "authorize it via set_state so the grounding precondition is enforced"
+            )
+        with self._conn:
+            return self._insert_node(
+                task_id,
+                kind,
+                state=state,
+                label=label,
+                confidence=confidence,
+                evidence=evidence,
+            )
 
     def _insert_node(
         self,
@@ -319,7 +383,7 @@ class Store:
         verdict: str | None = None,
         payload: str | None = None,
     ) -> int:
-        """Raw node insert (internal). Enforces state legality only.
+        """Insert a node in the caller's transaction.
 
         The fact/finding discipline guards live in the public callers
         (:meth:`add_node`, :meth:`record_fact`, :meth:`record_finding`); this sink
@@ -327,13 +391,16 @@ class Store:
         """
         if state is not None and kind in _STATEFUL_KINDS and state not in legal_states(kind):
             raise IllegalTransition(f"{state!r} is not a legal state for {kind!r}")
-        with self._conn:
-            cur = self._conn.execute(
-                "INSERT INTO exploration_nodes (task_id, kind, state, label, "
-                "confidence, evidence, verdict, payload) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (task_id, kind.value, state, label, confidence, evidence, verdict, payload),
-            )
+        if label is not None:
+            label = redact_graph_text(label)
+        if evidence is not None:
+            evidence = redact_graph_text(evidence)
+        cur = self._conn.execute(
+            "INSERT INTO exploration_nodes (task_id, kind, state, label, "
+            "confidence, evidence, verdict, payload) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (task_id, kind.value, state, label, confidence, evidence, verdict, payload),
+        )
         return int(cur.lastrowid)
 
     # -- fact / finding confirmation discipline ----------------------------
@@ -358,28 +425,46 @@ class Store:
         ``active``): the two are orthogonal, matching ARTEX.
 
         ``produced_by`` is the id of the ``intent`` this fact was discovered by: when
-        given, a ``produces`` back edge ``intent -> fact`` is drawn in the same call
-        (the belief update that closes the fact → intent → fact cycle, ADR-0015 / G1).
-        The fact is always a *new* node, so the graph stays acyclic. ``add_edge``
-        rejects a ``produced_by`` that is not an intent in the same run.
+        given, the new fact and its ``produces`` edge are written in one transaction.
+        The producer must be an existing intent in the same run. An edge to the
+        newly inserted fact cannot close a cycle.
         """
         conf = Confidence(confidence)  # raises ValueError on unknown value
         if not evidence or not evidence.strip():
             raise FindingDiscipline("a fact requires a non-empty evidence string")
         if "\n" in evidence or "\r" in evidence:
             raise FindingDiscipline("fact evidence must be a single line")
-        fact_id = self._insert_node(
-            task_id,
-            NodeKind.FACT,
-            state="active",  # lifecycle state, INDEPENDENT of confidence (ARTEX parity)
-            label=label,
-            confidence=conf.value,
-            evidence=evidence,
-        )
-        if produced_by is not None:
-            # parent = intent (produced_by), child = the new fact (ADR-0015 / G1).
-            self.add_edge(EdgeRelation.PRODUCES, produced_by, fact_id)
-        return fact_id
+        with self._conn:
+            if produced_by is not None:
+                self._precheck_producer(produced_by, task_id)
+            fact_id = self._insert_node(
+                task_id,
+                NodeKind.FACT,
+                state="active",
+                label=label,
+                confidence=conf.value,
+                evidence=evidence,
+            )
+            if produced_by is not None:
+                self._insert_edge(EdgeRelation.PRODUCES, produced_by, fact_id)
+            return fact_id
+
+    def _precheck_producer(self, produced_by: int, task_id: str) -> None:
+        """Validate a ``produces`` edge from ``produced_by`` before the fact is inserted.
+
+        Raises :class:`IllegalEdge` if the producer does not exist, belongs to another run, or
+        is not an ``intent`` — so an invalid ``produced_by`` never leaves a committed fact.
+        """
+        row = self._conn.execute(
+            "SELECT kind, task_id FROM exploration_nodes WHERE id = ?", (produced_by,)
+        ).fetchone()
+        if row is None:
+            raise IllegalEdge(f"producer node {produced_by} does not exist")
+        if row["task_id"] != task_id:
+            raise IllegalEdge(
+                f"producer {produced_by} belongs to run {row['task_id']!r}, not {task_id!r}"
+            )
+        validate_edge(EdgeRelation.PRODUCES, NodeKind(row["kind"]), NodeKind.FACT)
 
     def record_finding(
         self,
@@ -416,15 +501,18 @@ class Store:
         # Persist the whole finding (poc, vuln_class, severity, …), stamped with
         # the confirmer's verdict so the reconstructed model and the node column
         # agree — the confirmer, not the caller, owns the verdict.
-        stamped = finding.model_copy(update={"verdict": verdict})
-        return self._insert_node(
-            task_id,
-            NodeKind.FINDING,
-            state=verdict.value,
-            label=finding.title,
-            verdict=verdict.value,
-            payload=stamped.model_dump_json(),
+        stamped = finding.model_copy(
+            update={"verdict": verdict, "title": redact_graph_text(finding.title)}
         )
+        with self._conn:
+            return self._insert_node(
+                task_id,
+                NodeKind.FINDING,
+                state=verdict.value,
+                label=stamped.title,
+                verdict=verdict.value,
+                payload=stamped.model_dump_json(),
+            )
 
     def get_finding(self, node_id: int) -> Finding | None:
         """Reconstruct the full :class:`~ares.findings.Finding` stored on a node.
@@ -443,8 +531,9 @@ class Store:
     def set_state(self, node_id: int, target: str) -> str:
         """Transition a node to ``target`` via the pure validator; return the new state.
 
-        Raises :class:`~ares.red.graph.states.IllegalTransition` (leaving the node
-        unchanged) when the move is illegal, and ``KeyError`` for an unknown node.
+        Raises :class:`~ares.red.graph.states.IllegalTransition` when the move is
+        illegal, :class:`FindingDiscipline` for finding nodes, and ``KeyError``
+        for an unknown node. Finding state comes from the confirmer's verdict.
         """
         row = self._conn.execute(
             "SELECT kind, state FROM exploration_nodes WHERE id = ?", (node_id,)
@@ -452,6 +541,8 @@ class Store:
         if row is None:
             raise KeyError(f"no exploration node with id {node_id}")
         kind = NodeKind(row["kind"])
+        if kind is NodeKind.FINDING:
+            raise FindingDiscipline("a finding's state is set by the confirmer's verdict")
         new_state = transition(kind, row["state"], target)  # raises if illegal
         # G2 precondition (ADR-0015): authorizing an intent to run requires it be
         # grounded in a verified fact. Checked AFTER transition legality, so an
@@ -492,22 +583,56 @@ class Store:
                 f"{child_task!r}); an edge stays within one run's exploration graph"
             )
         rel = validate_edge(relation, parent_kind, child_kind)  # raises if illegal
-        with self._conn:
-            self._conn.execute(
-                "INSERT OR IGNORE INTO exploration_edges (relation, parent_id, "
-                "child_id) VALUES (?, ?, ?)",
-                (rel.value, parent_id, child_id),
+        # Acyclicity (Intentest / OpenSpec): reject an edge that would close a cycle — the
+        # child must not already reach the parent (a fact cannot justify the intent that
+        # produced it). Self-loops are already rejected above.
+        if self._reaches(child_id, parent_id):
+            raise IllegalEdge(
+                f"edge {rel.value} {parent_id}->{child_id} would create a cycle "
+                f"({child_id} already reaches {parent_id}); the graph must stay acyclic"
             )
-            row = self._conn.execute(
-                "SELECT id FROM exploration_edges WHERE relation = ? AND "
-                "parent_id = ? AND child_id = ?",
-                (rel.value, parent_id, child_id),
-            ).fetchone()
+        with self._conn:
+            return self._insert_edge(rel, parent_id, child_id)
+
+    def _insert_edge(self, relation: EdgeRelation, parent_id: int, child_id: int) -> int:
+        """Write a validated edge in the caller's transaction."""
+        key = (relation.value, parent_id, child_id)
+        self._conn.execute(
+            "INSERT INTO exploration_edges (relation, parent_id, child_id) VALUES (?, ?, ?) "
+            "ON CONFLICT (relation, parent_id, child_id) DO NOTHING",
+            key,
+        )
+        row = self._conn.execute(
+            "SELECT id FROM exploration_edges WHERE relation = ? "
+            "AND parent_id = ? AND child_id = ?",
+            key,
+        ).fetchone()
+        if row is None:
+            raise sqlite3.IntegrityError("the validated exploration edge was not written")
         return int(row["id"])
 
+    def _reaches(self, src: int, dst: int) -> bool:
+        """Whether ``dst`` is reachable from ``src`` by following directed edges (DFS in SQL)."""
+        row = self._conn.execute(
+            "WITH RECURSIVE reach(id) AS ("
+            "  SELECT child_id FROM exploration_edges WHERE parent_id = ? "
+            "  UNION "
+            "  SELECT e.child_id FROM exploration_edges e JOIN reach r ON e.parent_id = r.id"
+            ") SELECT 1 FROM reach WHERE id = ? LIMIT 1",
+            (src, dst),
+        ).fetchone()
+        return row is not None
+
     def add_anchor(self, node_id: int, asset_id: int) -> None:
-        """Anchor an exploration node to an asset it concerns (idempotent)."""
+        """Anchor an exploration node to an asset registered in the same run."""
         with self._conn:
+            _, task_id = self._node_kind_task(node_id)
+            membership = self._conn.execute(
+                "SELECT 1 FROM asset_tasks WHERE asset_id = ? AND task_id = ?",
+                (asset_id, task_id),
+            ).fetchone()
+            if membership is None:
+                raise IllegalEdge("the asset is not registered in the exploration node's run")
             self._conn.execute(
                 "INSERT OR IGNORE INTO exploration_anchors (node_id, asset_id) "
                 "VALUES (?, ?)",
@@ -522,10 +647,11 @@ class Store:
         return dict(row) if row is not None else None
 
     def nodes_for_asset(self, asset_id: int) -> list[dict[str, Any]]:
-        """Return every exploration node anchored to the given asset."""
+        """Return anchored nodes from runs in which the asset is registered."""
         rows = self._conn.execute(
             "SELECT n.* FROM exploration_nodes n "
             "JOIN exploration_anchors a ON a.node_id = n.id "
+            "JOIN asset_tasks t ON t.asset_id = a.asset_id AND t.task_id = n.task_id "
             "WHERE a.asset_id = ? ORDER BY n.id",
             (asset_id,),
         ).fetchall()
@@ -601,7 +727,9 @@ class Store:
         """
         parents = self.neighbors(intent_id, EdgeRelation.DERIVED_FROM, direction="in")
         for p in parents:
-            if p["kind"] == NodeKind.FACT.value:
+            # A dismissed (retracted) fact no longer grounds anything — it is excluded from the
+            # digest, so the state machine and the model must agree it carries no weight.
+            if p["kind"] == NodeKind.FACT.value and p["state"] != "dismissed":
                 if p["confidence"] == Confidence.OBSERVED.value or p["state"] == "origin":
                     return True
             elif p["kind"] == NodeKind.FINDING.value and p["verdict"] == Verdict.CONFIRMED.value:

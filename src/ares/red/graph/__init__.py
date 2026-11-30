@@ -14,6 +14,7 @@ and confirmation discipline land in later rounds and will extend these exports.
 
 from __future__ import annotations
 
+from ares.red.graph.asset_extract import AssetRegistration, extract_assets, extract_from_url
 from ares.red.graph.digest import build_digest
 from ares.red.graph.identity import InvalidAsset, natural_key, validate_asset
 from ares.red.graph.lineage import IllegalEdge, validate_edge
@@ -44,6 +45,10 @@ __all__ = [
     "InvalidAsset",
     "natural_key",
     "validate_asset",
+    # asset extraction (pure, from an executed probe)
+    "AssetRegistration",
+    "extract_assets",
+    "extract_from_url",
     # lineage
     "IllegalEdge",
     "validate_edge",

@@ -15,6 +15,8 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 | [ADR-0010](decisions/0010-http-scope-enforcement-layer.md) | Where outbound HTTP scope is enforced | proposed (reframed by ADR-0005: container is primary) | PR #49 | [BENCH-002](benchmarks/BENCH-002-scope-escape-suite.md) planned |
 | [ADR-0015](decisions/0015-intentest-fact-intent-dag.md) | Adopt Intentest's fact-intent DAG (intent→fact back edge, grounded-intent precondition, graph-in-loop digest); defer the 5-stage retrieval | proposed | [Intentest mapping](research/intentest-ares-mapping.md) + [deep-dive](research/literature/intentest-deep-dive.md) | end-to-end Kali run on a web target (planned, [strategy](research/benchmark-strategy.md)) |
 
+| [ADR-0016](decisions/0016-artex-asset-graph-in-loop.md) | Wire ARTEX's asset graph + anchors + coverage into the live loop (parse-command extraction, discovered-only coverage, swallow errors) | proposed | [ARTEX catalog](research/artex-idea-catalog.md) §1.1/§1.3/§1.4 + [QA audit](research/artex-qa-audit.md) | recon-blind Juice Shop run on Kali populates assets/anchors/coverage (planned) |
+
 ## Settled decisions
 
 | ID | Decision | Status |
