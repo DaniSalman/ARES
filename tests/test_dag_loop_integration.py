@@ -7,6 +7,7 @@ model's context comes from the digest) together.
 """
 
 import json
+from subprocess import CompletedProcess
 
 import pytest
 
@@ -16,6 +17,8 @@ from ares.red.graph import Store, UngroundedIntent
 from ares.red.graph.types import EdgeRelation, NodeKind
 from ares.red.model import ModelReply, ToolCall
 from ares.red.sdk_engine import SdkReActEngine
+from ares.scope import ScopeError
+from ares.tooling.runner import GuardedRunner
 
 _TARGET = Target(base_url="http://127.0.0.1:4001", host="127.0.0.1")
 _EMIT = {
@@ -44,7 +47,12 @@ class _ScriptedCapturing:
             return ModelReply(
                 text="probe doc 2",
                 tool_call=ToolCall(
-                    "run_command", {"command": "echo leaked-doc-2", "target": "127.0.0.1"}
+                    "run_command",
+                    {
+                        # The stub returns text only. Its URL is a reference, not contact.
+                        "command": "echo leaked-doc-2 http://127.0.0.1:4001/api/documents/2",
+                        "target": "127.0.0.1",
+                    },
                 ),
             )
         if self._i == 2:
@@ -52,7 +60,11 @@ class _ScriptedCapturing:
         return ModelReply(text="done", tool_call=None)
 
 
-def test_dag_loop_end_to_end(tmp_path) -> None:
+def test_dag_loop_end_to_end(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "ares.tooling.runner.subprocess.run",
+        lambda command, **kwargs: CompletedProcess(command, 0, "leaked-doc-2", ""),
+    )
     client = _ScriptedCapturing()
     graph = tmp_path / "run.db"
     engine = SdkReActEngine(
@@ -95,3 +107,26 @@ def test_dag_loop_end_to_end(tmp_path) -> None:
         bare = store.add_node(tid, NodeKind.INTENT, state="open")
         with pytest.raises(UngroundedIntent):
             store.set_state(bare, "running")
+
+        # The ARTEX asset layer keeps the reference without claiming tested coverage.
+        asset_types = {
+            r[0] for r in store._conn.execute("SELECT type FROM assets").fetchall()
+        }
+        assert "endpoint" in asset_types
+        endpoint = store._conn.execute(
+            "SELECT id FROM assets WHERE type = 'endpoint'"
+        ).fetchone()
+        # Tier 3 (ADR-0018): the CONFIRMED finding anchors its endpoint (effect-verified),
+        # even though the run_command URL itself was only a Tier-1 mention.
+        anchored = store.nodes_for_asset(endpoint["id"])
+        assert anchored and anchored[0]["kind"] == "finding"
+
+        cov = store.coverage(tid)
+        assert cov["mentioned"] >= 1
+        assert cov["by_type"]["endpoint"]["effect_verified"] == 1
+        assert cov["by_type"]["endpoint"]["reached"] >= 1
+
+    # Scope is unchanged by the asset wiring: an out-of-allowlist host is still refused
+    # (before any execution), so no out-of-scope asset could ever be registered.
+    with pytest.raises(ScopeError):
+        GuardedRunner().run("curl http://evil.example.com", target="evil.example.com")
