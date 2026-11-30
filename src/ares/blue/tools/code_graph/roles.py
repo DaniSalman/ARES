@@ -139,6 +139,32 @@ def guard_kind_for(name: str, args: str = "") -> tuple[str, str]:
     return "authn", "inferred"
 
 
+# Names of calls that ARE an access check (not just a word that appears in a name): used where
+# a guard is read off a call (hand-rolled dispatch) so a helper such as `ensure_directory` is not
+# taken for one. Stricter than `looks_like_guard`, which also accepts `ensure`, `token`, `session`.
+ACCESS_OWNER = re.compile(r"(?i)ownership|is_?owner|check_?owner|owns_|_owner\b|same_?user|belongs")
+ACCESS_AUTHZ = re.compile(
+    r"(?i)authori[sz]|permission|has_?perm|has_?role|is_?(?:admin|staff|superuser)|"
+    r"require_?(?:admin|role|perm\w*|scope)|check_?(?:perm\w*|access|role)|ensure_?admin|"
+    r"can_[a-z]|\bacl\b|rbac|\bpolicy\b|\bprivilege")
+ACCESS_AUTHN = re.compile(
+    r"(?i)authenticat|login_?required|require_?(?:login|auth\w*|user)|check_?auth|"
+    r"verify_?(?:token|jwt|session|signature)|get_?current_?user|current_?user|"
+    r"ensure_?(?:auth\w*|login)|bearer")
+
+
+def access_check_kind(name: str) -> str | None:
+    """``authn``, ``authz`` or ``ownership`` when a call named ``name`` is an access check."""
+    last = name.rsplit(".", 1)[-1]
+    if ACCESS_OWNER.search(last):
+        return "ownership"
+    if ACCESS_AUTHZ.search(last):
+        return "authz"
+    if ACCESS_AUTHN.search(last):
+        return "authn"
+    return None
+
+
 @dataclass(frozen=True)
 class GuardAttr:
     kind: str  # authn | authz | ownership | anonymous

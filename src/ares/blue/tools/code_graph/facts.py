@@ -77,6 +77,24 @@ class Cls:
 
 
 @dataclass
+class DispatchRoute:
+    """A route read off a branch on the request path or method (:mod:`.dispatch`): the HTTP
+    method, the path template, the line of the condition, the synthetic branch function that
+    handles it (``handler``, a qualified function name) or an unresolved handler name
+    (``handler_ref``: name and qualifier, for a dispatch table), why it is a route, and the
+    function that holds the branch (``dispatcher``)."""
+
+    method: str
+    path: str
+    line: int
+    handler: str | None
+    handler_ref: tuple[str, str] | None
+    evidence: str
+    dispatcher: str = ""
+    cls: str = ""
+
+
+@dataclass
 class FileFacts:
     path: str
     lang: str
@@ -86,3 +104,4 @@ class FileFacts:
     imports: list[str] = field(default_factory=list)
     config_keys: list[tuple[str, int]] = field(default_factory=list)  # (key, line)
     text: str = ""  # the whole source (kept for conventions that scan it)
+    dispatch: list[DispatchRoute] = field(default_factory=list)  # hand-rolled dispatch routes

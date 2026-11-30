@@ -277,7 +277,8 @@ def test_the_package_imports_no_case_oracle_retest_or_route_map_module() -> None
 
 def test_the_builder_takes_only_the_workspace_handle_and_output_options() -> None:
     params = set(inspect.signature(CodeGraph.__init__).parameters) - {"self"}
-    assert params == {"ctx", "extractor", "limits", "clock"}
+    # `dispatch` (v2.1) is a switch for what is READ off the code, not a way to hand it data
+    assert params == {"ctx", "extractor", "limits", "clock", "dispatch"}
     for forbidden in ("case", "manifest", "oracle", "route_map", "reference", "pristine"):
         assert not any(forbidden in p for p in params)
 

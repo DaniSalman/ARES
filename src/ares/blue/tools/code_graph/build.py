@@ -127,24 +127,26 @@ def _too_costly_for_lexical(text: str) -> bool:
         > LEXICAL_MAX_LINE
 
 
-def extract_file(rel: str, text: str, lang: str, mode: str) -> FilePart:
+def extract_file(rel: str, text: str, lang: str, mode: str, dispatch: bool = False) -> FilePart:
     """The part of one file: tree-sitter or ``ast`` when it parses, the lexical extractor
     otherwise; a file neither can read (or the lexical extractor would take too long on) is an
-    empty, unparsed part."""
+    empty, unparsed part. ``dispatch``: also read routes off branches on the request path or
+    method (Blue v2.1)."""
     if lang == "python":
         with contextlib.suppress(Exception):  # SyntaxError, RecursionError...: degrade
-            return build_part(extract_python.collect(text, rel), lexical=False, extractor="ast")
+            return build_part(extract_python.collect(text, rel), lexical=False, extractor="ast",
+                              dispatch=dispatch)
     elif mode == "auto" and ts_support.available("tsx" if rel.endswith(".tsx") else lang):
         with contextlib.suppress(Exception):  # a parser failure on this file: lexical instead
             from ares.blue.tools.code_graph import ts_collect
 
             return build_part(ts_collect.collect(lang, text, rel), lexical=False,
-                              extractor="tree-sitter")
+                              extractor="tree-sitter", dispatch=dispatch)
     if _too_costly_for_lexical(text):
         return FilePart(rel, lang, "regex", parsed=False)
     try:
         lexical_facts = extract_lexical.collect(lang, text, rel)
-        part = build_part(lexical_facts, lexical=True, extractor="regex")
+        part = build_part(lexical_facts, lexical=True, extractor="regex", dispatch=dispatch)
         if lang == "python":
             part.parsed = False
         return part
@@ -166,15 +168,19 @@ class CodeGraph:
     """The graph of one workspace: built once at run start, refreshed before each query.
 
     ``extractor``: ``auto`` (tree-sitter where installed, else the lexical extractor) or
-    ``regex`` (always lexical for non-Python languages).
+    ``regex`` (always lexical for non-Python languages). ``dispatch`` (Blue v2.1, off by default):
+    also read routes off hand-rolled dispatch, a branch on the request path or method in code
+    (:mod:`ares.blue.tools.code_graph.dispatch`).
     """
 
     def __init__(self, ctx: ToolContext, *, extractor: str = "auto",
-                 limits: Limits = Limits(), clock: Callable[[], float] = time.monotonic) -> None:  # noqa: B008
+                 limits: Limits = Limits(), clock: Callable[[], float] = time.monotonic,  # noqa: B008
+                 dispatch: bool = False) -> None:
         if extractor not in ("auto", "regex"):
             raise ValueError(f"unknown graph extractor {extractor!r}")
         self._ctx = ctx
         self._mode = extractor
+        self._dispatch = dispatch  # v2.1: routes from branches on the request path or method
         self._limits = limits
         self._clock = clock
         self._parts: dict[str, FilePart] = {}
@@ -263,7 +269,7 @@ class CodeGraph:
                 facts = FileFacts(rel, "config", config_keys=config_keys(name, text), text="")
                 part = build_part(facts, lexical=False, extractor="config")
             elif lang is not None:
-                part = extract_file(rel, text, lang, self._mode)
+                part = extract_file(rel, text, lang, self._mode, self._dispatch)
             else:
                 continue
             part.content_hash = digest

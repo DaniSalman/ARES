@@ -19,10 +19,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 
+from ares.blue.tools.code_graph import dispatch as dispatch_mod
 from ares.blue.tools.code_graph.facts import Attr, Call, Cls, FileFacts, Func
 from ares.blue.tools.code_graph.model import CallSite, Edge, GlobalGuard, Node, Ref
 from ares.blue.tools.code_graph.roles import (
     Role,
+    access_check_kind,
     classify_class,
     guard_attr,
     guard_kind_for,
@@ -414,6 +416,23 @@ class Builder:
                             receiver=fn.cls, middleware=[], chain=[])
         for c in self.f.calls:
             self._call_route(c)
+        self._dispatch_routes()
+
+    def _dispatch_routes(self) -> None:
+        """Routes read off branches on the request path or method (:mod:`.dispatch`): the route
+        reaches its synthetic branch function (or, for a table entry, the named handler), and the
+        access checks the dispatcher runs before the branch or the branch itself makes guard it."""
+        for d in self.f.dispatch:
+            handler = f"{self.f.path}:{d.handler}" if d.handler else None
+            self._route(d.method, d.path, d.line, "dispatch", handler=handler, receiver=d.cls,
+                        middleware=[], chain=[], handler_ref=d.handler_ref, evidence=d.evidence,
+                        confidence="inferred")
+            rid = self.route_ids[-1]
+            for c in self.f.calls:
+                if c.fn in (d.handler, d.dispatcher) and (c.fn == d.handler or c.line < d.line):
+                    kind = access_check_kind(c.name)
+                    if kind:
+                        self.attach_guard(rid, c.name, kind, c.line, "inferred")
 
     def _id_of(self, fn: Func) -> str:
         return f"{self.f.path}:anon@{fn.line}" if fn.anon else f"{self.f.path}:{fn.qname}"
@@ -490,13 +509,14 @@ class Builder:
     def _route(self, method: str, path: str, line: int, fw: str, *, handler: str | None,
                receiver: str, middleware: list[tuple[str, str, str, str]],
                chain: list[tuple[str, str]], handler_ref: tuple[str, str] | None = None,
-               guard_args: str = "") -> None:
+               guard_args: str = "", evidence: str = "", confidence: str = "syntactic") -> None:
         rid = f"{self.f.path}:{method} {path or '/'}"
         if rid in self.nodes:
             rid = f"{rid}@{line}"
         self.add_node(self.node(id=rid, kind="route", name=f"{method} {path or '/'}",
                                 line=line, end=line, method=method, route=path or "/",
-                                framework=fw, cls=receiver, evidence=f"{fw} route"))
+                                framework=fw, cls=receiver, confidence=confidence,
+                                evidence=evidence or f"{fw} route"))
         self.route_ids.append(rid)
         if handler is not None and handler in self.nodes:
             self.add_edge("routes_to", rid, handler, line, "syntactic")
@@ -835,8 +855,12 @@ class Builder:
         return self.part
 
 
-def build_part(f: FileFacts, *, lexical: bool, extractor: str) -> FilePart:
-    """The :class:`FilePart` of one file's facts."""
+def build_part(f: FileFacts, *, lexical: bool, extractor: str, dispatch: bool = False
+               ) -> FilePart:
+    """The :class:`FilePart` of one file's facts. ``dispatch`` also reads routes off branches on
+    the request path or method (Blue v2.1; :mod:`.dispatch`)."""
+    if dispatch:
+        dispatch_mod.rewrite(f)
     b = Builder(f, lexical=lexical, extractor=extractor)
     b.classes()
     b.functions()
