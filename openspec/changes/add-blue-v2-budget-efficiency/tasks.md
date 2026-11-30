@@ -363,10 +363,10 @@
 
 ## 8. Freeze
 
-- [ ] 8.1 (TOOLING DONE 2026-11-29, the file itself waits for the gate: `labs/blue/tools/v2_freeze.py`
+- [x] 8.1 (DONE 2026-11-30: `configs/blue/v2/frozen.json` written for the round-3 pin 505a63d after the gate held on the B1+B2 corrected data, see the dev log "Freeze"; tooling done 2026-11-29: `labs/blue/tools/v2_freeze.py`
       `write|verify`, `check_frozen_file` in `v2_preflight.py`, `tests/blue/test_v2_frozen.py`;
       `labs/blue/tools/v2_gate.py` computes gate parts (a) to (e) from the run data, not from a
-      flag, `tests/eval/blue/test_v2_gate.py`; `frozen.json` is NOT written, no dev round has run.)
+      flag, `tests/eval/blue/test_v2_gate.py`.)
       Only if the gate held: write `configs/blue/v2/frozen.json` (commit, sha256
       of each v2 arm config, the prompt hash, the tool-schema hashes, the budget and
       ceilings hashes) and tag nothing yet. Test in `tests/blue/test_v2_frozen.py`:

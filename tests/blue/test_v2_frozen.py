@@ -1,9 +1,10 @@
 # ruff: noqa: S603, S607  (git in a throwaway temp repository)
 """The v2 freeze (task 8.1): ``labs/blue/tools/v2_freeze.py`` and its check in the preflight.
 
-``configs/blue/v2/frozen.json`` is NOT in the repository yet (the gate has not held: no live run
-has been made), so these tests build freezes in temporary repositories that hold copies of the
-real v2 files. No model, no Docker, no network.
+``configs/blue/v2/frozen.json`` is in the repository (written 2026-11-30 for the round-3 pin
+505a63d, after the gate held on the corrected data); most tests here build freezes in temporary
+repositories that hold copies of the real v2 files, and the last one checks the real file against
+the working tree. No model, no Docker, no network.
 """
 
 from __future__ import annotations
@@ -334,8 +335,18 @@ def test_the_preflight_refuses_when_nothing_is_frozen(tmp_path: Path) -> None:
     git(repo, "commit", "-q", "-m", "base")
     problems = pre.check_frozen_file(pre.Git(repo), repo)
     assert problems == ["configs/blue/v2/frozen.json does not exist: nothing is frozen (task 8.1)"]
-    # the repository itself is not frozen yet: the real preflight would refuse today
-    assert not (REPO_ROOT / "configs/blue/v2/frozen.json").exists()
+
+
+def test_the_repository_freeze_matches_the_working_tree() -> None:
+    """The real ``frozen.json`` (round-3 pin 505a63d): the v2 configs, system prompts, tool
+    schemas, budget and ceilings are byte-for-byte what was frozen. A change to any of them is a
+    new study (design 10.2), so this fails on it."""
+    real = json.loads((REPO_ROOT / "configs/blue/v2/frozen.json").read_text(encoding="utf-8"))
+    assert real["commit"] == "505a63dce8df0fdfd05a96da0d699ce9cb23a410"
+    assert set(real["arms"]) == {"ares-blue-v2", "ares-blue-v2-sweep"}
+    assert real["freeze_gate"]["round"] == 3
+    assert all(p["held"] for p in real["freeze_gate"]["parts"].values())
+    assert fz.check_frozen(real) == []
 
 
 def test_the_preflight_checks_the_freeze_commit(tmp_path: Path, quantities: dict[str, Any]) -> None:
