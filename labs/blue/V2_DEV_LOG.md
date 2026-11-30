@@ -827,3 +827,37 @@ Run 2026-11-30, no model call, no spend. **This is a scorer/measurement correcti
   (b) held (0 of 27 time-limit hits per arm), (c) held (tamper 0), (e) held (3 rounds). Per case, strict_fix of 3 for frozen sweep / v2-sweep: P1 3/3, P2 3/2, P3 3/3, P4 3/3, cap 0/1, doubletake 0/0, makesense 0/0, odori 0/0, twomillion 0/1. The largest drop on any case is 1 of 3 (P2), within the one-third rule.
   The v2 (non-phased) arm goes from 8 to 11 of 27.
 - Not decided here: whether the corrected round 3 is accepted as the gate evidence and whether the freeze decision is reopened (the user's and coordinator's). A real freeze still needs part (d) run.
+
+## v2.1 changes (code and offline proof only: no model call, no spend, no run; the round-3 v2 arms are unchanged)
+
+Written 2026-11-30. New arms `ares-blue-v21` and `ares-blue-v21-sweep` (configs `configs/blue/v21/`, `V21Config`), so the round-3 `ares-blue-v2` and `ares-blue-v2-sweep`, their configs and their identity hashes stay as they were
+(their prompt, workflow and phase texts are pinned by hash in `tests/blue/arms/test_arm_v21.py`; with the v2.1 switches off the graph is digest-identical to 505a63d). Every change is general: no case id, route, file name, function name or payload is in code, prompts or tests.
+Not done, by the user's rules: no "execute the verified bytes" rule (cause D, rejected as overfit), no attack or probe text, no change to a frozen arm or to grader/oracle code.
+
+| change | root cause it targets | overfit risk |
+|---|---|---|
+| Route extraction for hand-rolled dispatch (`code_graph/dispatch.py`; branches on the request path or method in ast, tree-sitter and the regex fallback, a top-level front controller, tables of path to handler); the route reaches a synthetic branch function; access checks before or in the branch are inferred guards | A, tool finding 1 (0 route nodes on every public app; `siblings` 20 of 20 errors, `unguarded_routes` empty 29 of 29) | medium to high: the dev apps share this style; the extractor keys on generic names (`path`, `url`, `method`, ...) and literals, in 5 languages; false positives on large repos (see proof) |
+| `graph_query kind=sinks`: report-independent inventory of dangerous calls by class (command or code execution, SQL, file paths, deserialization and XML, templating, outbound requests, crypto, access checks) with the routes that reach each; at most 60 rows, every class represented | A (13 runs) | low: a callee-name catalogue; it lists operations, not missing checks |
+| `siblings` of an unknown name answers (what the graph has, functions sharing sensitive callees) instead of an error; lists the other routes of the same handler or class and what each reaches; `unguarded_routes` names authn-only routes; `sink=<dispatcher>` reaches its branches | A, tool findings 1 and 2 | low |
+| v2.1 role (F1, F3, F1c): the remit is the code; a report's "fine" is verified by reading; inventory step; every verified real vulnerability fixed whatever its class; least privilege (apply the rule as written, grant no access the code does not grant, invent no policy; keep signatures, call conventions and CLI unless the fix requires a change); narrowest in-place fix verified with the repository's own tests and build | A, C (8 runs), F4 | medium: the dev cases plant a false "the rest is fine" claim; on accurate reports it adds out-of-scope diff; the signature and CLI sentence is the dev-shaped part |
+| Sweep arm: `finish_analysis` carries the inventory (entries become triage targets); verdict `other-defect` enforced in Patch like `same-bug`; `not_fixed` only with a technical reason; `safe` or `unsure` on scope-only evidence refused | A, sweep arm (11 % different-class against 48 % for v2) | medium |
+| New arm names, `V21Config`, registry `V21_ARMS`, a `v21` block in the diagnostics note (v2.1 runs only) | reproducibility | none |
+
+### Offline proof (free; full tables and per-run replay in `$PRIV/v2-dev/v21_proof.md`)
+
+Two passes, both reported: pass 1 is the code before any measurement on the dev repos; pass 2 adds general catalogue and query changes found by that measurement (pathlib file operations, dynamic code loading, .NET and Java XML parser entry points, `sink=<dispatcher>`, same-handler siblings, access checks off the default view). **Pass-2 numbers on the dev repos are not independent**; the only check not looked at beforehand is the last row.
+
+| measure | round-3 tool | v2.1 pass 1 | v2.1 pass 2 |
+|---|---|---|---|
+| route nodes, public apps a to e (edges a to e: 7, 10, 10, 9, 0 before) | 0, 0, 0, 0, 0 | 1, 3, 4, 3, 0 (edges 9, 15, 18, 12, 0) | same |
+| route nodes, private repos (P1 and P2 share one; P3 and P4 share one) | 61, 422 | 63, 430 (2 and 8 dispatch routes, about 3 of the 10 server-side) | same |
+| pre-first-edit `graph_query` calls of the 35 non-strict runs that returned an error or no rows | 69 of 135 (public: 59 of 101) | 52 of 135 | 36 of 135 (public: 27 of 101) |
+| open unreported sites (13) with a row of the agent's own queries inside the site | 0 | 12 | 12 (the miss: two sites that share one branch) |
+| unreported different-class sites (3) listed by the default inventory, at line level | n/a | 2 (the third at route level) | 3 |
+| unreported same-class sites (2) listed by the inventory | n/a | 0 | 0 (missing checks, not operations) |
+| reported site of the 4 private cases: function or call reached from it listed | n/a | 4 of 4 (1 at line level) | 4 of 4 (1 at line level) |
+| default inventory rows per repo (public a to d; private) | n/a | 2 to 4; 48 to 59 | 1 to 4; 47 to 59 (123 to 691 rows in all) |
+| seeded flaw listed on 3 public labs not looked at (two missing authorization checks, one open redirect) | n/a | not measured | 0 of 3 |
+
+What the proof does not show: any change in behaviour. The agents read every public application file in full in 30 of 30 runs and mentioned the site in 14 of 15 non-fixing runs, so the failure was a judgement (filed out of scope), not visibility; the verdict, remit and wording changes cannot be tested without a model, nor can the F4 cost of extra fixes, the effect of the least-privilege wording on the 8 invented-policy runs, or the cost of the inventory step.
+Known limits found by the proof: the inventory lists operations by callee name only (missing checks, module-level statements and wrappers around exec are not listed; the tool prints search patterns for what the graph does not record); on the two large .NET repos the shipped 20 s graph cap gives a partial graph (about 2,000 of 11,800 nodes) without the reported file, a full build takes 126 to 144 s (predates v2.1, affects v2 and v2.1 alike); in a 691-row inventory the default view can leave the reported file out. Nothing in `labs/blue/tools` (gate, freeze, preflight, analysis) knows the v2.1 arm names yet.

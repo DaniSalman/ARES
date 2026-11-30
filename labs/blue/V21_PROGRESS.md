@@ -29,6 +29,14 @@ cases are never read; no dev-case id, route, file name or payload is in code, pr
   `_waivers`, `new_diag`), round-3 text pinned by hash in `tests/blue/arms/test_arm_v21.py`.
 - Diagnostics: `V2Diagnostics.v21` (note block only for v2.1 arms), `sinks` query kind counted.
 
+## Offline proof (new hard requirement): DONE
+
+Report `$PRIV/v2-dev/v21_proof.md` (private); sanitized table in `V2_DEV_LOG.md`, "v2.1 changes". Harness (private, not tracked):
+`$PRIV/v2-dev/v21_proof/` (`proof_core.py`, `run_proof1.py`, `run_proof3.py`, `run_extra.py`, `make_report.py`). Pass 1 = a363bb7 (before
+measuring), pass 2 = 580f5dc (general changes found by measuring; not independent on the dev repos). Verdict: F2 fixes a real tool defect
+and the inventory lists the missed different-class sites; no evidence on behaviour; open issue: 20 s graph cap gives a partial graph without the
+reported file on the two large .NET repos (predates v2.1).
+
 ## Next / not done
 
 - Nothing in `labs/blue/tools/*` (gate, freeze, preflight, analysis) knows the v21 arm names: they are keyed to
