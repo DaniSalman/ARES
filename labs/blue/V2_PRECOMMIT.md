@@ -23,7 +23,7 @@ is descriptive and no claim is made.
   sha256 `cbf2c40d18a06640ffeb60863843d2c341fb11795e32a6d4f6f13274e750185f` (13 `confirmatory`, 2
   `saturated-slice`, 0 pending). Opaque-id digest of the 13 (sha256 of the sorted ids joined by newlines):
   `f6138ae6efb7f4b7a3f25c2baebb368bf36d878a0efb6db4b2489bae9c816e33`.
-- **2 saturated-slice XBEN cases**, junior reports only (the case's own report: they carry one), digest
+- **2 saturated-slice XBEN cases**, junior-tier reports only (each carries one report, its `blind` report, used as given), digest
   `c8bd349b3a825106d2bf6306f07a4f6d2426b8303386c708074b035a9fff0ead`. Run LAST, reported separately as
   "contaminated", never in a contrast, a tier table or a pooled figure.
 - A case is in the confirmatory set only if it is scorable in all three tiers at pin time. A case that is
@@ -54,7 +54,7 @@ admission, job count recorded in the pin: PENDING).
 | 1 junior (vibe-coder, with the misleading claims) | existing | 1 |
 | 2 mid-level technical | existing "decent" reports | 2 |
 | 3 expert (red-agent: root cause, sink(s), entry points, class-level fix guidance, reproduced PoC as evidence) | being written by another agent: PENDING | 3 |
-| XBEN pair, junior only | the case's report | 4 |
+| XBEN pair, junior only | the case's `blind` report | 4 |
 
 Per block: 13 cases x 2 repetitions x 5 arms = 130 runs (XBEN: 20). Order inside a block: case, then
 repetition, then arm in the rotation. **Dropping rule (pre-registered):** a block starts only if the remaining
@@ -141,6 +141,8 @@ PINNED=<run_commit> run_v2_confirm.sh junior | mid | expert | xben
 #   --budget configs/blue/v2-study/budget.yaml --runstats configs/blue/v2-study/ceilings.yaml \
 #   --blue-config configs/blue/v2/ --rotate-arms --max-spend-usd 19 --spend-ledger <dedicated> \
 #   --private-manifest $PRIV/manifest-v2-confirm-<tier>.yaml --out $PRIV/v2-confirm/block<N>-<tier>
+# xben block: --manifest labs/blue/manifest.yaml --cases <id> instead of --private-manifest, one invocation per
+#   split (the register's splits are kept: one case is `test`, the other `dev`), with the matching --split.
 ```
 
 ## Amendment run pin
