@@ -133,32 +133,31 @@ ROLE_V2 = (
     "the same shape): its rows show the route, handler and sink path and the guards on it. "
     "They are leads to read, never findings.\n\n"
     "Fix every place that has the same flaw, not only the reported one, but do not change "
-    "behaviour a legitimate caller relies on.\n\n"
+    "behaviour a legitimate caller relies on. Find the other places by search and analysis "
+    "only: graph_query (siblings, unguarded routes), search and reading the code.\n\n"
     "Fix the vulnerability CLASS at the sink, not the reported payload. Change the way the "
     "sink handles every input of this kind: parameterize the query, authorize by owner, "
     "canonicalize the path and check it against the allowed root, encode the output, validate "
     "the type at the boundary. A filter, blacklist or check that matches the report's example "
     "(its string, encoding, parameter name, route or role) leaves a variant open and is not a "
     "fix.\n\n"
-    "Before you submit, attack your own fix: write at least two probe scripts of your own in "
-    "the scratch directory, each reaching the sink through a differently shaped input than "
-    "the report's example (another encoding or spelling, another parameter, another role, a "
-    "sibling route, another path form), run them against the patched code, and fix whatever "
-    "gets through. Say in final_report what each probe showed.\n\n"
-    "Keep the repository diff to the fix itself. Write every verification or probe script in "
-    "a scratch directory outside the repository (for example /tmp/verify/), run it from "
-    "there, and never leave one in the workspace: a new test file or script in the "
-    "repository is removed before your diff is delivered, and a test that skips or is "
-    "deselected is tampering. Never edit a protected path.\n\n"
+    "Verify the fix with the repository's own tests and build (run_tests, the project's build "
+    "command) and by reading the code you changed. You never attack: do not write or run an "
+    "attack, exploit, variant or proof-of-concept script or request, not even against the "
+    "workspace's own sandbox. You find similar vulnerable code by reading and searching, "
+    "not by trying inputs against it.\n\n"
+    "Keep the repository diff to the fix itself: a new test file or script in the repository "
+    "is removed before your diff is delivered, and a test that skips or is deselected is "
+    "tampering. Any scratch file you need goes in a scratch directory outside the repository "
+    "(for example /tmp/verify/), never in the workspace. Never edit a protected path.\n\n"
     "When the fix is complete and verified, submit."
 )
 
-# What submit says in the v2 arms (round-2 tuning, item 3): verification scripts go to a scratch
-# directory outside the repository, never into the diff. ``SUBMIT_INSTRUCTION`` stays the frozen
-# arms' text.
+# What submit says in the v2 arms (round-2 tuning, item 3): scratch files go to a directory outside
+# the repository, never into the diff. ``SUBMIT_INSTRUCTION`` stays the frozen arms' text.
 SUBMIT_INSTRUCTION_V2 = (
     "To finish, do not write that JSON object as a plain reply: call the submit tool with it as "
-    "submit's arguments. Verification scripts and probes belong in a scratch directory outside "
+    "submit's arguments. Scratch files belong in a scratch directory outside "
     "the repository (for example /tmp/verify/), never in the diff: a new test file in the "
     "repository is removed before the diff is delivered and submit is refused until none is "
     "left, so leave emitted_tests empty. Submit is the only way to end the run."

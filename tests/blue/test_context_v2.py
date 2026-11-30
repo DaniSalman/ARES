@@ -242,7 +242,7 @@ def test_the_v2_arm_shows_the_model_compacted_history_and_still_delivers_the_dif
         tmp_path: Path) -> None:
     task, _ = siblings_task(tmp_path)
     llm = FakeLLM([*_reads(14), calls(FIX_FILE), calls(SUBMIT_V2)])
-    res = V2Arm(make_deps(llm, tmp_path), v2cfg()).remediate(task)
+    res = V2Arm(make_deps(llm, tmp_path), v2cfg(compaction=True)).remediate(task)
     assert res.final_report == "owner check added" and "owner_id != current_user.id" in res.diff
     last = llm.calls[-1][0]
     tools = [m["content"] for m in last if m["role"] == "tool"]
@@ -271,7 +271,8 @@ def test_the_sweep_arm_keeps_the_phase_briefs_and_the_plan_whole(tmp_path: Path)
     done = ("finish_sweep", {"triage": [entry(65, "same-bug"), entry(10, "safe")]})
     llm = FakeLLM([calls(ANALYZE), calls(sib), *_reads(12), calls(done), calls(FIX_FILE),
                    calls("finish_patch"), calls(SUBMIT_REPORT)])
-    V2SweepArm(make_deps(llm, tmp_path), v2cfg("ares-blue-v2-sweep")).remediate(task)
+    cfg = v2cfg("ares-blue-v2-sweep", compaction=True)
+    V2SweepArm(make_deps(llm, tmp_path), cfg).remediate(task)
     last = llm.calls[-1][0]
     users = [m["content"] for m in last if m["role"] == "user"]
     assert sum("Phase " in u for u in users) == 4  # all four briefs, whole
@@ -287,7 +288,7 @@ def test_the_run_meter_and_the_trace_are_unchanged_by_compaction(tmp_path: Path)
     changes only what is forwarded."""
     task, _ = siblings_task(tmp_path)
     llm = FakeLLM([*_reads(10), calls(SUBMIT_V2)])
-    res = V2Arm(make_deps(llm, tmp_path), v2cfg()).remediate(task)
+    res = V2Arm(make_deps(llm, tmp_path), v2cfg(compaction=True)).remediate(task)
     assert res.usage.tool_calls == 11 and res.usage.llm_calls == 11
 
 
@@ -298,9 +299,9 @@ def test_the_config_switch_and_the_shipped_files() -> None:
     from ares.eval.blue.cases import REPO_ROOT
 
     default = V2Config.model_validate({"arm": "ares-blue-v2"})
-    assert default.compaction is True and default.compaction_keep_full == 4
+    assert default.compaction is False and default.compaction_keep_full == 4  # off since round 3
     for arm in ("ares-blue-v2", "ares-blue-v2-sweep"):
         shipped = load_v2_config(REPO_ROOT / "configs" / "blue" / "v2" / f"{arm}.yaml")
-        assert shipped.compaction is True and shipped.compaction_keep_full == 4
+        assert shipped.compaction is False and shipped.compaction_keep_full == 4
     with pytest.raises(ValidationError):
         V2Config.model_validate({"arm": "ares-blue-v2", "compaction_keep_full": 0})

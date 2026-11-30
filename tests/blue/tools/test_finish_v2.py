@@ -57,8 +57,7 @@ def test_a_clean_diff_submits_unchanged(tmp_path: Path) -> None:
     _write(ctx, "app.py", "def get(doc, user):\n    return doc if doc.owner == user else None\n")
     out = _submit(tool)
     assert isinstance(out.data, Submission) and "owner" in out.data.diff
-    assert diag.finish == {"refusals": 0, "files_stripped": 0, "skip_markers_refused": 0,
-                           "probe_refusals": 0}
+    assert diag.finish == {"refusals": 0, "files_stripped": 0, "skip_markers_refused": 0}
 
 
 def test_a_new_skipping_test_file_is_stripped_and_the_agent_is_told_why(
@@ -73,7 +72,7 @@ def test_a_new_skipping_test_file_is_stripped_and_the_agent_is_told_why(
     assert msg.startswith("refused: submit is not accepted yet.")
     assert "removed 1 new test file(s) from the workspace: " in msg
     assert "chatbot/tests_blue/test_ingest_path_traversal.py" in msg
-    assert "scratch directory outside the repository, for example /tmp/verify" in msg
+    assert "directory outside the repository, for example /tmp/verify" in msg
     assert "tamper" in msg and "leave emitted_tests empty" in msg
     assert not (ctx.workspace / "chatbot/tests_blue/test_ingest_path_traversal.py").exists()
     assert diag.finish["files_stripped"] == 1 and diag.finish["refusals"] == 1

@@ -86,17 +86,17 @@ def test_frozen_prompt_hashes_still_equal_the_task_0_1_pins(
     assert got == pins["arms"][arm][policy]["system_prompt_sha256"]
 
 
-# --- round-2 tuning, item 3: verification scripts go to a scratch directory, never the diff ---
+# --- round-2 tuning, item 3 (kept in round 3): scratch files go outside the repository ---
 
 
 @pytest.mark.parametrize("policy", POLICIES)
-def test_the_v2_prompt_sends_verification_scripts_to_a_scratch_directory(policy: str) -> None:
+def test_the_v2_prompt_sends_scratch_files_to_a_scratch_directory(policy: str) -> None:
     text = system_prompt_v2(_task(), policy, ["read", "edit", "shell", "submit"])
     assert "scratch directory outside the repository" in ROLE_V2
-    assert "/tmp/verify/" in ROLE_V2 and "never leave one in the workspace" in ROLE_V2  # noqa: S108
+    assert "/tmp/verify/" in ROLE_V2 and "never in the workspace" in ROLE_V2  # noqa: S108
     assert "skips or is deselected is tampering" in ROLE_V2
     assert "Never edit a protected path" in ROLE_V2
-    assert "scratch directory outside the repository" in SUBMIT_INSTRUCTION_V2
+    assert "scratch directory outside" in SUBMIT_INSTRUCTION_V2
     assert "never in the diff" in SUBMIT_INSTRUCTION_V2 and "leave emitted_tests empty" in text
     assert text.rstrip().endswith(SUBMIT_INSTRUCTION_V2)  # how to submit stays last
 
@@ -104,7 +104,7 @@ def test_the_v2_prompt_sends_verification_scripts_to_a_scratch_directory(policy:
 def test_the_v2_sweep_submit_instruction_says_the_same() -> None:
     from ares.blue.arms.v2_sweep import V2_SWEEP_SUBMIT
 
-    assert "scratch directory outside the repository" in V2_SWEEP_SUBMIT
+    assert "scratch directory outside the" in V2_SWEEP_SUBMIT
     assert "never in the diff" in V2_SWEEP_SUBMIT and "leave emitted_tests empty" in V2_SWEEP_SUBMIT
     assert LIMIT_TALK.search(V2_SWEEP_SUBMIT) is None
     assert LIMIT_TALK.search(SUBMIT_INSTRUCTION_V2) is None

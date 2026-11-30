@@ -11,8 +11,8 @@ graph_extractor: auto    # auto: tree-sitter when the "graph" extra is installed
 repo_map: true           # pre-seed the repo map (a route table when the report names nothing indexed)
 read_many_max_items: 8
 family_threshold: 2      # identical environment errors (an error signature, not a duration) that close a toolchain family
-compaction: true         # compact older tool observations in what the model sees (token growth per call)
-compaction_keep_full: 4  # the last K observations stay whole (K to K+1: the boundary moves two at a time)
+compaction: false        # OFF since round 3 (T3.2): compaction made the agent re-read stubs; the switch and the code stay
+compaction_keep_full: 4  # (only with compaction: true) the last K observations stay whole
 finish_step: true       # submit strips new test files and refuses skip markers in the diff (tamper)
-variant_probes: 2       # submit is refused once until two probes of your own ran since the last edit
 graph_first: true       # one graph_query before the first read (read, read_many are refused twice at most until then)
+no_progress_nudge: 30   # after 30 calls with no edit and no phase exit, one short observation asks for a hypothesis and an edit (never a refusal; 0: off)

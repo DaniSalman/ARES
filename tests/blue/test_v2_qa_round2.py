@@ -15,7 +15,7 @@ from ares.blue.arms.v2 import V2Arm
 from ares.blue.context_v2 import CompactionPolicy, compact_messages
 from ares.blue.loop import FakeLLM, ToolError
 from ares.blue.tools.finish_v2 import MAX_REFUSALS, FinishState, v2_submit_tool
-from ares.blue.tools.guard import output_digest, runs_code, writes_files
+from ares.blue.tools.guard import output_digest, writes_files
 from ares.blue.tools.submit import Submission, submit_tool
 from ares.blue.tools.v2_diag import V2Diagnostics
 
@@ -91,24 +91,7 @@ def test_a_line_and_column_are_not_a_clock_time() -> None:
     assert output_digest(1, "started at 12:34:56 ok") == output_digest(1, "started at 07:01:02 ok")
 
 
-@pytest.mark.parametrize("cmd", [
-    "mvn -q test", "./mvnw -q test", "gradle test", "./gradlew test", "jest", "vitest run",
-    "mocha tests/", "phpunit", "rspec", "uv run pytest", "poetry run pytest", "yarn test",
-    "pnpm test", "./probe.sh", "/tmp/verify/probe.py", "tox",  # noqa: S108
-])
-def test_the_runners_of_more_ecosystems_count_as_a_probe_run(cmd: str) -> None:
-    """QA: a Java or Gradle or jest probe was not "a command that runs code", so a compliant
-    run was refused at submit for want of probes."""
-    assert runs_code(cmd), cmd
-
-
-@pytest.mark.parametrize("cmd", ["ls -la", "cat /tmp/verify/probe.py", "cp a b",
-                                 "grep -rn open app.py", "mkdir -p /tmp/verify"])
-def test_reading_or_writing_a_script_is_not_a_probe_run(cmd: str) -> None:
-    assert not runs_code(cmd), cmd
-
-
-# --- T2.3 / T2.4 the finish step ---------------------------------------------------------
+# --- T2.3 the finish step ---------------------------------------------------------
 
 
 def _rig(tmp_path: Path, **kw):  # type: ignore[no-untyped-def]
@@ -201,15 +184,9 @@ def test_a_change_outside_the_exempt_keys_is_still_refused(tmp_path: Path) -> No
         _submit(tool)
 
 
-class _Probes:
-    """A guard stand-in for the probe reminder."""
-
-    probes_since_edit = 0
-
-
-def test_the_worst_case_is_three_refused_submits_then_it_goes_through(tmp_path: Path) -> None:
-    """Strip, then a skip marker, then the probe reminder: refusals are bounded (2 + 1)."""
-    ctx, tool, diag, _ = _rig(tmp_path, guard=_Probes(), probes=2)  # type: ignore[arg-type]
+def test_the_worst_case_is_two_refused_submits_then_it_goes_through(tmp_path: Path) -> None:
+    """Strip, then a skip marker: refusals are bounded (2); round 3 has no probe reminder."""
+    ctx, tool, diag, _ = _rig(tmp_path)
     _write(ctx, "tests/test_new.py", "def test_n():\n    assert 1\n")
     _write(ctx, "helpers/check.py", "import pytest\npytest.skip('x')\n")
     refused, out = 0, None
@@ -220,7 +197,7 @@ def test_the_worst_case_is_three_refused_submits_then_it_goes_through(tmp_path: 
             refused += 1
             continue
         break
-    assert refused == 3 and diag.finish["refusals"] == 3
+    assert refused == MAX_REFUSALS == 2 and diag.finish["refusals"] == 2
     assert out is not None and isinstance(out.data, Submission)
 
 
@@ -339,7 +316,8 @@ def test_the_sweep_arm_shows_the_triage_its_hits_in_full(tmp_path: Path) -> None
     llm = FakeLLM([calls(ANALYZE), calls(sweep), *reads, calls(done), calls(FIX_FILE),
                    calls("finish_patch"), *[calls(("read", {"path": "routes.py"}))
                                                   for _ in range(8)], calls(SUBMIT_REPORT)])
-    V2SweepArm(make_deps(llm, tmp_path), v2cfg("ares-blue-v2-sweep")).remediate(task)
+    cfg = v2cfg("ares-blue-v2-sweep", compaction=True)
+    V2SweepArm(make_deps(llm, tmp_path), cfg).remediate(task)
 
     def sweep_results(prompt):  # type: ignore[no-untyped-def]
         return [m["content"] for m in prompt if m.get("name") == "sweep_query"]

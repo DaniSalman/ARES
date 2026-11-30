@@ -102,7 +102,7 @@ V2_SWEEP_SUBMIT = (
     "Each phase before the last ends only through its own exit tool. To finish the run, in the "
     "final Verify and Report phase, do not write that JSON object as a plain reply: call the "
     "submit tool with it as submit's arguments, putting what you ran and what it showed in "
-    "final_report. Verification scripts and probes belong in a scratch directory outside the "
+    "final_report. Scratch files belong in a scratch directory outside the "
     "repository (for example /tmp/verify/), never in the diff: a new test file in the "
     "repository is removed before the diff is delivered and submit is refused until none is "
     "left, so leave emitted_tests empty. Submit is offered only in that phase, and it is the "
@@ -193,14 +193,14 @@ V2_PHASES: dict[str, Phase] = {p.name: p for p in (
     Phase("verify", "Verify and Report",
           ("read", "read_many", "search", "shell", "run_tests", "retest"),
           (SUBMIT, BACK_TO_PATCH),
-          "Check the patch: run the tests (and retest, if offered). Then attack your own fix: "
-          "write at least two probe scripts of your own in a scratch directory outside the "
-          "repository (/tmp/verify/), each reaching the sink through a differently shaped input "
-          "than the report's example (another encoding or spelling, parameter, role, sibling "
-          "route or path form), and run them against the patched code. If a probe gets through, "
-          "or the fix only stops the reported input, go back to Patch with the reason (once). "
-          "When it is verified, submit your structured report, with what you ran and what each "
-          "probe showed in final_report."),
+          "Check the patch with the repository's own tests and build: run the tests (and "
+          "retest, if offered) and read your diff again. Do not write or run attack, exploit, "
+          "variant or proof-of-concept scripts or requests, not even against the workspace's "
+          "own sandbox; if you doubt that the fix covers every site, look for any other site "
+          "that is still open by reading and search. If a site is still open, or the fix only "
+          "stops the reported input, go back to Patch with the reason (once). When it is verified, "
+          "submit your structured report, with what you ran and what it showed in "
+          "final_report."),
 )}
 
 

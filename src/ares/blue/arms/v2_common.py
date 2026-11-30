@@ -13,7 +13,9 @@ and never touches ``retest``, an oracle or case information.
 **Building a run.** :func:`open_v2_run` is the v2 counterpart of the frozen ``open_run``: the
 frozen toolkit as built for every arm, ``shell``/``run_tests``/``edit``/``write`` WRAPPED (never
 reimplemented) when the guard is on, ``read_many`` and ``graph_query`` added, and the semantic
-graph built from the workspace before the first model call.
+graph built from the workspace before the first model call. Round 3: the context compaction is
+off by default (``compaction``), and every tool is wrapped by the no-progress nudge
+(``no_progress_nudge``).
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from ares.blue.tools.finish_v2 import v2_submit_tool
 from ares.blue.tools.graph_first import graph_first_tools
 from ares.blue.tools.graph_query import graph_query_tool
 from ares.blue.tools.guard import Guard, guard_exec_tools
+from ares.blue.tools.progress_nudge import progress_nudge_tools
 from ares.blue.tools.read_many import read_many_tool
 from ares.blue.tools.repo_map import build_repo_map, build_route_table
 from ares.blue.tools.submit import Submission
@@ -143,9 +146,7 @@ def open_v2_run(
             guard = Guard(ctx, diag, family_threshold=config.family_threshold)
             tools = noop_guard_edit_tools(ctx, guard_exec_tools(ctx, tools, guard), guard)
         if config.finish_step and SUBMIT in tools:
-            tools[SUBMIT] = replace(v2_submit_tool(
-                ctx, tools[SUBMIT], diag=diag, guard=guard, probes=config.variant_probes),
-                context=ctx)
+            tools[SUBMIT] = replace(v2_submit_tool(ctx, tools[SUBMIT], diag=diag), context=ctx)
         tools["read_many"] = replace(
             read_many_tool(ctx, max_items=config.read_many_max_items, diag=diag), context=ctx)
         graph: CodeGraph | None = None
@@ -164,6 +165,7 @@ def open_v2_run(
             if tool.name in tools:
                 raise ValueError(f"extra tool {tool.name!r} shadows a toolkit tool")
             tools[tool.name] = replace(tool, context=ctx)
+        tools = progress_nudge_tools(tools, diag, after=config.no_progress_nudge, guard=guard)
         if config.compaction:
             llm = CompactingLLM(llm, CompactionPolicy(keep_full=config.compaction_keep_full), diag)
         loop = BlueLoop.for_context(llm, ctx, tools, agent,

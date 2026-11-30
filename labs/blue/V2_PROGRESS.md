@@ -242,6 +242,24 @@ values (a run without `--blue-config` gets the same mechanisms). `v2_summary.py`
 Spec: new requirement "Round-2 tuning mechanisms" and the guard requirement/design 4.1 updated.
 Next: the user decides on round 2 (about 1.5 USD for the two v2 arms over 27 runs each, as round 1; 2.879 USD left in the dev ledger).
 
+## Coder 7 (2026-11-30): tuning round 3 changes (v2 arms only; no run, no spend, no frozen.json)
+
+Diagnosis of round 2's no-edit read loops (offline, from the stored traces; counts in `labs/blue/V2_DEV_LOG.md`, "Tuning round 3"; script and
+per-run table in the private root `round3-diag/`): 90% of the extra tool calls (1,446 of 1,605) were re-reads of a window T2.2's compaction had already cut
+to a stub; the graph-first gate cost 5 refused calls (none in a loop run); the probe requirement at most about 106 calls and 5 refused submits.
+Standing user rule: Blue never attacks. Changes (T3.1 to T3.5), commit message carries the check results:
+
+1. T3.1: no probe requirement and no attack text. Gone: `variant_probes`, `Guard.probes_since_edit`, `guard.runs_code`, the finish step's probe reminder, the
+   `probe_refusals` counter. `ROLE_V2`, the sweep Verify goal and the submit instructions forbid attack, exploit, variant and PoC scripts (not even against the
+   workspace's own sandbox) and send the agent to search, graph_query and the repository's own tests and build. Class-at-the-sink text kept.
+2. T3.2: `compaction: false` (class default and both yaml files). `CompactingLLM` and its tests are unchanged; tests that need it pass `compaction=True`.
+3. T3.3: graph-first kept (harmless). T3.4: `tools/progress_nudge.py`, config `no_progress_nudge: 30` (0 off), diagnostics `tuning.progress_nudge.nudges`.
+4. T3.5: T2.1, T2.3 and the QA fixes kept. `tests/blue/arms/v2kit.v2cfg` now also turns the nudge off (`no_progress_nudge=0`).
+   Tests: `test_round3_no_attack.py` (was `test_variant_probes.py`), `tools/test_progress_nudge.py`.
+5. Replay estimate (not a measurement): about 33 to 35 model calls and 0.028 to 0.030 USD per run over the two arms (round 1: 30.5 and 0.0276; round 2: 53.3 and
+   0.0731); a 54-run round about 1.5 to 1.6 USD. The dev ledger has 0.26 USD of admitted spend left under the 9.50 cap: round 3 needs a cap decision from the user.
+   Round count stays 2 of 3 (these are changes, not a round).
+
 ## Next (handoff, exact order)
 
 1. (done) the CLI patch is applied (7abff17).

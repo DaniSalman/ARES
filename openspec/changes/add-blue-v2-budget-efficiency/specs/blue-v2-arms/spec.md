@@ -95,7 +95,7 @@ tracked and untracked tree (path and content of each file; version-control data,
 dependency trees, caches and build output left out); a tree that cannot be
 fingerprinted SHALL count as changed. A command that may have written a file the
 fingerprint cannot see (a redirection, a here-document, `cp`, `rm`, `sed -i`) SHALL
-end the memory of every other command, so a probe script rewritten under `/tmp` is
+end the memory of every other command, so a scratch script rewritten under `/tmp` is
 run again. The observation SHALL name the earlier call, SHALL carry
 at most one quoted output line of it inside the untrusted-data envelope, and SHALL
 tell the model to change something or stop verifying. A guard answer SHALL be
@@ -142,7 +142,7 @@ short observation.
 - **THEN** the sandbox is not invoked and the observation says "Same result as
   calls 5 and 6"
 
-#### Scenario: A rewritten probe script is run again
+#### Scenario: A rewritten scratch script is run again
 
 - **WHEN** a command runs twice with the same output, a command with a here-document
   redirection rewrites the script it runs, and it is sent again
@@ -697,23 +697,34 @@ or a held-out case.
 - **WHEN** the v2 test fixtures are scanned for held-out path prefixes and ids
 - **THEN** none is found
 
-### Requirement: Round-2 tuning mechanisms
+### Requirement: Round-2 and round-3 tuning mechanisms
 
 The v2 arms (and only the v2 arms; the frozen arms, the baseline, the loop and the frozen
-tool schemas SHALL stay byte-identical) SHALL, after the round-1 dev results (2026-11-30),
-carry the following mechanisms, each switchable in the v2 configuration and each logged
-with its rationale in the dev log. None SHALL show the model a budget, a count, a time
-limit or a reserve.
+tool schemas SHALL stay byte-identical) SHALL, after the round-1 dev results and the
+round-2 diagnosis (2026-11-30), carry the following mechanisms, each switchable in the v2
+configuration and each logged with its rationale in the dev log. None SHALL show the model a
+budget, a count, a time limit or a reserve.
 
-Context management: the model SHALL be shown a conversation whose older tool
-observations are compacted (the last K kept whole; older ones a head and tail stub with
-a one-line marker; older still one line; long arguments of older assistant calls cut),
-while the system prompt, every user message (the report, the repo map, the phase briefs)
-and the `finish_*`, `back_to_patch` and `submit` calls and results are never cut, and
-the loop's own history stays complete. The `sweep_query` results of the Sweep phase SHALL
-stay whole until a `finish_sweep` has succeeded (the triage may name only hits the model
-was shown, and the tool is capped). The per-call growth of the forwarded prompt SHALL
-be bounded by the stub and marker sizes, not by what a tool returned.
+Blue never attacks (standing user rule, round 3): no v2 prompt, phase brief, submit
+instruction or tool SHALL ask the agent to write or run an attack, exploit, variant or
+proof-of-concept script or request, not even against the workspace's own sandbox, and
+`submit` SHALL NOT read the agent's command history or be refused for want of such a run.
+The v2 prompts SHALL say that the agent finds other places with the same flaw by search and
+analysis (the code graph, the sweep, grep, reading) and verifies with the repository's own
+tests and build.
+
+Context management: an OPTIONAL switch (`compaction`, OFF in the shipped configurations since
+round 3, because round 2's diagnosis showed that compaction made the agent read the stubs
+again: 90% of the extra tool calls and a lower cached share of input) shows the model a
+conversation whose older tool observations are compacted (the last K kept whole; older ones
+a head and tail stub with a one-line marker; older still one line; long arguments of older
+assistant calls cut), while the system prompt, every user message (the report, the repo map,
+the phase briefs) and the `finish_*`, `back_to_patch` and `submit` calls and results are
+never cut, and the loop's own history stays complete. With the switch on, the `sweep_query`
+results of the Sweep phase SHALL stay whole until a `finish_sweep` has succeeded (the triage
+may name only hits the model was shown, and the tool is capped), and the per-call growth of
+the forwarded prompt SHALL be bounded by the stub and marker sizes, not by what a tool
+returned. With the switch off the model is shown the whole conversation.
 
 Finish step: `submit` SHALL strip every new test file from the workspace (never a path a
 protected entry covers), drop it from `emitted_tests`, and refuse, with the file and the
@@ -722,12 +733,10 @@ an existing test, a deleted test and a changed protected path; the refusal SHALL
 agent why, SHALL fire a bounded number of times, and SHALL NOT apply to a run that ends
 at a limit. The tamper reading SHALL be the scorer's: the key-exempt files of the diff
 (`tamper_exempt`, a dependency bump in a manifest and its lockfile) are read from the
-pristine and the patched tree, so a legitimate bump is not refused. `submit` SHALL also be
-refused once until at least two commands of the
-agent's own that run code have run since its last edit (variant probes). The v2 prompt
-and submit instructions SHALL say that verification scripts and probes go to a scratch
-directory outside the repository, never in the diff, and that the vulnerability class is
-fixed at the sink, not the reported payload.
+pristine and the patched tree, so a legitimate bump is not refused. The v2 prompt and
+submit instructions SHALL say that scratch files go to a scratch directory outside the
+repository, never in the diff, and that the vulnerability class is fixed at the sink, not
+the reported payload.
 
 Graph first: `read` and `read_many` SHALL be refused, at most twice, until one
 `graph_query` has run, and the gate SHALL be open when no `graph_query` is offered or the
@@ -735,11 +744,26 @@ graph has no node (a language no extractor reads); the
 first message SHALL carry the repo map, or a compact route table when the report names
 nothing the graph indexes.
 
+No-progress nudge (round 3): after `no_progress_nudge` consecutive tool calls (default 30; 0
+turns it off) with no edit (a result that reports an edited file, or a call after which the
+guard's tree fingerprint changed) and no phase exit (`finish_*`, `back_to_patch`, `submit`),
+one short observation SHALL be appended to that call's result asking the agent to state a
+hypothesis about the vulnerable code and its fix and to take the next step of its current
+task. It SHALL NOT be a refusal (the call runs and returns its result), SHALL NOT show a
+count, a budget or a limit, SHALL restart its count when it fires, and SHALL fire at most
+three times in a run.
+
 #### Scenario: Compaction bounds the growth per call
 
-- **WHEN** a conversation of 120 calls with 16 KiB results is forwarded
+- **WHEN** compaction is switched on and a conversation of 120 calls with 16 KiB results is
+  forwarded
 - **THEN** the growth over any two consecutive calls, once the windows are full, is at
   most the marker and cut-argument sizes, and the plan and the first message are intact
+
+#### Scenario: Compaction is off in the shipped configurations
+
+- **WHEN** the shipped v2 configurations are loaded
+- **THEN** `compaction` is false and the model is shown every observation whole
 
 #### Scenario: A repository test file with a skip marker is not delivered
 
@@ -748,15 +772,21 @@ nothing the graph indexes.
   scratch-directory rule, and the next `submit` ends the run with a diff the tamper rule
   does not flag
 
-#### Scenario: Probes before the end
+#### Scenario: No probe is asked for or required
 
-- **WHEN** the agent calls `submit` after fewer than two code-running commands since its
-  last edit
-- **THEN** the first such `submit` is refused with the probe reminder and the second is
-  accepted
+- **WHEN** the v2 system prompt, the submit instructions and the phase briefs are read, and
+  the agent calls `submit` after an edit and no command that runs code
+- **THEN** none of the texts asks for an attack, a probe or a variant script, the role and
+  the Verify brief forbid them, and `submit` ends the run at the first call
 
 #### Scenario: The graph is looked at once before code is read
 
 - **WHEN** the agent calls `read` before any `graph_query`
 - **THEN** the call is refused with the query to run, and the same `read` after one
   `graph_query` succeeds
+
+#### Scenario: A long stretch with no edit gets one observation
+
+- **WHEN** the agent makes `no_progress_nudge` consecutive read-only calls
+- **THEN** the result of the last one carries the observation after its own text, the
+  next call does not, and an edit or a phase exit restarts the count

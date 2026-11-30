@@ -152,16 +152,23 @@ class V2Config(BaseModel):
     sweep_query_cap: int = Field(4, ge=1, le=20)  # ares-blue-v2-sweep only
     family_threshold: int = Field(2, ge=2, le=5)  # identical environment errors that close a family
     # round-2 tuning (2026-11-30): older tool observations are compacted in what the model is
-    # shown (the conversation itself stays whole); the last `compaction_keep_full` stay full
-    compaction: bool = True
+    # shown (the conversation itself stays whole); the last `compaction_keep_full` stay full.
+    # Round 3 (2026-11-30): OFF. Compaction cut the stubs the agent then read again (see
+    # labs/blue/V2_DEV_LOG.md, T3.2); the mechanism stays behind this switch, unchanged.
+    compaction: bool = False
     compaction_keep_full: int = Field(4, ge=1, le=12)
     # round-2 tuning: the finish step in front of ``submit`` (new test files stripped, skip
     # markers refused: tamper); see ares.blue.tools.finish_v2
     finish_step: bool = True
-    variant_probes: int = Field(2, ge=0, le=5)  # own probe runs required before submit (0: off)
+    # (round 3: the round-2 `variant_probes` rule is gone, Blue never attacks; a config that still
+    # sets it is refused as an unknown key)
     # round-2 tuning, item 5: read and read_many are refused (twice at most) until one
     # graph_query has run; open from the start when no graph_query is offered
     graph_first: bool = True
+    # round 3: after this many consecutive tool calls with no edit and no phase exit, ONE short
+    # observation is appended to a result asking for a hypothesis and an edit (never a refusal,
+    # at most MAX_NUDGES per run; 0: off); see ares.blue.tools.progress_nudge
+    no_progress_nudge: int = Field(30, ge=0, le=200)
 
     @model_validator(mode="before")
     @classmethod

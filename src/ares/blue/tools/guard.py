@@ -29,7 +29,7 @@ one run sent the same verification command 46 times). An identical call that ret
 identical result with no file change since is counted as a repeat; once ``repeat_limit`` (2)
 identical results are on record, the next identical call is answered with one line instead of
 being executed. The first repeat always runs: a command can read scratch state outside the
-workspace (a probe script under /tmp rewritten by a heredoc), which the tree fingerprint cannot
+workspace (a scratch script under /tmp rewritten by a heredoc), which the tree fingerprint cannot
 see, so the output, not the fingerprint alone, decides. For the same reason a call that may have
 written a file (:func:`writes_files`: a redirection, a here-document, ``cp``, ``rm``, ``sed -i``)
 ends the memory of every OTHER command: an identical command is answered only when nothing but
@@ -337,7 +337,7 @@ _SCRATCH_WRITERS = frozenset({
     "shred", "unlink", "sponge", "ex", "vi", "vim", "nvim", "nano", "ed", "emacs"})
 
 # QA (round-2 tuning): an interpreter given its code inline (``python3 -c``, ``node -e``,
-# ``perl -e``, ``php -r``) that opens, writes, renames or removes a file rewrites a scratch probe
+# ``perl -e``, ``php -r``) that opens, writes, renames or removes a file rewrites a scratch script
 # as surely as a redirection does; a one-liner that only prints does not.
 _INLINE_INTERPRETERS = re.compile(r"^(python[\d.]*|node(js)?|deno|bun|perl|ruby|php)$")
 _INLINE_FLAGS = re.compile(r"^(-[a-zA-Z]*[ceErpn]|--eval)$")
@@ -363,7 +363,7 @@ def writes_files(cmd: str) -> bool:
     """True when ``cmd`` may write a file (an output redirection, a here-document, a command
     substitution, an unbalanced quote, a known writer such as ``cp``/``rm``/``tee``/``sed -i``/
     ``find -delete``, or ``curl -o``). The tree fingerprint sees only the workspace; this is the
-    guard's cue that a probe script under /tmp may have been written or rewritten, so an
+    guard's cue that a scratch script under /tmp may have been written or rewritten, so an
     identical command that ran before may not read the same file now."""
     try:
         parsed = parse_shell(cmd)
@@ -390,31 +390,6 @@ def writes_files(cmd: str) -> bool:
         return False
     except Exception:  # noqa: BLE001 - a classifier bug must read as "may write"
         return True
-
-
-_RUNNERS = re.compile(
-    r"^(python[\d.]*|node(js)?|deno|bun|bash|sh|zsh|php|ruby|perl|go|dotnet|java|cargo|npx|npm|"
-    r"pytest|py\.test|curl|http|nc|ncat|flask|uvicorn|gunicorn|make|"
-    # QA: the other ecosystems' runners (a Java, Gradle, jest or PHP probe is a run too)
-    r"mvn|mvnw|gradle|gradlew|jshell|jest|vitest|mocha|ts-node|tsx|yarn|pnpm|phpunit|rspec|rake|"
-    r"bundle|uv|poetry|pipenv|tox|nox|sbt)$")
-
-
-def runs_code(cmd: str) -> bool:
-    """True when ``cmd`` is not read-only and one of its stages starts an interpreter or a
-    runner (``python3 /tmp/probe.py``, ``curl``, ``node``, ``pytest``): a command that RUNS
-    something, as opposed to one that only writes a file or lists a directory. The finish step
-    counts these as the agent's own probes."""
-    try:
-        if is_read_only(cmd):
-            return False
-        parsed = parse_shell(cmd)
-        return any(
-            _RUNNERS.match(os.path.basename(ws[0])) is not None
-            or ws[0].startswith(("./", "/tmp/"))  # noqa: S108 - a script run by its path
-            for stage in parsed.stages if (ws := _strip_prefix(stage)))
-    except Exception:  # noqa: BLE001 - a classifier bug must read as "not a probe"
-        return False
 
 
 def _stage_read_only(words: list[str]) -> bool:
@@ -742,7 +717,6 @@ class Guard:
         self.repeat_limit = repeat_limit
         self.epoch = 0
         self._scratch = 0  # commands that may have written a file the fingerprint cannot see
-        self.probes_since_edit = 0  # commands that ran code since the last edit (the finish step)
         self._tree = TreeHasher(ctx.workspace)
         self._baseline: str | None = self._tree.digest()  # the files as the run starts
         self._seen: dict[tuple[str, str], _Seen] = {}
@@ -763,7 +737,6 @@ class Guard:
         closed by a signature that depends on the project (a package, a target) runs again
         once; the failure counts stay, so the same signature closes it again at once."""
         self.epoch += 1
-        self.probes_since_edit = 0  # the fix changed: earlier probes did not attack this one
         self._baseline = self._tree.digest()  # this change is counted: do not count it twice
         for fam in [f for f, c in self._closed.items() if c.reopen]:
             del self._closed[fam]
@@ -841,8 +814,6 @@ class Guard:
         under the epoch (identical results in one epoch are counted), and count failures per
         (family, environment signature)."""
         before, scratch = self.epoch, self._scratch  # as the call started (``check`` synced)
-        if tool == "shell" and runs_code(command):
-            self.probes_since_edit += 1
         changed = self.sync_epoch()  # a file this very call changed
         no = self.call_no
         # a read-only command (``grep x log | head``, ``cat build.log | tail``) shows text, it does

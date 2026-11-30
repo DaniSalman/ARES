@@ -28,8 +28,9 @@ def test_a_fresh_collector_has_the_documented_shape() -> None:
                          "limit_stop", "tuning"}
     assert data["tuning"]["context"]["compactions"] == 0
     assert data["tuning"]["finish"] == {"refusals": 0, "files_stripped": 0,
-                                        "skip_markers_refused": 0, "probe_refusals": 0}
+                                        "skip_markers_refused": 0}
     assert data["tuning"]["graph_gate"] == {"refusals": 0}
+    assert data["tuning"]["progress_nudge"] == {"nudges": 0}
     assert data["guard"] == {"repeat": 0, "family": 0, "run_tests_unsupported": 0,
                              "internal_errors": 0}
     assert data["read_many"] == {"calls": 0, "items": 0}

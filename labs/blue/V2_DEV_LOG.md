@@ -501,3 +501,123 @@ reservation, so 0.26 USD of admitted spend. The medium-report diagnostic (about 
 
 POSTPONED by the coordinator before any run. The five public medium reports and the `-md` manifest (commit 883a6d9) and the four private medium reports
 and the private `-md` manifest had already been written when the postponement arrived; nothing was run on them and no result exists.
+
+## Tuning round 3: diagnosis of the round-2 read loops and the changes applied (v2 arms only; nothing run yet)
+
+Written 2026-11-30 after round 2 (54 runs, gate NOT HELD). **No model call, no run, no spend**: the diagnosis reads the 108 stored v2
+traces (rounds 1 and 2) and run records as data; the round-3 changes are code, config and prompt text, covered by tests. Frozen arms,
+baseline, loop and frozen tool schemas are untouched (frozen pins pass). The script, the per-run table and the replay are in the private
+root (`round3-diag/`); this entry carries counts only, no case names, paths or trace text.
+
+**Standing user rule applied in this round (2026-11-30): Blue never attacks.** The Blue agent must NOT write or run attack, variant or
+proof-of-concept probes, even against its own sandbox. It finds similar vulnerable code by search and analysis (code graph, sweep, grep,
+reading) and verifies with the repository's own tests and build. The evaluator's graders are separate and unchanged.
+
+### Diagnosis (T3.0): why 14 of 24 private runs read for 74 to 147 calls and never edited
+
+Method. A trace records every tool call, its arguments, the file windows a `read`/`read_many` returned and their size, not the results. The
+compaction state of an earlier observation at the moment of a later call is reconstructed exactly from the T2.2 policy (keep 4 whole, step
+2, stubs above 700 characters, one-line elision after 14 more) and the count of non-pinned observations. A read is a **re-read** when at
+least 70% of its lines were returned by earlier reads of the same file with no edit of that file in between. It is **stubbed** when fewer
+than 70% of its lines are covered by observations that were still whole (or too short to be cut) at that call, **visible** otherwise.
+Round 1, which had no compaction, is the control: the same classification applied to its traces says what the model would have seen.
+
+| | round 1 (no compaction; state is hypothetical) | round 2 |
+|---|---|---|
+| private, tool calls (24 runs) | 1,243 | 2,642 |
+| private, re-reads of a window compaction had cut | 24 | 1,400 |
+| private, re-reads of a window still in full view | 0 | 165 |
+| public, tool calls (30 runs) | 852 | 1,058 |
+| public, re-reads of a window compaction had cut | 11 | 81 |
+| public, re-reads of a window still in full view | 7 | 11 |
+| graph-first refusals | 0 | 5 (3 public runs of `ares-blue-v2`; none private) |
+| `submit` refusals for want of probes | 0 | 5 (public runs only) |
+| submit calls per submitting run, mean | 1.0 | 1.0 to 1.3 |
+
+Per cause (round 2 against round 1: +1,605 tool calls, +1,399 private and +206 public):
+
+1. **Compaction (T2.2): 1,446 of the 1,605 extra calls (90%).** In the 14 no-edit private runs (6 `ares-blue-v2`, 8 `ares-blue-v2-sweep`; 1,692 tool
+   calls in all) 1,376 calls are re-reads, and 1,224 of those (72% of all their calls) re-read a
+   window that compaction had already cut to a head and tail stub; 152 (9%) re-read a window still whole; 316 (19%) were not re-reads. The loop
+   starts early (the first re-read of a cut window at observation 7 to 15, median 9, just after the boundary first moves at observation 6) and is
+   cyclic: the same 6 to 10 windows of 2 or 3 files (0.5 to 2.2 KB each, so every one is above the 700-character stub threshold) are read in
+   a fixed order with a period of 6 or 7 reads, one more than the 5 observations compaction keeps whole. The model reads a window, 5 calls later it is a
+   stub, it reads it again to see it, and never holds the whole picture it needs to edit. Round 1 (the same models, cases and repetitions) had 0 such
+   runs in 54: private runs there edited at calls 13 to 42.
+2. **Graph-first gate (T2.5): 5 refused calls in the whole round, none in a loop run.** The three runs that were refused queried the graph on the very next call
+   (0 to 2 refusals each, bounded by design at 2). 51 of the 54 runs started with a `graph_query` without the gate (prompt text and the
+   pre-seeded map did it). The gate costs about 0.1 call per run: harmless.
+3. **Probe requirement (T2.4): at most about 106 extra code-running calls (51 public, 55 private) after the last edit, and 5 refused submits.**
+   The 14 loop runs never reached `submit`. Post-edit calls of submitting runs rose from 3.5 to 7.8 (`ares-blue-v2`, public) and from 7.2 to 11.5 (sweep,
+   public); the private rise (5.5 to 25, 15 to 32.5; 4 submitting runs each) is mixed with re-verification re-reads. About 7% of the extra
+   calls. Removed in any case (the user rule).
+4. **Cost: the cache.** A fitted price from the 108 run records (exact to 1e-16): 0.30 USD per million uncached input tokens, 0.006 cached, 1.20 output.
+   The cached share fell 98% to 83% and 92% to 75% on the PUBLIC runs, which have few loops and the same input tokens per run: compaction
+   moves the boundary every two observations, so the last 4 to 5 observations are re-processed uncached on every other call. At those rates an input token that
+   misses costs 50 times a hit, so the share alone multiplies the input cost of a run by about 5, on top of the doubled call count.
+5. **Not causes.** T2.1 (repeat guard): 1 repeat answer in round 1, 0 in round 2; the guard covers `shell` only, so a repeated `read` is never intercepted (T2.2's loop ran
+   under it untouched). T2.3 (tamper): 0 files stripped and 0 skip markers refused in round 2; the tamper zero is the prompt (and the 14 empty diffs), not yet the finish
+   step. No loop run ever reached a finish step.
+
+### T3.1 Blue never attacks: the probe requirement and every instruction to attack are removed (supersedes T2.4's probe half)
+
+- `submit` no longer reads the command history: `FinishState.probe_refused`, `_probe_problem`, `v2_submit_tool(guard=, probes=)`, `Guard.probes_since_edit`,
+  `guard.runs_code`, the `variant_probes` config key (a config that still sets it is refused as an unknown key) and the `probe_refusals` diagnostics counter are
+  gone. The finish step is the tamper step of T2.3 alone (strip new test files, refuse skip markers; bounded at 2).
+- Prompt text: `ROLE_V2` no longer says "attack your own fix: write at least two probe scripts"; it says to find the other places with the same flaw by
+  `graph_query` (siblings, unguarded routes), `search` and reading, to verify with the repository's own tests and build, and never to write or run an attack,
+  exploit, variant or proof-of-concept script or request, "not even against the workspace's own sandbox". The sweep arm's Verify goal says the same and keeps
+  the way back to Patch. `SUBMIT_INSTRUCTION_V2` and `V2_SWEEP_SUBMIT` speak of "scratch files" (outside the repository, never in the diff), not probes.
+- Kept: "fix the vulnerability CLASS at the sink, not the reported payload" in `ROLE_V2` and the Patch goal; the sweep arm's `sweep_query` and `graph_query` are
+  its similar-sites search. Evidence: round 1 had no probe text at all and its 135 runs show the variant-open failure that T2.4 targeted; round 2's
+  gain on the public cases came with the class text and the probes together, so the class half is kept and the probe half is dropped without a
+  measurement of either alone. Tests: `tests/blue/test_round3_no_attack.py` (no v2 prompt matches an ask-to-attack pattern; the forbid sentence is in the role and the Verify goal;
+  submit goes through at once in both arms).
+
+### T3.2 Context compaction is OFF (`compaction: false`), replacing T2.2 as shipped
+
+- Evidence: diagnosis item 1 (90% of the extra calls; the cyclic loop with period 6 to 7 against a window of 5) and item 4 (the cached share: 98 to 83% and 92 to 75% on loop-free
+  public runs; total input tokens did not fall). The mechanism cost more than the 11 token-ceiling runs of round 1 that it was built for.
+- The switch, `CompactingLLM` and its tests stay (unchanged, `compaction: true` still works, tests pass `compaction=True`), the class default and both yaml files say false. A cache-friendly variant
+  (compact only above a high threshold, in fixed append-only blocks, never a file still being worked on) was considered and NOT built: the user's preference is to disable
+  when the diagnosis shows the cause, and a variant cannot be checked without a live run. The price of off is the round-1 token-ceiling runs (6 and 5 of 27 on the
+  private cases), which deliver the held diff.
+
+### T3.3 Graph-first stays a gate (diagnosis item 2: harmless), with the repo map and route table
+
+- Kept as in T2.5: 5 refused calls in 54 runs, none in a loop run, followed at once by the query. Making it advisory would change a behaviour that costs nothing and that
+  round 2 showed in 27 of 27 runs per arm; no change, so nothing to untest.
+
+### T3.4 No-progress nudge (new, generic, `no_progress_nudge: 30`)
+
+- `src/ares/blue/tools/progress_nudge.py`: every tool is wrapped; after 30 consecutive calls with no edit (a result that reports an edited file, or a call after which the guard's tree
+  fingerprint changed, so a `sed -i` counts) and no phase exit (`finish_*`, `back_to_patch`, `submit`) one short observation is appended to that call's result: say what
+  you now think the vulnerable code and its fix are, then take the next step of your current task (the edit, or your phase's exit tool), and read further only for one specific open question.
+  It is NOT a refusal (the call runs and returns its result), shows no count, budget or limit, says nothing of attacking, restarts its count after it fires and fires at most 3 times per run
+  (diagnostics: `tuning.progress_nudge.nudges`). 30 is above the first edit of 11 of the 12 round-1 private `ares-blue-v2` runs (13 to 40) and of the public runs (call 14 at the median);
+  in the sweep arm the phase exits (`finish_analysis`, `finish_sweep`) restart the count, so it measures a stall inside a phase. It should fire only on a stall. It is a safety net, not the fix: the loops are
+  removed by T3.2, and the nudge is not claimed to have fixed them (a loop run of round 2 would have been nudged at call 30, but its context was still being stubbed under it). Tests: `tests/blue/tools/test_progress_nudge.py` (10).
+
+### T3.5 Kept unchanged: T2.1 repeat guard, T2.3 tamper step and scratch-directory rule, the QA fixes (9d1f612), the repo map and route table.
+
+### Replay estimate of calls and cost per run under the round-3 settings (offline; an ESTIMATE, not a measurement)
+
+Method: each round-2 run's tool calls are reduced by the re-reads of a cut window (A) and, in B, also by the code-running shell calls after the last edit above round 1's mean for the same
+arm and group; each of the 14 no-edit runs, whose tail cannot be observed, is replaced by round 1's mean for the same case and arm; the cost is calls times round 1's cost per call (arm,
+group), which assumes round 1's cached share (97% and 90%) returns with compaction off. The nudge is assumed to fire rarely and costs nothing.
+
+| arm | model calls per run: round 1 / round 2 / estimate A-B | USD per run: round 1 / round 2 / estimate A-B |
+|---|---|---|
+| ares-blue-v2 | 30.4 / 53.8 / 36.6 to 39.2 | 0.0183 / 0.0641 / 0.022 to 0.024 |
+| ares-blue-v2-sweep | 30.7 / 52.7 / 29.3 to 30.7 | 0.0369 / 0.0822 / 0.034 to 0.036 |
+| both, 54 runs | 30.5 / 53.3 / 33.0 to 34.9 | 0.0276 / 0.0731 / 0.028 to 0.030 |
+
+So a round of the same 54 runs should cost about 1.5 to 1.6 USD (round 2: 3.95 USD over its 54 runs, 4.08 with the dropped run; round 1: 1.49). The replay says nothing
+about the strict_fix rate: the round-2 loop runs delivered nothing, the round-3 runs behave like round 1 plus T2.1, T2.3, T2.5 and the nudge, and whether the repaired private
+cases return to round 1's 9 and 11 of 12 is for a live round to show. Remaining dev ledger under the 9.50 cap: 2.302 USD, of which 2.04 is the per-attempt reservation (0.26 USD of admitted spend), so a
+round 3 needs the user to raise the cap again (about 1.6 USD of runs plus the 2.04 reservation).
+
+### Checks at the end of the round-3 changes
+
+See the commit message of the round-3 change; `ruff check` (the files of this change), `mypy src/ares`, `tests/blue`, `tests/eval/blue` (the same 19 failures that predate v2),
+`openspec validate --all --strict`.
