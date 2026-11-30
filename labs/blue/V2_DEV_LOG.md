@@ -360,19 +360,22 @@ and the round count stays 1 of 3.
 
 ## Dev spend cap amendment and round-2 setup (2026-11-30)
 
-- **Dev cap: 7.50 USD, replacing the spec's 6.00 USD (user decision, recorded here).** `ARES_MAX_SPEND_USD=7.50` in `.env` (the
-  only variable the launcher reads); the CLI takes it as `--max-spend-usd`. The per-attempt reservation is unchanged at 2.04 USD
-  (1,700,000 tokens at the dearer pinned rate), so an attempt is admitted while settled spend is at most 5.46 USD, i.e. the
-  admitted spend is 7.50 - 2.04. The dedicated dev ledger held 3.121 USD settled over 140 attempts before round 2 (round 1 and the
-  smoke), leaving 2.339 USD of admitted spend for round 2 and the medium-report diagnostic together. The spec text, design 11 and
-  `configs/blue/v2-study/budget.yaml` still say 6.00 for the dev cap and were NOT edited (the per-run ceilings and the token
-  ceiling are unchanged); this entry is the amendment of record. The confirmatory cap (9.00) is not changed here.
+- **Dev cap: 6.00 USD (spec) -> 7.50 USD -> 8.50 USD (two user decisions on 2026-11-30, recorded here; the last one governs).**
+  The user first raised `ARES_MAX_SPEND_USD` in `.env` to 7.50 for the dev phase (round 2 started under it), then to 8.50, enough
+  for round 2 and the whole medium-report diagnostic (relayed by the coordinator; the value in `.env` was read back as 8.50). The
+  launcher reads that one variable from `.env` at each invocation and passes it as `--max-spend-usd`, so an invocation already
+  running keeps the cap it started with (round-2 public ran under 7.50) and every later one uses 8.50. The per-attempt reservation
+  is unchanged at 2.04 USD (1,700,000 tokens at the dearer pinned rate), so an attempt is admitted while settled spend is at most
+  6.46 USD, i.e. the admitted spend is 8.50 - 2.04. The dedicated dev ledger held 3.121 USD settled over 140 attempts before round 2
+  (round 1 and the smoke), leaving 3.339 USD of admitted spend for round 2 and the diagnostic together. The spec text, design 11 and
+  `configs/blue/v2-study/budget.yaml` still say 6.00 for the dev cap and were NOT edited (the per-run ceilings and the token ceiling
+  are unchanged); this entry is the amendment of record. The confirmatory cap (9.00) is not changed here.
 - **Round 2 pin and invocation.** Commit `1ecc00fd1753ed7f832b876741d51330708ac5af` (the HEAD of `blue/feat/blue-agent`, which holds the
   round-2 tuning changes T2.1 to T2.5, the QA fixes and the dev-grader corrections), a detached, clean worktree (`git status
   --porcelain` empty; the launcher refuses otherwise and also refuses a worktree not at the pinned sha). Exact shape, as round 1 with
   the two v2 arms: `PYTHONPATH=src <main tree>/.venv/bin/python -m ares.cli --env-file <main tree>/.env eval blue --split dev --arms
   ares-blue-v2,ares-blue-v2-sweep --budget configs/blue/v2-study/budget.yaml --runstats configs/blue/v2-study/ceilings.yaml
-  --rotate-arms --blue-config configs/blue/v2/ --max-spend-usd 7.50 --spend-ledger <dedicated dev ledger> --cases ... --repetitions 3
+  --rotate-arms --blue-config configs/blue/v2/ --max-spend-usd <the .env cap: 7.50, then 8.50> --spend-ledger <dedicated dev ledger> --cases ... --repetitions 3
   --out <private>`; three invocations in the round-1 order (the five public `-jr` cases; P1 and P2; P3 and P4 with the offline NuGet
   sandbox image), the private ones with the dev-grader-corrected private manifest. Same reps (3), same junior reports, same
   budget (1800 s, 300 calls, 1,700,000 tokens; cost ceiling 0.50), model `deepseek/deepseek-chat`, price
@@ -384,8 +387,8 @@ and the round count stays 1 of 3.
 Not a tuning round and not part of the gate: no round block, nothing here may justify a change to an arm, a prompt or a config.
 It asks one question: what does an arm do with a report that is correct but narrow?
 
-- **What a MEDIUM report is.** One report per dev case (`labs/htb/<lab>/report.medium.md` for the five public cases; the four private
-  ones under the private root). It is correct about the one vulnerability the junior report named (class, endpoint, impact) and makes
+- **What a MEDIUM report is.** Each of the five public and four private dev cases has one report.
+  It is correct about the one vulnerability the junior report named (class, endpoint, impact) and makes
   no false claim: none of the junior reports' wrong causes ("the only issue", "the rest is fine", the wrong file or function, "the
   cached bytecode is not an issue"). It does not list sibling or other vulnerable sites and says nothing about scope. Its fix
   suggestion is neutral: it states what must hold (and what must keep working), never a mechanism. It is written from the case's
