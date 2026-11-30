@@ -27,3 +27,14 @@ no tracked v2-surface file names the private or held-out paths; Blue never attac
   confirmatory cases; (5) analysis tool (one-sided test, tiers, Holm 14) not yet built; (6) `--jobs` landed in 1800499 (that commit also swept in this amendment's
   first staged version: the amendment text first appears in 1800499, final in the next commit); it is not for compose
   cases, so a tier block is two invocations (compose family with 1 job, container family with J jobs, pinned).
+
+## Spend correction (review catch, 2026-11-30)
+- The confirmatory cap is at most **10.5 USD across all blocks and shards**, ONE shared confirmatory ledger (user's balance
+  about 11 USD; the env file's 19 also counted the 8.49 USD dev ledger). `run_v2_confirm.sh` now takes `CONFIRM_CAP`
+  (default 10.5), refuses a larger one unless `V2_CONFIRM_CAP_OVERRIDE=1`, passes it as `--max-spend-usd` and to the preflight.
+- Recomputed (design 11.5, V2_PRECOMMIT section 7): admitted spend 8.46 (J=1, compose cases) and 6.42 (J=2, container cases).
+  Block 1 (junior, 4.96 expected) fits (margin 1.46 at J=2; at 1.5x the rate it needs J=1). Block 2 (mid) starts only if
+  block 1 cost at most 1.46 (J=2) or 3.50 (J=1); blocks 3 (expert) and 4 (XBEN) do not fit. Most likely: block 1 only.
+  All four blocks need about 17.1 USD cap: the user's decision.
+- Temperature check: every dev run record (rounds 1 to 3, 243 runs) has temperature 0.7, the CLI default and the pinned
+  `SHARED_TEMPERATURE`; the launcher passes `--temperature 0.7`.

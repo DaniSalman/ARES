@@ -569,8 +569,11 @@ metric per arm and tier, with no test.
 **Tier effect (descriptive).** `strict_fix` by tier for each arm with per-case tables and
 bootstrap intervals, no test, no pooling across tiers.
 
-**Spend, errors, stopping.** Spend SHALL be capped by the operator's `ARES_MAX_SPEND_USD` (19 at
-this writing) on a dedicated ledger, with the 2.04 USD reservation per concurrent attempt. An
+**Spend, errors, stopping.** Spend SHALL be capped at no more than 10.5 USD in total across all blocks
+and shards, on ONE shared confirmatory ledger (the user's balance, not the env file's larger figure which
+also counted the dev ledger), passed to every invocation as `--max-spend-usd`; the launcher SHALL refuse a
+larger cap unless an explicit override variable is set. The 2.04 USD reservation applies per concurrent
+attempt (compose cases at one job, container cases at two). An
 errored or infra-aborted attempt SHALL be re-run with the same inputs and SHALL never be scored; a
 completed cell SHALL NOT be re-run. Every run SHALL be logged, ties included. Before the whole run
 is finished (or stopped) nobody SHALL compute any outcome, rate or test by arm; only counts of

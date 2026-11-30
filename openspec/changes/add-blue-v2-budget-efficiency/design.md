@@ -1045,16 +1045,29 @@ lower bound. A cell (one case, one repetition, all five arms) costs 0.1907 expec
 | 4 XBEN (public stratum rates) | 20 | 0.15 | 0.15 | 0.45 | 15.03 |
 | Total | 410 | 15.03 | 8.4 | 22.8 | |
 
-Admitted spend is `cap - 2.04 x J - recorded`, with J concurrent attempts (every attempt reserves its
-worst case, 2.04 USD at the 1.7M-token ceiling): cap 19 admits 16.96 (J=1), 14.92 (J=2), 12.88 (J=3),
-10.84 (J=4, close to the "about 10.5 USD of headroom" the coordinator quotes), 8.80 (J=5).
-- At J=1 all four blocks fit at the expected rate (margin 1.9 USD); at the upper rate block 3 does not
-  (junior and mid take 14.88, leaving 2.1), so the expert block, then XBEN, would be dropped.
-- At J=4 (headroom about 10.8, or 10.5 as quoted) blocks 1 and 2 fit (9.92) and block 3 (4.96) does
-  not start: the cap would likely stop the run at **block 3, the expert block**, dropped whole, with the
-  XBEN block dropped after it. The primary and the mid tier survive.
-- At J=2 (14.92) block 3 fits only by 0.05 USD at the expected rate: it is a coin flip.
-The launcher states the J it uses and the headroom; this is a planning figure, not a design parameter.
+**Cap (corrected 2026-11-30, review catch).** The 19 USD in the env file counted the 8.49 USD already
+settled on the dev ledger; the user's real balance is about 11 USD. The confirmatory run's own cap is
+therefore **at most 10.5 USD across ALL blocks and shards**, on ONE shared confirmatory ledger (every
+block and every shard reads and writes the same file), passed to every invocation as `--max-spend-usd`.
+The launcher refuses a larger cap unless an explicit override variable is set.
+
+Admitted spend is `cap - 2.04 x J - recorded`, with J concurrent attempts (every attempt reserves its worst
+case, 2.04 USD at the 1.7M-token ceiling). Compose cases run at J=1 (parallel shards do not support them),
+the container-case family at J=2 (the safe figure): admitted 8.46 USD (J=1) and 6.42 USD (J=2) at an empty
+ledger. A tier block is the compose family (expected 2.67 USD, 7 of 13 cases) then the container family
+(expected 2.29 USD, 6 of 13).
+- **Block 1 (junior, the primary) fits at the expected rate**: 4.96 against 6.42 at J=2 (margin 1.46). At
+  1.5 times the expected rate (7.44) it does not fit at J=2 (its container family would stop at the cap and
+  the primary block would be dropped whole); it does at J=1 (8.46). Running the container family at J=1
+  protects the primary at the price of wall time.
+- **Block 2 (mid) does not start at the expected rate**: after block 1 the remaining admitted spend is 1.46
+  (J=2) or 3.50 (J=1), against 4.96 needed. It would start only if block 1 cost at most 1.46 (J=2) or 3.50
+  (J=1) USD, i.e. at about the lower bound (2.75), and only at J=1.
+- **Blocks 3 (expert) and 4 (XBEN) do not fit.**
+So under the 10.5 USD cap the run will most likely complete **block 1 only**; the mid, expert and XBEN
+blocks are dropped whole by the rule. Running all four blocks needs a cap of about 17.1 USD (15.03
+expected plus the 2.04 reservation) and a balance that covers it; that is the user's decision, not made
+here. The launcher states J and the headroom; this is a planning figure, not a design parameter.
 
 Time. Model plus tool wall per run, private-stratum means: 82 s, 128 s, 220 s (baseline, `ares-blue`,
 `ares-blue-sweep`, round 1), 275 s and 320 s (`ares-blue-v2`, `ares-blue-v2-sweep`, round 3): 1,025 s, about

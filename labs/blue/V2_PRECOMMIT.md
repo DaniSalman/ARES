@@ -97,10 +97,16 @@ hashes: `scorer-code.sha256` in the private addendum (its sha256:
 
 ## 7. Spend, errors, stopping
 
-Cap: `ARES_MAX_SPEND_USD` (19 at this writing; only that variable is read from the env file, never the key) on
-a dedicated ledger; 2.04 USD reserved per concurrent attempt. Estimate (design 11.5): 15.0 USD expected for
-all four blocks (8.4 lower, 22.8 upper); about 10.8 USD of admitted spend at four jobs would stop the run at
-block 3 (expert), dropped whole. Errored or infra-aborted attempts are re-run with the same inputs and never
+Cap: **at most 10.5 USD in total across all blocks and shards**, on ONE shared confirmatory ledger (the user's
+real balance is about 11 USD; the env file's larger figure also counted the 8.49 USD already on the dev
+ledger). The launcher passes the cap as `--max-spend-usd` (default 10.5) and refuses a larger one unless
+`V2_CONFIRM_CAP_OVERRIDE=1` is set; only `ARES_MAX_SPEND_USD` is read from the env file, never the key.
+2.04 USD is reserved per concurrent attempt (compose cases J=1, container cases J=2). Estimate (design 11.5):
+15.0 USD expected for all four blocks (8.4 lower, 22.8 upper), 4.96 per tier block. Under 10.5 USD the run most
+likely completes **block 1 (junior, the primary) only**: admitted spend is 8.46 (J=1) or 6.42 (J=2), block 1 fits
+at the expected rate (margin 1.46 at J=2; not at 1.5 times the rate, where J=1 is needed), and the mid, expert and
+XBEN blocks are dropped whole by the rule of section 4. Running more blocks needs a larger cap and balance (about
+17.1 USD for all four): the user's decision. Errored or infra-aborted attempts are re-run with the same inputs and never
 scored; a completed cell is never re-run; every run is logged, ties included. **No interim peeking:** during
 the run only counts of runs, errors, limit stops and spend are read, no outcome, rate or test by arm.
 **No change after launch** to any arm, prompt, tool, config, budget, scorer, manifest or the analysis; a
@@ -142,7 +148,7 @@ PINNED=<run_commit> run_v2_confirm.sh junior | mid | expert | xben
 #   --arms baseline-harness,ares-blue,ares-blue-sweep,ares-blue-v2,ares-blue-v2-sweep \
 #   --split test --freeze-tag blue-eval-prereg-v1 --exposure blind --repetitions 2 --temperature 0.7 \
 #   --budget configs/blue/v2-study/budget.yaml --runstats configs/blue/v2-study/ceilings.yaml \
-#   --blue-config configs/blue/v2/ --rotate-arms --max-spend-usd 19 --spend-ledger <dedicated> \
+#   --blue-config configs/blue/v2/ --rotate-arms --max-spend-usd 10.5 --spend-ledger <ONE shared confirmatory ledger> \
 #   --private-manifest $PRIV/manifest-v2-confirm-<tier>.yaml --out $PRIV/v2-confirm/block<N>-<tier>
 # xben block: --manifest labs/blue/manifest.yaml --cases <id> instead of --private-manifest, one invocation per
 #   split (the register's splits are kept: one case is `test`, the other `dev`), with the matching --split.
