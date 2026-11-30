@@ -113,6 +113,24 @@ model and **no** trajectory or target data is sent to third-party telemetry (SDK
 tracing is disabled). Both engines reuse the same scope guard, confirmer and
 findings schema; they differ only in loop plumbing.
 
+## Viewing the live graph
+
+Give the SDK run `--graph demo.db`, then open the viewer on the same machine
+and point it at that file. You can open the viewer before the file exists.
+
+```bash
+ares graph-view --db demo.db
+```
+
+Open the loopback address printed by the command, `http://127.0.0.1:8765` by
+default. Choose a run, select any asset or exploration record to follow its saved
+links, and pause the refresh when walking someone through a sequence.
+
+The asset pane shows references separately from assets with saved test evidence.
+The exploration pane shows directed lineage and reported states. Stable IDs let
+you follow the same records as the graph grows. The browser receives a limited
+display record with typed identifiers and statuses.
+
 ## How we work (very short)
 
 - Everything is tracked on **GitHub** (issues + one org Project). No Jira.

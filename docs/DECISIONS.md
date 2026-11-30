@@ -14,15 +14,14 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 | [ADR-0009](decisions/0009-ground-truth-source.md) | Ground truth for "found" and "fixed" | proposed | PR #48, #57 | oracle-agreement check (after #57) |
 | [ADR-0010](decisions/0010-http-scope-enforcement-layer.md) | Where outbound HTTP scope is enforced | proposed (reframed by ADR-0005: container is primary) | PR #49 | [BENCH-002](benchmarks/BENCH-002-scope-escape-suite.md) planned |
 | [ADR-0015](decisions/0015-intentest-fact-intent-dag.md) | Adopt Intentest's fact-intent DAG (intent→fact back edge, grounded-intent precondition, graph-in-loop digest); defer the 5-stage retrieval | proposed | [Intentest mapping](research/intentest-ares-mapping.md) + [deep-dive](research/literature/intentest-deep-dive.md) | end-to-end Kali run on a web target (planned, [strategy](research/benchmark-strategy.md)) |
-
 | [ADR-0016](decisions/0016-artex-asset-graph-in-loop.md) | Wire ARTEX's asset graph + anchors + coverage into the live loop (parse-command extraction, discovered-only coverage, swallow errors) | proposed | [ARTEX catalog](research/artex-idea-catalog.md) §1.1/§1.3/§1.4 + [QA audit](research/artex-qa-audit.md) | recon-blind Juice Shop run on Kali populates assets/anchors/coverage (planned) |
-
 | [ADR-0018](decisions/0018-contact-evidence-ladder.md) | Contact-evidence ladder: how the loop earns an anchor — a typed `http_request` tool records exchanges (reached), the confirmer verifies effects (effect-verified), tiers derived from the anchored node kind | proposed | [hybrid-readiness](research/ares-hybrid-readiness.html) §1 | recon-blind Kali run reports non-zero `reached` coverage (planned) |
 
 ## Settled decisions
 
 | ID | Decision | Status |
 |---|---|---|
+| [ADR-0017](decisions/0017-live-red-graph-viewer.md) | Display a live dual graph from a local read-only snapshot | accepted 2026-11-29 (requesting maintainer) |
 | [ADR-0014](decisions/0014-red-loop-substrate-sdk.md) | Red loop built on the OpenAI Agents SDK, keeping our own LiteLLM model seam (amends ADR-0001) | accepted 2026-11-22 (Dani) |
 | [ADR-0013](decisions/0013-inherit-cai-ideas.md) | Inherit CAI's *ideas* (personas, tool roster + relationships) as cited reference, not its code/licence/CVE | accepted 2026-11-22 (Dani) |
 | [ADR-0012](decisions/0012-red-execution-environment.md) | Red agent runs in one network-isolated Kali VM with Lab 001 inside (temporary; Docker/container later) | accepted 2026-11-22 (Dani) |
@@ -48,7 +47,7 @@ made: [DECISION_PROCESS.md](DECISION_PROCESS.md). **Nothing marked `proposed` or
 ## Map
 
 - Components: [Scope guard](components/scope-guard.md) · [Tool runner](components/tool-runner.md) · [HTTP client](components/http-client.md) · [Juice Shop target](components/juice-shop-target.md) · [OWASP labs](components/owasp-labs.md) · [Red engine](components/red-engine.md) · [Findings schema](components/findings-schema.md) · [Blue agent](components/blue-agent.md) · [Eval harness](components/eval-harness.md)
-- Benchmarks: [index](benchmarks/README.md) · [benchmark strategy (lab ladder)](research/benchmark-strategy.md)
+- Benchmarks: [index](benchmarks/README.md) · [benchmark strategy (lab ladder)](research/benchmark-strategy.md) · [benchmark roadmap (v1→v2, CTF + RATESIS)](research/benchmark-roadmap.md)
 - Reference / landscape: [Strix](reference/strix.md) · [CAI](reference/cai.md)
 - Research / adopted ideas: [ARTEX QA audit](research/artex-qa-audit.md) · [new-capability gaps](research/new-capabilities-gap.md) · [Intentest deep-dive](research/literature/intentest-deep-dive.md) · [Intentest→ARES mapping](research/intentest-ares-mapping.md)
 - Background: [ARCHITECTURE.md](ARCHITECTURE.md) · [EVALUATION.md](EVALUATION.md) · [RULES_OF_ENGAGEMENT.md](RULES_OF_ENGAGEMENT.md) · [ITERATION_PLAN.md](ITERATION_PLAN.md)

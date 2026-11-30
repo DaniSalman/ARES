@@ -14,6 +14,7 @@ from ares.findings import (
     Verdict,
     VulnClass,
 )
+from ares.graph_viewer.snapshot import read_snapshot
 from ares.red.engine import Target
 from ares.red.graph.store import Store
 from ares.red.graph.types import AssetType, NodeKind
@@ -97,3 +98,16 @@ def test_three_tier_audit_store_matches_viewer(tmp_path) -> None:
             == 0
         )
         assert store.coverage("r2")["reached"] == 0  # shared asset, no contact of its own
+
+        # The viewer's snapshot of r1 agrees with the store's coverage, tier for tier.
+        r1_run = store._conn.execute(
+            "SELECT MIN(id) FROM exploration_nodes WHERE task_id='r1'"
+        ).fetchone()[0]
+        snap = read_snapshot(path, r1_run)
+        assert snap["status"] == "ready"
+        mentioned_snap = len(snap["assets"])
+        reached_snap = sum(1 for a in snap["assets"] if a["tier"] in ("reached", "effect_verified"))
+        verified_snap = sum(1 for a in snap["assets"] if a["tier"] == "effect_verified")
+        assert mentioned_snap == cov["mentioned"]
+        assert reached_snap == cov["reached"]
+        assert verified_snap == cov["effect_verified"]

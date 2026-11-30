@@ -49,11 +49,13 @@ A compact graph-derived digest, not the transcript, is fed back to the LLM. A se
 five-stage retrieval layer (offline MITRE-ATT&CK intent graph + embeddings + subgraph
 isomorphism) adds tactical priors.
 
-**The decisive evidence (RQ3 ablation, deep-dive §6.4):** removing the five-stage retrieval
-leaves the **solvable task set unchanged** — only efficiency drops (~33–48% more rounds).
-The paper states the division of labour: **the DAG decides whether long-horizon runs work;
-the intent-retrieval layer only decides how efficiently.** So the cheap structural core is
-where capability comes from; the expensive retrieval is an optimization.
+**What the RQ3 ablation actually shows (deep-dive §6.4):** removing the five-stage retrieval
+left the **solved task set unchanged** and increased rounds (~33–48%) **on that benchmark**.
+Crucially, the ablation kept the DAG *and* the scheduler together, so it shows retrieval is
+(there) an efficiency layer — but it does **not** isolate memory from scheduling, and it does
+**not** credit a grounding-specific anti-hallucination effect. We therefore treat the
+structural core as a *plausible* solvability contributor to validate for ourselves, not an
+established fact and not evidence that the DAG alone drives capability.
 
 Two measured gaps in our code (see the mapping doc for file anchors):
 - **No `intent → fact` back edge.** `EdgeRelation` is only `{spawns, derived_from, yields,
@@ -68,7 +70,7 @@ Two measured gaps in our code (see the mapping doc for file anchors):
 | Option | Pros | Cons | Outcome |
 |---|---|---|---|
 | **None** (keep flat transcript) | zero work | leaves the known context-forgetting failure in place; the graph we built stays unused | Rejected |
-| **A. Tier-1 core only** — back edge (G1) + precondition (G2) + graph-in-loop digest (G3), **without** the 5-stage retrieval | small, well-contained; delivers the ablation-credited *solvability* driver; fits ARES's structural-guard ethos; benchmarkable as one clean change | does not get the efficiency priors yet | **Recommended** |
+| **A. Tier-1 core only** — back edge (G1) + precondition (G2) + graph-in-loop digest (G3), **without** the 5-stage retrieval | small, well-contained; adopts the structural core Intentest argues drives *solvability* (its ablation does not isolate this); fits ARES's structural-guard ethos; benchmarkable as one clean change | does not get the efficiency priors yet | **Recommended** |
 | **B. Full adoption** incl. offline MITRE intent graph + 5-stage retrieval (G4) | the efficiency priors too | large build (corpus curation + leakage control + embeddings + subgraph isomorphism); the ablation says this is efficiency-only; corpus provenance is its own clean-room/licence question | Deferred — revisit *after* benchmarking A |
 | **C.** Multi-worker scheduler/leases/degradation (G5) | robustness at scale | ARES v1 is a single loop; out of scope | Deferred |
 
@@ -97,7 +99,7 @@ Two measured gaps in our code (see the mapping doc for file anchors):
 
 ## Evaluation criteria (to confirm with Dani)
 
-1. Delivers the *solvability* driver the ablation credits (long-horizon state survives).
+1. Externalizes long-horizon state (the mechanism Intentest argues drives solvability); our own benchmark must test whether it helps ARES.
 2. Strengthens, never weakens, rules #1 (scope) and #2 (confirmed = executed PoC).
 3. Small, specs-first, testable change; the graph core stays I/O-light.
 4. Benchmarkable end-to-end on a real containerized web target from Kali.
@@ -118,8 +120,11 @@ Kali attacker container against a vulnerable web app, on a difficulty ladder, be
 ADR is ratified or its PR merged. The ladder/metrics are being written up in
 [benchmark-strategy](../research/benchmark-strategy.md) (in progress) and must align with
 [EVALUATION.md](../EVALUATION.md) and [red-agent-benchmarks](../research/red-agent-benchmarks.md).
-Primary signal: confirmed-PoC success rate and rounds-to-success, with vs without the DAG
-digest, on increasingly hard targets.
+Primary signal: confirmed-PoC success rate and rounds-to-success on increasingly hard targets.
+**Caveat:** the current A/B compares the transcript-only engine with the graph-backed engine,
+which differ in **both** loop and memory — so it compares configurations, it does not isolate
+the DAG. A clean ablation would hold the loop fixed and toggle only the digest; and "rounds"
+here is total trajectory steps, not steps-to-first-confirmation.
 
 ## Decision (proposed)
 

@@ -47,6 +47,7 @@ where = ["src"]
 # Ship the PEP 561 marker so downstream/mypy treats ares as typed.
 [tool.setuptools.package-data]
 ares = ["py.typed"]
+"ares.graph_viewer" = ["static/*.html", "static/*.css", "static/*.js"]
 
 [tool.ruff]
 line-length = 100
