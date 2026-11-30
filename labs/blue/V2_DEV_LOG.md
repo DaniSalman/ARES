@@ -810,3 +810,20 @@ B1: diff size, an edit to the decoy file and an agent build failure were each ch
 1. Re-score all 12 round-3 .NET runs on the existing local oracle container (no model, no spend, about 45 minutes). Prediction: exactly the five B1 runs become strict. If they stay inconclusive, B1 is wrong and the rate is real.
 2. For A at 90 % on the non-phased arm and for F1: v2-sweep on the three different-class cases, 3 repetitions (9 runs, about 0.12 to 0.15 USD at round 3's public cost per run, which fits the 0.467 USD of admitted spend left under the 11.00 cap), with the `other-defect` verdict and the sink inventory.
    Prediction if A is right: different-class fixed from 3/9 to at least 6/9; if it stays at or below 4/9, the limit is the model's salience, not the workflow. Round 3 was the last allowed round (gate part e), so this needs an explicit exception.
+
+## Round 3 B1 re-score (measurement fix, all arms)
+
+Run 2026-11-30, no model call, no spend. **This is a scorer/measurement correction applied symmetrically to every arm, not tuning:** nothing in Blue, the prompts, the oracle probes or the thresholds changed, and no run was re-run.
+**The prediction was made before the re-score**: commit 0aa0c29 (the round 3 diagnosis, cheap check 1 and the counterfactual gate) said that re-scoring the 12 round-3 .NET runs with a warm build would turn exactly five runs (three v2, two v2-sweep) strict and leave the other seven unchanged.
+
+- Method: the existing re-score tool (the one that re-scored round 1 on the corrected graders), same local oracle container, same probes, same 60 s PoC timeout, same thresholds. One change: before the first probe of a patched build, an unscored warm-up execution of the PoC script on the same build
+  with the harness's own 900 s build timeout, so the content-keyed harness build is complete before the real probes run. The real probes are what is recorded. All 12 round-3 .NET runs were re-scored (the round had only the two v2 arms); the original run records are untouched and the re-scored records sit next to them.
+- Result: the prediction held exactly. Five runs went from inconclusive-then-pass to all probes not reproduced and became strict (P3 v2 rep 2 and v2-sweep rep 1; P4 v2 reps 0 and 1 and v2-sweep rep 1). The other seven were unchanged. No unexpected flip; no tamper change; every diff identical.
+  Cold builds took 13 to 30 s; the real probes then ran in 0.2 to 0.3 s each and none timed out. The 4/4-inconclusive P4 v2-sweep run (the 85 % case in the diagnosis) is confirmed as a build timeout, not a compile failure in the oracle sandbox.
+- Symmetry check, from the stored results of every arm (baseline-harness, frozen ares-blue, frozen ares-blue-sweep, v2, v2-sweep) in rounds 1 to 3: no round 1 or round 2 run, of any arm, had the leading-prefix inconclusive pattern. The only other inconclusive records are
+  all-probes-inconclusive runs of a different mechanism: two round-1 frozen `ares-blue` .NET runs (the exception-type grader bug, already corrected in the round-1 re-score the frozen arms are read from) and the python loader case (the patched loader refuses the clean deployment; no build involved).
+  So no other arm needed re-scoring, and the correction is applied to the one arm-round that had the artifact.
+- Gate recomputed with `v2_gate.py` on the re-scored data (part d, the tool tests, was not part of this measurement and was skipped): **(a) now holds**: v2-sweep strict_fix 13 against the frozen sweep's 12 (was 11), pooled not worse, 0 regressed cases;
+  (b) held (0 of 27 time-limit hits per arm), (c) held (tamper 0), (e) held (3 rounds). Per case, strict_fix of 3 for frozen sweep / v2-sweep: P1 3/3, P2 3/2, P3 3/3, P4 3/3, cap 0/1, doubletake 0/0, makesense 0/0, odori 0/0, twomillion 0/1. The largest drop on any case is 1 of 3 (P2), within the one-third rule.
+  The v2 (non-phased) arm goes from 8 to 11 of 27.
+- Not decided here: whether the corrected round 3 is accepted as the gate evidence and whether the freeze decision is reopened (the user's and coordinator's). A real freeze still needs part (d) run.
