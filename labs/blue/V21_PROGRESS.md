@@ -57,3 +57,23 @@ reported file on the two large .NET repos (predates v2.1).
 `src/ares/blue/tools/code_graph/{dispatch,sinks,queries,conventions,build}.py`, `src/ares/blue/tools/graph_query.py`,
 `src/ares/blue/arms/{v21,v21_sweep,v2,v2_sweep,v2_common,v2_build}.py`, `src/ares/blue/{config,prompts}.py`,
 `src/ares/eval/blue/arms/__init__.py`, `configs/blue/v21/`, `tests/blue/{dispatch_fixtures.py,arms/test_arm_v21.py,tools/test_*dispatch*,test_*sinks*,test_graph_query_v21.py}`.
+
+## 2026-11-30 priority change: v2.1 PARKED (not in the confirmatory study)
+
+The gate held for the v2 (505a63d) arms and they are frozen; v2.1 is out of the study. The coder's order
+became: (1) `--jobs`, (2) the v2 path stays byte-identical, (3) park the rest.
+
+Done: `ares eval blue --jobs N` (commit 1800499): N process shards over one shared spend ledger, see
+`src/ares/eval/blue/shards.py` and `tests/eval/blue/test_{jobs_shards,spend_concurrency}.py`. Safe N = 2
+(2 to 4 accepted; not for compose cases; keep the .NET groups at 1 or 2). A zero-spend Docker smoke
+(`--jobs 2`, stub arm, two public dev cases, two repetitions) ran clean: two shard processes, own oracle
+containers (none left), 4 runs merged, one ledger with both pids.
+
+Parked (uncommitted, not in the tree; a patch of the working-tree edits and the new cache module are
+kept under `$PRIV/v2-dev/v21_wip/`): the F1 flag split (`remit`; arms `ares-blue-v21x`,
+`ares-blue-v21x-sweep`), the role built from segments (`role_v21(remit=, least_privilege=)` and the
+two-sided access rule), `graph_query_tool(sinks=)`, the graph pre-build cache keyed by the snapshot's
+content hash (`code_graph/cache.py`, `graph_prebuild`, `V2Arm.prepare`). NOT started: H1 to H5 hardening
+(inventory entries omitted from the triage, scope-free `safe`/`unsure`, `inventory_note`, the +-5 window
+for other-defect, the `not_fixed` reason), enforcement parity for the non-phased arm, the labs/blue/tools
+arm names, the QA findings in `$PRIV/v2-dev/v21_qa.md`.
