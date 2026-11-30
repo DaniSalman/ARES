@@ -52,8 +52,11 @@ openspec/.cache/
 
 # --- Local artifacts ---
 *.db
-.claude/worktrees/
-.claude/settings.local.json
+/.agents/
+/.claude/
+/.codex/
+/CLAUDE.md
+/jr.py
 
 # --- Private real-world baselines (confidential; never committed) ---
 vuln/

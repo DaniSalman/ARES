@@ -59,7 +59,6 @@ an explicit **v2 stretch goal**. See
 ```
 ARES/
 ├── AGENTS.md              # ← the contributor/agent contract: READ FIRST
-├── CLAUDE.md              # pointer for Claude Code / AI agents
 ├── README.md              # you are here
 ├── docs/                  # architecture, RoE, iteration plan, evaluation, decisions
 ├── openspec/              # spec-driven-development specs & changes (committed)
