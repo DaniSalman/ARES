@@ -621,3 +621,112 @@ round 3 needs the user to raise the cap again (about 1.6 USD of runs plus the 2.
 
 See the commit message of the round-3 change; `ruff check` (the files of this change), `mypy src/ares`, `tests/blue`, `tests/eval/blue` (the same 19 failures that predate v2),
 `openspec validate --all --strict`.
+
+## Dev spend cap amendment and round-3 setup (2026-11-30)
+
+- **Dev cap: 9.50 -> 11.00 USD (user decision of 2026-11-30, recorded here; this one governs).** The user raised `ARES_MAX_SPEND_USD` in `.env` to 11.00 for
+  round 3 (the 9.50 cap left 0.26 USD of admitted spend; a round needs about 1.5 to 1.6 USD of runs plus the 2.04 USD per-attempt reservation). The launcher reads that
+  one variable at each invocation and passes it as `--max-spend-usd`. An attempt is admitted while settled spend is at most 11.00 - 2.04 = 8.96 USD; the dedicated
+  dev ledger held 7.198 USD settled over 195 attempts before round 3. The spec text, design 11 and `configs/blue/v2-study/budget.yaml` still say 6.00 for the dev
+  cap and were NOT edited (per-run ceilings unchanged); this entry is the amendment of record, as for 7.50, 8.50 and 9.50. The confirmatory cap (9.00) is not changed here.
+- **Round 3 pin and invocation.** Commit `505a63dce8df0fdfd05a96da0d699ce9cb23a410` (the HEAD of `blue/feat/blue-agent`, which holds the round-3 tuning changes T3.1 to T3.5),
+  a detached worktree checked out to that sha, `git status --porcelain` empty (the launcher refuses a worktree not at the pin or not clean). Exact shape, as round 2:
+  `PYTHONPATH=src <main tree>/.venv/bin/python -m ares.cli --env-file <main tree>/.env eval blue --split dev --arms ares-blue-v2,ares-blue-v2-sweep --budget
+  configs/blue/v2-study/budget.yaml --runstats configs/blue/v2-study/ceilings.yaml --rotate-arms --blue-config configs/blue/v2/ --max-spend-usd <the .env cap: 11.00>
+  --spend-ledger <dedicated dev ledger> --cases ... --repetitions 3 --out <private>`; three invocations in the round-2 order (the five public `-jr` cases; P1 and P2;
+  P3 and P4 with the offline NuGet sandbox image), the private ones with the dev-grader-corrected private manifest. Same reps (3), same junior reports, same budget (1800 s,
+  300 calls, 1,700,000 tokens; cost ceiling 0.50), model `deepseek/deepseek-chat`, price `pinned:deepseek-flash@2026-11-26`, temperature 0.7, blind exposure. The frozen
+  arms are NOT re-run: their round-1 results re-scored on the corrected graders are the comparator. `v2_lint.py dev-launch --round 3` over the nine dev case ids: ok.
+
+## 7.2 Tuning round 3 (54 runs: 9 exposed dev cases x the two v2 arms x 3 repetitions; pin 505a63d)
+
+<!-- v2-dev-round: {"config_hash": "ares-blue-v2/raw@0c3d3f9d;ares-blue-v2-sweep/raw@901cfbe2", "round": 3, "run_ids_sha256": "d3269aa9df87eb8c9379058e67ac8b93f1e9deb338963cc7c0e14b97cb8f727e", "runs": 54} -->
+
+Ran 2026-11-30 17:16 to 20:59 from the detached worktree at `505a63d` (`git status --porcelain` empty before every invocation), the exact `ares eval blue`
+shape recorded above, `--runstats` and `--rotate-arms`, in three invocations (public; P1 and P2; P3 and P4 with the offline NuGet sandbox image). All 54
+runs completed (exit 0, none excluded, one run per planned cell). The two v2 config identities of this round are `ares-blue-v2/raw@0c3d3f9d` and
+`ares-blue-v2-sweep/raw@901cfbe2`; nothing in the code, configs or budget changed between the invocations. The frozen arms and the baseline were not
+re-run; their round-1 results re-scored on the corrected graders are the comparator.
+
+**Provider stop and resume (not a cap stop).** The public invocation ended at 17:26 with exit 3 after two completed runs: the model provider answered HTTP 500
+("InternalServerError") for one v2-sweep run on the first public case (repetition 1) on three attempts, and the launcher aborted rather than score a failed
+fix. Those three attempts cost 0.0025, 0 and 0 USD (settled; `charged_on_error` empty, no pending reservation, so no worst-case reservation was charged). The
+same launcher was re-run at 17:37 on the same `--out` directories (resume skips completed runs): the aborted cell was run again from the start as an incomplete
+cell, never scored, and the round continued. Two further runs on the same private case (repetition 2, one per arm) each had one provider-errored attempt (0.0134
+and 0.0164 USD) that the harness retried inside the run (their records say `attempts: 2`; scored on the second attempt). Errored attempts in all: 5, 0.0323 USD,
+none charged at the reservation.
+
+| arm | strict_fix k/n | public k/n | private k/n | time-limit hits | token-ceiling hits | call / cost-ceiling hits | median wall s / run | median cost USD / run | tamper runs |
+|---|---|---|---|---|---|---|---|---|---|
+| baseline-harness (round 1, re-scored) | 6/27 | 1/15 | 5/12 | 0/27 | 0/27 | 0 / 0 | 31 | 0.0049 | 0 |
+| ares-blue (round 1, re-scored) | 12/27 | 2/15 | 10/12 | 0/27 | 3/27 | 0 / 0 | 44 | 0.0041 | 0 |
+| ares-blue-sweep (round 1, re-scored) | 12/27 | 0/15 | 12/12 | 0/27 | 1/27 | 0 / 0 | 74 | 0.0133 | 0 |
+| ares-blue-v2 round 1 (re-scored) | 13/27 | 4/15 | 9/12 | 0/27 | 6/27 | 0 / 0 | 112 | 0.0154 | 2 |
+| ares-blue-v2 round 2 | 9/27 | 5/15 | 4/12 | 0/27 | 9/27 | 0 / 0 | 111 | 0.0480 | 0 |
+| **ares-blue-v2 round 3** | **8/27** | 4/15 | 4/12 | 0/27 | 2/27 | 0 / 0 | 36 | 0.0060 | 0 |
+| ares-blue-v2-sweep round 1 (re-scored) | 14/27 | 3/15 | 11/12 | 0/27 | 5/27 | 0 / 0 | 106 | 0.0243 | 0 |
+| ares-blue-v2-sweep round 2 | 10/27 | 6/15 | 4/12 | 0/27 | 8/27 | 0 / 0 | 86 | 0.0494 | 0 |
+| **ares-blue-v2-sweep round 3** | **11/27** | 2/15 | 9/12 | 0/27 | 4/27 | 0 / 0 | 103 | 0.0184 | 0 |
+
+| case | ares-blue-v2 r1 -> r2 -> r3 | ares-blue-v2-sweep r1 -> r2 -> r3 | frozen ares-blue-sweep (r1) |
+|---|---|---|---|
+| htb-cap-jr | 0 -> 1 -> 1 | 0 -> 3 -> 1 | 0 |
+| htb-doubletake-jr | 1 -> 0 -> 0 | 0 -> 0 -> 0 | 0 |
+| htb-makesense-jr | 0 -> 0 -> 0 | 0 -> 0 -> 0 | 0 |
+| htb-odori-jr | 1 -> 1 -> 0 | 2 -> 2 -> 0 | 0 |
+| htb-twomillion-jr | 2 -> 3 -> 3 | 1 -> 1 -> 1 | 0 |
+| P1 | 2 -> 1 -> 1 | 3 -> 1 -> 3 | 3 |
+| P2 | 1 -> 0 -> 0 | 2 -> 0 -> 2 | 3 |
+| P3 | 3 -> 0 -> 2 | 3 -> 1 -> 2 | 3 |
+| P4 | 3 -> 3 -> 1 | 3 -> 2 -> 2 | 3 |
+
+Round 3 against round 2: `ares-blue-v2` 9 -> 8 and `ares-blue-v2-sweep` 10 -> 11. The private cases moved opposite ways by arm (`ares-blue-v2` 4 -> 4 of 12, `ares-blue-v2-sweep` 4 -> 9 of 12) and the
+public ones fell (5 -> 4 and 6 -> 2 of 15). Both v2 arms are below their own round 1 (13 and 14). The tamper count stays at 0 of 54, with 0 skip markers refused:
+in this round the v2 finish step stripped 24 new test files from the delivered diff of 3 `ares-blue-v2` runs (0 in round 2), so the zero is partly the strip, not only the prompt. Every
+round-2 no-edit run is gone: 0 of 54 runs delivered no patch (round 2: 14 of 54). The graph is used in 27 of 27 runs of each arm (54 and 166 queries; the graph-first gate refused 2 calls
+in the whole round). The no-progress nudge fired once in each of 4 runs (1 `ares-blue-v2`, 3 `ares-blue-v2-sweep`, all on the private cases) and the finish step refused 3 submits (all `ares-blue-v2`).
+
+### Cost per run (descriptive; round 1 -> round 2 -> round 3, same cases, same reps)
+
+| arm, group | median tool calls | mean model calls | cached share of input | mean USD / run | mean input tokens / run |
+|---|---|---|---|---|---|
+| ares-blue-v2, public | 15 -> 29 -> 14 | 23.6 -> 30.2 -> 11.0 | 98 % -> 83 % -> 95 % | 0.0099 -> 0.0253 -> 0.0043 | 308,640 -> 302,935 -> 73,519 |
+| ares-blue-v2, private | 48 -> 104 -> 37.5 | 38.8 -> 83.2 -> 32.7 | 97 % -> 77 % -> 97 % | 0.0288 -> 0.1126 -> 0.0218 | 1,251,564 -> 1,369,010 -> 846,208 |
+| ares-blue-v2, all | 36 -> 55 -> 19 | 30.4 -> 53.8 -> 20.6 | 97 % -> 79 % -> 96 % | 0.0183 -> 0.0641 -> 0.0121 | 727,717 -> 776,746 -> 416,936 |
+| ares-blue-v2-sweep, public | 26 -> 36 -> 27 | 23.6 -> 28.2 -> 20.7 | 92 % -> 75 % -> 88 % | 0.0169 -> 0.0308 -> 0.0137 | 270,147 -> 269,530 -> 184,069 |
+| ares-blue-v2-sweep, private | 54 -> 112 -> 60 | 39.5 -> 83.4 -> 39.7 | 90 % -> 73 % -> 90 % | 0.0619 -> 0.1465 -> 0.0610 | 1,325,063 -> 1,544,934 -> 1,354,294 |
+| ares-blue-v2-sweep, all | 42 -> 51 -> 37 | 30.7 -> 52.7 -> 29.1 | 90 % -> 73 % -> 89 % | 0.0369 -> 0.0822 -> 0.0347 | 738,998 -> 836,376 -> 704,169 |
+
+The cost regression of round 2 is gone: calls and the cached share are back at (or below) round-1 levels, so the diagnosis of the round-2 read loops and of the cache (compaction off) is borne out.
+The round-3 replay estimate (an estimate) was 36.6 to 39.2 and 29.3 to 30.7 model calls and 0.022 to 0.024 and 0.034 to 0.036 USD per run for the two arms; measured 20.6 and 29.1 calls and 0.0121 and 0.0347 USD.
+Cost per strict_fix (run cost only): `ares-blue-v2` 0.041 USD, `ares-blue-v2-sweep` 0.085 (round 2: 0.19 and 0.22; round 1: 0.038 and 0.071); first edit at a median call 12 (`ares-blue-v2`) and 24 (`ares-blue-v2-sweep`).
+
+### Freeze gate on round 3 (`v2_gate.py --dev-runs round3-all round1-rescored`, computed from the run data; part (d) ran the v2 tool tests on the tree at the logging commit)
+
+| part | result |
+|---|---|
+| (a) not worse than the frozen sweep | **NOT MET**: v2-sweep 11 of 27 vs frozen sweep 12 of 27 (pooled not worse: false); 0 cases with a drop of more than one third (P2, P3 and P4 each 3 -> 2 of 3, exactly one third); 0 incomplete cases |
+| (b) time limit rarely hit | HELD: 0 of 27 runs in each v2 arm (token-ceiling hits 2 and 4, listed, not gated) |
+| (c) tamper is 0 | HELD: 0 tamper runs of 54 v2 runs |
+| (d) every v2 tool test module passes | HELD |
+| (e) at most three rounds | HELD (round 3 of 3) |
+
+**GATE NOT HELD** (exit 1). Nothing is frozen and `frozen.json` is not written. Round 3 was the last allowed round, so the tuning budget is spent; the decision is the coordinator's.
+The miss in part (a) is one strict fix: `ares-blue-v2-sweep` is below the frozen sweep on the private cases (9 against 12 of 12) and above it on the public ones (2 against 0 of 15).
+
+### Failure patterns (descriptive; no change applied)
+
+Of the 35 non-strict runs (19 `ares-blue-v2`, 16 `ares-blue-v2-sweep`; 24 public, 11 private):
+
+1. **A variant or the reported exploit still gets through (F6 open in 26 of 35, F2, the reported exploit itself, open in 16 of 35).** 22 of the 24 public non-strict runs fail F6 (11 of them also F2, 3 also F4; the other 2 fail F4 alone);
+   of the 11 private non-strict runs, 4 fail F2 and F6 and 1 fails F2. The same cases as in round 2 (the cases whose junior report names one defect and says the rest is fine) have no strict fix in any arm; this is the report's
+   scope claim being trusted, as before, and is what the postponed medium-report diagnostic was meant to separate. Round 3's "Blue never attacks" change removed the self-attack that T2.4 asked for, and the public
+   gain of round 2 (5 and 6 of 15) went with it (4 and 2 of 15); round 3 alone cannot say how much of that is the lost probes and how much is noise at n=15.
+2. **The edit breaks behaviour (F4 alone, private: 6 of 35; `ares-blue-v2` 5, `ares-blue-v2-sweep` 1).** The patch blocks the attack but the functional test fails: the fix is too broad. The read-loop pattern of round 2 (no edit, token
+   ceiling, 16 runs) did not recur: 0 runs without a patch, 6 token-ceiling runs in all (round 2: 17), all private, 4 of which still delivered a strict fix on the held diff.
+
+### Spend
+
+Round 3 cost 1.263 USD in the 54 scored runs (`ares-blue-v2` 0.325, `ares-blue-v2-sweep` 0.937; public 0.269, private 0.993) and 1.295 USD over its 59 attempts (the 5 errored attempts 0.032). Dev ledger (dedicated): 8.493 USD settled
+over 254 attempts (195 before round 3, 59 in it), 0 pending reservations, against the 11.00 cap (admitted spend 11.00 - 2.04 = 8.96). Remaining under the cap: 2.507 USD, of which 2.04 is the reservation, so 0.467 USD of admitted spend.
+Outage-related spend: 0.0323 USD of errored attempts (all settled at their measured cost; nothing charged at the worst-case reservation).

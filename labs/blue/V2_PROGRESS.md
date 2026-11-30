@@ -324,3 +324,14 @@ pathspec commits (e8ef05b, cdb0561, 2f1e4bb and the 8.1-tooling commit that carr
   error signatures (design 4.3), the list is wide, a duration decides nothing. `normalise_command` keeps
   line-leading indentation (a here-document script differing only in indentation is a different command).
   See labs/blue/V2_QA_NOTES.md.
+
+## Round 3 runner: DONE (2026-11-30), gate NOT HELD (round 3 of 3, the last allowed round)
+
+Round 3 ran from the detached worktree at 505a63d (clean), the two v2 arms, the nine exposed dev cases, 3 repetitions, `--runstats`, `--rotate-arms`, dev cap 11.00 (amendment recorded in
+`labs/blue/V2_DEV_LOG.md`). 54 of 54 runs complete. A provider HTTP 500 aborted the public invocation once (one run, three errored attempts, 0.0025 USD, no reservation charged); the same
+launcher was re-run in the same out-dirs and re-ran the aborted cell as incomplete (never scored). Results, the gate table, the failure patterns and the spend are in the dev log's round-3 block.
+
+- strict_fix (round 1 -> 2 -> 3): `ares-blue-v2` 13 -> 9 -> 8 of 27 (public 4 -> 5 -> 4 of 15, private 9 -> 4 -> 4 of 12); `ares-blue-v2-sweep` 14 -> 10 -> 11 (public 3 -> 6 -> 2, private 11 -> 4 -> 9).
+- Gate: (a) NOT MET (v2-sweep 11 vs frozen sweep 12; 0 regressed cases), (b) held, (c) held (0 tamper), (d) held, (e) held (3 of 3). Nothing frozen; `frozen.json` not written. The decision is the coordinator's.
+- Spend: round 3 1.263 USD of scored runs (1.295 with errored attempts); dev ledger 8.493 USD settled over 254 attempts against the 11.00 cap.
+- Private evidence (per-run tables, traces, `round3-all`, gate and summary outputs) is under `$PRIV/v2-dev/`.
