@@ -14,6 +14,7 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 
+from ares.blue.tools.code_graph import sinks
 from ares.blue.tools.code_graph.model import GUARD_KINDS, Edge, Graph, Node
 
 MAX_DEPTH = 8  # routes_touching, unguarded_routes and siblings walk at most this far
@@ -426,6 +427,56 @@ def siblings(graph: Graph, route: Node) -> list[SiblingRow]:
                 diffs.append(f"{feat}: {a} on {route.name}, {b} here")
         rows.append(SiblingRow(other, tuple(shared), tuple(diffs)))
     return sorted(rows, key=lambda r: (-len(r.shared), r.route.path, r.route.line, r.route.id))
+
+
+# --------------------------------------------------------------------------- #
+# siblings without a route (v2.1 fallback)
+# --------------------------------------------------------------------------- #
+
+_NOT_A_FUNCTION = ("route", "guard", "config", "entity", "dto")
+
+
+@dataclass(frozen=True)
+class FunctionSibling:
+    node: Node
+    shared: tuple[str, ...]  # the sensitive callee names both functions call
+    guards: tuple[str, ...]  # guard kinds attached to this function itself
+
+
+def _sensitive(graph: Graph, fn_id: str) -> set[str]:
+    return {cs.name for cs in graph.callsites.get(fn_id, ())
+            if sinks.classify(cs.name, cs.qual) is not None or _DATA_CALL.match(cs.name)}
+
+
+def function_siblings(graph: Graph, node: Node) -> list[FunctionSibling]:
+    """Functions that call the same sensitive callees (data access, or a sink class of
+    :mod:`.sinks`) as ``node``, most shared first; for an application the graph has no route for.
+    Structure only: the guard kinds attached to each are listed as a fact, not a verdict."""
+    mine = _sensitive(graph, node.id)
+    if not mine:
+        return []
+    rows: list[FunctionSibling] = []
+    for other_id in graph.callsites:
+        other = graph.nodes.get(other_id)
+        if other is None or other.id == node.id or other.kind in _NOT_A_FUNCTION \
+                or other.id in graph.class_ids:
+            continue
+        shared = mine & _sensitive(graph, other_id)
+        if shared:
+            guards = {graph.nodes[e.dst].guard_kind for e in graph.out_edges(other_id,
+                                                                             ("guarded_by",))
+                      if e.dst in graph.nodes}
+            rows.append(FunctionSibling(other, tuple(sorted(shared)), tuple(sorted(guards))))
+    return sorted(rows, key=lambda r: (-len(r.shared), r.node.path, r.node.line, r.node.id))
+
+
+def authn_only_routes(graph: Graph, sink: str) -> list[UnguardedRow]:
+    """Routes that reach ``sink`` with an authentication guard but no authorization or ownership
+    guard on the path: ``unguarded_routes`` counts authentication as a guard by default, which
+    hides these when the sink is an execution or write operation."""
+    default = {r.route.id for r in unguarded_routes(graph, sink)}
+    return [r for r in unguarded_routes(graph, sink, ("authz", "ownership"))
+            if r.route.id not in default]
 
 
 # --------------------------------------------------------------------------- #

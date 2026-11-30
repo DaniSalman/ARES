@@ -21,6 +21,7 @@ TITLE = "v2 diagnostics"
 LIMIT_KINDS = ("time", "calls", "tokens", "cost")
 GRAPH_QUERY_KINDS = ("find", "neighbors", "routes_touching", "unguarded_routes", "siblings",
                      "outline")
+GRAPH_QUERY_KINDS_V21 = ("sinks",)  # added by the v2.1 tool; counted when used
 GUARD_KINDS = ("repeat", "family", "run_tests_unsupported")
 
 
@@ -54,6 +55,9 @@ class V2Diagnostics:
     graph_gate: dict[str, int] = field(default_factory=lambda: {"refusals": 0})
     # round 3: the no-progress nudge (observations appended to a result, never a refusal)
     progress_nudge: dict[str, int] = field(default_factory=lambda: {"nudges": 0})
+    # v2.1 arms only (None: a round-3 v2 run, and the note is then unchanged): what the sink
+    # inventory step and the other-defect verdict did
+    v21: dict[str, int] | None = None
 
     # -- counting ----------------------------------------------------------------
 
@@ -70,9 +74,9 @@ class V2Diagnostics:
         self.read_many_items += items
 
     def graph_query(self, kind: str) -> None:
-        if kind not in GRAPH_QUERY_KINDS:
+        if kind not in GRAPH_QUERY_KINDS and kind not in GRAPH_QUERY_KINDS_V21:
             raise ValueError(f"unknown graph query kind {kind!r}")
-        self.graph_queries[kind] += 1
+        self.graph_queries[kind] = self.graph_queries.get(kind, 0) + 1
 
     def set_graph(self, summary: dict[str, Any]) -> None:
         """The graph's own summary (status, digest, build_s, files, extractors, counts)."""
@@ -98,6 +102,8 @@ class V2Diagnostics:
                        "graph_gate": dict(self.graph_gate),
                        "progress_nudge": dict(self.progress_nudge)},
         }
+        if self.v21 is not None:
+            data["v21"] = dict(self.v21)
         if self.sweep:
             data.update({
                 "phase_exit_rejections": self.phase_exit_rejections,
