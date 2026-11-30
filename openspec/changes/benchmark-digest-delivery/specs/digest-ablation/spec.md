@@ -18,7 +18,7 @@ The system SHALL support digest-on and digest-off arms using the same loop, grap
 - **THEN** the existing graph recorder and evidence rules apply
 
 ### Requirement: Paired trials start from equivalent target states
-The benchmark SHALL use a fresh target state and equivalent identity setup for every trial. It SHALL alternate arm order, enforce configured trial and turn limits, and record reset and readiness failures separately from agent outcomes. It SHALL preserve the original engine-comparison command.
+The benchmark SHALL use a fresh disposable target and equivalent identity setup for every trial. It SHALL alternate arm order, enforce configured trial and turn limits, and record readiness failures separately from agent outcomes. It SHALL preserve the original engine-comparison command and the operator's pre-existing target instance.
 
 #### Scenario: Reset fails
 - **WHEN** the target cannot be restored to the declared initial state
