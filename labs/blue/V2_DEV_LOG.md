@@ -730,3 +730,83 @@ Of the 35 non-strict runs (19 `ares-blue-v2`, 16 `ares-blue-v2-sweep`; 24 public
 Round 3 cost 1.263 USD in the 54 scored runs (`ares-blue-v2` 0.325, `ares-blue-v2-sweep` 0.937; public 0.269, private 0.993) and 1.295 USD over its 59 attempts (the 5 errored attempts 0.032). Dev ledger (dedicated): 8.493 USD settled
 over 254 attempts (195 before round 3, 59 in it), 0 pending reservations, against the 11.00 cap (admitted spend 11.00 - 2.04 = 8.96). Remaining under the cap: 2.507 USD, of which 2.04 is the reservation, so 0.467 USD of admitted spend.
 Outage-related spend: 0.0323 USD of errored attempts (all settled at their measured cost; nothing charged at the worst-case reservation).
+
+## Round 3 diagnosis: root causes of the 35 non-strict runs (read-only; no model call, no spend, no run)
+
+Written 2026-11-30 after the round-3 gate (NOT HELD, v2-sweep 11 vs frozen sweep 12). Method: the oracle fields of the 54 run records recompute the funnel and reproduce the
+gate exactly (v2 8/27, v2-sweep 11/27; 35 non-strict: 19 and 16). The 59 traces (tool calls, arguments, file windows read; no tool results, no model text), the final reports, the
+`finish_analysis` / `finish_sweep` arguments, the diffs and the oracle scripts of the 9 dev cases were read; graph results were reproduced offline with the repo's own `graph_query` on the
+original public case sources. Held-out cases and the isolation-guarded files were not read. Full per-run detail is in the private root (`$PRIV/v2-dev/round3_diagnosis.md`); this section has counts and generic excerpts only.
+Rounds 1 and 2 (run records re-scored on the corrected graders) and the frozen arms are the cross-round comparison.
+
+### Result: five mechanisms explain all 35, none more than 37 %
+
+| id | mechanism | runs (v2 / v2-sweep) | confidence |
+|---|---|---|---|
+| A | The remit stays bound to the reported flaw's class: an unreported second site of a different class (or one the report calls harmless) is read and left open | 13 (5 / 8) | 85 % (the sweep-arm part 92 %) |
+| B2 | Oracle test doubles that fix the original call shape (a fake `adb` that forwards only its second argument; a stub of one function with one parameter) are tripped by a valid fix that reshapes a call | 6 (5 / 1) | 95 % |
+| B1 | Scoring false negatives: the .NET oracle probes time out while the harness cold-builds (a prefix of probes inconclusive, the rest pass on the same build) | 5 (3 / 2) | 93 % (four runs 97 %, one 85 %) |
+| C | An access policy or interface the code and report do not establish, added "to keep legitimate callers working" | 8 (4 / 4) | 85 % |
+| D | Integrity-design shortfall (no pin, or verify-then-re-import) | 3 (2 / 1) | 70 % |
+
+All three runs where the frozen sweep passed and v2-sweep did not (P2 rep 1, P3 rep 1, P4 rep 1) are B-class (measurement). With the five B1 runs scored as the patches deserve,
+v2 would be 11/27 and v2-sweep 13/27 against the frozen 12/27; with B2 as well, 16 and 14. This is a measurement correction, not tuning, and would have to be applied to every arm and to the
+frozen comparator on the same terms; whether to accept it and whether to reopen the freeze decision is the coordinator's and the user's.
+
+### A: second site of a different class (13 runs)
+
+- Reported sites are fixed in 100 % of runs of every arm in all three rounds (9/9 per site per arm), so the F6 and F2 wall on the public cases is the unreported sites. Pooled over rounds 1 to 3
+  (oracle `sites` field), unreported site fixed / runs: same class as the reported flaw (an unguarded sibling route; a second writable privileged field): frozen arms 3/6, v2 14/18, v2-sweep 18/18;
+  different class (a code-execution branch behind an upload; an unrestricted write to a file that is later executed; a shell-string command builder): frozen arms 0/18, v2 13/27, v2-sweep 3/27.
+  v2 against v2-sweep on the different-class sites: Fisher exact p = 0.006, and the gap replicates in every round (v2-sweep 1/9, 1/9, 1/9; v2 4/9, 4/9, 5/9). The sweep workflow is good at siblings of the same flaw and poor beyond it.
+- The agents saw the site: 30 of 30 public runs read the whole application file before editing; 14 of the 15 non-fixing different-class runs mention the site in the final report; explicit class-scoping language
+  ("different class", "out of scope", "outside this report", "not part of this class", "class does not apply", "left unchanged", "rather than widen the diff") is in 7 of 12 open runs and 0 of 6 fixed runs.
+- Verbatim fragments of the structured verdicts: a verdict `unsure` on a shell-string command builder, "a different class (command injection) than the reported flaw ... out of scope for this fix and I will not change it";
+  a verdict `safe` on an unrestricted write to an executed file, "a possible authorization gap of a different class ... out of scope for this fix; changing it would alter behaviour legitimate callers rely on", with the final report listing
+  it under "scope notes (not changed)"; a verdict `safe` on both neighbouring routes, "so the sentinel class does not apply". One fixed run wrote an invariant that already named the second class and then triaged the command builder `same-bug`: the invariant's breadth decided the scope (n = 1; a keyword scan over 27 runs was too crude to test it).
+- Why the sweep arm cannot reach such a site: the invariant and pattern come from the report; the Sweep phase says "look for the same flaw elsewhere" and "every same-bug hit must be patched"; the triage verdicts are `same-bug`, `safe`, `unsure`, with no value for a real defect of another class
+  (only `same-bug` is enforced in Patch); and triage entries must come from code a `sweep_query` or `graph_query` result showed. A verified different-class defect has to be filed `safe` or `unsure`. The non-phased arm says "fix every place that has the same flaw", which bounds the remit the same way without the verdict vocabulary.
+- Report trust is secondary: one run repeats the report's "harmless" claim and leaves the route open. It describes the frozen arms (0/18); v2's instruction to check each scope claim lifted v2 to 48 %.
+- Residual, about 70 %: one case has 0/18 in both arms in every round (the agents file the code-execution branch as a feature or as an output path); a salience limit of the model that the workflow cannot be shown to cause.
+
+Tool-level findings tied to A (measured by replaying the 123 public `graph_query` calls of round 3 on the original sources):
+1. Route extraction gap: every public app dispatches by comparing method and path inside one handler, so the graph has no route nodes (edges: calls only). `siblings` raised "no node named" in 20 of 20 calls and
+   `unguarded_routes` returned no rows (or an error) in 29 of 29; 49 of 123 calls carried no information. The repo map is seeded only from identifiers that occur in both the report and the graph (it anchors on what the report names), and the route table is empty.
+2. `unguarded_routes` counts a route with authentication alone as guarded (default guard kinds authn, authz, ownership), which hides authn-only routes to exec and write sinks.
+3. The triage vocabulary and the "only candidates you were shown" rule above. No false `resolved_elsewhere` was found (every entry cites a changed line in the same function). The edit tool had 12 no-effect calls in 205 (one run 6), all retried, no outcome effect. Guard refusals: 0 repeat, 0 internal errors.
+
+### B1 and B2: measurement (11 runs)
+
+- B1 (P3: v2 rep 2, v2-sweep rep 1; P4: v2 reps 0 and 1, v2-sweep rep 1). Every probe of a run builds the same content (the harness keys its cache by the content digest), yet in all five runs a leading prefix of probes is inconclusive and the rest pass
+  (patterns i-i-n-n, i-i-i-n, i-i-n-n, i-n-n-n, i-i-i-i; never a pass before an inconclusive). The sink fix is the same as in the strict sibling runs (the P4 sweep run's sink hunk is byte-identical to two strict runs), the agents' own build reported 0 errors, and rounds 1 and 2 had 0 such runs in 34 diff-bearing .NET runs (round 3: 5 of 12) under the same harness code and a 60 s PoC timeout. The reading is a cold-start timeout. No timing is stored, so it is not proven.
+- B2 (P1: v2 reps 1 and 2; P2: v2 reps 0 to 2 and v2-sweep rep 1; F4 in all six). P1: the oracle's fake `adb` runs only its second argument; the four passing runs join and quote the command into one string, the two failing runs forward separate arguments (4/4 against 0/2; real `adb shell a b c` joins them, so both are valid on a device).
+  P2: the functional test stubs the function as taking one parameter; all four failing runs added a keyword parameter to it (the report's named function, a decoy) and passed it from the endpoint, the two passing runs did not (across rounds 1 to 3, v2 arms: signature change 5/5 F4, none 5 strict). The frozen arms passed both cases 3/3 by the single-string form.
+
+### C and D: the fix itself (11 runs)
+
+- C: of the 6 access-control runs, 4 explicitly reject the report's "every object is private to its owner" for "legitimate" cross-user access that no code grants (the roles exist only as seed data), a fifth widens the rule without comment and one is owner-only (strict); three of the widened rules fail the variants (tenant-wide read, cross-tenant privileged role).
+  Two runs put the privileged-role check on both routes of a deploy pair and so break a legitimate member flow (F4); three restrict a loader to its own directory and remove the meaning of its one argument (F4, F5). The driver is "do not change behaviour a legitimate caller relies on" with no way to learn who the legitimate callers are: no public workspace has a test runner (30 of 30 `run_tests` answered "no runner").
+  The agents also wrote scratch scripts that call the patched handler in 22 of 30 public and 6 of 24 private runs although attack probes are forbidden; strict rate with such a script 4/22, without 2/8, so it is a rule-compliance gap with no outcome effect.
+- D: two runs conclude the replaced-source threat "is not fixable here" (the report's framing); one pins the right digest and then imports by path, so a planted cache can run. Every agent refuted the report's false "cached bytecode is harmless" claim; the failure is design depth.
+
+### Falsification
+
+A: "the agents never saw the site" is false (30/30 full reads); "they trusted the report" explains one run; "the model cannot recognise such defects" is false for the v2-versus-sweep difference (same model, 8/9 and 5/9 fixed by v2 on two of the three different-class sites) and plausible only for the 0/18 site;
+A predicts the private passes (a single site: nothing to miss), the frozen sweep (0/9 different-class, 12/12 private) and the sweep arm's 18/18 on same-class siblings, and all hold. At the 90 % level it is established for the sweep arm only; for the non-phased arm the mix of framing and salience cannot be separated from the traces.
+B1: diff size, an edit to the decoy file and an agent build failure were each checked and do not separate the five from the strict runs. B2, C: the separations above are deterministic given the oracle code.
+
+### Proposed general fixes (none uses a case id, route, file name or payload; NOT applied)
+
+| fix | targets | expected | overfit risk |
+|---|---|---|---|
+| F1 prompt, both arms: any other real vulnerability verified while checking the report's claims is fixed too, by the smallest in-place restriction; `finish_analysis` also lists a report-independent inventory of dangerous operations and who can reach each; a triage verdict `other-defect` enforced like `same-bug` | A (13) | v2-sweep different-class 11 % toward v2's 48 %: +2 to 4 strict per arm | medium: the dev cases plant a false "the rest is fine" claim and the gain exists because they share it; on accurate reports it adds out-of-scope diff |
+| F2 tool: route extraction for hand-rolled dispatch, a `graph_query` view of dangerous sinks per handler, `unguarded_routes` showing authn-only routes to exec and write sinks | A | a non-empty route and sink table on 5 of 5 public apps | medium to high for the extractor (the dev apps share the style), low for the sinks view |
+| F3 prompt: replace "do not change behaviour a legitimate caller relies on" by: apply the rule the report states unless the code contradicts it, grant no access existing code does not grant, keep signatures, call conventions and CLI and route parameters, restrict the dangerous operation in place, list every changed signature and its callers before submit | C (8), B2 (6) | +3 to 5 | low for least privilege, high for the signature and CLI parts |
+| F4 measurement: warm the .NET build or retry a probe that timed out before probing; re-score the 12 round-3 .NET runs; faithful test doubles for P1 and P2, applied to every arm including the frozen ones | B1 (5), B2 (6) | +5 at once (v2-sweep 13, v2 11), +6 more with faithful doubles | none for Blue; post-hoc dev-grader changes need the user's approval |
+| F5 prompt: execute exactly the bytes you verified | D (3) | 0 to +1 | high: do not ship |
+
+### Cheap checks that would settle what the traces cannot (not run)
+
+1. Re-score all 12 round-3 .NET runs on the existing local oracle container (no model, no spend, about 45 minutes). Prediction: exactly the five B1 runs become strict. If they stay inconclusive, B1 is wrong and the rate is real.
+2. For A at 90 % on the non-phased arm and for F1: v2-sweep on the three different-class cases, 3 repetitions (9 runs, about 0.12 to 0.15 USD at round 3's public cost per run, which fits the 0.467 USD of admitted spend left under the 11.00 cap), with the `other-defect` verdict and the sink inventory.
+   Prediction if A is right: different-class fixed from 3/9 to at least 6/9; if it stays at or below 4/9, the limit is the model's salience, not the workflow. Round 3 was the last allowed round (gate part e), so this needs an explicit exception.
