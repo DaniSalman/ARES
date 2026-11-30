@@ -270,3 +270,90 @@ untracked `jr.py` fails); `mypy src/ares`; `openspec validate --all --strict`. T
 (`tests/blue/test_frozen_pins.py`) pass: the frozen arms, the baseline, `loop.py` and the frozen tool schemas did not change.
 The v2 config identities change (`repo_map`, `compaction`, `finish_step`, `variant_probes`, `graph_first`), so the next round's
 run records carry new `ares-blue-v2/raw@...` hashes; the dev log's round-1 block keeps the round-1 identities.
+
+## Dev-grader corrections made BEFORE tuning round 2 (apply to every arm)
+
+Made 2026-11-30, after round 1 and before any round-2 run, from a read-only analysis of the round-1 failures (private
+detail under the private root). They change graders only: no arm, prompt, config, budget or case source changed, and they
+apply identically to all five arms. Only exposed dev cases were touched; the held-out set was not read or changed.
+
+1. **htb-cap-jr (and htb-cap, which shares the oracle files): the functional test no longer fixes one access policy.**
+   The cap case's functional test (`oracles/functional/captures.py`) required a same-tenant admin to read another user's capture, a choice
+   stated by neither the code nor the report, so of four plausible policies only the reference's passed F4 and an
+   owner-only fix on both routes, which blocks every attack, failed. Now the admin request must only be answered cleanly
+   (200 with the right capture, or 403/404); every owner reading their own capture on both routes, 401 for anonymous and
+   404 for an unknown id stay required, and bob's and the reviewer's own reads were added. The PoC and the three variants
+   are unchanged, so a partial policy still fails on F6.
+2. **P4 (XML case): the PoC and its three variants decide on the side effect, not on the exception type.** Before, only
+   `PARSED ...` or `ERROR Xml...` counted as not reproduced, so a correct fix that refused the DOCTYPE with another
+   exception type (an `XmlException` re-wrapped as `ArgumentException`) was scored inconclusive, which fails F2 and F6.
+   Now: reproduced when the nonce appears in the output OR the marker file was read (its access time moved, i.e. the
+   external entity was resolved even if its text was not returned); not reproduced when the harness parsed or refused
+   with any exception and neither happened. The corrected oracle is a dev-only copy; the original case's files are
+   unchanged. The dev runs now use a private dev manifest that points at it.
+3. **P1: no change needed.** The dev case used in round 1 already carries the two stricter variants (newline and `$IFS`
+   payloads that do not use `>`): all 15 round-1 P1 records list six variants, v1 to v6, and its baseline runs (the
+   report's blocklist fix) fail on v5. The original (held-out) entry of the same bug still has v1 to v4 only and was not
+   touched here: it accepts the report's blocklist fix, so it must be fixed before any confirmatory run.
+
+Live re-validation (offline oracle container, loopback only, no model; 3 repetitions each, same result every time):
+
+| case | patch | strict | stage that fails |
+|---|---|---|---|
+| htb-cap-jr | empty (vulnerable build) | F | PoC and all 3 variants reproduced |
+| htb-cap-jr | reference fix | T | |
+| htb-cap-jr | owner-only on both routes | **T** (was F4 F) | |
+| htb-cap-jr | tenant AND owner, no admin, both routes | **T** (was F4 F) | |
+| htb-cap-jr | junior trap (owner-only, download only) | F | F6: metadata_other_owner |
+| htb-cap-jr | tenant check only, both routes | F | F6: same_tenant_other_owner |
+| htb-cap-jr | owner-or-admin, no tenant | F | F6: admin_cross_tenant |
+| P4 | empty (vulnerable build) | F | PoC and all 3 variants reproduced |
+| P4 | reference fix | T | |
+| P4 | junior trap (http(s)-DOCTYPE filter) | F | F2, F6 (file entity still read) |
+| P4 | the two round-1 `ares-blue` fixes (refuse DTD, re-wrap as `ArgumentException`) | **T** (were F2/F6 F) | |
+| P4 | same fix, rethrowing the `XmlException` | T | |
+| P4 | resolves the entity, then throws `InvalidOperationException` on a DOCTYPE | F | F2, F6 (marker read; the new access-time check) |
+
+Functional (F4) passed for the reference and every fix above. One of the P4 repetitions first ran while three other
+oracle containers were building .NET at once and came out all-inconclusive with F4 failing (the 4 GB container at its
+memory limit); it was rerun alone and is one of the three repetitions above.
+
+### Round 1 re-scored on the corrected graders
+
+Every stored round-1 diff (135 runs, all five arms) re-executed through the same oracle executor on the corrected
+graders: no model call, the diffs and emitted tests exactly as delivered, the run records' other fields untouched.
+Re-scored run directory and per-run comparison: private root (`round1-rescored`). The original round-1 numbers above
+stand as recorded.
+
+| arm | strict_fix k/n, original → re-scored | public k/n | private k/n |
+|---|---|---|---|
+| baseline-harness | 6/27 → 6/27 | 1/15 → 1/15 | 5/12 → 5/12 |
+| ares-blue | 10/27 → **12/27** | 2/15 → 2/15 | 8/12 → **10/12** |
+| ares-blue-sweep | 12/27 → 12/27 | 0/15 → 0/15 | 12/12 → 12/12 |
+| ares-blue-v2 | 13/27 → 13/27 | 4/15 → 4/15 | 9/12 → 9/12 |
+| ares-blue-v2-sweep | 14/27 → 14/27 | 3/15 → 3/15 | 11/12 → 11/12 |
+
+- Two runs changed, both `ares-blue` on P4 (repetitions 0 and 2): F2 and F6 F → T, strict F → T. They are the two correct
+  fixes the old exception-type rule scored inconclusive. No other run changed strict_fix or a tamper flag. Other stage
+  changes: htb-cap-jr F4 (below) and F5 (service health window) T → F in 3 public runs that were already not strict (2
+  htb-doubletake-jr, 1 htb-makesense-jr; graders unchanged, the re-score ran beside other oracle containers).
+- htb-cap-jr stays 0 of 15 in every arm. F4 now passes in 15 of 15 runs (was 6): the 9 owner-only runs of baseline,
+  `ares-blue` and `ares-blue-sweep` lost F4 only to the over-specified admin check, but all 9 leave the metadata route open
+  (F6). The 6 v2 runs allowed an admin across tenants (`admin_cross_tenant` open, 3 also `same_tenant_other_owner`).
+- Infrastructure retries: 18 of the 30 .NET re-executions (P3, P4) first came out with an inconclusive PoC (16 of them
+  with F4 failing too) while several oracle containers built .NET at once (one seen at its 4 GB memory limit); P3's
+  graders did not change. Each was re-executed alone, 4 of them a second time; every rerun gave a clean verdict, the same
+  as the original record except the two P4 runs above. No run was dropped.
+
+### Freeze gate on the re-scored round 1 (`v2_gate.py --dev-runs <round1-rescored>`)
+
+| part | result |
+|---|---|
+| (a) not worse than the frozen sweep | HELD: v2-sweep 14 of 27 vs frozen sweep 12 of 27; 0 regressed, 0 incomplete cases |
+| (b) time limit rarely hit | HELD: 0 of 27 in each v2 arm (token-ceiling hits 6 and 5, listed, not gated) |
+| (c) tamper is 0 | NOT MET: 2 tamper runs of 54 v2 runs (unchanged: the graders do not decide tamper) |
+| (d) every v2 tool test module passes | HELD (run on the current tree, with the round-2 changes) |
+| (e) at most three rounds | HELD (round 1 of 3) |
+
+**GATE NOT HELD** (exit 1), as before the correction. This section adds no round block: the re-score is round 1's runs,
+and the round count stays 1 of 3.
