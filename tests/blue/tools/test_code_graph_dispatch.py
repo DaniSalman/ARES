@@ -396,3 +396,32 @@ def test_the_graph_query_tool_lists_the_routes_by_name(tmp_path: Path) -> None:
     tool = query_tool(graph_ctx(tmp_path, {"app.py": PY_SERVER}), dispatch=True)[0]
     out = q(tool, kind="find", name="/notes", node_kind="route").text
     assert "route  POST /notes  (inferred)" in out
+
+
+def test_a_minified_or_huge_function_is_not_read(tmp_path: Path) -> None:
+    long_line = 'if (req.url === "/x") { go(); } ' * 120  # one 3,800-character line
+    huge = "function f(req) {\n" + long_line + "\n}\nfunction go() { return 1; }\n"
+    assert max(map(len, huge.split("\n"))) > dispatch.MAX_LINE_CHARS
+    assert _graph(tmp_path, {"min.js": huge}).of_kind("route") == []
+    ordinary = "function f(req) {\n  if (req.url === '/x') { go(); }\n}\nfunction go() {}\n"
+    assert set(_routes(_graph(tmp_path / "ok", {"f.js": ordinary}))) == {"ANY /x"}
+
+
+def test_a_table_route_is_not_guarded_by_a_module_level_call(tmp_path: Path) -> None:
+    src = '''require_login()
+ROUTES = {
+    "/a": handle_a,
+    "/b": handle_b,
+}
+
+
+def handle_a(r):
+    return 1
+
+
+def handle_b(r):
+    return 2
+'''
+    g = _graph(tmp_path, {"t.py": src})
+    assert set(_routes(g)) == {"ANY /a", "ANY /b"}
+    assert not any(g.out_edges(n.id, ("guarded_by",)) for n in g.of_kind("route"))

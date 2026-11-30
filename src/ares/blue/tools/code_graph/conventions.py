@@ -428,7 +428,7 @@ class Builder:
                         middleware=[], chain=[], handler_ref=d.handler_ref, evidence=d.evidence,
                         confidence="inferred")
             rid = self.route_ids[-1]
-            for c in self.f.calls:
+            for c in self.f.calls if d.dispatcher else ():
                 if c.fn in (d.handler, d.dispatcher) and (c.fn == d.handler or c.line < d.line):
                     kind = access_check_kind(c.name)
                     if kind:

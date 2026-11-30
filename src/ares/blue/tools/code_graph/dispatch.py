@@ -60,6 +60,10 @@ METHOD_KEYS = frozenset({"requestmethod"})
 MAX_LEAVES_PER_FUNC = 200
 MAX_ROUTES_PER_LEAF = 6
 MAX_PATH_CHARS = 200
+# like the lexical extractor, read nothing past these bounds (minified or generated code)
+MAX_BODY_CHARS = 120_000
+MAX_LINE_CHARS = 2_000
+MAX_TABLE_TEXT = 400_000
 
 _IDENT = re.compile(r"[A-Za-z_$][\w$]*")
 _QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'|`[^`]*`")
@@ -676,7 +680,8 @@ def _branch_funcs(f: FileFacts) -> Iterator[tuple[Func, list[Leaf]]]:
     funcs = sorted((fn for fn in f.funcs if fn.body and fn.body_line > 0),
                    key=lambda fn: (fn.line, -fn.end))
     for fn in funcs:
-        if not _has_candidate(fn.body):
+        if not _has_candidate(fn.body) or len(fn.body) > MAX_BODY_CHARS or any(
+                len(ln) > MAX_LINE_CHARS for ln in fn.body.split("\n")):
             continue
         excluded = [(o.line, o.end) for o in funcs
                     if o is not fn and fn.line < o.line and o.end <= fn.end]
@@ -746,7 +751,8 @@ def table_routes(f: FileFacts) -> list[DispatchRoute]:
     Two or more entries close together, or one under a route-like variable name, count; the
     handler is the name on the right (linked by name later)."""
     text = f.text
-    if not text or not re.search(r"""['"`]/[^'"`\s]*['"`]\s*(?::|=>)""", text):
+    if not text or len(text) > MAX_TABLE_TEXT or not re.search(
+            r"""['"`]/[^'"`\s]*['"`]\s*(?::|=>)""", text):
         return []
     starts = _line_starts(text)
     found: list[tuple[re.Match[str], str, str, str]] = []
