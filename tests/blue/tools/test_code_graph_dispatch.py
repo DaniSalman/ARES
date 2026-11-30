@@ -425,3 +425,113 @@ def handle_b(r):
     g = _graph(tmp_path, {"t.py": src})
     assert set(_routes(g)) == {"ANY /a", "ANY /b"}
     assert not any(g.out_edges(n.id, ("guarded_by",)) for n in g.of_kind("route"))
+
+
+# --- more shapes ----------------------------------------------------------------------------------
+
+
+def test_a_front_controller_at_the_top_level_of_a_php_file_is_a_dispatcher(tmp_path: Path,
+                                                                            mode: str) -> None:
+    src = '''<?php
+switch ($_SERVER['REQUEST_URI']) {
+    case '/one':
+        run_one();
+        break;
+    case '/two':
+        run_two();
+        break;
+}
+function run_one() { return 1; }
+function run_two() { return 2; }
+function inside() {
+    switch ($_SERVER['REQUEST_URI']) {
+        case '/three':
+            run_one();
+            break;
+    }
+}
+'''
+    g = _graph(tmp_path, {"index.php": src}, mode)
+    assert _routes(g) == {"ANY /one": ["<module>[ANY /one]"], "ANY /two": ["<module>[ANY /two]"],
+                          "ANY /three": ["inside[ANY /three]"]}  # a branch is in ONE function
+    if mode == "auto":
+        assert _reaches(g, "ANY /one", "run_one") and not _reaches(g, "ANY /one", "run_two")
+        assert _reaches(g, "ANY /two", "run_two")
+
+
+def test_wsgi_keys_tuple_tables_and_a_urlparse_path(tmp_path: Path) -> None:
+    src = '''from urllib.parse import urlparse
+
+
+def application(environ, start_response):
+    path = environ.get("PATH_INFO", "/")
+    method = environ["REQUEST_METHOD"]
+    if method == "POST" and path == "/api/upload":
+        return upload(environ)
+    if path.startswith("/api/items/") and method == "DELETE":
+        return delete_item(path.split("/")[-1])
+    return None
+
+
+class Handler:
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/echo":
+            return self.reply(self.rfile.read())
+        elif parsed.path in ("/api/a", "/api/b"):
+            return self.reply(b"x")
+
+    def reply(self, b):
+        return b
+
+
+TABLE = {("GET", "/t1"): get_t1, ("POST", "/t2"): post_t2}
+
+
+def upload(e):
+    return 1
+
+
+def delete_item(i):
+    return 2
+
+
+def get_t1(r):
+    return 3
+
+
+def post_t2(r):
+    return 4
+'''
+    g = _graph(tmp_path, {"w.py": src})
+    assert set(_routes(g)) == {"POST /api/upload", "DELETE /api/items/*", "POST /api/echo",
+                               "POST /api/a", "POST /api/b", "GET /t1", "POST /t2"}
+    assert _routes(g)["GET /t1"] == ["get_t1"] and _routes(g)["POST /t2"] == ["post_t2"]
+    assert _reaches(g, "POST /api/upload", "upload") and not _reaches(
+        g, "POST /api/upload", "delete_item")
+
+
+def test_regular_expressions_in_each_language_are_path_templates(tmp_path: Path, mode: str
+                                                                  ) -> None:
+    ts = '''export function serve(req, res, db) {
+  const m = req.url.match(/^\\/users\\/(\\d+)$/);
+  if (m) {
+    db.update(m[1]);
+  } else if (/^\\/files\\/(.+)$/.test(req.url)) {
+    db.read(req.url);
+  }
+}
+'''
+    java = '''public class R {
+    void route(String path, String method) {
+        if (method.equals("POST") && path.matches("/users/\\\\d+")) {
+            doA();
+        }
+    }
+    void doA() { }
+}
+'''
+    g = _graph(tmp_path / "ts", {"r.ts": ts}, mode)
+    assert set(_routes(g)) == {"ANY /users/{param}", "ANY /files/{param}"}
+    g = _graph(tmp_path / "java", {"R.java": java}, mode)
+    assert set(_routes(g)) == {"POST /users/{param}"}

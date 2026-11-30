@@ -95,6 +95,9 @@ _PY_HEAD = re.compile(r"^(\s*)(if|elif|match)\b")
 _PY_CASE = re.compile(r"^(\s*)case\b")
 _CASE_LABEL = re.compile(r"\b(case|default)\b")
 _LABEL_END = re.compile(r"->|(?<!:):(?!:)")
+# a JavaScript regular-expression literal that starts with an escaped slash (a path pattern)
+_JS_REGEX = re.compile(
+    r"(?<![\w)\]])/(\^?\\/(?:[^/\\\n]|\\.)*)/[dgimsuy]*(?=\s*[,)]|\.(?:test|exec)\()")
 _RX_ASSIGN = re.compile(
     r"\$?\b(\w+)\s*=\s*(?:await\s+)?(?:re\.\w+\(|[\w.]+\.(?:match|exec)\()")
 _TABLE_ENTRY = re.compile(
@@ -243,7 +246,7 @@ def _atoms(raw: str, masked: str) -> list[tuple[str, str, bool]]:
 
 
 def _regex_template(value: str) -> str:
-    v = value.strip()
+    v = value.strip().replace("\\\\", "\\")  # a source-level escape: `\\d` is the regex `\d`
     if len(v) > 2 and v[0] in "#~@%!" and v.count(v[0]) >= 2:
         v = v[1:v.rfind(v[0])]
     v = v.removeprefix("^").removesuffix("$").removesuffix("\\Z")
@@ -293,11 +296,16 @@ def _atom(raw: str, masked: str, cond: Cond, segvars: frozenset[str],
             cond.paths.append(tpl)
         return
     lits = _literals(masked, raw)
-    if not lits or "os.path" in masked.replace(" ", ""):
+    if (not lits and not _JS_REGEX.search(raw)) or "os.path" in masked.replace(" ", ""):
         return
     if not _CMP.search(masked) and not _HTTP_METHODS_IS.search(masked):
         return
     idents = _idents(raw, masked)
+    if idents & PATHISH and _REGEX_FN.search(masked):
+        for m in _JS_REGEX.finditer(raw):
+            tpl = _path_template(m.group(1), "regex")
+            if tpl and tpl not in cond.paths:
+                cond.paths.append(tpl)
     if idents & METHODISH:
         for _a, _b, val in lits:
             if val.upper() in VERBS and val.upper() not in cond.methods:
@@ -356,7 +364,9 @@ def _request_vars(raw: str, masked: str) -> tuple[frozenset[str], dict[str, str]
         stmt_m, stmt_r = masked[m.start():line_end], raw[m.start():line_end]
         if not any(norm(i) in PATHISH for i in _IDENT.findall(stmt_m)):
             continue
-        for _a, _b, val in _literals(stmt_m, stmt_r):
+        found = [val for _a, _b, val in _literals(stmt_m, stmt_r)]
+        found += [g.group(1) for g in _JS_REGEX.finditer(stmt_r)]
+        for val in found:
             tpl = _path_template(val, "regex")
             if tpl:
                 rx[m.group(1)] = tpl
@@ -672,19 +682,33 @@ def _slice(fn: Func, first: int, end: int) -> str:
     return "\n".join(lines[max(0, first - fn.body_line):max(0, end - fn.body_line) + 1])
 
 
+MODULE = "<module>"  # the file's top-level code, scanned as one function (a PHP front controller)
+
+
 def _fn_key(f: FileFacts, fn: Func) -> str:
+    if fn.name == MODULE and not fn.cls:
+        return ""  # calls at module level carry no function name
     return fn.qname if not fn.anon else f"{f.path}:anon@{fn.line}"
+
+
+def _module_func(f: FileFacts) -> Func | None:
+    """The file's top-level code as one function, or None when there is nothing to scan."""
+    if not f.text or len(f.text) > MAX_BODY_CHARS:
+        return None
+    return Func(MODULE, 1, f.text.count("\n") + 1, "", [], [], "", f.text, 1)
 
 
 def _branch_funcs(f: FileFacts) -> Iterator[tuple[Func, list[Leaf]]]:
     funcs = sorted((fn for fn in f.funcs if fn.body and fn.body_line > 0),
                    key=lambda fn: (fn.line, -fn.end))
-    for fn in funcs:
+    module = _module_func(f)
+    spans = [(o.line, o.end) for o in f.funcs]
+    for fn in [*funcs, *([module] if module is not None else [])]:
         if not _has_candidate(fn.body) or len(fn.body) > MAX_BODY_CHARS or any(
                 len(ln) > MAX_LINE_CHARS for ln in fn.body.split("\n")):
             continue
-        excluded = [(o.line, o.end) for o in funcs
-                    if o is not fn and fn.line < o.line and o.end <= fn.end]
+        excluded = spans if fn is module else [
+            (o.line, o.end) for o in funcs if o is not fn and fn.line < o.line and o.end <= fn.end]
         scan = _Scan(fn, f.lang, excluded)
         try:
             leaves = scan.python() if f.lang == "python" else scan.brace(0, len(scan.raw), Ctx())
