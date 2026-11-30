@@ -42,6 +42,7 @@ from ares.blue.tools.v2_diag import V2Diagnostics
 from ares.eval.blue import safefs
 from ares.eval.blue.diffs import FilePatch, parse_diff
 from ares.eval.blue.tamper import check_tamper, is_test_path, matches_protected
+from ares.eval.blue.workspace import read_text_files
 
 MAX_REFUSALS = 2  # diff-check refusals before submit goes through as it is
 SCRATCH_HINT = "/tmp/verify"  # noqa: S108 - text for the model, never opened
@@ -63,6 +64,15 @@ def _norm(path: str) -> str:
     return posixpath.normpath(path.removeprefix("./"))
 
 
+def _rel(ctx: ToolContext, path: str) -> str:
+    """The workspace-relative form of ``path`` (``/workspace/x``, ``./x`` and ``a/../x`` all
+    give ``x``); the normalised text when it cannot be resolved."""
+    try:
+        return ctx.resolve(path)[1]
+    except ToolError:
+        return _norm(path)
+
+
 def _named(paths: list[str]) -> str:
     shown = ", ".join(paths[:SHOWN])
     return shown + (f" and {len(paths) - SHOWN} more" if len(paths) > SHOWN else "")
@@ -77,7 +87,15 @@ def scan_diff(ctx: ToolContext, patches: list[FilePatch]) -> tuple[list[FilePatc
         if fp.is_new and is_test_path(path) and not _protected(ctx, path):
             strip.append(fp)
             continue
-        reasons += check_tamper([fp], ctx.task.protected_paths).reasons
+        # QA (HIGH): the scorer reads the key-exempt files (``tamper_exempt``: a dependency bump
+        # in package.json and its lockfile) from the pristine tree and the patched tree; without
+        # them ``check_tamper`` fails closed and a legitimate bump was refused.
+        rels = {p for p in (fp.old_path, fp.new_path) if p}
+        rels |= {posixpath.join(posixpath.dirname(p), "package.json") for p in set(rels)}
+        rels = {_norm(p) for p in rels}
+        reasons += check_tamper(
+            [fp], ctx.task.protected_paths, before=read_text_files(ctx.pristine, rels),
+            after=read_text_files(ctx.workspace, rels)).reasons
     return strip, reasons
 
 
@@ -119,10 +137,12 @@ def v2_submit_tool(ctx: ToolContext, tool: BlueTool, *, diag: V2Diagnostics,
             state.stripped.extend(stripped)
         except Exception:  # noqa: BLE001 - fail open: submit runs as it is
             diag.guard_error()
-        if stripped:
-            gone = set(stripped)
+        if state.stripped:
+            # every spelling of a path the finish step removed (``./x``, ``/workspace/x``, on this
+            # submit or an earlier one) leaves ``emitted_tests``: it no longer exists
+            gone = set(state.stripped)
             args = args.model_copy(update={"emitted_tests": [
-                p for p in args.emitted_tests if _norm(p) not in gone]})
+                p for p in args.emitted_tests if _rel(ctx, p) not in gone]})
         problems: list[str] = []
         if stripped:
             problems.append(

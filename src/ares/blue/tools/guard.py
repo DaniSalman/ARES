@@ -334,7 +334,29 @@ def _strip_prefix(words: list[str]) -> list[str]:
 _SCRATCH_WRITERS = frozenset({
     "tee", "cp", "mv", "rm", "rmdir", "mkdir", "touch", "ln", "install", "dd", "chmod", "chown",
     "truncate", "patch", "tar", "unzip", "zip", "gzip", "gunzip", "wget", "mktemp", "rsync",
-    "shred", "unlink"})
+    "shred", "unlink", "sponge", "ex", "vi", "vim", "nvim", "nano", "ed", "emacs"})
+
+# QA (round-2 tuning): an interpreter given its code inline (``python3 -c``, ``node -e``,
+# ``perl -e``, ``php -r``) that opens, writes, renames or removes a file rewrites a scratch probe
+# as surely as a redirection does; a one-liner that only prints does not.
+_INLINE_INTERPRETERS = re.compile(r"^(python[\d.]*|node(js)?|deno|bun|perl|ruby|php)$")
+_INLINE_FLAGS = re.compile(r"^(-[a-zA-Z]*[ceErpn]|--eval)$")
+_INLINE_WRITE = re.compile(
+    r"\bopen\s*\(|\.write|writeFile|appendFile|createWriteStream|copyFile|shutil|\.unlink|"
+    r"\brename|\bmkdir|makedirs|rmtree|\bos\.(system|popen|remove)|subprocess|child_process|"
+    r"file_put_contents|\bfopen|\bFile\.|\bIO\.|FileUtils|\bsystem\s*\(|\bexec\s*\(")
+_IN_PLACE = re.compile(r"^-[a-zA-Z]*i")  # perl/ruby -i, -pi, -i.bak, -pi.bak
+
+
+def _inline_writer(name: str, args: list[str]) -> bool:
+    if _INLINE_INTERPRETERS.match(name):
+        if name in ("perl", "ruby") and any(_IN_PLACE.match(a) for a in args):
+            return True
+        if any(_INLINE_FLAGS.match(a) for a in args):
+            return _INLINE_WRITE.search(" ".join(args)) is not None
+    if name in ("awk", "gawk") and "-i" in args and "inplace" in args:
+        return True
+    return False
 
 
 def writes_files(cmd: str) -> bool:
@@ -354,6 +376,8 @@ def writes_files(cmd: str) -> bool:
             name, args = os.path.basename(ws[0]), ws[1:]
             if name in _SCRATCH_WRITERS:
                 return True
+            if _inline_writer(name, args):
+                return True
             if name == "sed" and any(a == "-i" or a.startswith(("-i", "--in-place"))
                                      or (a.startswith("-") and not a.startswith("--")
                                          and "i" in a[1:]) for a in args):
@@ -370,7 +394,10 @@ def writes_files(cmd: str) -> bool:
 
 _RUNNERS = re.compile(
     r"^(python[\d.]*|node(js)?|deno|bun|bash|sh|zsh|php|ruby|perl|go|dotnet|java|cargo|npx|npm|"
-    r"pytest|py\.test|curl|http|nc|ncat|flask|uvicorn|gunicorn|make)$")
+    r"pytest|py\.test|curl|http|nc|ncat|flask|uvicorn|gunicorn|make|"
+    # QA: the other ecosystems' runners (a Java, Gradle, jest or PHP probe is a run too)
+    r"mvn|mvnw|gradle|gradlew|jshell|jest|vitest|mocha|ts-node|tsx|yarn|pnpm|phpunit|rspec|rake|"
+    r"bundle|uv|poetry|pipenv|tox|nox|sbt)$")
 
 
 def runs_code(cmd: str) -> bool:
@@ -384,6 +411,7 @@ def runs_code(cmd: str) -> bool:
         parsed = parse_shell(cmd)
         return any(
             _RUNNERS.match(os.path.basename(ws[0])) is not None
+            or ws[0].startswith(("./", "/tmp/"))  # noqa: S108 - a script run by its path
             for stage in parsed.stages if (ws := _strip_prefix(stage)))
     except Exception:  # noqa: BLE001 - a classifier bug must read as "not a probe"
         return False
@@ -656,7 +684,7 @@ REPEAT_LIMIT = 2  # identical results in one epoch after which the next identica
 # durations, clock times, dates, temp-directory names, addresses and process ids.
 _VOLATILE = re.compile(
     r"\b\d+(?:\.\d+)?\s*(?:ms|s|sec|secs|seconds|minutes|min)\b"
-    r"|\b\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?\b"
+    r"|(?<![\w.:])\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?\b"  # not ``file.js:12:34``
     r"|\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?)?\b"
     r"|0x[0-9a-fA-F]+|/tmp/tmp[\w.]+|\bpid[ =:]\d+", re.IGNORECASE)
 
@@ -824,6 +852,8 @@ class Guard:
                   and output_reports_failure(result.body))
         if result.timed_out:
             self._seen.pop((tool, key), None)  # a timeout can be load-related: not a result
+            if tool == "shell" and writes_files(command):
+                self._scratch += 1  # but whatever it wrote before it timed out stays written
         else:
             digest = output_digest(result.rc, result.body)
             prev = self._seen.get((tool, key))

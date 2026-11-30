@@ -710,7 +710,9 @@ observations are compacted (the last K kept whole; older ones a head and tail st
 a one-line marker; older still one line; long arguments of older assistant calls cut),
 while the system prompt, every user message (the report, the repo map, the phase briefs)
 and the `finish_*`, `back_to_patch` and `submit` calls and results are never cut, and
-the loop's own history stays complete. The per-call growth of the forwarded prompt SHALL
+the loop's own history stays complete. The `sweep_query` results of the Sweep phase SHALL
+stay whole until a `finish_sweep` has succeeded (the triage may name only hits the model
+was shown, and the tool is capped). The per-call growth of the forwarded prompt SHALL
 be bounded by the stub and marker sizes, not by what a tool returned.
 
 Finish step: `submit` SHALL strip every new test file from the workspace (never a path a
@@ -718,14 +720,18 @@ protected entry covers), drop it from `emitted_tests`, and refuse, with the file
 reason, a new non-test file that skips or alters test collection, a skip marker added to
 an existing test, a deleted test and a changed protected path; the refusal SHALL tell the
 agent why, SHALL fire a bounded number of times, and SHALL NOT apply to a run that ends
-at a limit. `submit` SHALL also be refused once until at least two commands of the
+at a limit. The tamper reading SHALL be the scorer's: the key-exempt files of the diff
+(`tamper_exempt`, a dependency bump in a manifest and its lockfile) are read from the
+pristine and the patched tree, so a legitimate bump is not refused. `submit` SHALL also be
+refused once until at least two commands of the
 agent's own that run code have run since its last edit (variant probes). The v2 prompt
 and submit instructions SHALL say that verification scripts and probes go to a scratch
 directory outside the repository, never in the diff, and that the vulnerability class is
 fixed at the sink, not the reported payload.
 
 Graph first: `read` and `read_many` SHALL be refused, at most twice, until one
-`graph_query` has run, and the gate SHALL be open when no `graph_query` is offered; the
+`graph_query` has run, and the gate SHALL be open when no `graph_query` is offered or the
+graph has no node (a language no extractor reads); the
 first message SHALL carry the repo map, or a compact route table when the report names
 nothing the graph indexes.
 

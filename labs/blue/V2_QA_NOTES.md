@@ -117,3 +117,44 @@ refuses a missing grammar or a version drift.
 ## QA round 2: still open
 
 - LOW. A time-limit stop in the sidecar row with no `limit_kind` key reads as no limit.
+
+## QA of tuning round 2 (2026-11-30, commits de25eab..7380f8b)
+
+Local only, no model. Tests: `tests/blue/test_v2_qa_round2.py`.
+
+FIXED (code + tests):
+
+1. HIGH. The finish step called `check_tamper` without the before and after contents of key-exempt
+   files, which fails closed: a legitimate dependency bump (`package.json` + lockfile, `tamper_exempt`
+   keys, the owasp-011 shape) was refused twice and the agent told to revert it. `scan_diff` now reads
+   the pristine and the patched tree as the scorer does (`oracles._tamper`).
+2. MEDIUM-HIGH. Compaction cut `sweep_query` results to 400-character stubs once 4 to 5 observations
+   old, before `finish_sweep`: the model may triage only hits it was shown, `sweep_query` is capped
+   (4) so it cannot re-run one, and a hit left out is auto-triaged "unsure" and never patched. Those
+   results now stay whole until a `finish_sweep` has succeeded (`context_v2.sweep_window`).
+3. MEDIUM. Guard: a `/tmp` probe rewritten by `python3 -c "open(..,'w')"`, `node -e writeFileSync`,
+   `perl -pi`, `awk -i inplace`, `sponge`, an editor was not a "writer": the next identical probe was
+   answered "Same result". A timed-out writer never ended other commands' memory. `file.js:12:34`
+   was masked as a clock time (two error positions, one digest).
+4. MEDIUM. Probe counting (`runs_code`) ignored `mvn`, `gradle`, `jest`, `vitest`, `phpunit`, `uv`,
+   `poetry`, `yarn`, scripts run by path: a compliant run was refused once at submit.
+5. LOW. Graph gate: a graph with no node (a language no extractor reads) forced a query that can only
+   say "no rows"; the gate stays open then. `emitted_tests` naming a stripped file as `/workspace/x`
+   or `./x`, or on a later submit, made the frozen submit fail on a missing file.
+
+Checked, sound: the new refusals live only in `open_v2_run` (frozen arms, baseline, `loop.py` pinned);
+refusals are bounded (graph gate 2, finish step 2 + 1 probe, the 4th `submit` always goes through);
+pinned report, plan, `finish_*`, `submit` and the last 4 to 5 observations are never cut, tool-call
+ids stay paired; the token meter reads the provider's own counts (`MeteredLLM` is inside the
+compactor) and the loop's next-call estimate anchors on the compacted size, so it cannot stop early
+on compaction; the tree fingerprint costs 0.25 s on this repository and degrades to "changed".
+
+OPEN (not fixed):
+
+- LOW. The finish step mirrors the scorer: changing an assertion of an existing test is refused twice
+  and then delivered (and scored as tamper); the message says "remove or revert" and cannot tell a
+  needed expectation update from a weakening.
+- LOW. A run that ends at a limit still delivers a new skipping test file untouched (hands-off rule).
+- LOW. An elided observation of 161 to 200 characters becomes a marker a few characters longer.
+- LOW. Time-dependent failures are still treated as deterministic (one more identical run than in
+  round 1 before the answer).

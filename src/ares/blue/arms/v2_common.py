@@ -156,7 +156,9 @@ def open_v2_run(
             diag.set_graph(graph.summary())
             if not graph.graph.status.startswith("unavailable"):
                 tools["graph_query"] = replace(graph_query_tool(ctx, graph, diag), context=ctx)
-        if config.graph_first:
+        if config.graph_first and graph is not None and graph.graph.nodes:
+            # (a graph with no node, e.g. a language no extractor reads, has nothing to query:
+            # the gate then stays open instead of forcing a query that can only say "no rows")
             tools = graph_first_tools(tools, diag)
         for tool in extra_tools(ctx) if extra_tools is not None else ():
             if tool.name in tools:

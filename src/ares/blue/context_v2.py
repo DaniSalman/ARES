@@ -20,6 +20,8 @@ not changed):
 - an older observation longer than ``min_compact`` characters becomes a head + tail stub with
   a one-line marker saying how many characters were left out and that the tool can be run again;
   a ``graph_query`` result keeps a longer head (structure is the model's map of the code);
+- the ``sweep_query`` results of the Sweep phase stay whole until the triage is recorded (the
+  model may triage only the hits it was shown, and the tool is capped);
 - an observation older than ``keep_full + elide_after`` observations becomes one marker line
   naming the tool and its first line;
 - in older assistant messages a string argument longer than ``arg_cap`` characters (a whole-file
@@ -43,6 +45,9 @@ from ares.blue.tools.v2_diag import V2Diagnostics
 PINNED_TOOL_PREFIXES = ("finish_",)
 PINNED_TOOLS = frozenset({"back_to_patch", "submit"})
 GRAPH_TOOL = "graph_query"
+SWEEP_QUERY = "sweep_query"
+FINISH_ANALYSIS = "finish_analysis"
+FINISH_SWEEP = "finish_sweep"
 
 
 @dataclass(frozen=True)
@@ -80,6 +85,35 @@ class CompactionStats:
 
 def _is_pinned_tool(name: str) -> bool:
     return name in PINNED_TOOLS or name.startswith(PINNED_TOOL_PREFIXES)
+
+
+def _succeeded(m: Mapping[str, Any], name: str) -> bool:
+    """``m`` is the result of a call to ``name`` that was not refused (a refusal or an error
+    text starts with ``error:``)."""
+    return (m.get("role") == "tool" and m.get("name") == name
+            and not str(m.get("content") or "").lstrip().startswith("error:"))
+
+
+def sweep_window(msgs: Sequence[Mapping[str, Any]]) -> range:
+    """The message indices of the Sweep phase of a phased conversation while it is open (after
+    a successful ``finish_analysis`` result, with no successful ``finish_sweep`` result yet),
+    empty in any other conversation and once the triage is recorded. QA (round-2 tuning): the
+    sweep candidates the model must triage are the results of its ``sweep_query`` calls; the
+    triage may name only hits it was shown, a hit it left out is auto-triaged "unsure" and never
+    patched, and ``sweep_query`` itself is capped (it cannot be run again). A result cut to a
+    stub while the triage is still to be written would hide candidates the model cannot get
+    back, so those results stay whole until the triage is recorded (at most
+    ``sweep_query_cap`` of them).
+    """
+    start = None
+    for i, m in enumerate(msgs):
+        if _succeeded(m, FINISH_ANALYSIS):
+            start = i
+    if start is None:
+        return range(0)
+    if any(_succeeded(msgs[i], FINISH_SWEEP) for i in range(start + 1, len(msgs))):
+        return range(0)  # the triage is recorded: the hits are in the pinned finish_sweep call
+    return range(start + 1, len(msgs))
 
 
 def _cut(text: str, head: int, tail: int, what: str) -> str:
@@ -154,8 +188,11 @@ def compact_messages(messages: Sequence[Message], policy: CompactionPolicy | Non
     if n_old == 0:
         return out
     compacted = elided = 0
+    sweep = sweep_window(msgs)
     for rank, i in enumerate(obs[:n_old]):
         m = msgs[i]
+        if i in sweep and m.get("name") == SWEEP_QUERY:
+            continue  # the candidates still to be triaged stay whole
         text = str(m.get("content") or "")
         name = str(m.get("name", "tool"))
         if rank < n_elide:
