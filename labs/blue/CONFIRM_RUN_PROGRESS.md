@@ -100,3 +100,9 @@ Deviations and incidents of the stage-1 junior block (opaque case ids only; none
    stopped. The machine ran at about 0% idle CPU, dominated by the user's own unrelated RL job (a long `a3_search.py` chain with 8 niced
    workers, about 760% CPU for more than two hours), plus the Docker VM, other sessions' compose verification, and this run's own oracle
    builds. That job was never killed or reniced.
+9. **State at 09:41 (machine clock), blocked on load.** Junior block 28 of 30 records (no errors, 6 limit stops, 1.2304 USD settled plus
+   0.50 reconciled = 1.7304 USD of the 10.5 cap); the two missing cells are the `ares-blue-v2` and `ares-blue-v2-sweep` arms of
+   pc-7e2a9c41, which keeps being excluded at self-validation (attempts 1 to 5, zero spend each). Resume: wait for a quiet machine,
+   then `W=<clean worktree at 0779685> sh $PRIV/v2-confirm/continue_block.sh junior 1 pc-7e2a9c41` (single case: index 0 and shard 0 equal
+   the pinned ones, and its 3 scored cells are in shard 0); repeat until `counts.py <block1 dir> 30` passes, then write the
+   `stage1-block1.complete` marker. The mid block is not launched.
