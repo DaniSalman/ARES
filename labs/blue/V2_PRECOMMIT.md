@@ -372,3 +372,73 @@ and the complete analysis is run with `--expect-analysis-sha256` set to it. Ever
 grader pin, manifests, reports, budget, ceilings, config identities) is unchanged; the runs, the scorer and the re-score
 use the run commit's tree, which does not contain the amended tool and is not affected. A `v2_preflight.py check` of a tree
 after 40e38fb reports the analysis digest as differing from the pin block, by design; this addendum is its explanation.
+
+### Pin addendum 2 (2026-12-01): authorization stage, pooling with stage 1, ledger cap 11.5, block order
+
+Written and committed BEFORE any compose-case run and before any outcome of any compose case exists (stage-1 outcomes
+were read once, as 11.6 records; nothing of the authorization stage has run). It exists because section 11.2 lets the
+authorization-stage runs be pooled with the same tier block only if the identical protocol was followed (same scorer and
+grader pin semantics, launcher and manifests checked by hash, same reports). Everything below is a hash or a fixed rule;
+private detail stays under `$PRIV` and is named only by opaque id and digest here.
+
+**What stays exactly as pinned (unchanged by this addendum).** Run commit `0779685220dced4e371981c6a37ec6d5bda1f698`,
+pin commit `647a159386d611c2a767c0688c402a5823cc2f31`, the five frozen arms and their config identities, the budget and
+ceilings (`budget_sha256`, `ceilings_sha256`), model, temperature 0.7, blind exposure, the scorer of record and the
+scorer-and-grader pin (`scorer_pin_sha256` 5bf492e5...81fa; its per-case digests already cover the 7 compose cases'
+grader files, bad-fix controls, oracle specs and target trees; the launcher runs the pin check on every launch), the
+analysis tool (`analysis_sha256` a2e9da1e...0fa8, from Pin addendum 1: it already accepts several directories per tier,
+`--block junior=DIR1,DIR2`, so no tool change is needed for pooling), one repetition (11.6), no arm, prompt, tool, budget,
+ceiling, report or grader change.
+
+**Pinned by this addendum (sha256).**
+
+| item | sha256 |
+|---|---|
+| authorization launcher `run_v2_authz.sh` (its junior and mid branches carry the stage-1 launcher's checks; it adds the cap override line of the stage-1 launcher, bounded at 11.5, and the blocks `expert`, `oaexpert`, `xben`, which refuse until their own pin addenda exist) | `1c5d1bd68bf45f3ebe8ae2a7c0bb1ed28f322580524234c561fc1f8cd8bfc722` |
+| authorization manifests record `manifests.authz.sha256` | `8d2351f950547bae534f94963590c651da12811098cd9576528d4a6654ad889e` |
+| junior authorization manifest (7 compose cases, no exclusion) | `90764fe5061f6c9d25a6e1ca61774a89d948960a5a36d1937d8b9098cf692671` |
+| mid authorization manifest (7 compose cases, no exclusion) | `1f0268a8c3444254bb814163a9d3b0ec08b132c6d005eea11cf72df308611716` |
+| the 7 compose case ids (`authz-ids.txt`, also the scorable list) | `a117f827270140b451709eca775aad3fe3068257f42dbdcffcbe1881411d88b1` |
+| manifest builder `build_authz_manifests.py` | `b23b921bb8de84370ddfa29997b6be53a719842283d30a31e3144bf659084b9b` |
+| compose base-pins file `compose-base-pins.authz.json` (6 refs, machine-local image ids, never pulled; the launcher re-checks every ref equals the local image id) | `b24bf2445c0f361f0e36ad40652e699d7bf434d9b2493e7f27bae5a2e764f08d` |
+| manifest validator `validate_manifests.py` (already in the scorer pin) | `f1fddd8dc76cf13b5553e0cb966505361cc28e221660aa214ea1ed3a8faf4edc` |
+| grader digests of the 7 compose cases (sorted `id  digest` lines, each digest taken from the scorer pin) | `57031a2da93bd3898c487c88f98cb91c8cb7aa6136476deef45350bbdd2a67f5` |
+| tier 1 (junior) reports of the 7 cases (sorted `id  sha256` lines; the files are the ones the manifests name) | `e4dbf80163f26ee3f208698a68129cdf45732149f9fd70a269a2b7303e7f8c13` |
+| tier 2 (mid) reports of the 7 cases | `1a7dddb0b9379d5fbffa1aba7b393b463da784f507944be16b36e38c36c4f86b` |
+| tier 3 (expert) reports of the 7 cases (written 2026-12-01 before any compose outcome; used only by the expert block) | `d9b0a7fd2b60457d37cdcb4b30eb468d50705f71b0f7f889401ec36a8085dfe6` |
+| private report index (`report_tiers.yaml`) | `6e718a0a2447ea25592647fd00e5f49b190293cb8110d1a5d31f0972da4d3475` |
+
+Per-case grader digests (the 7 compose cases, from the scorer pin): pc-279123a2 `093123de...fa7d`, pc-3c1d9f7a
+`b432f9d2...de00de`, pc-4a7c0e35 `854ed930...a8b4`, pc-597bd609 `26064fce...cd40`, pc-6672baf7 `1cdad4ce...abab`,
+pc-c37095cc `4241da1d...0f16`, pc-c64e0481 `a1f72863...5010`.
+
+**Concurrency.** The compose family runs as ONE job (J = 1; the harness refuses `--jobs` for compose), one process, one
+shared ledger. The container family (the expert block over the 6 stage-1 cases) runs at the pin's J = 2, as stage 1.
+
+**Block order (fixed now; each block is launched only if the previous one is complete and admission allows it).**
+1. compose junior (7 cases x 5 arms, 1 repetition), 2. compose mid, 3. compose expert, 4. container-family expert
+(the 6 stage-1 cases, J = 2), 5. XBEN junior (the contaminated last block). The launcher refuses a block whose previous
+block is not marked complete. A block that is not run, or that is refused by admission, is dropped WHOLE and disclosed,
+and so is every later block (section 11.2 and the analysis tool's dropping rule). Blocks 3 to 5 need a further pin
+addendum, committed before the block starts, for what they add (expert manifests and report hashes; for XBEN a run
+commit at or after the manifest lift, the XBEN grader pin, and the grader repair decision below). Nothing in the order
+depends on any outcome.
+
+**Pooling and analysis.** After the blocks that ran, the analysis is run once, with the same tool and pin, over the pooled
+tier blocks: `--block junior=<stage-1 junior dir>,<compose junior dir>` (and mid, expert likewise), `--cases` = the 13
+pinned scorable ids (6 stage-1 + 7 compose), so the primary junior tier has 13 cases (at least 12: a claim is possible
+under 11.5 only on pooled, complete data). A tier block is complete only if every planned cell (13 cases x 5 arms) holds a
+scored run, otherwise it is dropped whole from the tests and reported by counts only; the primary test, the
+Holm family of 14, the sign test and the bootstrap are unchanged. Case exclusions: none is planned; the two grader
+re-checks of 2026-12-01 (reference fix passes, empty patch fails, bad-fix control fails, on a quiet machine) run before the
+launch, and a compose case whose grader is found invalid on a quiet machine is excluded BEFORE the launch by a follow-up
+commit with its reason (the grader is never edited to make it pass); a load-caused failure is not a reason.
+
+**Ledger cap decision.** On 2026-12-01 the user (maintainer) said to go on, which raises the confirmatory ledger cap from
+10.5 to 11.5 USD (still under the user's DeepSeek balance of 11.58 USD stated when about 1.06 USD had been spent; the
+settled spend at this addendum is 2.5001 USD plus 0.50 USD reconciled, 3.0001 in all). The pinned `spend_cap_usd` 10.5 is
+superseded by 11.5 for the authorization stage only; the cap is passed as `--max-spend-usd 11.5` and
+`V2_CONFIRM_CAP_OVERRIDE=1` is used only as the stage-1 launcher documents it (a cap above 10.5, never above 11.5).
+Admission is unchanged: a run is admitted only if settled spend plus every outstanding reservation plus its own worst case
+(2.04 per job) stays within the cap, so the blocks run in the pre-declared order until admission refuses one. No arm,
+prompt, budget, ceiling or report changes with the cap.
