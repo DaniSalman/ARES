@@ -301,9 +301,9 @@ finds exactly one block once the pin commit adds it.
  "manifests_sha256": "fbee9c2d7204eccbd3cc533a31c33fa1acfb3cbf323f810652e8c2f61b2f30f9",
  "tier_reports_sha256": "540032388579829f087ef3033618fabf7675bccf92352dd69b65dbfd17fc6ac8",
  "private_addendum_sha256": "5f4889340c0377434fcb5de3fec81e4a17145b84aca5830dd219d4a16eead50e",
- "scorer_pin_sha256": "ae84c3797cb3a728d5fec58d1f72495551dab9f16a2d75f382255f390aec13c3",
+ "scorer_pin_sha256": "1937f35ce6067438bdfe1979805be2e1cc97a64dc108e035c64d3e7179e5d7d4",
  "grader_digest": "b59a5452121577fd030ae36640e7f56a4cc8cf90a8b550eda4da8b5ae18b16ac",
- "scorer_digest": "1bb9251d059a49a87e3f2e86363fa7c4595f6f34ca9acec280ae30146d0efd3b",
+ "scorer_digest": "c343ca2e434142208ca4e80a1b2bbf174965f1fb6a32584c29595281ddd2cc99",
  "analysis_sha256": "9259f31acfe05015e71d17bed96b2d6a0d04bbd32870a6701c5b4d715e1fd0a3"
 } -->
 
@@ -315,3 +315,9 @@ mapping, scorable order). The scorer pin pins the B1/B2 scorer, the shared harne
 validator, the manifest builder, the launcher, every confirmatory case's grader files and bad-fix controls (all 13 cases,
 the excluded ones included), the oracle specs and the analysis tool by sha256. Live smoke test of the re-score driver
 before the pin (a synthetic record, no model call, no spend): the pinned scorer path warms the build and scores.
+
+Pin correction before any run (second pin commit): the launcher first refused a pin commit that differed from the run
+commit in any file besides this one, which a shared branch with other sessions' commits cannot satisfy. The check was
+reduced to "the pin commit descends from the run commit" (the run executes the worktree at the run commit, and the
+preflight requires HEAD to equal `run_commit`); the launcher's hash, so `scorer_digest` and `scorer_pin_sha256`, changed
+with it. Nothing else in the pin changed. No model call or spend had been made.
