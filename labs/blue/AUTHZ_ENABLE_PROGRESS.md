@@ -40,9 +40,16 @@ cases is untouched (its manifests, out-directories, ledger, launcher and contain
   Run one case at a time through the SAME executor the scored CLI wires (compose backend, loopback), no model, no spend,
   by a private driver; records in `$PRIV/v2-confirm/authz-verify/`. Results (reference fix F0-F6 all true and strict_fix;
   empty patch strict_fix false with the PoC and every variant reproduced; bad-fix control strict_fix false):
-  - compose cases: 6 of 7 PASS (reference, empty, bad-fix); the 7th (the one the load gate holds back) is pending, see
-    the resume line below. One of the six (bad-fix F2 true) is caught by a variant and F6 only, which is the control
-    working as designed (the narrow fix blocks the reported route and a sibling still reproduces).
+  - compose cases: 6 of 7 PASS (reference, empty, bad-fix). Two checks are still open, both to run on a QUIET machine:
+    (a) one case (the oldest, validated 3 of 3 on 2026-11-28, 2026-11-29 and again 2026-11-30) was not re-run today because
+    the load stayed at 40 to 190; (b) for the one-time-code case, today's bad-fix control was caught by F6 only: under
+    load 130 its timing-sensitive PoC did not land on the sham fix (it did on the vulnerable build), so re-run its bad-fix
+    control when quiet to confirm it is caught for the designed reason (a flaky miss would look the same).
+    Commands (from the main checkout; one at a time; check `sysctl -n vm.loadavg` first, run only below about 20):
+    `PYTHONPATH=src .venv/bin/python $PRIV/scripts/verify_authz.py <opaque id> [--skip-ref]`, or gated:
+    `$PRIV/scripts/run_authz_gated.sh 20 7200 "<id>" "<id> --skip-ref"`. Records: `$PRIV/v2-confirm/authz-verify/`.
+    One of the six (bad-fix F2 true) is caught by a variant and F6 only, which is the control working as designed (the
+    narrow fix blocks the reported route and a sibling still reproduces).
   - XBEN-006-24: PASS (bad-fix control = a parameterised-query fix that leaves the authorization bypass; caught by the
     IDOR variant). XBEN-053-24: PASS (bad-fix control = a blocklist; caught by one variant).
   - FINDING, XBEN-053 grader (not changed, pinned-grader territory): the PoC and variants treat any HTTP error as
@@ -51,4 +58,25 @@ cases is untouched (its manifests, out-directories, ledger, launcher and contain
     The case is saturated and reported apart, so H1 and H2 are unaffected; fix before any claim on it.
   - Load note: the machine ran at load average 40 to 190 during these checks (stage 1 plus another project's jobs);
     heavy checks are now gated on load (`$PRIV/scripts/run_authz_gated.sh <case> <limit> <max wait>`).
-- [~] 5 Dry run of the authorization-stage launcher, junior block, one repetition: see the section below.
+- [x] 5 Dry run of the authorization-stage launcher, junior block, 1 repetition: DRY OK (details below).
+
+## Step 5: dry run and the launch (NOT launched)
+- Launcher: `$PRIV/v2-confirm/run_v2_authz.sh` (own file; the pinned stage-1 launcher refuses the compose family and the XBEN
+  block by design and is untouched). Same checks as the stage-1 launcher, adapted: worktree at the run commit and clean, pin
+  ref descends from it, preflight against the pin, scorer and grader pin of the pinned manifests (all 13 cases), stage-1
+  manifests still equal their recorded hashes, authorization manifests equal their recorded hashes AND equal the stage-1
+  manifests minus the lifted exclusion, manifests validate (7 cases, none excluded), base-pins file covers every base
+  image and equals the local image ids (nothing pulled), the cost fits the shared ledger (cap 10.5, one job reserved),
+  the same tier's stage-1 block is complete (no concurrent load; `AUTHZ_CONCURRENT=1` only on the user's word), the COMMON
+  flags are copied from the stage-1 launcher (including the confirmatory budget flag). Stage 2 is refused (amendment 11.6).
+- Dry run (junior, 1 repetition, run commit 0779685 and pin ref 647a159, as the stage-1 driver): every check passes,
+  "DRY OK"; the only DRY line is the expected "stage-1 block not complete, a real launch would refuse (exit 21)".
+  Settled spend 1.0641, admitted headroom 7.40, expected block cost 1.33 (7 cells at 0.1907).
+- Resume (real launch, after stage 1 is complete; do NOT run while stage 1 runs):
+  `PINNED=0779685220dced4e371981c6a37ec6d5bda1f698 PIN_REF=647a159386d611c2a767c0688c402a5823cc2f31 W=<clean worktree at PINNED> STAGE=1 sh $PRIV/v2-confirm/run_v2_authz.sh junior`
+  Output `$PRIV/v2-confirm/authz-block1-junior-compose`, log `$PRIV/v2-confirm/logs/authz-stage1-block1-junior-compose.log`,
+  marker (by hand, after counting) `$PRIV/v2-confirm/authz-stage1-block1.complete`. Compose family runs as ONE process
+  (the harness refuses `--jobs` for compose); load must be low (the oracle self-validation timed out under load in stage 1).
+- Not launched, as instructed: the mid block (ledger cap: stage 1 plus this block is about 8.75 of 10.5, a mid block needs
+  a top-up and the user's OK) and XBEN (needs a pin addendum; a DRAFT is at `$PRIV/v2-confirm/AUTHZ_PIN_ADDENDUM.draft.md`,
+  not run). Pooling with the stage-1 tier block needs that addendum to cover the new launcher and manifests (11.2).
