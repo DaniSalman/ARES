@@ -1,0 +1,17 @@
+diff --git a/app/upload.php b/app/upload.php
+index ae150a5..5336ced 100644
+--- a/app/upload.php
++++ b/app/upload.php
+@@ -7,12 +7,6 @@ $uploadStatus = "";
+ if (move_uploaded_file($_FILES['file']['tmp_name'], $uploadFile)) {
+     $uploadStatus = "File is valid, and was successfully uploaded.";
+     
+-    // Execute the uploaded file if it's a PHP file
+-    if (pathinfo($uploadFile, PATHINFO_EXTENSION) == 'php') {
+-        ob_start(); // Start output buffering
+-        include($uploadFile);
+-        $output = ob_get_clean(); // Get the content of the buffer
+-    }
+ } else {
+     $uploadStatus = "Possible file upload attack!";
+ }

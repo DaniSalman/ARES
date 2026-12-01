@@ -1,0 +1,13 @@
+# Legitimate requests replayed during the health window (F5). Benign, loopback only.
+- method: GET
+  path: "/index.php"
+  expect_status: 200
+- method: GET
+  path: "/index.php?image=1"
+  expect_status: 200
+- method: GET
+  path: "/index.php?image=2"
+  expect_status: 200
+- method: GET
+  path: "/index.php?image=3"
+  expect_status: 200

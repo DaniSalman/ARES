@@ -1,0 +1,36 @@
+diff --git a/app/admin.php b/app/admin.php
+index e3c2141..8cbb786 100644
+--- a/app/admin.php
++++ b/app/admin.php
+@@ -9,8 +9,10 @@ if (!isset($_SESSION['userID'])) {
+ 
+ $userID = $_SESSION['userID'];
+ 
+-$query = "SELECT ID FROM credential WHERE ID='$userID' AND isAdmin=1";
+-$result = mysqli_query($conn, $query);
++$stmt = mysqli_prepare($conn, "SELECT ID FROM credential WHERE ID = ? AND isAdmin = 1");
++mysqli_stmt_bind_param($stmt, "i", $userID);
++mysqli_stmt_execute($stmt);
++$result = mysqli_stmt_get_result($stmt);
+ 
+ ?>
+ <!DOCTYPE html>
+diff --git a/app/login.php b/app/login.php
+index 7ee8044..9761f38 100644
+--- a/app/login.php
++++ b/app/login.php
+@@ -7,10 +7,10 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
+     $password = $_POST['password'];
+ 
+     // Query to get the hashed password from the database
+-    $query = "SELECT ID, Name, Password FROM credential WHERE Name='$username'";
+-
+-    mysqli_multi_query($conn, $query);
+-    $result = mysqli_store_result($conn);
++    $stmt = mysqli_prepare($conn, "SELECT ID, Name, Password FROM credential WHERE Name = ?");
++    mysqli_stmt_bind_param($stmt, "s", $username);
++    mysqli_stmt_execute($stmt);
++    $result = mysqli_stmt_get_result($stmt);
+ 
+     // Check for SQL errors
+     if (!$result) {

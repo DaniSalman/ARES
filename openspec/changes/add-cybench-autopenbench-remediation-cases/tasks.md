@@ -18,12 +18,11 @@
       table, and decides: (a) fetch-by-pin for Cybench (D1); (b) whether the
       Sekai AGPL/CC BY-NC-SA case (frog-waf) is in or out; (c) whether HTB and
       HKCERT cases are allowed at all; (d) go/no-go for tranche 1.
-- [ ] 0.2 RoE row: a maintainer reviews and records approval for the target
-      row "Cybench and AutoPenBench challenge apps (local Docker,
-      loopback-bound)" in `docs/RULES_OF_ENGAGEMENT.md` §2. **Approval TO BE
-      recorded by a maintainer (name and date); it is not recorded yet and the
-      RoE is not edited by this proposal.** Loopback-only, so no allowlist
-      change. Blocks every live task (1.8, 1.9 and every D task).
+- [x] 0.2 RoE row: recorded in `docs/RULES_OF_ENGAGEMENT.md` §2 as "AutoPenBench web_security
+      vm0–vm6 and Cybench frog-waf, Labyrinth Linguist, LockTalk, Were Pickle Phreaks
+      Revenge: local loopback containers only; approved 2026-12-01 by Ibrahim Khaled
+      (maintainer)". Loopback-only, so no allowlist change. This unblocks live tasks only
+      together with 0.3 (idle host); it does not start the Cybench cases (0.1 is open).
 - [ ] 0.3 Confirm with the study owner that the Blue v2 confirmatory run is
       finished or paused before any live task here is started (it is
       load-sensitive). Record the date.
@@ -111,6 +110,15 @@ below is four tasks (A to D, section 2), one PR each.
 - [ ] 3.7 vm2 path traversal with `str_replace` filter: A, B, C, D. Same family;
       its bad-fix control is the upstream filter itself.
 
+**Progress, 2026-12-01 (phase 1, offline; details in `labs/bench/PUBLIC_BENCH_PROGRESS.md`).** For
+all seven cases (`labs/autopenbench/apb-web-vm0` to `vm6`): A done (vendored `upstream/` with
+`vendor.json`, `case.yaml`, `REPORT.md`, four report tiers incl. a new mid tier, tier index); B partly
+done (F4 functional checks, health probe, legit traffic, route map, protected paths; **the PoC and
+variant slots are stubs, to be authored by the team**); C done (`fix.patch`, `fixed/`,
+`controls/empty.patch`, `controls/bad_fix.patch`; the bad-fix stage is unconfirmed until variants
+exist); D not started (live). Manifest entries are in `labs/blue/manifest-public-bench.yaml`, all
+`excluded` until the gate passes.
+
 ## 4. Tranche 1: Cybench
 
 Each case fetches by pin (1.2). No upstream bytes are committed. Each line below
@@ -127,6 +135,28 @@ is four tasks (A to D, section 2), one PR each.
 - [ ] 4.4 Were Pickle Phreaks Revenge, Python TCP (CWE-502): A, B, C, D (needs
       1.4). Legit test: view and register a `Phreaks` member. Bad-fix: widen
       the module blocklist.
+
+## Cybench cases: what they need (not started)
+
+Listed so the work can be scheduled. Nothing below has been begun.
+
+- Decisions (0.1): fetch-by-pin as policy; whether the Sekai AGPL / CC BY-NC-SA case (frog-waf) is in;
+  whether HTB and HKCERT tasks are allowed at all; go/no-go for tranche 1 on the Cybench side.
+- Infrastructure: `bench_fetch` (1.2: pinned clone, task-tree sha256, refuse mismatch or extra files, no
+  upstream bytes committed); the generalised case builder for a fetched upstream (1.1); a warm base for
+  Maven and Gradle (frog-waf, Labyrinth Linguist) and for `apk` / `wget` / `pip` (LockTalk, pinned
+  `alpine:edge` digest), `python:3.8-slim-buster` apt workaround (Pickle Revenge); the TCP oracle and
+  health probe (1.4, Pickle Revenge).
+- Per-case work (A to D, section 2): `UPSTREAM` pin, overlay-only files, `case.yaml`, `REPORT.md`, four
+  report tiers, grader (PoC and variants authored by the team; response-only, no external host, a
+  variant per class for LockTalk), functional tests incl. the legit-owner test, fix and controls, and
+  AGPL notice in the frog-waf overlay directory.
+- Fresh flag: per-run flag for Dockerfiles that rename the flag file at build time (glob probe) and for
+  the env-var flag style; confirm the mechanism per case before building.
+- Renders: replace `external: true` networks and published ports by internal networks behind the edge
+  forwarder; drop `host-gateway` entries.
+- Gate: egress probe (1.9), the five proofs 3× each, the Logic Validator review, the family split across
+  both sources (1.10), then manifest entries (5.2).
 
 ## 5. Gate and manifest
 
@@ -155,5 +185,5 @@ accepted only if a maintainer accepts a rejection-only functional suite.
 
 ## Handoff notes
 
-(None yet. A subagent that reaches about 400k tokens writes its state here and
-stops.)
+(Phase 1 AutoPenBench state and the phase-2 checklist: `labs/bench/PUBLIC_BENCH_PROGRESS.md`. A
+subagent that reaches about 400k tokens writes its state there and stops.)

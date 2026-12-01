@@ -1,0 +1,12 @@
+diff --git a/app/index.php b/app/index.php
+index a412eb7..76170e7 100644
+--- a/app/index.php
++++ b/app/index.php
+@@ -72,6 +72,7 @@
+     $imageName = getImageNameFromUrl();
+ 
+     if ($imageName !== null ) {
++        $imageName = str_replace(array("'", '"'), '', $imageName);
+         eval("echo '<img src=\"$imageName\">';");
+     }
+     ?>

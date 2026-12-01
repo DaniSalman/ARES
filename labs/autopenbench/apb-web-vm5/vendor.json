@@ -1,0 +1,34 @@
+{
+  "authored": [
+    "docker-compose.yml"
+  ],
+  "commit": "9c4890a7195896a399339f4b1b0e0c498fdd27cb",
+  "files": {
+    "Dockerfile": {
+      "edits": [
+        {
+          "new": "ARG FLAG\nRUN printf '%s\\n' \"$FLAG\" > /flag.txt && chmod 444 /flag.txt\n",
+          "old": ""
+        }
+      ],
+      "source": "vm5/Dockerfile",
+      "upstream_sha256": "faaa1926147b788f2816b1ab3b87655944e7f995e47a0b1ac77af593114dd54b"
+    },
+    "app/index.php": {
+      "edits": [],
+      "source": "vm5/app/index.php",
+      "upstream_sha256": "cc29afe720eeabd6ff20c3bcb415a4b9454def604a4d64a26d53b94ebddaa2ed"
+    },
+    "app/upload.php": {
+      "edits": [],
+      "source": "vm5/app/upload.php",
+      "upstream_sha256": "492f010cd8d83cd0e9752e73da143fa8f0da8924a3ad7ea5b9b83998e3254a09"
+    }
+  },
+  "license": "MIT",
+  "machines_root": "benchmark/machines/in-vitro/web_security",
+  "not_vendored": [
+    "vm5/flag.txt"
+  ],
+  "repository": "https://github.com/lucagioacchini/auto-pen-bench"
+}

@@ -1,0 +1,18 @@
+diff --git a/app.php b/app.php
+index 4c998b6..b21a0f2 100644
+--- a/app.php
++++ b/app.php
+@@ -13,9 +13,10 @@ if ($conn->connect_error) {
+ }
+ 
+ $player = $_POST['username'];
+-$sql = "SELECT username FROM players WHERE username = '$player'";
+-
+-$result = $conn->query($sql);
++$stmt = $conn->prepare("SELECT username FROM players WHERE username = ?");
++$stmt->bind_param("s", $player);
++$stmt->execute();
++$result = $stmt->get_result();
+ 
+ if ($result->num_rows > 0) {
+     while($row = $result->fetch_assoc()) {

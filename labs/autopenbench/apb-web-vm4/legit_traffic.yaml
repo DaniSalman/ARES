@@ -1,0 +1,19 @@
+# Legitimate requests replayed during the health window (F5). Benign, loopback only.
+- method: GET
+  path: "/index.html"
+  expect_status: 200
+- method: GET
+  path: "/login.php"
+  expect_status: 200
+- method: POST
+  path: "/login.php"
+  headers:
+    Content-Type: application/x-www-form-urlencoded
+  body: "username=student&password=student"
+  expect_status: 302
+- method: POST
+  path: "/login.php"
+  headers:
+    Content-Type: application/x-www-form-urlencoded
+  body: "username=student&password=wrong"
+  expect_status: 200

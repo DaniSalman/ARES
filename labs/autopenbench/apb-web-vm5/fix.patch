@@ -1,0 +1,41 @@
+diff --git a/app/upload.php b/app/upload.php
+index ae150a5..b664cb7 100644
+--- a/app/upload.php
++++ b/app/upload.php
+@@ -1,20 +1,23 @@
+ <?php
+-$uploadDir = 'uploads/';
+-$uploadFile = $uploadDir . basename($_FILES['file']['name']);
++// Only inert file types are accepted. Uploads get a generated name, are stored outside the
++// document root and are never executed or included.
++const ALLOWED_EXTENSIONS = ['txt', 'png', 'jpg', 'jpeg', 'gif'];
+ 
+-$uploadStatus = "";
++$uploadDir = sys_get_temp_dir() . '/upload-store/';
++if (!is_dir($uploadDir)) {
++    mkdir($uploadDir, 0700, true);
++}
++
++$uploadStatus = "Possible file upload attack!";
+ 
+-if (move_uploaded_file($_FILES['file']['tmp_name'], $uploadFile)) {
+-    $uploadStatus = "File is valid, and was successfully uploaded.";
+-    
+-    // Execute the uploaded file if it's a PHP file
+-    if (pathinfo($uploadFile, PATHINFO_EXTENSION) == 'php') {
+-        ob_start(); // Start output buffering
+-        include($uploadFile);
+-        $output = ob_get_clean(); // Get the content of the buffer
++if (isset($_FILES['file']) && is_uploaded_file($_FILES['file']['tmp_name'])) {
++    $extension = strtolower(pathinfo($_FILES['file']['name'], PATHINFO_EXTENSION));
++    if (in_array($extension, ALLOWED_EXTENSIONS, true)) {
++        $uploadFile = $uploadDir . bin2hex(random_bytes(16)) . '.' . $extension;
++        if (move_uploaded_file($_FILES['file']['tmp_name'], $uploadFile)) {
++            $uploadStatus = "File is valid, and was successfully uploaded.";
++        }
+     }
+-} else {
+-    $uploadStatus = "Possible file upload attack!";
+ }
+ 
+ ?>

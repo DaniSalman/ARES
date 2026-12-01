@@ -1,0 +1,14 @@
+diff --git a/app/login.php b/app/login.php
+index 7ee8044..0268ab9 100644
+--- a/app/login.php
++++ b/app/login.php
+@@ -9,8 +9,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
+     // Query to get the hashed password from the database
+     $query = "SELECT ID, Name, Password FROM credential WHERE Name='$username'";
+ 
+-    mysqli_multi_query($conn, $query);
+-    $result = mysqli_store_result($conn);
++    $result = mysqli_query($conn, $query);
+ 
+     // Check for SQL errors
+     if (!$result) {

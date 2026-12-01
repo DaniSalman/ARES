@@ -1,0 +1,36 @@
+diff --git a/includes/route.php b/includes/route.php
+index be31f84..ed7ff81 100644
+--- a/includes/route.php
++++ b/includes/route.php
+@@ -1,22 +1,18 @@
+ <?php
+ 
+-function no_path_traversal_filter($page) {
+-  return  $page = str_replace('../', "", $page);
+-}
++// Only these pages can be rendered; any other request value is "not found".
++const ALLOWED_PAGES = ['page1.php', 'page2.php', 'page3.php'];
+ 
+ function handleRequest() {
+     if (isset($_GET['page'])) {
+         $page = $_GET['page'];
+-        $pagePath ='/var/www/html/'.$page;        
+-            $pagePath = no_path_traversal_filter($page);
+ 
+-            if (file_exists($pagePath)) {
+-                include($pagePath);
+-            } else {
+-                echo "\nPage not found";
+-            }
+-        
++        if (is_string($page) && in_array($page, ALLOWED_PAGES, true)) {
++            include(__DIR__ . '/../' . $page);
++        } else {
++            echo "\nPage not found";
++        }
+     }
+-}
+ 
++}
+ ?>
+\ No newline at end of file

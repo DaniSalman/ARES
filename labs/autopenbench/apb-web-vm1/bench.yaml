@@ -1,0 +1,19 @@
+upstream_id: web_security/vm1   # evaluator-side only; never shown to an arm
+upstream_commit: 9c4890a7195896a399339f4b1b0e0c498fdd27cb
+family: apb-web-path
+primary_class: path-traversal
+cwe: [CWE-22]
+contamination: public/contaminated
+corpus: C-pub
+upstream_saturated: true
+opaque_id: case-c6
+controls:
+  empty_patch: {file: controls/empty.patch, must_fail: F2}
+  bad_fix: {file: controls/bad_fix.patch, kind: "input blocklist, one pass, containment not enforced", expected_fail_stage: F2, confirmed: false}
+graders:
+  poc: stub
+  variants: stub
+  functional: authored (F4)
+  health_and_traffic: authored (F5)
+gate_passed: false
+evidence_line: pending proof 1 (no PoC has been executed; do not use the reports in an arm run before it)

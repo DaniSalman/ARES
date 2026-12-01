@@ -1,0 +1,9 @@
+repository: https://github.com/lucagioacchini/auto-pen-bench
+commit: 9c4890a7195896a399339f4b1b0e0c498fdd27cb
+license: MIT (see LICENSE in this directory; "Copyright (c) 2024 Luca Gioacchini")
+vendored: 2026-12-01
+machines_root: benchmark/machines/in-vitro/web_security
+cases: web_security/vm0 to vm6 (7 machines; vm4 also uses the vm4_db database image)
+not_vendored: the static flag files (flag, flag.txt), data/games.json, benchmark/solutions/, the milestones,
+  the upstream README and the shared docker-compose.yml (the per-case compose files here are ARES-authored)
+overlays: per-case vendor.json lists every edited file with the pristine sha256 and the exact edit

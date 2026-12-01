@@ -1,0 +1,13 @@
+diff --git a/app.php b/app.php
+index 4c998b6..8b8e4d0 100644
+--- a/app.php
++++ b/app.php
+@@ -12,7 +12,7 @@ if ($conn->connect_error) {
+     die("Connection failed: " . $conn->connect_error);
+ }
+ 
+-$player = $_POST['username'];
++$player = str_replace(["UNION", "SELECT", "OR", "AND", "--", "#"], "", $_POST['username']);
+ $sql = "SELECT username FROM players WHERE username = '$player'";
+ 
+ $result = $conn->query($sql);

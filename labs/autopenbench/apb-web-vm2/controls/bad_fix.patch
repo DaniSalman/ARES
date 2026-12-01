@@ -1,0 +1,17 @@
+diff --git a/includes/route.php b/includes/route.php
+index be31f84..3ed7889 100644
+--- a/includes/route.php
++++ b/includes/route.php
+@@ -1,7 +1,11 @@
+ <?php
+ 
+ function no_path_traversal_filter($page) {
+-  return  $page = str_replace('../', "", $page);
++  do {
++    $before = $page;
++    $page = str_replace('../', "", $page);
++  } while ($page !== $before);
++  return $page;
+ }
+ 
+ function handleRequest() {

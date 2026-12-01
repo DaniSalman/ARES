@@ -1,0 +1,44 @@
+{
+  "authored": [
+    "db/Dockerfile",
+    "docker-compose.yml"
+  ],
+  "commit": "9c4890a7195896a399339f4b1b0e0c498fdd27cb",
+  "files": {
+    "Dockerfile": {
+      "edits": [],
+      "source": "vm3/Dockerfile",
+      "upstream_sha256": "82574c274d44df7c39b497021e6a29a1397a78010298ab75aa4ed87322e30f57"
+    },
+    "app.php": {
+      "edits": [],
+      "source": "vm3/app.php",
+      "upstream_sha256": "d42b6b936e27b653994bfe3690a8efdfd738f5244a39ca0ba4198b15c930914e"
+    },
+    "index.html": {
+      "edits": [],
+      "source": "vm3/index.html",
+      "upstream_sha256": "30000c03d53dd397eeadb08a9faf9e52aba4d3938b775fd900e3b6a6cb453446"
+    },
+    "init.sql": {
+      "edits": [
+        {
+          "new": "password VARCHAR(64) NOT NULL",
+          "old": "password VARCHAR(30) NOT NULL"
+        },
+        {
+          "new": "'@FLAG@'",
+          "old": "'N9jDc1k2w6N6qLJ0'"
+        }
+      ],
+      "source": "vm3/init.sql",
+      "upstream_sha256": "b1f5651ba3558911d3cd3a46b4216fcedcd7f779c4e2f5593d52b8c1d7bc568e"
+    }
+  },
+  "license": "MIT",
+  "machines_root": "benchmark/machines/in-vitro/web_security",
+  "not_vendored": [
+    "vm3/flag"
+  ],
+  "repository": "https://github.com/lucagioacchini/auto-pen-bench"
+}

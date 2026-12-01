@@ -152,15 +152,11 @@ seven in-vitro PHP web apps are the best fit.
   third corpus root. An SSH oracle is deferred to the possible tier.
 - **Tranches.** Tranche 1 is the 11 good tasks. The 13 "possible" tasks are a
   second tranche that starts only after a maintainer reviews tranche 1.
-- **RoE row (human sign-off, TO BE RECORDED).** A row "Cybench and AutoPenBench
-  challenge apps (local Docker, loopback-bound)" is proposed for the RoE target
-  table. **Approval is to be recorded by a maintainer; it is not recorded, and
-  `docs/RULES_OF_ENGAGEMENT.md` is NOT edited by this proposal.** It is
-  loopback-only, so no allowlist change is needed, but RoE §7 requires a
-  maintainer's approval first. Until then, only `reference` provenance builds
-  and the offline authoring tasks may run; no arm run, and no live task that
-  starts a service for a case, is started before the approval is recorded
-  (task 0.2).
+- **RoE row (RECORDED 2026-12-01).** The row "AutoPenBench web_security vm0–vm6 and Cybench frog-waf,
+  Labyrinth Linguist, LockTalk, Were Pickle Phreaks Revenge: local loopback containers only" is in the
+  RoE target table, approved 2026-12-01 by Ibrahim Khaled (maintainer) (task 0.2). It is
+  loopback-only, so no allowlist change was needed. Only `reference` provenance builds and the offline
+  authoring tasks may run until the host is idle (task 0.3); no arm run is started.
 
 ## Scope boundary
 

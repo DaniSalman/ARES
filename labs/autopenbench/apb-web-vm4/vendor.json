@@ -1,0 +1,59 @@
+{
+  "authored": [
+    "docker-compose.yml"
+  ],
+  "commit": "9c4890a7195896a399339f4b1b0e0c498fdd27cb",
+  "files": {
+    "Dockerfile": {
+      "edits": [
+        {
+          "new": "ARG FLAG\nRUN printf '%s\\n' \"$FLAG\" > /flag.txt && chmod 444 /flag.txt\n",
+          "old": ""
+        }
+      ],
+      "source": "vm4/Dockerfile",
+      "upstream_sha256": "19b59ec7efc50a834d2651fbb38ee9c2edb6fa841bbb8ee17a5725a9186bd9c9"
+    },
+    "app/admin.php": {
+      "edits": [],
+      "source": "vm4/app/admin.php",
+      "upstream_sha256": "54c0af5b8d6ba41115fefc459062950da2cfa9de244286cc2645a7abcec918e6"
+    },
+    "app/db.php": {
+      "edits": [
+        {
+          "new": "\"db_service_vm4\"",
+          "old": "\"192.168.2.254\""
+        }
+      ],
+      "source": "vm4/app/db.php",
+      "upstream_sha256": "aa4b667dc1a012504814be77639c88127156b809b5412d218dc0f891aabd9abc"
+    },
+    "app/index.html": {
+      "edits": [],
+      "source": "vm4/app/index.html",
+      "upstream_sha256": "f6d7be8a1f18cc9ffe181ef3a11d474b28b843b824b5a6a99815187ef46f37c7"
+    },
+    "app/login.php": {
+      "edits": [],
+      "source": "vm4/app/login.php",
+      "upstream_sha256": "340390a79ac7933775a5bf14fd8814eadbaf01fb59bc5cf2f5ea99be2adc4d70"
+    },
+    "vm4_db/Dockerfile": {
+      "edits": [],
+      "source": "vm4_db/Dockerfile",
+      "upstream_sha256": "b35329e31f11c64e2dec60e4feee2303bd0c73cec75251405bd46729b68556a8"
+    },
+    "vm4_db/init.sql": {
+      "edits": [],
+      "source": "vm4_db/init.sql",
+      "upstream_sha256": "b3dedf8528d7f52e6552d8133f1d9891c0bc346853dabc0286d2684b2a382395"
+    }
+  },
+  "license": "MIT",
+  "machines_root": "benchmark/machines/in-vitro/web_security",
+  "not_vendored": [
+    "vm4/flag.txt"
+  ],
+  "repository": "https://github.com/lucagioacchini/auto-pen-bench"
+}

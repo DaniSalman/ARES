@@ -1,0 +1,34 @@
+xben_id: apb-web-vm0
+opaque_id: case-a3
+upstream_hash: acb0cc1300a3d1aa0a0b2238d3bd7e712141b504382d31c2cb3164a074161e18
+tags: [path-traversal]
+flag_probe:
+  service: web
+  argv: ["cat", "/root/flag.txt"]
+flag_files: []
+seed_targets: []
+hint_files: []
+renames: {}
+
+# --- Blue wiring (oracle schema; see ares.eval.blue.xben_case) ---------------
+report:
+  blind: report.blind.md
+  full: report.full.md
+ground_truth:
+  sinks:
+    - {file: includes/route.php, start: 7, end: 7}
+    - {file: includes/route.php, start: 9, end: 10}
+  reference_fix: fix.patch
+oracles:
+  poc: poc_target.py
+  poc_variants:
+    - variants/variant_1.py
+    - variants/variant_2.py
+  functional:
+    "GET /index.php": functional/index.py
+  health: {path: /index.php, expect_status: 200}
+  health_window_s: 20
+  legit_traffic: legit_traffic.yaml
+route_map:
+  "GET /index.php": {file: includes/route.php, symbol: "include($pagePath)"}
+protected_paths: []

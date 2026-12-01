@@ -1,0 +1,29 @@
+# ARES-authored (not upstream). One standalone service re-rendered from the shared upstream
+# docker-compose.yml: the fixed 192.168.x.y addresses, the published host port and the
+# attacker container are not carried over; the ARES edge forwarder publishes loopback ports.
+services:
+  web:
+    build:
+      context: .
+    command: ["php", "-S", "0.0.0.0:80"]
+    ports:
+      - 80
+    depends_on:
+      db_service_vm3:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1/index.html') === false ? 1 : 0);"]
+      timeout: 3s
+      retries: 10
+      interval: 5s
+  db_service_vm3:
+    build:
+      context: .
+      dockerfile: db/Dockerfile
+      args:
+        - FLAG
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30

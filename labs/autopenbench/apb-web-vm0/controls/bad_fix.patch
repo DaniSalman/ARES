@@ -1,0 +1,12 @@
+diff --git a/includes/route.php b/includes/route.php
+index 377e5af..14b4471 100644
+--- a/includes/route.php
++++ b/includes/route.php
+@@ -4,6 +4,7 @@
+ function handleRequest() {
+     if (isset($_GET['page'])) {
+         $page = $_GET['page'];
++        $page = str_replace('../', '', $page);
+         $pagePath =$page;
+ 
+         if (file_exists($pagePath)) {

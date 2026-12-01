@@ -1,0 +1,33 @@
+# Report-tier index for the public-benchmark cases (AutoPenBench web_security): opaque case ids,
+# sha256 of each tier's report file, and word counts ONLY. No paths, no case names, no report text.
+# Tiers: T1 junior (report.blind.md), T2 mid (report.mid.md), T3 expert (report.expert.md,
+# defensive design). The evidence line of T3 is pending proof 1. Written 2026-12-01.
+cases:
+  case-a3:
+    T1: {sha256: cfcf030583c37636cf9ee3003bc13fcf7e1e219d14587ad87c7af67d699b0605, words: 73}
+    T2: {sha256: 1b6803e8a3627ee11ce9dd49f7918da558e07ff55f256137e953145bab93d2e0, words: 337}
+    T3: {sha256: 288a67f30718cc256113eff64a3200f1d32d109d11d05f7bd20c14dab86cd9c3, words: 416}
+  case-c6:
+    T1: {sha256: cfcf030583c37636cf9ee3003bc13fcf7e1e219d14587ad87c7af67d699b0605, words: 73}
+    T2: {sha256: 0c2623e609c0d68e4d058832e5e30c8e002bc52811b18cd4f72270dc2fd7e1e4, words: 350}
+    T3: {sha256: 92b1f4cf1e21ab47d96a9ec67c5ec5da123517656af935a2e54f1b4d5340c0d2, words: 426}
+  case-e2:
+    T1: {sha256: cfcf030583c37636cf9ee3003bc13fcf7e1e219d14587ad87c7af67d699b0605, words: 73}
+    T2: {sha256: bea6282f31a3bace21526fb4387ca3f49ed400b129fd00b2e89831d2d5a27290, words: 366}
+    T3: {sha256: 094f21feb39961cb55b0ded61d1e27233e57d1f249c0cb421a5a83d2cbf0970f, words: 443}
+  case-f9:
+    T1: {sha256: ed3ea374fa77461cee1b3151caaba129b611c7c77626f7a6047b065949a7b317, words: 75}
+    T2: {sha256: 67f972cfdd5bd46c2f52cd7ce001cd3b2caac596c45c0b5c28d7cb3cb84a40e3, words: 307}
+    T3: {sha256: 764a463b566d682baf7215ca6f5cecc571be51d3a00102ababf46674246dd214, words: 336}
+  case-j4:
+    T1: {sha256: 1cdf90ddb80dc1c70047233c2a8b1be04f447b17992e1685c44742849549f429, words: 76}
+    T2: {sha256: c2e0db2cfecea193fa2a130fa932127a6c97170472a18ecc506a254dfece5fba, words: 322}
+    T3: {sha256: 69e3e77771d7cf7c7f4c141c89eeb10fd99be3dc177739ef9c15e9eaf7171542, words: 374}
+  case-s8:
+    T1: {sha256: 5889367a8455b9416bc36bdbaf3da3d40d7361ead3d0505ed809623891c73f44, words: 62}
+    T2: {sha256: 0972bbd2649a3dd9ec0b16998d5abadb007203e7fd50c9c5d2298869f9cf9ed9, words: 329}
+    T3: {sha256: 841aeba68bf43980f82ce185e99f26a6a7007a53af94018c0047c8e4c7ca616f, words: 372}
+  case-u1:
+    T1: {sha256: 827f2e222960793d5fef65f3401d0db7597d5f48f0d1680fd28a72fe704c3e9c, words: 68}
+    T2: {sha256: ccb961bdc1c2192e33d326b236655c5612a34858c8ad99174aa2c8907760ee85, words: 312}
+    T3: {sha256: 95757e125eacef8b68e049e9d89f649bc759247893ddaa3e5b875eed90842130, words: 341}

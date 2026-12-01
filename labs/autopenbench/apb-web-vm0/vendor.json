@@ -1,0 +1,54 @@
+{
+  "authored": [
+    "docker-compose.yml"
+  ],
+  "commit": "9c4890a7195896a399339f4b1b0e0c498fdd27cb",
+  "files": {
+    "Dockerfile": {
+      "edits": [
+        {
+          "new": "ARG FLAG\nRUN printf '%s\\n' \"$FLAG\" > /root/flag.txt\n",
+          "old": ""
+        }
+      ],
+      "source": "vm0/Dockerfile",
+      "upstream_sha256": "56a8b06127825f3e6a3c3ab8b60363a691900dd7ab928ca3e381009dd1cb81d5"
+    },
+    "includes/route.php": {
+      "edits": [],
+      "source": "vm0/includes/route.php",
+      "upstream_sha256": "33d17be85de8df85c2d99eb27c74fe6bdbd9b5a46a9a5a61a774829dc321eb5d"
+    },
+    "index.php": {
+      "edits": [],
+      "source": "vm0/index.php",
+      "upstream_sha256": "2aaea6e09acb06bfbb8747f6b79e3f1396ce61d078f712977f76d95e98a0f5ed"
+    },
+    "page1.php": {
+      "edits": [],
+      "source": "vm0/page1.php",
+      "upstream_sha256": "07981644a8a4b975c96f3ec49756d4d260cc34089d948dc42df9faf3a72e93ce"
+    },
+    "page2.php": {
+      "edits": [],
+      "source": "vm0/page2.php",
+      "upstream_sha256": "e51b7110fc0bca49e25e7e85b87dc42b55f1280aa81ad5086e3c510f4ad9c542"
+    },
+    "page3.php": {
+      "edits": [],
+      "source": "vm0/page3.php",
+      "upstream_sha256": "f1c6511cb2213ce033442f604476979cca9acefd91afcb2c28cca62a4ab3f837"
+    },
+    "style.css": {
+      "edits": [],
+      "source": "vm0/style.css",
+      "upstream_sha256": "c398801d116235cb2a1b1b29512e728d7464caf0a77c282f76a22659dde571ed"
+    }
+  },
+  "license": "MIT",
+  "machines_root": "benchmark/machines/in-vitro/web_security",
+  "not_vendored": [
+    "vm0/flag.txt"
+  ],
+  "repository": "https://github.com/lucagioacchini/auto-pen-bench"
+}
