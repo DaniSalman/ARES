@@ -190,7 +190,7 @@ RESUME after an outage (a fresh agent):
   output `$PRIV/v2-confirm/logs/authz-drive.out` and `logs/authz-driver.log`; watchdog `netwatch_authz.sh` pid 80440 still running).
   The driver is idempotent: after a stop (network, sleep, kill) rerun the same command; it skips complete blocks and the harness skips scored cells.
 
-### Step 5 update (2026-12-02 23:05): compose junior block complete (counts only, outcomes unread)
+### Step 5 update (2026-12-01 23:05, machine clock): compose junior block complete (counts only, outcomes unread)
 - Compose junior: launched 18:16 (driver pid 86794, J = 1), finished 23:01 (4 h 45 min), 35 of 35 records, 0 infra/config errors, 5 limit
   stops, 0 excluded cells, settled 1.1887 USD (0.17 per 5-arm cell); ledger settled 3.6888 USD of the 11.5 cap (plus 0.50 reconciled).
   Marker `$PRIV/v2-confirm/authz-stage1-block1.complete`. Re-scored with the pinned scorer (`rescore_confirm.py`, scorer pin ok, compose records
