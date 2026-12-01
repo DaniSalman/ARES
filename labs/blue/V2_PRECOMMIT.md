@@ -170,7 +170,7 @@ schedules the pre-registered cells and fixes which are run first. It changes no 
 - **Stage 1 = repetition 1** (`--repetitions 1`), blocks junior then mid, on the AUTHORISED scorable cases only: the
   cases whose manifests carry no `excluded: true` flag. At the pin they are 6 (the container family); their opaque-id
   digest is `scorable_cases_sha256` in the pin. Stage 1 runs no expert block, no XBEN block and no compose case.
-- **Stage 2 = repetition 2**: the same invocations resumed over the same `--out` directories with
+- **Stage 2 = repetition 2** (CANCELLED by 11.6 before any outcome was read; kept for the record): the same invocations resumed over the same `--out` directories with
   `--repetitions 2`. The harness' resume skips the stage-1 cells (a completed cell is never re-run) and runs the
   repetition-2 cells. Stage 2 is **PRE-COMMITTED to run regardless of any stage-1 result**, as soon as the balance
   allows (same cap, same shared ledger). No stage-1 result can start, stop, change or skip it. The study still has
@@ -232,6 +232,33 @@ the scorer of record (B1 and B2 re-score), the grader pin, the reported-class ru
 the 14-contrast Holm family, the disclosures of section 8. Added disclosures: the mid tier is the "decent" report
 (detailed side), one case uses its `report_mid.md`; the study is descriptive until 12 cases are scorable; stage 1 is
 read once as an interim, descriptive summary and decides nothing.
+
+**11.6 Amendment of 2026-12-01 (second): one repetition is the complete design; stage 2 is cancelled.**
+2026-12-01, user (maintainer) decision: repetitions = 1 is the complete design; stage 2 cancelled; decided before any
+stage-1 outcome was read (only counts, errors, limit stops, spend and infra status had been seen).
+- Section 11.1's stage 2 is cancelled, and every "2 repetitions" of sections 3, 6, 7, 11.1 and 11.4 reads "1
+  repetition" from this amendment on: the planned cells are (case x arm x tier) at repetition 1, and a block is
+  complete when each planned cell holds exactly one scored run (6 cases x 5 arms = 30 records per tier block at the
+  pin). The pin's `repetitions: 2` and its `stages.2` entry are superseded; stage 1 was and is run exactly as pinned.
+- The pre-registered analysis is unchanged and is computed once, on the complete stage-1 data, after both blocks are
+  complete: the PRIMARY (one-sided case-stratified exact conditional test, junior tier, `ares-blue-v2-sweep` vs
+  `baseline-harness`), the Holm family of 14 (the 5 expert contrasts stay p = 1 until an expert block runs), the
+  per-case sign test and the case-level cluster bootstrap CI, as in section 6, on 1 repetition. It is the full
+  analysis, not `--interim`; the "interim, descriptive only" label of 11.1 no longer applies to it. Stage-1 data had
+  not been read when this was decided, so the decision cannot depend on an outcome.
+- The study stays descriptive while fewer than 12 cases are scorable (section 11.5): with the 6 authorised cases no
+  claim is made, whatever the p-value; a null rules out only large effects (section 6, power). A second repetition is
+  not added after any result; a further repetition would be a new study.
+- Tool change (the maintainer's decision, disclosed as a change of the analysis tool after launch): the analysis tool
+  reads its design repetition count from the marker below and accepts `--repetitions 1` as the complete design only
+  when exactly one such marker is present in this file (otherwise it keeps the design count 2 and refuses a
+  one-repetition input without `--interim`); with the marker, `--interim` is refused for one-repetition data. Nothing
+  else in the tool, the scorer, the graders, the manifests, the reports, the arms, the budget or the ceilings
+  changes. Its new `analysis_sha256` is recorded in a follow-up commit, before the analysis is run.
+- Later pre-declared stages (11.2, authorisation stage, expert block, XBEN) keep the identical protocol and now run
+  one repetition each.
+
+<!-- v2-repetitions-amendment: {"date": "2026-12-01", "repetitions": 1, "stage2": "cancelled", "decided_before_outcomes_read": true} -->
 
 ## Amendment run pin
 

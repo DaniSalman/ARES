@@ -632,13 +632,28 @@ container family at J jobs with J at most 2 while two or more authorised cases s
 ledger, 2.04 USD reserved per concurrent attempt, rotation keyed on the invocation's cell index) SHALL be recorded in
 the pin.
 
+Amended 2026-12-01 (second, user and maintainer decision, taken before any stage-1 outcome was read): one repetition
+is the complete design. Stage 2 is cancelled and SHALL NOT be run; the study SHALL keep exactly 1 repetition per
+(case, arm, tier) and a further repetition SHALL be a new study. The primary test, the secondary family (Holm over 14),
+the sign test and the cluster bootstrap SHALL be computed, as pre-registered, on the complete stage-1 data (one
+repetition) once both blocks are complete, with the full analysis and not the interim summary. The study SHALL stay
+descriptive, with no claim, while fewer than 12 cases are scorable. The analysis tool SHALL accept one repetition as the
+complete design only when the amendment's marker is present in `labs/blue/V2_PRECOMMIT.md` (section 11.6).
+
 #### Scenario: A one-repetition input is refused by the complete analysis
 
 - **WHEN** the analysis tool is given blocks that hold one repetition and no `--interim` flag
 - **THEN** it refuses, and with `--interim` it prints counts only and no p-value, sign test, interval of a
   contrast, Holm family or claim decision
 
-#### Scenario: Stage 2 does not depend on stage 1
+#### Scenario: One repetition is the complete design once the amendment is recorded
+
+- **WHEN** `labs/blue/V2_PRECOMMIT.md` holds exactly one repetitions-amendment marker (11.6) and the analysis tool is
+  given complete one-repetition blocks with `--repetitions 1`
+- **THEN** it computes the pre-registered primary, Holm family, sign test and bootstrap interval on them, and it
+  refuses `--interim` for these complete data; without the marker the old refusal applies
+
+#### Scenario: Stage 2 does not depend on stage 1 (superseded: stage 2 is cancelled)
 
 - **WHEN** stage 1 has finished with any result
 - **THEN** stage 2 is run unchanged, as soon as funds allow, and no stage-1 figure changes its cases, arms,

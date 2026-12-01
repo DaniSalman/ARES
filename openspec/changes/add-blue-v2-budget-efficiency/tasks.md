@@ -431,7 +431,15 @@
       mid manifests built and hashed, launcher staged (`STAGE`, authorised cases only, J at most 2, shared ledger).
 - [x] 9.14 Pin commit for stages 1 and 2 (scorer and grader pin on the junior and mid manifests, the pin block).
 - [ ] 9.15 **(live)** Stage 1: junior then mid, repetition 1, authorised cases, five arms. Interim descriptive summary.
-- [ ] 9.16 **(live)** Stage 2 (pre-committed): repetition 2; then the complete analysis (task 9.9).
+- [~] 9.16 **(cancelled by 9.17)** Stage 2 (was pre-committed): repetition 2. Not run; the complete analysis (task 9.9)
+      is run on the stage-1 data instead.
+- [x] 9.17 2026-12-01, user (maintainer) decision: repetitions = 1 is the complete design; stage 2 cancelled; decided
+      before any stage-1 outcome was read (only counts/infra status seen). `V2_PRECOMMIT.md` 11.6; spec "Staged
+      confirmatory execution" amended; the analysis tool accepts `--repetitions 1` as the complete design only when the
+      11.6 marker is present (tests); primary, Holm, sign test and bootstrap unchanged, computed on 1 repetition; the
+      study stays descriptive below 12 scorable cases. New analysis digest recorded before the run (9.18).
+- [ ] 9.18 Record the amended `analysis_sha256` (analysis-tool commit) before running the complete analysis on the
+      stage-1 data (tier blocks junior and mid).
 
 ## 10. Confirmatory run (live; fresh held-out cases)
 

@@ -1045,6 +1045,13 @@ stage 2 effectively runs on one job. The user's rule (at most 3 jobs, and 3 only
 6 cells per block and stage: 1.14 USD; junior and mid, both stages: 4.58 USD against the headroom 10.5 - 2 x 2.04 =
 6.42 USD at J = 2 (upper bound at 1.5 times the rate 6.87; the admission rule stops a run that would not fit).
 
+Second amendment of 2026-12-01 (user and maintainer decision, taken before any stage-1 outcome was read, only counts
+and infra status having been seen): repetitions = 1 is the complete design and stage 2 is cancelled. The optional-stopping concern of (1) does not arise
+because the decision is taken before any outcome is read and no second repetition is added after any result. The
+analysis stays as pre-registered, computed once on the one repetition; the study stays descriptive below 12 scorable
+cases, so no claim follows from the 6 authorised cases whatever the p-value. Normative text: `V2_PRECOMMIT.md` 11.6 and the
+amended requirement "Staged confirmatory execution".
+
 ### 11.5 Cost and time of the confirmatory run (amendment of 2026-11-30)
 
 Per-run rates for the 13 private cases are the private-stratum means of the dev data (the
