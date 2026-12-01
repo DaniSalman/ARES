@@ -2,7 +2,7 @@
 
 - **Status:** ACCEPTED
 - **Date:** 2026-10-26
-- **Deciders:** Dani, Ibrahim, Samer
+- **Deciders:** Ibrahim, Dani, Samer
 
 ## Context
 

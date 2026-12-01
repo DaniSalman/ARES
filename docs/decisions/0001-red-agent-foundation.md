@@ -2,7 +2,7 @@
 
 - **Status:** PROPOSED — awaiting team ratification (blocks Iteration 1)
 - **Date:** 2026-10-26
-- **Deciders:** Dani, Ibrahim, Samer
+- **Deciders:** Ibrahim, Dani, Samer
 - **Supersedes:** the project-context assumption that the Red agent is built on CAI
 
 ## Context

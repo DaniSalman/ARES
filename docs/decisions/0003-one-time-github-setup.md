@@ -10,7 +10,10 @@ the automatic `GITHUB_TOKEN` does not have. Do these once, in order.
 
 ## 0. Prerequisites
 
-- You are an owner/admin of the GitHub org (or the repo owner, `DaniSalman`).
+- You are a maintainer with admin rights on the GitHub repo/org. All three team
+  members are equal co-owners and co-maintainers; the repo currently lives under
+  the `DaniSalman` GitHub account, so any one of the three can do this once admin
+  access is shared.
 - Install GitHub CLI and authenticate:
   ```bash
   gh auth login                 # or: gh auth login --scopes 'repo,project,read:org'
@@ -75,7 +78,9 @@ Idempotent — safe to re-run.
 ```bash
 gh api -X PUT repos/DaniSalman/ARES/collaborators/<github-username> -f permission=push
 ```
-Add Ibrahim and Samer as collaborators (and to the org Project).
+Make sure all three team members (Ibrahim, Dani, Samer) are collaborators with
+equal rights (and members of the org Project). Current handles: `lbrahimKhaled`,
+`DaniSalman`, `samerrbarakat`.
 
 ## Done
 

@@ -1,12 +1,10 @@
-# Default: the whole team owns everything (any one review satisfies protection).
-*       @DaniSalman
+# All three team members (Ibrahim Khaled, Dani Salman, Samer Barakat) are equal
+# co-owners and co-maintainers of ARES. Any one owner's review satisfies
+# protection.
+*       @lbrahimKhaled @DaniSalman @samerrbarakat
 
-# Security-critical areas — keep eyes on these specifically.
-/src/ares/scope/                 @DaniSalman
-/docs/RULES_OF_ENGAGEMENT.md     @DaniSalman
-/.github/                        @DaniSalman
-
-# Add Ibrahim's and Samer's GitHub usernames here once they are collaborators,
-# e.g.:
-# /src/ares/red/    @ibrahim-handle
-# /src/ares/blue/   @samer-handle
+# Security-critical areas -- keep eyes on these specifically. Same three equal
+# owners; any maintainer may approve.
+/src/ares/scope/                 @lbrahimKhaled @DaniSalman @samerrbarakat
+/docs/RULES_OF_ENGAGEMENT.md     @lbrahimKhaled @DaniSalman @samerrbarakat
+/.github/                        @lbrahimKhaled @DaniSalman @samerrbarakat

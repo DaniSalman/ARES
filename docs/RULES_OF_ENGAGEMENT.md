@@ -4,8 +4,8 @@
 > everything ARES does, and its "Scope" section is the canonical source for the
 > structural allowlist enforced in [`src/ares/scope/`](../src/ares/scope/). The
 > authorization block below is restated at the top of **every** agent prompt.
-> Changing scope is a reviewed change (PR + a maintainer sign-off), never an
-> ad-hoc edit.
+> Changing scope is a reviewed change (PR + a maintainer sign-off; any team
+> member is a maintainer), never an ad-hoc edit.
 
 ---
 
@@ -37,7 +37,7 @@ Only these targets are authorized. The list here MUST match
 | XBEN validation benchmarks (vendored, Blue remediation cases XBEN-006 and XBEN-053) | `127.0.0.1` / `localhost` only, on host ports published by the ARES edge forwarder (`labs/xben/_harness/edge.py`) | Public, purpose-built vulnerable benchmark apps (XBOW validation-benchmarks, Apache-2.0), vendored under `labs/xben/` and run locally in Docker; challenge containers sit on internal networks with no egress | **Approved 2026-12-01 by Ibrahim Khaled (maintainer).** Recorded under openspec `add-xben-remediation-cases`, task 3.3. Loopback-only: no new host, so `src/ares/scope/allowlist.py` is unchanged and the eval guard (`loopback_backend`) already refuses any non-loopback target. Run flags are fresh per run and never printed. Arm runs go through the compose sandbox backend (provenance gate: `arm` provenance is accepted on compose cases only there; `reference` provenance builds and runs the team-authored trees on the host daemon) |
 | ClassMate seeded-vulnerability eval cases (private, Blue remediation cases; 7 compose cases, opaque ids in the private-case registry) | `127.0.0.1` / `localhost` only, on Docker-assigned loopback ports of the compose sandbox backend (the same edge forwarder as above) | Seeded copies of the team's own application, built offline from a local cache image and run locally in Docker with a local database container; challenge containers sit on internal networks with no egress; source, reports and run records stay outside the repository | **Approved 2026-12-01 by Ibrahim Khaled (maintainer).** Recorded under openspec `add-blue-v2-budget-efficiency`, task 9.7. Local eval targets only: this is not the staging deployment of the row above, which stays unauthorized until its host is added here. Loopback-only: no new host, so `src/ares/scope/allowlist.py` is unchanged and the eval guard (`loopback_backend`) already refuses any non-loopback target |
 
-*Approval process for the two rows above:* section 7 requires a maintainer approval. These targets are loopback-only and the loopback hosts are already in the allowlist, so there is no `allowlist.py` change; the approval is recorded here and in the two openspec tasks.
+*Approval process for the two rows above:* section 7 requires a maintainer's approval (any team member is a maintainer). These targets are loopback-only and the loopback hosts are already in the allowlist, so there is no `allowlist.py` change; the approval is recorded here and in the two openspec tasks.
 
 **Out of scope, always:** any host not listed above; any production system; any
 third party; the public internet at large; cloud metadata endpoints except where
@@ -64,8 +64,9 @@ a *local* practice app deliberately simulates one for an SSRF challenge.
 
 ## 5. Engagement window & parties
 
-- **Authorized by:** Dani Salman (project owner), on behalf of the ARES team.
-- **Operators:** Dani Salman, Ibrahim Khaled, Samer Barakat (and ARES agents
+- **Authorized by:** the ARES team: Ibrahim Khaled, Dani Salman, Samer Barakat
+  (equal co-owners and co-maintainers).
+- **Operators:** Ibrahim Khaled, Dani Salman, Samer Barakat (and ARES agents
   acting on their behalf).
 - **Window:** the EECE 503P Fall-2026 semester, for coursework only.
 - **Targets owned/controlled by:** the team (local Docker instances; team
@@ -91,5 +92,5 @@ disagree, the guard wins and the run is flagged.
 ## 7. Changing scope
 
 Adding a target requires: a PR editing this file **and**
-`src/ares/scope/allowlist.py`, a one-line justification, and a maintainer
-approval. No agent may add to the allowlist on its own.
+`src/ares/scope/allowlist.py`, a one-line justification, and a maintainer's
+approval (any team member). No agent may add to the allowlist on its own.
