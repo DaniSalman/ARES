@@ -405,8 +405,8 @@
       authorization pending maintainer approval"). The exclusion is lifted only by the maintainer's
       recorded approval (the RoE row), in a reviewed change; this change never lifts it. Until then
       the scorable set is 6 cases and the study is descriptive (below 12).
-      Recorded 2026-12-01: Ibrahim Khaled (operator / co-maintainer) approved the 7 compose cases and
-      the XBEN pair (RoE rows added; Dani Salman co-sign requested, not blocking). The exclusion is
+      Recorded 2026-12-01: Ibrahim Khaled (maintainer) approved the 7 compose cases and
+      the XBEN pair (RoE rows added). The exclusion is
       lifted in the authorization-stage manifests and the XBEN manifest entries (approval provenance
       in each entry), NOT in the stage-1 tier manifests: those stay byte-identical to their recorded
       hashes, so stage 1 and its scorable-set digest are unchanged.
