@@ -179,3 +179,13 @@ RESUME after an outage (a fresh agent):
 5. After each block: counts only (`python $PRIV/v2-confirm/counts.py <out dir> 35`), re-score with the pinned scorer, outcomes unread; budget check
    (settled + 2.04 x J <= 11.5) before the next block. Out dirs: `authz-block1-junior-compose`, `authz-block2-mid-compose`,
    `authz-block3-expert-compose`, `authz-block4-expert-oa`, markers `authz-stage1-block{N}.complete`.
+
+### Step 5 update (2026-12-01 18:20): re-checks passed, compose junior block launched
+- The network outage did not stop the local re-checks. Both passed on a quiet machine: pc-4a7c0e35 (never re-run before; reference fix
+  F0 to F6 true and strict_fix true; empty patch false with the PoC and both variants reproduced; bad-fix control false, caught by a variant)
+  and pc-597bd609 (bad-fix control false, F2 false, PoC and both variants reproduced: caught for the designed reason; the morning miss was
+  load). No case excluded, no grader edited; note in `$PRIV/v2-confirm/authz-verify/RECHECK_PASSED`. No stale ledger reservation, no NETWORK_STOP.
+- Addendum 3 (e8c2967) pins the expert tier (manifests, builder, report digests) before any compose cell ran.
+- LAUNCHED 18:16: `nohup sh $PRIV/v2-confirm/drive_authz.sh junior mid expert oaexpert` (driver pid 86794, `caffeinate -i -s -w 86794`,
+  output `$PRIV/v2-confirm/logs/authz-drive.out` and `logs/authz-driver.log`; watchdog `netwatch_authz.sh` pid 80440 still running).
+  The driver is idempotent: after a stop (network, sleep, kill) rerun the same command; it skips complete blocks and the harness skips scored cells.
