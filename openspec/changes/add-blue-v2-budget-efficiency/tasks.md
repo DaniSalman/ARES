@@ -415,6 +415,19 @@
 - [ ] 9.10 Pin commit (task 9.2) with `run_commit`, the manifest hashes (`manifests.sha256`), the jobs
       count, the scorer and analysis-tool hashes and the tier-report digests; run `v2_preflight.py check`.
 
+## 9c. Staged execution (amendment of 2026-12-01; user decisions)
+
+- [x] 9.11 Amend `V2_PRECOMMIT.md` (section 11), spec ("Staged confirmatory execution"), design 10.7: stages,
+      optional-stopping rule, deferred cases, mid tier = "decent" reports, concurrency plan; fix the placeholder
+      pin-block sentence the parser double-counted. `openspec validate --all` clean.
+- [x] 9.12 Analysis tool: `--interim` (one repetition: counts only, cost, wall time, tamper, limit hits, every run;
+      no test, no claim; the complete analysis refuses one repetition). Tests.
+- [x] 9.13 Private tooling: builder maps tier 2 to the "decent" reports (one case to `report_mid.md`), junior and
+      mid manifests built and hashed, launcher staged (`STAGE`, authorised cases only, J at most 2, shared ledger).
+- [ ] 9.14 Pin commit for stages 1 and 2 (scorer and grader pin on the junior and mid manifests, the pin block).
+- [ ] 9.15 **(live)** Stage 1: junior then mid, repetition 1, authorised cases, five arms. Interim descriptive summary.
+- [ ] 9.16 **(live)** Stage 2 (pre-committed): repetition 2; then the complete analysis (task 9.9).
+
 ## 10. Confirmatory run (live; fresh held-out cases)
 
 - [ ] 10.1 **(live)(private)** Run the five arms on the N confirmatory cases, 2 repetitions (amendment 9.3), in the

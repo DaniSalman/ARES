@@ -1027,6 +1027,24 @@ ancestor of that commit, if the budget or ceilings file hash differs from the
 amendment's, or if `ARES_MAX_SPEND_USD` is below the amendment's cap. Only
 `ARES_MAX_SPEND_USD` is read from the env file; the key is never printed.
 
+### 10.7 Staged execution (amendment of 2026-12-01)
+
+User decisions of 2026-12-01: run one repetition now and add the second later, shorten the wall time and
+parallelise as far as is safe, tier 2 is the existing "decent" reports. Normative text: spec requirement "Staged
+confirmatory execution (amendment of 2026-12-01)" and `V2_PRECOMMIT.md` section 11.
+
+Reasons. (1) Optional stopping: looking at a first repetition and then deciding whether to add the second would be a
+data-dependent stopping rule. The design removes the choice: stage 2 is pre-committed, the tests exist only on complete
+data, and the analysis tool refuses a one-repetition input unless it is labelled interim, in which case it computes no
+test. (2) The authorised set is 6 container-family cases, so the compose family, the 2 XBEN cases and the expert block
+are later stages under the identical protocol (a deferred case is not dropped). (3) Concurrency: the harness' resume
+and shard layout fix the plan. Cell K goes to shard K mod J, the rotation is keyed on the invocation's global cell
+index, and a resume needs the same J; with J = 2 and two repetitions the repetition-2 cells all have odd indices, so
+stage 2 effectively runs on one job. The user's rule (at most 3 jobs, and 3 only if at most one authorised case is
+.NET) gives J = 2 because all 6 authorised cases share the .NET toolchain image. (4) Spend: 0.1907 USD per cell,
+6 cells per block and stage: 1.14 USD; junior and mid, both stages: 4.58 USD against the headroom 10.5 - 2 x 2.04 =
+6.42 USD at J = 2 (upper bound at 1.5 times the rate 6.87; the admission rule stops a run that would not fit).
+
 ### 11.5 Cost and time of the confirmatory run (amendment of 2026-11-30)
 
 Per-run rates for the 13 private cases are the private-stratum means of the dev data (the

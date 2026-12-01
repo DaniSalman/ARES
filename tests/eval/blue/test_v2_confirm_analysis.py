@@ -420,3 +420,63 @@ def test_the_cli_prints_the_table_and_extra_variants_come_from_the_pin(
     assert rep["extra_variants"] == {"*": ["xo"]}
     assert rep["tier_effect"]["baseline-harness"]["junior"]["k"] == 24  # xo is not counted
     assert rep["full_strict_fix"]["baseline-harness"]["junior"]["k"] == 0
+
+
+# --------------------------------------------------------------------------- staged execution
+
+def _stage1(make_record: RecordFactory, tier: str, cases: list[str]) -> list[Any]:
+    return block(make_record, tier, v2_better, cases=cases, reps=1)
+
+
+def test_an_interim_summary_is_labelled_and_computes_no_test(make_record: RecordFactory) -> None:
+    cs = CASES[:6]
+    stage1 = {"junior": _stage1(make_record, "junior", cs), "mid": _stage1(make_record, "mid", cs)}
+    rep = run(stage1, cases=cs, reps=1, interim=True)
+    assert rep["interim"] is True and rep["primary"] is None and rep["secondary"] == []
+    assert rep["decision"]["claim"] is False and "INTERIM" in rep["decision"]["reason"]
+    assert rep["blocks"]["junior"]["status"] == "complete"  # one repetition is the stage's plan
+    assert rep["tier_effect"]["ares-blue-v2-sweep"]["junior"]["k"] == 6
+    assert rep["tier_effect"]["baseline-harness"]["mid"]["n"] == 6
+    text = va.render(rep)
+    assert "INTERIM, DESCRIPTIVE ONLY" in text and "TESTS: none computed" in text
+    assert "PRIMARY" not in text and "SECONDARY" not in text and "CLAIM DECISION" not in text
+    assert "p =" not in text and "sign test" not in text and "EVERY RUN (60" in text
+
+
+def test_the_complete_analysis_refuses_one_repetition_and_interim_refuses_complete_data(
+        make_record: RecordFactory) -> None:
+    cs = CASES[:6]
+    one = {"junior": _stage1(make_record, "junior", cs)}
+    with pytest.raises(va.RefusedError, match="complete data"):
+        run(one, cases=cs, reps=1)  # a stage-1 summary is not the pre-registered analysis
+    with pytest.raises(va.RefusedError, match="data are complete"):
+        run({"junior": block(make_record, "junior", v2_better)}, interim=True)
+
+
+def test_interim_cost_wall_tamper_and_limits_come_from_the_runs(
+        make_record: RecordFactory, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cs = CASES[:2]
+    recs = [rec(make_record, "junior", a, c, 0, True, tamper=(a == "ares-blue" and c == cs[0]))
+            for c in cs for a in ARMS]
+    d = _write(tmp_path / "j", recs)
+    rows = [{"run_id": r.run_id, "cost_usd": 0.02 if r.arm == "baseline-harness" else 0.10,
+             "wall_s": 100.0 if r.case_id == cs[0] else 300.0,
+             "limit_kind": "time" if r.arm == "ares-blue-sweep" else None} for r in recs]
+    (d / "v2_runstats.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows),
+                                         encoding="utf-8")
+    cases = tmp_path / "cases.txt"
+    cases.write_text("\n".join(cs), encoding="utf-8")
+    out = tmp_path / "o.json"
+    assert va.main(["--cases", str(cases), "--scorer-pin", str(_pin(tmp_path)), "--block",
+                    f"junior={d}", "--repetitions", "1", "--interim", "--json", str(out)]) == 0
+    rep = json.loads(out.read_text(encoding="utf-8"))
+    base, blue = rep["ops"]["baseline-harness"]["junior"], rep["ops"]["ares-blue"]["junior"]
+    assert base["n"] == 2 and abs(base["cost_mean"] - 0.02) < 1e-9 and base["wall_mean_s"] == 200.0
+    assert base["wall_max_s"] == 300.0 and abs(blue["cost_total"] - 0.20) < 1e-9
+    assert blue["tamper"] == 1 and base["tamper"] == 0
+    assert rep["limit_views"]["ares-blue-sweep"]["junior"]["stops"] == 2
+    text = capsys.readouterr().out
+    assert "COST, WALL TIME, TAMPER" in text and "tamper 1/2" in text
+    # without --interim the same data are refused (one repetition is not the pre-registered one)
+    assert va.main(["--cases", str(cases), "--scorer-pin", str(_pin(tmp_path)), "--block",
+                    f"junior={d}", "--repetitions", "1"]) == 2

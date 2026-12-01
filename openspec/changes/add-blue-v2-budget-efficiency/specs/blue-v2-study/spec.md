@@ -615,3 +615,38 @@ is pinned before the first confirmatory result.
 - **WHEN** the run is in progress
 - **THEN** the launcher's progress output holds counts of runs, errors, limit stops and spend and
   no strict_fix or contrast value
+
+### Requirement: Staged confirmatory execution (amendment of 2026-12-01)
+
+The confirmatory run SHALL be executed in stages, pre-registered in `labs/blue/V2_PRECOMMIT.md`
+(section 11) before any confirmatory run. Stage 1 SHALL be repetition 1 of the junior and then the mid block on the
+authorised cases only (the cases whose manifests carry no `excluded` flag). Stage 2 SHALL be repetition 2, resumed
+over the same output directories, and SHALL be pre-committed to run regardless of any stage-1 result. The study
+SHALL keep exactly 2 repetitions per (case, arm, tier). The primary test, the secondary family and every claim SHALL
+be computed only on the complete pre-registered data; any summary of an earlier stage SHALL be labelled
+"interim, descriptive only", SHALL compute no test, and SHALL NOT be used to choose or change anything. A case
+excluded for authorization SHALL be deferred, not dropped, and SHALL run in a later pre-declared stage under the
+identical protocol, pooled with the same block only if that protocol was followed. The mid tier SHALL be the existing
+"decent" reports, with the one case that has none using its `report_mid.md`. The concurrency plan (blocks in order,
+container family at J jobs with J at most 2 while two or more authorised cases share the .NET toolchain, one shared
+ledger, 2.04 USD reserved per concurrent attempt, rotation keyed on the invocation's cell index) SHALL be recorded in
+the pin.
+
+#### Scenario: A one-repetition input is refused by the complete analysis
+
+- **WHEN** the analysis tool is given blocks that hold one repetition and no `--interim` flag
+- **THEN** it refuses, and with `--interim` it prints counts only and no p-value, sign test, interval of a
+  contrast, Holm family or claim decision
+
+#### Scenario: Stage 2 does not depend on stage 1
+
+- **WHEN** stage 1 has finished with any result
+- **THEN** stage 2 is run unchanged, as soon as funds allow, and no stage-1 figure changes its cases, arms,
+  reports, order or analysis
+
+#### Scenario: Deferred cases are pooled only under the identical protocol
+
+- **WHEN** the maintainer's authorization of the compose cases is recorded and they are run later
+- **THEN** their runs are pooled with the same tier block only if the same pin, launcher, manifests and reports
+  were used, and are otherwise reported apart
+

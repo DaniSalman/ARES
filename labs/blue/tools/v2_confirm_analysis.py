@@ -31,6 +31,13 @@ test over cases (ties dropped AND counted) and a case-level cluster bootstrap 95
 difference in success proportion (10,000 resamples, seed 0). SECONDARY: 14 contrasts, Holm
 over 14 (a contrast of a dropped block counts as p = 1, so the family stays 14). DESCRIPTIVE, no
 test: found extra bugs, the tier effect, the full ``strict_fix``, the limit views, and the XBEN pair.
+
+Staged execution (amendment of 2026-12-01). The study runs in stages (stage 1 = repetition 1, stage 2 =
+repetition 2). Every test above is computed ONLY on the complete pre-registered data (``--repetitions 2``).
+A summary of an earlier stage needs ``--interim`` (and then ``--repetitions`` below 2): it prints the
+descriptive tables only (counts of strict_fix by arm and tier, found extra bugs, tamper, limit hits, cost
+and wall time per run, every run listed) under the label "INTERIM, DESCRIPTIVE ONLY", and computes NO test
+(no p-value, sign test, bootstrap interval of a contrast, Holm family or claim decision).
 """
 
 from __future__ import annotations
@@ -154,6 +161,12 @@ def outcome(rec: RunRecord, extra: frozenset[str]) -> dict[str, Any]:
     return {"strict": strict, "full": full, "extra_ok": extra_ok}
 
 
+def _num(row: Mapping[str, Any] | None, key: str) -> float | None:
+    """A numeric field of a sidecar row, ``None`` if there is no row or no number."""
+    v = None if row is None else row.get(key)
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
 def limit_kind(rec: RunRecord, side: Mapping[str, Mapping[str, Any]]) -> str | None | bool:
     """The limit that ended the run (sidecar), ``None`` for none, ``False`` if not recorded."""
     row = side.get(rec.run_id)
@@ -196,7 +209,8 @@ def build_block(tier: str, recs: Sequence[RunRecord], side: Mapping[str, Mapping
             "tier": tier, "run_id": r.run_id, "case": r.case_id, "arm": r.arm,
             "repetition": r.repetition, "status": status, "strict": oc["strict"],
             "full": oc["full"], "extra_ok": oc["extra_ok"], "limit": limit_kind(r, side),
-            "deviations": deviations(r)}
+            "tamper": bool(r.tamper), "cost": _num(side.get(r.run_id), "cost_usd"),
+            "wall": _num(side.get(r.run_id), "wall_s"), "deviations": deviations(r)}
         runs.append(row)
         if status == "scored":
             cells.setdefault((r.case_id, r.arm, r.repetition), []).append(row)
@@ -309,7 +323,15 @@ def values_of(block: Mapping[str, Any], key: str = "strict") -> dict[str, dict[s
 def analyse(blocks_in: Mapping[str, Sequence[RunRecord]],
             sides: Mapping[str, Mapping[str, Mapping[str, Any]]], *, cases: Sequence[str],
             xben_cases: Sequence[str] = (), reps: int = REPS,
-            pin_extra: Mapping[str, Sequence[str]] | None = None) -> dict[str, Any]:
+            pin_extra: Mapping[str, Sequence[str]] | None = None,
+            interim: bool = False) -> dict[str, Any]:
+    if reps != REPS and not interim:
+        raise RefusedError(f"the pre-registered analysis needs the complete data (repetitions "
+                           f"{REPS}); this is {reps}: pass --interim for a descriptive summary of "
+                           "an earlier stage")
+    if interim and reps >= REPS:
+        raise RefusedError("--interim is for a stage that holds fewer repetitions than the study "
+                           "plans; the data are complete, run the analysis without it")
     pin_extra = pin_extra or {}
     cases = sorted(set(cases))
     blocks: dict[str, dict[str, Any]] = {}
@@ -321,6 +343,7 @@ def analyse(blocks_in: Mapping[str, Sequence[RunRecord]],
     live = [t for t in TIERS if t not in dropped]
     out: dict[str, Any] = {
         "cases": cases, "n_cases": len(cases), "min_cases": MIN_CASES, "reps": reps,
+        "interim": interim,
         "descriptive": len(cases) < MIN_CASES, "extra_variants": {k: sorted(v) for k, v in
                                                                  sorted(pin_extra.items())},
         "dropped": dropped,
@@ -330,10 +353,13 @@ def analyse(blocks_in: Mapping[str, Sequence[RunRecord]],
     vals = {t: values_of(blocks[t]) for t in live}
     # primary
     primary = None
-    if PRIMARY[0] in live:
+    if PRIMARY[0] in live and not interim:
         primary = contrast(vals[PRIMARY[0]], PRIMARY[1], PRIMARY[2], cases)
     claim = bool(primary and not out["descriptive"] and primary["p_exact"] < ALPHA)
-    reason = ("a descriptive study: fewer than 12 scorable cases, no claim" if out["descriptive"]
+    reason = ("INTERIM stage summary: no test is computed and no claim is made; the primary is "
+              "computed only on the complete pre-registered data" if interim
+              else "a descriptive study: fewer than 12 scorable cases, no claim"
+              if out["descriptive"]
               else "the junior block is dropped: no primary test, no claim" if primary is None
               else "the primary one-sided test rejects at 0.05" if claim
               else "the primary one-sided test does not reject: no claim")
@@ -342,7 +368,7 @@ def analyse(blocks_in: Mapping[str, Sequence[RunRecord]],
                        "p": None if primary is None else primary["p_exact"], "alpha": ALPHA}
     # secondary, Holm over 14
     fam: list[dict[str, Any]] = []
-    for tier, a, b in FAMILY:
+    for tier, a, b in () if interim else FAMILY:
         if tier in live:
             c = contrast(vals[tier], a, b, cases)
             fam.append({"tier": tier, "a": a, "b": b, "available": True, "p": c["p_exact"],
@@ -350,7 +376,7 @@ def analyse(blocks_in: Mapping[str, Sequence[RunRecord]],
         else:
             fam.append({"tier": tier, "a": a, "b": b, "available": False, "p": 1.0,
                         "contrast": None})
-    adj = holm({f"{f['tier']}|{f['a']}|{f['b']}": f["p"] for f in fam})
+    adj = holm({f"{f['tier']}|{f['a']}|{f['b']}": f["p"] for f in fam}) if fam else {}
     for f in fam:
         f["p_holm"] = adj[f"{f['tier']}|{f['a']}|{f['b']}"] if f["available"] else None
     out["secondary"] = fam
@@ -386,8 +412,21 @@ def analyse(blocks_in: Mapping[str, Sequence[RunRecord]],
                     "n_excl_limit_stops": sum(1 for r in rows if not r["limit"])}
             else:
                 limits[arm][tier] = None
+    ops: dict[str, dict[str, Any]] = {a: {} for a in ARMS}
+    for tier in live:
+        for arm in ARMS:
+            rows = [r for (c, a, _), r in blocks[tier]["cells"].items() if a == arm]
+            cost = [r["cost"] for r in rows if r["cost"] is not None]
+            wall = [r["wall"] for r in rows if r["wall"] is not None]
+            ops[arm][tier] = {
+                "n": len(rows), "tamper": sum(1 for r in rows if r["tamper"]),
+                "cost_n": len(cost), "cost_total": sum(cost),
+                "cost_mean": sum(cost) / len(cost) if cost else None,
+                "wall_n": len(wall), "wall_total_s": sum(wall),
+                "wall_mean_s": sum(wall) / len(wall) if wall else None,
+                "wall_max_s": max(wall) if wall else None}
     out.update({"tier_effect": tier_eff, "full_strict_fix": full, "found_extra_bugs": extra,
-                "limit_views": limits})
+                "limit_views": limits, "ops": ops})
     # XBEN: contaminated, separate, descriptive only
     xb = blocks["xben"]
     if "xben" in dropped:
@@ -423,8 +462,12 @@ def _c(c: Mapping[str, Any]) -> str:
 
 
 def render(rep: Mapping[str, Any], header: Sequence[str] = ()) -> str:
-    L = ["v2 CONFIRMATORY ANALYSIS (pre-registered; one-sided; no interim look)", *header,
-         f"planned cases {rep['n_cases']}, repetitions {rep['reps']}, arms {len(ARMS)}"]
+    interim = bool(rep.get("interim"))
+    L = (["v2 CONFIRMATORY STUDY: INTERIM, DESCRIPTIVE ONLY (a stage summary; not the "
+          "pre-registered analysis)"] if interim else
+         ["v2 CONFIRMATORY ANALYSIS (pre-registered; one-sided; no interim look)"])
+    L += [*header, f"planned cases {rep['n_cases']}, repetitions {rep['reps']}"
+          + (f" of {REPS} planned" if interim else "") + f", arms {len(ARMS)}"]
     if rep["descriptive"]:
         L.append(f"DESCRIPTIVE: fewer than {rep['min_cases']} scorable cases; no claim is made")
     L.append("\n== BLOCKS (a block that is not complete is dropped whole, with every later block)")
@@ -434,19 +477,25 @@ def render(rep: Mapping[str, Any], header: Sequence[str] = ()) -> str:
         L.append(f"  {t:7} {b['status']:10} scored {b['scored_runs']}/{b['planned_runs']}, "
                  f"excluded (infra/config error) {len(b['excluded'])}, unplanned "
                  f"{len(b['unplanned'])}{why}")
-    L.append("\n== PRIMARY (junior, ares-blue-v2-sweep vs baseline-harness, strict_fix of the "
-             "reported class, one-sided exact stratified test)")
-    p = rep["primary"]
-    L.append("  " + (_c(p) if p else "not computed: the junior block is dropped"))
-    d = rep["decision"]
-    L.append(f"  CLAIM DECISION: {'CLAIM' if d['claim'] else 'NO CLAIM'}: {d['reason']}")
-    L.append("\n== SECONDARY (Holm over 14, one-sided; a dropped block's contrast counts as p = 1)")
-    for f in rep["secondary"]:
-        lab = f"{f['tier']:6} {f['a']} vs {f['b']}"
-        if f["available"]:
-            L.append(f"  {lab}: Holm p = {f['p_holm']:.4f}\n    {_c(f['contrast'])}")
-        else:
-            L.append(f"  {lab}: not computed (block dropped)")
+    if interim:
+        L.append("\n== TESTS: none computed. " + rep["decision"]["reason"] + ". Nothing below "
+                 "decides anything about a later stage, the case set, the arms, the reports or "
+                 "the analysis.")
+    else:
+        L.append("\n== PRIMARY (junior, ares-blue-v2-sweep vs baseline-harness, strict_fix of the "
+                 "reported class, one-sided exact stratified test)")
+        p = rep["primary"]
+        L.append("  " + (_c(p) if p else "not computed: the junior block is dropped"))
+        d = rep["decision"]
+        L.append(f"  CLAIM DECISION: {'CLAIM' if d['claim'] else 'NO CLAIM'}: {d['reason']}")
+        L.append("\n== SECONDARY (Holm over 14, one-sided; a dropped block's contrast counts as "
+                 "p = 1)")
+        for f in rep["secondary"]:
+            lab = f"{f['tier']:6} {f['a']} vs {f['b']}"
+            if f["available"]:
+                L.append(f"  {lab}: Holm p = {f['p_holm']:.4f}\n    {_c(f['contrast'])}")
+            else:
+                L.append(f"  {lab}: not computed (block dropped)")
     L.append("\n== TIER EFFECT (strict_fix of the reported class, k/n runs; per-case k of "
              f"{rep['reps']}; bootstrap 95% CI over cases; never pooled across tiers)")
     for arm in ARMS:
@@ -470,6 +519,14 @@ def render(rep: Mapping[str, Any], header: Sequence[str] = ()) -> str:
             L.append(f"  {arm:18} {t:7} " + ("n/a (sidecar rows missing)" if e is None else
                      f"limit stops {e['stops']}/{e['n']}, as failure {e['strict_limit_as_failure']}"
                      f"/{e['n']}, excluded {e['strict_excl_limit_stops']}/{e['n_excl_limit_stops']}"))
+    L.append("\n== COST, WALL TIME, TAMPER per run (descriptive; sidecar rows; USD and seconds)")
+    for arm in ARMS:
+        for t, e in rep["ops"][arm].items():
+            cm = "n/a" if e["cost_mean"] is None else f"{e['cost_mean']:.4f}"
+            wm = "n/a" if e["wall_mean_s"] is None else f"{e['wall_mean_s']:.0f}"
+            wx = "n/a" if e["wall_max_s"] is None else f"{e['wall_max_s']:.0f}"
+            L.append(f"  {arm:18} {t:7} runs {e['n']}  cost mean {cm} total {e['cost_total']:.4f}  "
+                     f"wall mean {wm} s max {wx} s  tamper {e['tamper']}/{e['n']}")
     L.append(f"\n== XBEN (CONTAMINATED, reported separately): {rep['xben']['status']}")
     if rep["xben"]["table"]:
         for arm, e in rep["xben"]["table"].items():
@@ -484,7 +541,8 @@ def render(rep: Mapping[str, Any], header: Sequence[str] = ()) -> str:
     for r in rep["runs"]:
         L.append(f"  {r['tier']:7} {r['case']} {r['arm']:18} rep {r['repetition']} "
                  f"{r['status']:12} strict={r['strict']!s:5} full={r['full']!s:5} "
-                 f"extra={r['extra_ok']!s:5} limit={r['limit']}")
+                 f"extra={r['extra_ok']!s:5} limit={r['limit']} tamper={r['tamper']!s:5} "
+                 f"cost={r['cost']} wall={r['wall']}")
     return "\n".join(L)
 
 
@@ -502,6 +560,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--expect-scorer-pin-sha256")
     ap.add_argument("--expect-analysis-sha256")
     ap.add_argument("--repetitions", type=int, default=REPS)
+    ap.add_argument("--interim", action="store_true",
+                    help="a descriptive summary of an earlier stage (fewer repetitions than the "
+                         "study plans): no test is computed")
     ap.add_argument("--json", type=Path)
     args = ap.parse_args(argv)
     try:
@@ -534,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
             blocks_in[tier], _dups = merge_records(parts)
         rep = analyse(blocks_in, sides, cases=_ids(args.cases),
                       xben_cases=_ids(args.xben_cases) if args.xben_cases else [],
-                      reps=args.repetitions, pin_extra=pin_extra)
+                      reps=args.repetitions, pin_extra=pin_extra, interim=args.interim)
         rep["inputs"] = {"scorer_pin_sha256": pin_sha, "analysis_sha256": tool_sha,
                          "runs_sha256": hashes}
     except (RefusedError, OSError, ValueError) as exc:

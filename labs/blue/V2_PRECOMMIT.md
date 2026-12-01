@@ -10,6 +10,12 @@ private addendum, whose sha256 is entered in the pin commit; `$PRIV` is the priv
 **Status of the pins below: items marked PENDING are filled only by the pin commit (task 9.10) and the
 launcher refuses while any is PENDING.** Reasons they are pending are listed in "Preconditions".
 
+**Amended 2026-12-01 (section 11, staged execution; user decisions of 2026-12-01):** the 2 repetitions run as two
+stages, only the authorised cases and the junior and mid tiers are run first, stage 2 is pre-committed, and every
+test is computed only on the complete data. Sections 1 to 10 are read through section 11: where they differ
+(cases per block, "block 1 only", the 13-case drop rule, 2 repetitions at once), section 11 governs. No arm,
+prompt, tool, config, budget, ceiling, scorer, grader, report or analysis rule changes.
+
 ## 1. Question and claim rule
 
 Does `ares-blue-v2-sweep` beat `baseline-harness` on fresh cases, junior-tier reports, under an identical
@@ -154,7 +160,82 @@ PINNED=<run_commit> run_v2_confirm.sh junior | mid | expert | xben
 #   split (the register's splits are kept: one case is `test`, the other `dev`), with the matching --split.
 ```
 
+## 11. Staged execution (amendment of 2026-12-01)
+
+Written and committed BEFORE any confirmatory run, on the user's decisions of 2026-12-01 (run one repetition now,
+shorten the wall time and parallelise as far as is safe, the mid tier is the existing "decent" reports). It
+schedules the pre-registered cells and fixes which are run first. It changes no input of any cell.
+
+**11.1 Stages and optional stopping.**
+- **Stage 1 = repetition 1** (`--repetitions 1`), blocks junior then mid, on the AUTHORISED scorable cases only: the
+  cases whose manifests carry no `excluded: true` flag. At the pin they are 6 (the container family); their opaque-id
+  digest is `scorable_cases_sha256` in the pin. Stage 1 runs no expert block, no XBEN block and no compose case.
+- **Stage 2 = repetition 2**: the same invocations resumed over the same `--out` directories with
+  `--repetitions 2`. The harness' resume skips the stage-1 cells (a completed cell is never re-run) and runs the
+  repetition-2 cells. Stage 2 is **PRE-COMMITTED to run regardless of any stage-1 result**, as soon as the balance
+  allows (same cap, same shared ledger). No stage-1 result can start, stop, change or skip it. The study still has
+  exactly 2 repetitions per (case, arm, tier); a third is a new study.
+- **The PRIMARY test, the secondary family and every claim are computed only on the complete pre-registered data**
+  (every planned cell of the block holds a scored run of both repetitions). Any stage-1 summary is labelled
+  "INTERIM, DESCRIPTIVE ONLY": the analysis tool refuses a one-repetition input unless `--interim` is given, and
+  then prints counts only (strict_fix of the reported class by arm and tier and per case, found extra bugs, tamper,
+  limit hits, cost and wall time per run, every run listed, ties included) with NO p-value, sign test, contrast
+  interval, Holm family or claim decision. Stage-1 numbers are never used to choose or change anything: the case set,
+  the arms, the reports, the scorer, the analysis, the order or content of stage 2. During a stage only counts of
+  runs, errors, limit stops and spend are read; the interim summary is read once, after both stage-1 blocks are complete.
+
+**11.2 Cases excluded for authorization (task 9.7), the expert block and the XBEN pair.** Section 2's drop rule is
+amended: a confirmatory case excluded by its manifest for the missing compose-target authorization is DEFERRED, not
+dropped, and the expert and XBEN blocks are later stages. Each later stage is pre-declared here and runs the
+IDENTICAL protocol of sections 3 to 8: the five frozen arms, both repetitions in the same two-stage way, the same
+tier reports, budget, ceilings, model, temperature, scorer, graders and analysis.
+- **Authorisation stage** (the 7 compose cases; the XBEN pair when run): runs only when the maintainer's approval is
+  recorded (the exclusion is lifted in a reviewed change, never by this study's tooling), with the compose family
+  at 1 job. Its runs are pooled with the same tier block only if the identical protocol was followed (the same pin,
+  launcher and manifests-by-hash check, the same reports); otherwise they are reported apart and never pooled. The
+  rule of at least 12 scorable cases applies to the pooled set: with the 6 authorised cases alone the study is
+  descriptive and no claim is made, after both repetitions as well.
+- **Expert block**: runs only when the expert reports exist and are hashed (task 9.6); its scorer-pin and manifest
+  hash are added by a pin addendum before it runs; the analysis tool, scorer and graders are unchanged. Until it has
+  run, the 5 expert contrasts count as p = 1 in the Holm family of 14 (the tool does this).
+- Neither stage depends on any outcome.
+
+**11.3 Mid tier.** Tier 2 = the existing "decent" reports, written before the freeze, disclosed as on the detailed
+side of "mid-level technical". One case has no decent report: it uses its `report_mid.md` (disclosed). The reports
+named `mid` that were written later for other cases are NOT used. The case-to-file mapping and the hashes are in the
+private addendum; the sha256 of the sorted per-tier hash lists is `tier_reports_sha256` in the pin (tiers 1 and 2).
+
+**11.4 Concurrency plan.**
+- Blocks run one after the other: junior, then mid after the junior block is marked complete.
+- Container family (all 6 authorised cases): `--jobs 2`. The user's rule: at most 3 jobs, and only if at most one
+  authorised case is .NET, otherwise 2. All 6 authorised cases build with the same .NET toolchain image, so J = 2.
+  J is recorded in the pin (`jobs`); the launcher refuses a larger J. Compose family (when authorised): 1 job (the
+  harness does not run compose cases in shards).
+- Cell K goes to shard K mod J; every arm of a cell runs in one shard; the arm order of a cell is the rotation keyed on
+  the cell's global index in the invocation (stage 1: the case's position in the invocation; stage 2 with two
+  repetitions: 2 x position + repetition). The rotation is a pure function of the arm list and the index, never of the
+  job count, the clock or the scheduling; it changes the order of runs, no input.
+- Stage 2 resumes with the same J (the harness refuses another). The repetition-2 cells have odd global indices, so at
+  J = 2 they all fall to shard 1: stage 2 runs the container family effectively on one job and takes about twice the
+  wall time of stage 1. This changes no input.
+- Spend: ONE shared ledger, cap 10.5 USD (never overridden). Every concurrent attempt reserves 2.04 USD; a run is
+  admitted only if settled spend plus all outstanding reservations plus its own worst case stay within the cap, so
+  the headroom is cap - J x 2.04 - settled = 6.42 USD at J = 2 on an empty ledger. Expected spend (design 11.5, 0.1907
+  USD per cell): 1.14 USD per block and stage (6 cells), 2.29 for junior and mid of one stage, 4.58 for both stages
+  (upper bound at 1.5 times the rate 6.87). The launcher checks that the block's expected cost fits the headroom.
+- Wall time (design 11.5: 27 to 37 minutes per cell serial): stage 1, 3 cells per shard per block, about 1.4 to 1.9 hours
+  per block, 2.7 to 3.7 hours for junior and mid.
+- An errored or infra-aborted attempt is re-run with the same inputs and never scored; a completed cell is never re-run.
+
+**11.5 What stays as pre-registered.** Arms, frozen pins, budget and ceilings, model, temperature, exposure, retest off,
+the scorer of record (B1 and B2 re-score), the grader pin, the reported-class rule, the analysis tool and its tests,
+the 14-contrast Holm family, the disclosures of section 8. Added disclosures: the mid tier is the "decent" report
+(detailed side), one case uses its `report_mid.md`; the study is descriptive until 12 cases are scorable; stage 1 is
+read once as an interim, descriptive summary and decides nothing.
+
 ## Amendment run pin
 
-(Added by the pin commit, task 9.2 and 9.10: one `<!-- v2-run-pin: {...} -->` block read by
-`labs/blue/tools/v2_preflight.py`. Not yet written.)
+The machine-readable pin (task 9.2) is one HTML comment block of JSON with the key `v2-run-pin`, read by
+`labs/blue/tools/v2_preflight.py` and written by the pin commit (task 9.10), a follow-up commit that touches
+only this file. It is not written yet. This prose does not use the block's literal marker, so the parser
+finds exactly one block once the pin commit adds it.
