@@ -429,7 +429,7 @@
       no test, no claim; the complete analysis refuses one repetition). Tests.
 - [x] 9.13 Private tooling: builder maps tier 2 to the "decent" reports (one case to `report_mid.md`), junior and
       mid manifests built and hashed, launcher staged (`STAGE`, authorised cases only, J at most 2, shared ledger).
-- [ ] 9.14 Pin commit for stages 1 and 2 (scorer and grader pin on the junior and mid manifests, the pin block).
+- [x] 9.14 Pin commit for stages 1 and 2 (scorer and grader pin on the junior and mid manifests, the pin block).
 - [ ] 9.15 **(live)** Stage 1: junior then mid, repetition 1, authorised cases, five arms. Interim descriptive summary.
 - [ ] 9.16 **(live)** Stage 2 (pre-committed): repetition 2; then the complete analysis (task 9.9).
 

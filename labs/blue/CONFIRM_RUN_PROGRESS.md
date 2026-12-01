@@ -16,3 +16,15 @@ not run, until the maintainer's authorization is recorded.
   complete analysis refuses one repetition. Tests added.
 - Private tooling: builder maps tier 2 to the decent reports (one case: `report_mid.md`), junior and mid manifests built
   (13 cases each, 7 excluded, scorable 6), launcher staged (`STAGE`, `JOBS`, `PIN_REF`, authorised cases only).
+
+## Step 1b: the pin (committed before any run)
+- Run commit and amendment commit 7e1f3c7; pin commits fe36ed1 then b5dbc00 (corrected before any run: the launcher's
+  pin-commit check was too strict for a shared branch, so the launcher hash, `scorer_digest` and `scorer_pin_sha256` changed;
+  nothing else). Pin block in `labs/blue/V2_PRECOMMIT.md` ("Pin"): scorer and grader pin (13 cases, junior and mid tiers),
+  manifests by hash, tier-report digest, private addendum digest, jobs 2, stage plan, budget, ceilings, config identities.
+- Re-score driver smoke-tested live before the pin (one synthetic record, no model call, no spend): it warms the build and
+  scores through the pinned scorer path. Dry launch with the real pin ref: preflight ok, scorer/grader pin ok, manifests ok;
+  JOBS=3, JOBS=1 (pin says 2), expert and XBEN blocks are refused.
+- Run from a clean detached worktree at 7e1f3c7; PIN_REF = b5dbc00. `PINNED=7e1f3c7aad52e69a43fc6999b115f8773acc9b7c
+  PIN_REF=b5dbc00f372ba68e53273b7798cfccff39388501 STAGE=1 JOBS=2 run_v2_confirm.sh junior|mid`.
+
