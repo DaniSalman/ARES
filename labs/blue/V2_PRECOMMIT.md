@@ -358,3 +358,17 @@ refused) with tests. `run_commit` therefore moves from 7e1f3c7 to 0779685 (a des
 7e1f3c7: the amendment text is unchanged); the launcher passes the flag, so its hash, `scorer_digest` and
 `scorer_pin_sha256` changed again. No arm, prompt, tool, config, budget, ceiling, scorer, grader, report or analysis
 rule changed; the change is to a harness guard only.
+
+### Pin addendum 1 (2026-12-01, amendment 11.6; before the complete analysis is run and before any stage-1 outcome is read)
+
+The analysis tool changed once after the pin, as 11.6 says (commit 40e38fb: the design's repetition count is read from
+the 11.6 marker, so one repetition is accepted as the complete design; tests added). Its digest over the analysis files
+(`v2_scorer_pin.analysis_digest`) is therefore no longer the pin block's `analysis_sha256`; the value of record from
+commit 40e38fb on is
+
+`analysis_sha256 = a2e9da1ed32da97506552d6f329855d6386e519505c8937128d6767823da0fa8`
+
+and the complete analysis is run with `--expect-analysis-sha256` set to it. Every other pin item (run commit, scorer and
+grader pin, manifests, reports, budget, ceilings, config identities) is unchanged; the runs, the scorer and the re-score
+use the run commit's tree, which does not contain the amended tool and is not affected. A `v2_preflight.py check` of a tree
+after 40e38fb reports the analysis digest as differing from the pin block, by design; this addendum is its explanation.

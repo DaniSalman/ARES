@@ -438,8 +438,8 @@
       confirmatory execution" amended; the analysis tool accepts `--repetitions 1` as the complete design only when the
       11.6 marker is present (tests); primary, Holm, sign test and bootstrap unchanged, computed on 1 repetition; the
       study stays descriptive below 12 scorable cases. New analysis digest recorded before the run (9.18).
-- [ ] 9.18 Record the amended `analysis_sha256` (analysis-tool commit) before running the complete analysis on the
-      stage-1 data (tier blocks junior and mid).
+- [x] 9.18 Record the amended `analysis_sha256` (analysis-tool commit 40e38fb) before running the complete analysis on the
+      stage-1 data (tier blocks junior and mid): `V2_PRECOMMIT.md` "Pin addendum 1".
 
 ## 10. Confirmatory run (live; fresh held-out cases)
 
