@@ -165,6 +165,12 @@ class RunConfig:
     # cells whose global index is ``K`` modulo ``N`` (``shard=(K, N)``); every arm of an owned cell
     # runs here, so a cell is never split. None: every cell (the sequential run).
     shard: tuple[int, int] | None = None
+    # N8's pre-registered confirmatory budget: the YAML whose hash every test-split run must have.
+    # None (the default, and every earlier study): the dev screen's budget. The v2 confirmatory
+    # study pre-registers its own loosened budget (configs/blue/v2-study/budget.yaml, pinned by
+    # sha256 in the amendment) and names it here (``--confirmatory-budget``); the guard still
+    # refuses any other budget.
+    confirmatory_budget_file: Path | None = None
 
 
 RETRY_BACKOFF_S = (30.0, 120.0)  # infrastructure model errors: retried twice
@@ -229,10 +235,15 @@ def split_problems(cases: Sequence[BlueCase], cfg: RunConfig, bhash: str | None,
         problems.append("no --freeze-tag was given")
     elif not descends_from_freeze(cfg.commit):
         problems.append(f"commit {cfg.commit} does not descend from the freeze tag")
-    want = confirmatory_budget_hash()
+    file = cfg.confirmatory_budget_file or DEV_SCREEN_BUDGET_FILE
+    want = confirmatory_budget_hash(file)
     if bhash != want:
+        try:
+            shown = file.relative_to(REPO_ROOT).as_posix()
+        except ValueError:
+            shown = str(file)
         problems.append(f"budget {bhash} is not the pre-registered confirmatory budget "
-                        f"{want} (configs/blue/dev-screen/budget.yaml)")
+                        f"{want} ({shown})")
     return [f"test-split case(s) {', '.join(tests[:5])}: {p}" for p in problems]
 
 

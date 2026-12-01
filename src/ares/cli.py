@@ -518,6 +518,8 @@ def _run_blue(args: argparse.Namespace, manifest: Path, out: Path, runner: Guard
         exposures=tuple(e for e in args.exposure.split(",") if e),  # type: ignore[arg-type]
         tools=frozenset(tools),
         repetitions=args.repetitions,
+        confirmatory_budget_file=(Path(args.confirmatory_budget) if args.confirmatory_budget
+                                  else None),
         model_name=_model_name(args.model),
         allow_unpriced=args.allow_unpriced,
         temperature=args.temperature,
@@ -666,6 +668,11 @@ def build_parser() -> argparse.ArgumentParser:
     eb.add_argument("--budget", default=None, metavar="YAML",
                     help="Pre-registered per-run budget file (default: budget.yaml in the "
                          "--blue-config directory, e.g. configs/blue/dev-screen/budget.yaml).")
+    eb.add_argument("--confirmatory-budget", default=None, metavar="YAML",
+                    help="The pre-registered confirmatory budget file a test-split run must match "
+                         "(default: configs/blue/dev-screen/budget.yaml). The v2 confirmatory "
+                         "study names its own pinned budget here; the run's budget must still "
+                         "hash equal to this file's.")
     eb.add_argument("--max-tokens", type=int, default=None, help="default 200000")
     eb.add_argument("--max-tool-calls", type=int, default=None, help="default 100")
     eb.add_argument("--max-wall-s", type=float, default=None, help="default 1800")

@@ -144,6 +144,39 @@ def test_test_split_needs_the_freeze_tag_and_the_confirmatory_budget(make_case: 
     assert "not the pre-registered confirmatory budget" in other[0]
 
 
+def test_a_named_confirmatory_budget_replaces_the_dev_screens_and_the_guard_still_bites(
+        make_case: Any, tmp_path: Path) -> None:
+    """The v2 study pre-registers its own budget file (``--confirmatory-budget``): a test-split
+    run must then hash equal to THAT file; the dev screen's budget no longer passes."""
+    import yaml
+
+    from ares.eval.blue.protocol import Budget, budget_hash
+
+    case = make_case("t1", split="test")
+    study = tmp_path / "budget.yaml"
+    study.write_text(yaml.safe_dump({"max_tokens": 1_700_000, "max_tool_calls": 300,
+                                     "max_wall_s": 1800, "max_retest_calls": 0}), encoding="utf-8")
+    study_hash = budget_hash(Budget.model_validate(yaml.safe_load(study.read_text())))
+    cfg = _cfg(confirmatory_budget_file=study)
+    assert split_problems([case], cfg, study_hash, lambda _c: True) == []
+    assert study_hash != confirmatory_budget_hash()
+    dev_screen = split_problems([case], cfg, confirmatory_budget_hash(), lambda _c: True)
+    assert "not the pre-registered confirmatory budget" in dev_screen[0]
+    assert str(study) in dev_screen[0]
+    assert "not the pre-registered confirmatory budget" in split_problems(
+        [case], cfg, "deadbeef", lambda _c: True)[0]
+    # the default is unchanged: the dev screen's budget, and the study's budget does not pass there
+    assert split_problems([case], _cfg(), study_hash, lambda _c: True)
+
+
+def test_the_cli_flag_names_the_confirmatory_budget() -> None:
+    from ares.cli import build_parser
+
+    eb = build_parser().parse_args(["eval", "blue", "--confirmatory-budget", "x.yaml"])
+    assert eb.confirmatory_budget == "x.yaml"
+    assert build_parser().parse_args(["eval", "blue"]).confirmatory_budget is None
+
+
 def test_run_eval_refuses_a_test_case_before_anything_starts(
         make_case: Any, tmp_path: Path) -> None:
     started: list[str] = []
