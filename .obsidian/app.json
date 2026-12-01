@@ -1,0 +1,15 @@
+{
+  "useMarkdownLinks": true,
+  "newLinkFormat": "relative",
+  "alwaysUpdateLinks": true,
+  "newFileLocation": "folder",
+  "newFileFolderPath": "docs/decisions",
+  "attachmentFolderPath": "docs/benchmarks/assets",
+  "showUnsupportedFiles": true,
+  "userIgnoreFilters": [
+    "exercises/",
+    "/node_modules/",
+    "/__pycache__/",
+    "/egg-info/"
+  ]
+}

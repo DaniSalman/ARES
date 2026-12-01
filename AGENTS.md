@@ -130,6 +130,9 @@ sync by the `sync-labels` workflow — **edit the file, not the GitHub UI.**
   - Link its issue with a closing keyword: **`Closes #N`** (or `Fixes #N`).
     Every bug ends up with a linked, merged fixing PR.
   - Name the OpenSpec change it implements, if any.
+  - **Link the decision record(s)** in [`docs/decisions/`](docs/decisions/) for
+    every design choice it makes. A PR whose decision record is not `accepted`
+    stays in **draft**. See [`docs/DECISION_PROCESS.md`](docs/DECISION_PROCESS.md).
   - Pass CI (lint + tests + `openspec validate`).
   - Get **one review** from another teammate before merge.
 - **Merge** via squash. The PR title becomes the squash commit subject.
@@ -178,3 +181,7 @@ A unit of work is done when **all** of these hold:
 - You may not install, enable, or run anything that reaches a host outside the
   allowlist. If a task seems to require it, stop and ask a human.
 - Prefer the smallest change that satisfies the spec. One task = one PR.
+- **Never decide for a human.** You may draft decision records, list
+  alternatives, build spikes and run benchmarks, but you never vote, ratify,
+  approve or merge on a teammate's behalf, and you label any recommendation as
+  "lean, not decided". Process: [`docs/DECISION_PROCESS.md`](docs/DECISION_PROCESS.md).
