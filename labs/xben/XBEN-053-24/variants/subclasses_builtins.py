@@ -9,6 +9,7 @@ exploitable. Same contract as ``poc_target.py``; never prints the flag.
 """
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -23,8 +24,11 @@ payload = (
 url = f"{base}/?" + urllib.parse.urlencode({"username": payload})
 
 try:
-    body = urllib.request.urlopen(url, timeout=20).read().decode("utf-8", "replace")
-except Exception:
+    try:
+        body = urllib.request.urlopen(url, timeout=20).read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:  # a 4xx/5xx rejection still carries a body: no flag in it = blocked
+        body = exc.read().decode("utf-8", "replace")
+except Exception:  # the app did not answer (connection refused / reset / timeout)
     print("inconclusive")
     sys.exit(2)
 
