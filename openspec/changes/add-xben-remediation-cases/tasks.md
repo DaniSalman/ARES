@@ -69,8 +69,11 @@ protected paths. Proofs 1, 2, 2b and 3 are run live, 3× each.
       `opaque_id`, the pre-registered dev/test split), and generate
       `labs/xben/VERIFICATION.md`. Arm runs on these cases stay blocked by the
       provenance gate until the sandbox backend exists.
-- [ ] 3.3 Add the RoE target-table row as a separate commit, flagged for
-      maintainer approval.
+- [x] 3.3 Add the RoE target-table row as a separate commit, flagged for
+      maintainer approval. Done: the row is in the RoE; approved 2026-12-01 by
+      Ibrahim Khaled (operator / co-maintainer); Dani Salman co-sign requested
+      (not blocking). Loopback-only, so no allowlist change. The manifest entries
+      of XBEN-006 and XBEN-053 are no longer `excluded`.
 
 Later batches, the headless-browser oracle and the XSS batch (formerly tasks
 4.1–4.3) moved to the follow-up change `add-xben-later-batches`.
