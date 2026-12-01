@@ -57,3 +57,34 @@ not run, until the maintainer's authorization is recorded.
   --repetitions 1 --interim --block junior=<dir>-rescored --block mid=<dir>-rescored` (INTERIM, DESCRIPTIVE ONLY).
 - Nothing beyond stage 1 is run: no expert block, no stage 2, no compose cases, no XBEN.
 
+
+## Step 3: decisions after launch, and deviations (written 2026-12-01, before any stage-1 outcome was read)
+Decision (user and maintainer, 2026-12-01): **one repetition is the complete design; stage 2 is cancelled.** Pre-registered as
+amendment 11.6 of `labs/blue/V2_PRECOMMIT.md` (commit eb0f85e) before any outcome was read (only counts, errors, limit stops, spend and
+infra status had been seen). The pre-registered analysis (primary, Holm over 14, sign test, bootstrap) is computed once, on the one
+repetition, as the full analysis (not `--interim`); the study stays descriptive (6 scorable cases, fewer than 12): no claim. The analysis
+tool changed after launch to read the design's repetition count from the 11.6 marker (commit 40e38fb, tests); its new
+`analysis_sha256` is recorded in "Pin addendum 1" (commit d08c8b6): `a2e9da1ed32da97506552d6f329855d6386e519505c8937128d6767823da0fa8`.
+No arm, prompt, tool, config, budget, ceiling, scorer, grader, manifest or report changed.
+
+Deviations and incidents of the stage-1 junior block (opaque case ids only; none changes an input of any cell):
+1. **Pass-1 self-validation exclusions.** Under heavy machine load (load average 40 to 150 on 10 cores, from other processes: the user's
+   own jobs, the Docker VM, other sessions' compose verification, and this run's own oracle builds) the harness' oracle self-validation
+   excluded two cases of the junior block (pc-3b8f10d6 and pc-7e2a9c41) on a resumed pass; each was a timing failure of the reference-fix
+   and variant checks (F2, F4, F6 and "inconclusive" variants), not a change of any grader or input.
+2. **Arm rotation and shard assignment computed from shifted indices.** That resumed pass validated a different case set, so the
+   global cell indices of the four cases it ran (pc-a5c6e2b8, pc-2c80a6ef, pc-d9417f03, pc-f4e9c2a7) were shifted: their arm rotation and
+   shard were computed from shifted indices. This changes the run order only. The final shard of every case equals the pinned one
+   (pc-7e2a9c41 shard 0, pc-3b8f10d6 shard 1, pc-a5c6e2b8 shard 0, pc-d9417f03 shard 1, pc-2c80a6ef shard 0, pc-f4e9c2a7 shard 1).
+3. **`continue_block.sh` invocation.** The remaining cells are run with the launcher's exact CLI arguments restricted to
+   `--cases pc-7e2a9c41,pc-3b8f10d6` (the first two cases of the pre-registered order, so their cell indices and shards equal the pinned
+   invocation's), same `--out`: `W=<worktree at 0779685> sh $PRIV/v2-confirm/continue_block.sh junior 1 pc-7e2a9c41,pc-3b8f10d6`.
+4. **Quarantined duplicate re-runs.** Before that pass was stopped, two completed cells of one case (pc-a5c6e2b8: the `ares-blue` and
+   `ares-blue-sweep` runs) were re-run by the other shard. The two re-run records (same run ids, different bytes) are quarantined under
+   `$PRIV/v2-confirm/quarantine` and never scored; the first (pass-1) records remain the records of record (a completed cell is never
+   re-run). Their cost is settled in the ledger (real spend).
+5. **Two killed in-flight attempts reconciled at 0.25 USD each** (true cost not observed; the per-run ceiling is 0.50): `ares-blue-v2`
+   on pc-7e2a9c41 (attempt 1) and `ares-blue-v2` on pc-a5c6e2b8 (attempt 2). Ledger: 26 settled attempts (1.0641 USD) plus 2 reconciled
+   (0.50 USD) at 23 scored cells.
+6. **Continuation attempt 1** (07:32 to 07:54) re-validated the two missing cases under load and excluded both again: no cell run, zero
+   spend. Its log and exclusion reasons are kept under `$PRIV/v2-confirm/logs`. It was relaunched at 07:55.
