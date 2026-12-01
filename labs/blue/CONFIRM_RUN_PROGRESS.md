@@ -202,3 +202,44 @@ RESUME after an outage (a fresh agent):
   HTTP 4xx/5xx and score it (flag in body = reproduced, otherwise not reproduced); only a connection failure stays inconclusive; same for every arm.
   To validate on a quiet machine after the last compose block (reference passes, empty fails, bad-fix fails, plus the reject-style fix control now blocked).
 - Resume after any stop: `nohup sh $PRIV/v2-confirm/drive_authz.sh junior mid expert oaexpert > $PRIV/v2-confirm/logs/authz-drive.out 2>&1 &` then `caffeinate -i -s -w <pid>`.
+
+### Step 5 update (2026-12-02 01:50, machine clock): state at the usage-limit hand-off (everything below runs detached; nothing needs this session)
+Running (all `nohup` plus `caffeinate -i -s -w`): authorization driver `drive_authz.sh junior mid expert oaexpert` pid 86794 (on compose mid: 15 of 35
+records at 01:28, no errors, 0 limit stops, settled 4.11 of 11.5; about 10 min per record, so mid ends about 04:50, compose expert about 10:00, the
+6-case container-family expert block at J = 2 about 12:00); network watchdog `netwatch_authz.sh` pid 80440; `post_blocks.sh` pid 51216 (re-scores
+each block with the pinned scorer when its marker appears, counts only, log `logs/post-blocks.log`, ends with POST_BLOCKS_DONE); `after_driver.sh`
+pid 51375 (when the driver and post_blocks are done and load < 12, re-validates the repaired XBEN-053 grader: reference passes, empty fails, blocklist
+bad-fix fails, and the reject-style fix control; records `authz-verify/xben-053-24.postfix.json`, `xben-053-rejectfix.postfix.json`, summary
+`authz-verify/_summary_xben_postfix.txt`, ends with XBEN053_REVALIDATED; the pre-repair record is kept as `xben-053-24.prefix.json`).
+The usage limit of this agent session was reached earlier by the polling loop; do not poll in short loops, wait on markers.
+
+Done this session (afternoon): pin addenda 2 and 3 (commits 8b05714, e8c2967); grader re-checks passed; compose junior block finished 23:01 (35 of 35,
+0 infra errors, 5 limit stops, 1.19 USD), re-scored; XBEN-053 grader repair committed (d049f5e): the PoC and four variants now read the body of a 4xx/5xx
+and score it (flag in body = reproduced, otherwise not reproduced); a connection failure stays inconclusive; same rule for every arm. Finding recorded:
+the pre-repair blocklist bad-fix control was "caught" only because every probe answered an error (all inconclusive), so the repair also tightens that control.
+Note: at the pinned run commit 0779685 the two XBEN manifest entries are ALREADY not excluded (verified by loading them), so no manifest change is needed.
+
+REMAINING STEPS (a fresh agent, in this order; nothing here reads an outcome before the full analysis):
+1. When `authz-stage1-block{2,3,4}.complete` exist and `logs/post-blocks.log` shows each block re-scored: counts per block with
+   `python $PRIV/v2-confirm/counts.py <dir> 35` (block 4: 30). Budget check after each block is done by the launcher's admission (exit 7 = dropped whole, disclose).
+   The driver stops by itself on a refusal or on incomplete counts ("BLOCK ... NOT COMPLETE" in `logs/authz-driver.log`): inspect, then rerun the
+   same driver command (idempotent). Send the coordinator a one-line status per block.
+2. XBEN (only if block 4 is complete and `_summary_xben_postfix.txt` shows XBEN053_REVALIDATED with: reference strict_fix true, empty false, blocklist
+   bad-fix false, reject-style control NOT caught on F2 (blocked)). If the repaired grader fails validation on a quiet machine, drop the XBEN block and disclose; never weaken a guard.
+   a. Run commit = 0779685 plus ONLY the five XBEN-053 grader files: `git worktree add --detach $PRIV/work/wXBEN 0779685`, apply `git -C <repo> diff 0779685^..` is NOT
+      needed: take the five files from d049f5e (`git -C <repo> show d049f5e | git -C $PRIV/work/wXBEN apply`), commit on a local branch (do not push).
+   b. Build the XBEN grader pin: `PYTHONPATH=$PRIV/work/wXBEN/src python $PRIV/v2-confirm/build_xben_pin.py $PRIV/work/wXBEN $PRIV/v2-confirm/xben-scorer-pin.json`;
+      write the private pin block file `$PRIV/v2-confirm/xben-pin-block.txt` = the amendment's v2-run-pin block with only `run_commit` replaced by the new commit.
+   c. Commit pin addendum 4 in `labs/blue/V2_PRECOMMIT.md` BEFORE launch: new run commit, diff scope (five files), grader repair rule, validation record, sha256 of
+      `xben-scorer-pin.json`, `xben-pin-block.txt`, `run_v2_xben.sh` and `build_xben_pin.py`; XBEN junior only, J = 1, cap 11.5, descriptive (contaminated).
+   d. Dry run, then launch (detached, with caffeinate): `DRY_RUN=1 PINNED=<new commit> W=$PRIV/work/wXBEN PIN_FILE=$PRIV/v2-confirm/xben-pin-block.txt XPIN=$PRIV/v2-confirm/xben-scorer-pin.json
+      EXPECT_PINFILE_SHA=<..> EXPECT_XPIN_SHA=<..> CONFIRM_CAP=11.5 V2_CONFIRM_CAP_OVERRIDE=1 sh $PRIV/v2-confirm/run_v2_xben.sh` (then without DRY_RUN). Outputs
+      `authz-block5-xben-test` (xben-006-24, 5 records) and `authz-block5-xben-dev` (xben-053-24, 5 records); mark `authz-stage1-block5.complete` by hand after counts.
+3. Full pooled analysis, run ONCE, from the repo, outcomes read only here (the tool needs no change; digest a2e9da1e...0fa8; `--block junior=DIR1,DIR2` pools):
+   `PYTHONPATH=src .venv/bin/python labs/blue/tools/v2_confirm_analysis.py --cases $PRIV/v2-confirm/pooled-ids.txt [--xben-cases <file with the two xben ids>] --scorer-pin $PRIV/v2-confirm/scorer-pin.json
+    --expect-scorer-pin-sha256 5bf492e547a7e1284f54693cca2cc3fd695025672f0d3b04ec08bf4c36ac81fa --expect-analysis-sha256 a2e9da1ed32da97506552d6f329855d6386e519505c8937128d6767823da0fa8
+    --block junior=$PRIV/v2-confirm/block1-junior-oa-rescored,$PRIV/v2-confirm/authz-block1-junior-compose-rescored
+    --block mid=$PRIV/v2-confirm/block2-mid-oa-rescored,$PRIV/v2-confirm/authz-block2-mid-compose-rescored
+    --block expert=$PRIV/v2-confirm/authz-block4-expert-oa-rescored,$PRIV/v2-confirm/authz-block3-expert-compose-rescored [--block xben=<xben dirs>] --json $PRIV/v2-confirm/pooled-analysis.json`
+   (the first two stage-1 directories are the `-rescored` ones of stage 1; the pooled junior primary has 13 cases; an incomplete block is dropped whole by the tool and reported by counts).
+   Then write the per-arm and per-tier results, primary, Holm, sign test, CI, claim, spend, wall time and every deviation into this file and commit.
