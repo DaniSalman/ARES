@@ -239,3 +239,79 @@ The machine-readable pin (task 9.2) is one HTML comment block of JSON with the k
 `labs/blue/tools/v2_preflight.py` and written by the pin commit (task 9.10), a follow-up commit that touches
 only this file. It is not written yet. This prose does not use the block's literal marker, so the parser
 finds exactly one block once the pin commit adds it.
+
+### Pin (written by the pin commit, 2026-12-01; stages 1 and 2: tiers junior and mid, authorised cases)
+
+<!-- v2-run-pin: {
+ "amendment_commit": "7e1f3c7aad52e69a43fc6999b115f8773acc9b7c",
+ "run_commit": "7e1f3c7aad52e69a43fc6999b115f8773acc9b7c",
+ "arms": [
+  "baseline-harness",
+  "ares-blue",
+  "ares-blue-sweep",
+  "ares-blue-v2",
+  "ares-blue-v2-sweep"
+ ],
+ "config_identities": {
+  "baseline-harness": null,
+  "ares-blue": "ares-blue=ares-blue-single/raw@ff0d4ee3",
+  "ares-blue-sweep": "ares-blue-sweep/raw@cab86e88",
+  "ares-blue-v2": "ares-blue-v2/raw@0c3d3f9d",
+  "ares-blue-v2-sweep": "ares-blue-v2-sweep/raw@901cfbe2"
+ },
+ "budget_hash": "5cd64864",
+ "budget_sha256": "d174da630d0e334435dd2daf8f5fb4db5bf91320d0ed53665966fabb63895857",
+ "ceilings_sha256": "41ab759d4fac60d59625bbff290febeca38b90492816cbe1a503e492c1e7cc59",
+ "spend_cap_usd": 10.5,
+ "repetitions": 2,
+ "temperature": 0.7,
+ "model": "deepseek/deepseek-chat",
+ "exposures": [
+  "blind"
+ ],
+ "min_cases": 12,
+ "cases_sha256": "f6138ae6efb7f4b7a3f25c2baebb368bf36d878a0efb6db4b2489bae9c816e33",
+ "jobs": 2,
+ "stages": {
+  "1": {
+   "repetitions": 1,
+   "blocks": [
+    "junior",
+    "mid"
+   ],
+   "cases": "scorable"
+  },
+  "2": {
+   "repetitions": 2,
+   "resume_of_stage": 1,
+   "pre_committed": true,
+   "blocks": [
+    "junior",
+    "mid"
+   ],
+   "cases": "scorable"
+  }
+ },
+ "scorable_cases": 6,
+ "scorable_cases_sha256": "ae3fff9cfbbb60c003f7104a222df7f2cda8a8f86de52d937b74206b7750c881",
+ "tiers_pinned": [
+  "junior",
+  "mid"
+ ],
+ "manifests_sha256": "fbee9c2d7204eccbd3cc533a31c33fa1acfb3cbf323f810652e8c2f61b2f30f9",
+ "tier_reports_sha256": "540032388579829f087ef3033618fabf7675bccf92352dd69b65dbfd17fc6ac8",
+ "private_addendum_sha256": "5f4889340c0377434fcb5de3fec81e4a17145b84aca5830dd219d4a16eead50e",
+ "scorer_pin_sha256": "ae84c3797cb3a728d5fec58d1f72495551dab9f16a2d75f382255f390aec13c3",
+ "grader_digest": "b59a5452121577fd030ae36640e7f56a4cc8cf90a8b550eda4da8b5ae18b16ac",
+ "scorer_digest": "1bb9251d059a49a87e3f2e86363fa7c4595f6f34ca9acec280ae30146d0efd3b",
+ "analysis_sha256": "9259f31acfe05015e71d17bed96b2d6a0d04bbd32870a6701c5b4d715e1fd0a3"
+} -->
+
+The pin block holds only digests and counts. `jobs` is the container-family job count of section 11.4; `stages` the plan
+of 11.1; `manifests_sha256` the digest of the private `manifests.sha256` (the junior and mid manifests, 13 cases each,
+7 excluded, scorable set of 6 in `scorable_cases_sha256`); `tier_reports_sha256` the digest of the sorted per-tier
+report-hash lists (tiers 1 and 2; tier 3 is a later stage); `private_addendum_sha256` the private addendum (report
+mapping, scorable order). The scorer pin pins the B1/B2 scorer, the shared harness, the re-score driver, the manifest
+validator, the manifest builder, the launcher, every confirmatory case's grader files and bad-fix controls (all 13 cases,
+the excluded ones included), the oracle specs and the analysis tool by sha256. Live smoke test of the re-score driver
+before the pin (a synthetic record, no model call, no spend): the pinned scorer path warms the build and scores.
