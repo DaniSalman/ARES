@@ -88,3 +88,15 @@ Deviations and incidents of the stage-1 junior block (opaque case ids only; none
    (0.50 USD) at 23 scored cells.
 6. **Continuation attempt 1** (07:32 to 07:54) re-validated the two missing cases under load and excluded both again: no cell run, zero
    spend. Its log and exclusion reasons are kept under `$PRIV/v2-confirm/logs`. It was relaunched at 07:55.
+7. **Continuation attempts 2 to 4** (07:55 to 09:21): attempt 2 (load 100 to 175, about 24 minutes of validation) excluded both missing
+   cases again, zero spend. Attempt 3 (09:00 to 09:09, load 25 to 60, started when only the user's RL job was loading the machine)
+   validated pc-3b8f10d6 and excluded pc-7e2a9c41; pc-3b8f10d6 then ran all five arms. Because the case set of that invocation was one
+   case, pc-3b8f10d6 ran as global cell index 0, hence on shard 0 with the arm rotation of index 0, instead of the pinned index 1, shard
+   1 (a second shifted-index deviation, run order and shard only; no cell of that case existed before, so there is no duplicate and no
+   overlap). Attempt 4 (pc-7e2a9c41 alone, index 0 = the pinned index and shard 0) excluded it again, zero spend. Each exclusion is a
+   self-validation failure of the reference-fix and variant checks (F2, F6 and "inconclusive" variants, also on the vulnerable build), the
+   same timing signature as before; the self-validation code is unchanged and no grader was touched.
+8. **Load source.** No ARES leftover was found (no stale compose project, exited container, orphan build server or dead shard); nothing was
+   stopped. The machine ran at about 0% idle CPU, dominated by the user's own unrelated RL job (a long `a3_search.py` chain with 8 niced
+   workers, about 760% CPU for more than two hours), plus the Docker VM, other sessions' compose verification, and this run's own oracle
+   builds. That job was never killed or reniced.
