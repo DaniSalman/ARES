@@ -189,3 +189,16 @@ RESUME after an outage (a fresh agent):
 - LAUNCHED 18:16: `nohup sh $PRIV/v2-confirm/drive_authz.sh junior mid expert oaexpert` (driver pid 86794, `caffeinate -i -s -w 86794`,
   output `$PRIV/v2-confirm/logs/authz-drive.out` and `logs/authz-driver.log`; watchdog `netwatch_authz.sh` pid 80440 still running).
   The driver is idempotent: after a stop (network, sleep, kill) rerun the same command; it skips complete blocks and the harness skips scored cells.
+
+### Step 5 update (2026-12-02 23:05): compose junior block complete (counts only, outcomes unread)
+- Compose junior: launched 18:16 (driver pid 86794, J = 1), finished 23:01 (4 h 45 min), 35 of 35 records, 0 infra/config errors, 5 limit
+  stops, 0 excluded cells, settled 1.1887 USD (0.17 per 5-arm cell); ledger settled 3.6888 USD of the 11.5 cap (plus 0.50 reconciled).
+  Marker `$PRIV/v2-confirm/authz-stage1-block1.complete`. Re-scored with the pinned scorer (`rescore_confirm.py`, scorer pin ok, compose records
+  copied unchanged: 0 re-scored, 35 copied) into `authz-block1-junior-compose-rescored`.
+- Budget check after the block: next block (mid) fits (3.69 + 2.04 <= 11.5); the driver started it at 23:01 (`authz-block2-mid-compose`).
+- Pooled-analysis inputs prepared: `$PRIV/v2-confirm/pooled-ids.txt` (the 13 scorable ids: 6 stage-1 plus 7 compose; equals the scorer pin's case set).
+  Pooled invocation: `--cases pooled-ids.txt --block junior=<block1-junior-oa-rescored>,<authz-block1-junior-compose-rescored> --block mid=...`.
+- XBEN-053 grader repair prepared in the working tree (not committed, not validated yet): the PoC and the four variants now read the body of an
+  HTTP 4xx/5xx and score it (flag in body = reproduced, otherwise not reproduced); only a connection failure stays inconclusive; same for every arm.
+  To validate on a quiet machine after the last compose block (reference passes, empty fails, bad-fix fails, plus the reject-style fix control now blocked).
+- Resume after any stop: `nohup sh $PRIV/v2-confirm/drive_authz.sh junior mid expert oaexpert > $PRIV/v2-confirm/logs/authz-drive.out 2>&1 &` then `caffeinate -i -s -w <pid>`.
