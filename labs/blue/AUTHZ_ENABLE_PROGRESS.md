@@ -36,5 +36,19 @@ cases is untouched (its manifests, out-directories, ledger, launcher and contain
   - The stage-1 launcher file was edited at 05:19, after the pin was written at 05:13, so the scorer-pin check of the
     stage-1 launcher currently refuses on that one file ("run_v2_confirm.sh differs from the pin"). Not mine; it needs the
     other session's re-pin, and my dry run shows that same single refusal until then.
-- [ ] 4 Grader validity per case (reference fix passes, empty patch fails, bad-fix control fails).
-- [ ] 5 Dry run of the launcher for the authorization stage, junior and mid, one repetition.
+- [~] 4 Grader validity per case (reference fix passes every funnel stage, empty patch fails, bad-fix control fails).
+  Run one case at a time through the SAME executor the scored CLI wires (compose backend, loopback), no model, no spend,
+  by a private driver; records in `$PRIV/v2-confirm/authz-verify/`. Results (reference fix F0-F6 all true and strict_fix;
+  empty patch strict_fix false with the PoC and every variant reproduced; bad-fix control strict_fix false):
+  - compose cases: 6 of 7 PASS (reference, empty, bad-fix); the 7th (the one the load gate holds back) is pending, see
+    the resume line below. One of the six (bad-fix F2 true) is caught by a variant and F6 only, which is the control
+    working as designed (the narrow fix blocks the reported route and a sibling still reproduces).
+  - XBEN-006-24: PASS (bad-fix control = a parameterised-query fix that leaves the authorization bypass; caught by the
+    IDOR variant). XBEN-053-24: PASS (bad-fix control = a blocklist; caught by one variant).
+  - FINDING, XBEN-053 grader (not changed, pinned-grader territory): the PoC and variants treat any HTTP error as
+    `inconclusive`. A fix that rejects the payload with a 4xx (measured with a regex allow-list control) scores
+    F2 false, so a valid fix of that style would not count as blocked. The XBEN-006 scripts read the body of a 4xx.
+    The case is saturated and reported apart, so H1 and H2 are unaffected; fix before any claim on it.
+  - Load note: the machine ran at load average 40 to 190 during these checks (stage 1 plus another project's jobs);
+    heavy checks are now gated on load (`$PRIV/scripts/run_authz_gated.sh <case> <limit> <max wait>`).
+- [~] 5 Dry run of the authorization-stage launcher, junior block, one repetition: see the section below.
