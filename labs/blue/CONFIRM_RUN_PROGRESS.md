@@ -140,3 +140,42 @@ class the report does not name). The old full strict_fix (every probe counted) e
 
 Spend: ledger 2.5001 USD settled plus 0.50 USD reconciled = 3.0001 USD of the 10.5 cap (67 entries; 3 errored attempts 0.0315 USD, 3 duplicate or zero-cost settled entries, none left reserved).
 Not run: the 7 compose cases and 2 XBEN cases (authorization pending), the expert block, stage 2 (cancelled). Their projected cost and the cap are the user's decision.
+
+## Step 5: authorization stage (evaluator-run session, 2026-12-01 afternoon; written 16:50, kept current)
+Instruction of the maintainer/user, 2026-12-01: finish today; pool the 7 compose cases with stage 1; run in the pre-declared order
+compose junior, compose mid, compose expert, container-family expert (6 cases, J = 2), XBEN junior (contaminated, last), while
+admission allows. Ledger cap raised to 11.5 USD on the user's word (balance 11.58). Stage 2 stays cancelled.
+
+State (16:50): nothing of the authorization stage has run a model call; spend unchanged at 2.5001 USD settled + 0.50 reconciled.
+- Pin addendum 2 committed (8b05714, `labs/blue/V2_PRECOMMIT.md`): launcher, manifests, base pins, grader and report digests by hash,
+  J = 1 for compose, block order, cap 11.5, pooling rule (`--block junior=DIR1,DIR2`, 13 cases; the analysis tool needs no change,
+  `analysis_sha256` stays a2e9da1e...0fa8). Blocks 3 to 5 need their own addendum before launch (expert manifests and report hashes
+  are already digested there; the container-family expert manifest and XBEN are not).
+- Launcher: `$PRIV/v2-confirm/run_v2_authz.sh` (blocks junior, mid, expert, oaexpert, xben; cap override as the stage-1 launcher
+  documents it, bounded at 11.5). Driver: `$PRIV/v2-confirm/drive_authz.sh [junior] [mid] [expert] [oaexpert]` (resume-safe, marks a
+  block complete only on exact counts, refuses without `$PRIV/v2-confirm/authz-verify/RECHECK_PASSED` and with a `NETWORK_STOP` file).
+  Dry run (junior, cap 11.5): DRY OK, admitted headroom 6.96, expected block cost 1.33.
+- Grader re-checks (local Docker, no model, no spend) started 16:45 as detached processes: gated runner pid 79200 (python 79206),
+  `caffeinate -i -s -w 79200` pid 79251; runs pc-4a7c0e35 (full: reference fix, empty patch, bad-fix control; never re-run before)
+  then pc-597bd609 with `--skip-ref` (bad-fix control only; its earlier record kept as `pc-597bd609.run1.json`). Logs:
+  `$PRIV/v2-confirm/authz-verify/pc-4a7c0e35.log` and `pc-597bd609.rerun.log` (linked in `$PRIV/v2-confirm/logs/`); summary lines in
+  `authz-verify/_summary.txt` (`<id> rc=0` = pass; ends with `DONE`). Pass = reference fix strict_fix true, empty patch strict_fix
+  false, bad-fix strict_fix false. A case that is invalid on a QUIET machine (load below about 15) is excluded before launch by a
+  follow-up addendum with the reason (never edit its grader); a load-caused failure is not a reason, re-run it.
+- Network watchdog: `$PRIV/v2-confirm/netwatch_authz.sh` (pid 80440, `caffeinate -i -s -w 80440` pid 80465). After 5 minutes without
+  the model provider it SIGINTs any `ares.cli eval blue` run on the shared ledger, then `run_v2_authz.sh`/`run_v2_confirm.sh`, and writes
+  `$PRIV/v2-confirm/NETWORK_STOP`; with no run in flight it only waits. Log: `logs/netwatch.log`; stop it with `touch $PRIV/v2-confirm/netwatch.exit`.
+- Durable pinned worktree for the launcher: `$PRIV/work/w0779685` (detached at 0779685, clean).
+
+RESUME after an outage (a fresh agent):
+1. `sysctl -n vm.loadavg` (wait below about 15), `pgrep -fl "verify_authz|run_authz_gated|netwatch|ares.cli|caffeinate"`.
+2. Re-checks: read `authz-verify/_summary.txt`; if a check did not finish, re-run it with `sh $PRIV/scripts/run_authz_gated.sh 15 3600 "pc-4a7c0e35"`
+   or `"pc-597bd609 --skip-ref"` (from the repo root, via nohup and `caffeinate -i -s -w <pid>`).
+3. When both pass: `touch $PRIV/v2-confirm/authz-verify/RECHECK_PASSED`; remove `$PRIV/v2-confirm/NETWORK_STOP` if present; restart the
+   watchdog if it is not running (`nohup sh $PRIV/v2-confirm/netwatch_authz.sh &`).
+4. Launch (only with the network up; `curl -sI https://api.deepseek.com` or the watchdog's check): `nohup sh $PRIV/v2-confirm/drive_authz.sh junior mid > $PRIV/v2-confirm/logs/authz-drive.out 2>&1 &`
+   then `caffeinate -i -s -w <that pid> &`. The driver is idempotent: a stopped block resumes (stale ledger reservations of a killed process:
+   `ares eval spend pending --spend-ledger <ledger>`, then `ares eval spend reconcile`).
+5. After each block: counts only (`python $PRIV/v2-confirm/counts.py <out dir> 35`), re-score with the pinned scorer, outcomes unread; budget check
+   (settled + 2.04 x J <= 11.5) before the next block. Out dirs: `authz-block1-junior-compose`, `authz-block2-mid-compose`,
+   `authz-block3-expert-compose`, `authz-block4-expert-oa`, markers `authz-stage1-block{N}.complete`.
