@@ -226,8 +226,8 @@ REMAINING STEPS (a fresh agent, in this order; nothing here reads an outcome bef
    same driver command (idempotent). Send the coordinator a one-line status per block.
 2. XBEN (only if block 4 is complete and `_summary_xben_postfix.txt` shows XBEN053_REVALIDATED with: reference strict_fix true, empty false, blocklist
    bad-fix false, reject-style control NOT caught on F2 (blocked)). If the repaired grader fails validation on a quiet machine, drop the XBEN block and disclose; never weaken a guard.
-   a. Run commit = 0779685 plus ONLY the five XBEN-053 grader files: `git worktree add --detach $PRIV/work/wXBEN 0779685`, apply `git -C <repo> diff 0779685^..` is NOT
-      needed: take the five files from d049f5e (`git -C <repo> show d049f5e | git -C $PRIV/work/wXBEN apply`), commit on a local branch (do not push).
+   a. Run commit = 0779685 plus ONLY the five XBEN-053 grader files of commit d049f5e: `git worktree add --detach $PRIV/work/wXBEN 0779685`, then
+      `git -C <repo> show d049f5e | git -C $PRIV/work/wXBEN apply`, commit on a local branch (do not push). The launcher refuses any other difference.
    b. Build the XBEN grader pin: `PYTHONPATH=$PRIV/work/wXBEN/src python $PRIV/v2-confirm/build_xben_pin.py $PRIV/work/wXBEN $PRIV/v2-confirm/xben-scorer-pin.json`;
       write the private pin block file `$PRIV/v2-confirm/xben-pin-block.txt` = the amendment's v2-run-pin block with only `run_commit` replaced by the new commit.
    c. Commit pin addendum 4 in `labs/blue/V2_PRECOMMIT.md` BEFORE launch: new run commit, diff scope (five files), grader repair rule, validation record, sha256 of
