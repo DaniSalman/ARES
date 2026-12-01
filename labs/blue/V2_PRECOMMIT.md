@@ -442,3 +442,29 @@ superseded by 11.5 for the authorization stage only; the cap is passed as `--max
 Admission is unchanged: a run is admitted only if settled spend plus every outstanding reservation plus its own worst case
 (2.04 per job) stays within the cap, so the blocks run in the pre-declared order until admission refuses one. No arm,
 prompt, budget, ceiling or report changes with the cap.
+
+### Pin addendum 3 (2026-12-01): expert tier (blocks 3 and 4), committed before any expert cell runs and before any compose outcome exists
+
+Adds what blocks 3 (compose expert) and 4 (container-family expert, the 6 stage-1 cases at J = 2) need and Pin addendum 2
+did not pin. The tier-3 reports were all written on 2026-12-01 between 05:07 and 05:11 (machine clock), before stage 1 was
+launched (05:37) and about eight hours before any stage-1 outcome was read (13:24); they are the defensive T3 design
+(class-level statement, no payloads or exploit steps); tier 3 differs from tiers 1 and 2 only in the report file. The expert
+manifests are derived by a private script from the stage-1 junior manifest (the report path is the only change; the 7
+compose entries are lifted from exclusion in the authorization expert manifest exactly as for junior and mid), and the
+launcher checks both hashes and the derivation on every launch. Tier 3 enters the analysis as the pre-registered expert tier
+(5 contrasts, counted as p = 1 in the Holm family of 14 until a complete expert block exists, as the tool does).
+
+| item | sha256 |
+|---|---|
+| expert manifest, stage-1 shape (13 cases, 7 excluded; used by block 4 with `--cases` = the 6 container cases) | `c51fbdc8bf6cd60cdd143cb8fe4b9d46e3132b75b6fe22afd8e8796cdf039f06` |
+| expert authorization manifest (7 compose cases, no exclusion; used by block 3) | `104145c28f06d72268773869a551aded9756c79d8f0bad1240f845a4cfa0d782` |
+| expert manifest record `manifests.expert.sha256` | `ec3debd64acad9832128ffe4d696e264d554bea8f93987830fab65358eafdddb` |
+| expert manifest builder `build_expert_manifests.py` | `5e737d0d2db1acffbb26e566f1132d6280b9d40d136197bc8c03fcbfd1887141` |
+| tier 3 reports of the 7 compose cases (as in addendum 2) | `d9b0a7fd2b60457d37cdcb4b30eb468d50705f71b0f7f889401ec36a8085dfe6` |
+| tier 3 reports of the 6 container cases (sorted `id  sha256` lines) | `b1f0519c1b1db8a7b0afa36e7bbc6102da88fbdda85e22fbe45d2224aecae5c5` |
+| authorization launcher `run_v2_authz.sh` (unchanged since addendum 2; its `expert` and `oaexpert` blocks dry-run clean) | `1c5d1bd68bf45f3ebe8ae2a7c0bb1ed28f322580524234c561fc1f8cd8bfc722` |
+
+The stage-1 manifests record (`manifests_sha256` of the pin) and the authorization record of addendum 2 are untouched by this
+step (the expert files have their own record). Block 4 runs with the same flags as the stage-1 container family (`--jobs 2`,
+the offline-cache sandbox image), through `run_v2_authz.sh oaexpert`; the stage-1 launcher stays unchanged (it refuses the
+expert block by design). Nothing else changes: arms, budget, ceilings, model, temperature, scorer, graders, analysis.
