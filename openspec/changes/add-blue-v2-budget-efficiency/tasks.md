@@ -430,7 +430,9 @@
 - [x] 9.13 Private tooling: builder maps tier 2 to the "decent" reports (one case to `report_mid.md`), junior and
       mid manifests built and hashed, launcher staged (`STAGE`, authorised cases only, J at most 2, shared ledger).
 - [x] 9.14 Pin commit for stages 1 and 2 (scorer and grader pin on the junior and mid manifests, the pin block).
-- [ ] 9.15 **(live)** Stage 1: junior then mid, repetition 1, authorised cases, five arms. Interim descriptive summary.
+- [x] 9.15 **(live)** Stage 1: junior then mid, repetition 1, authorised cases, five arms. Done 2026-12-01 (60 of 60 records);
+      under 11.6 this is the complete design, and the full analysis was run once on it (no claim: 6 cases). See
+      `CONFIRM_RUN_PROGRESS.md` step 4.
 - [~] 9.16 **(cancelled by 9.17)** Stage 2 (was pre-committed): repetition 2. Not run; the complete analysis (task 9.9)
       is run on the stage-1 data instead.
 - [x] 9.17 2026-12-01, user (maintainer) decision: repetitions = 1 is the complete design; stage 2 cancelled; decided

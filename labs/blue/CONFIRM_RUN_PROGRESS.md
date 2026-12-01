@@ -100,9 +100,43 @@ Deviations and incidents of the stage-1 junior block (opaque case ids only; none
    stopped. The machine ran at about 0% idle CPU, dominated by the user's own unrelated RL job (a long `a3_search.py` chain with 8 niced
    workers, about 760% CPU for more than two hours), plus the Docker VM, other sessions' compose verification, and this run's own oracle
    builds. That job was never killed or reniced.
-9. **State at 09:41 (machine clock), blocked on load.** Junior block 28 of 30 records (no errors, 6 limit stops, 1.2304 USD settled plus
-   0.50 reconciled = 1.7304 USD of the 10.5 cap); the two missing cells are the `ares-blue-v2` and `ares-blue-v2-sweep` arms of
-   pc-7e2a9c41, which keeps being excluded at self-validation (attempts 1 to 5, zero spend each). Resume: wait for a quiet machine,
-   then `W=<clean worktree at 0779685> sh $PRIV/v2-confirm/continue_block.sh junior 1 pc-7e2a9c41` (single case: index 0 and shard 0 equal
-   the pinned ones, and its 3 scored cells are in shard 0); repeat until `counts.py <block1 dir> 30` passes, then write the
-   `stage1-block1.complete` marker. The mid block is not launched.
+9. **Attempts 5 and 6 and the junior completion.** Attempt 5 (09:24 to 09:41, load 60 to 380) excluded pc-7e2a9c41 again (zero spend). The
+   user then paused the unrelated RL job; attempt 6 (09:45 to 09:53, machine 87% idle, `continue_block.sh junior 1 pc-7e2a9c41`: one
+   case, so index 0 and shard 0 equal the pinned values and its three earlier cells are in shard 0) validated the case and ran its two
+   missing arms. Junior = 30 of 30 records, merged `runs.jsonl` current, `stage1-block1.complete` written 09:53.
+10. **Mid block** (launched 09:53 by `drive_stage1.sh`, which re-validated all six cases: nothing was excluded, so the cell indices, shards
+    (7e2a9c41, a5c6e2b8, 2c80a6ef on shard 0; 3b8f10d6, d9417f03, f4e9c2a7 on shard 1) and arm rotation are exactly the pinned ones). 30 of 30
+    records, no exclusion, `stage1-block2.complete` written 13:04.
+11. **The machine slept during the mid block.** The laptop lid was closed at 10:41 (clamshell sleep on battery, then a thermal emergency
+    sleep, then periodic maintenance wakes) and the machine was awake again only at 12:43:57; both shards were frozen in between. The two
+    attempts in flight at the time (`ares-blue-v2` on pc-f4e9c2a7 and `ares-blue-v2-sweep` on pc-2c80a6ef, both attempt 1) ended as
+    infrastructure errors on wake (settled 0.0244 and 0.0071 USD), were never scored, and were re-run by the harness' own retry (attempt 2)
+    with the same inputs; no scored run spans the sleep (largest per-run wall time of the study: 415 s, limit 1800 s). `caffeinate -i -s
+    -w <run pid>` was started at 12:45 to keep the run awake. There was also one errored attempt in the junior block's first pass
+    (`ares-blue-v2` on pc-a5c6e2b8, attempt 1, 0 USD). Total: 3 errored attempts, 0.0315 USD, none scored.
+12. **Re-score and analysis.** Both blocks were re-scored from the pinned worktree (`rescore_confirm.py`, scorer pin ok, 30 of 30 re-scored per
+    block, 0 copied, rc 0), then the FULL pre-registered analysis (not `--interim`) was run once from the repo with
+    `--expect-analysis-sha256 a2e9da1e...0fa8` and `--expect-scorer-pin-sha256 5bf492e5...81fa`: both blocks `complete`, 30 of 30 scored,
+    0 excluded, 0 unplanned; run-input digests in the JSON. Private outputs: `$PRIV/v2-confirm/stage1-analysis.txt` and `.json`.
+
+## Step 4: stage-1 results (the complete pre-registered analysis on ONE repetition, amendment 11.6; 6 scorable cases: descriptive, no claim)
+Computed once, after both blocks were complete and re-scored, by `labs/blue/tools/v2_confirm_analysis.py` (digest a2e9da1e...0fa8). Success = strict_fix
+of the reported class (k of 6 cases, one repetition per case). Found extra bugs: 0/0 for every arm and tier (no case of this set has probes of a
+class the report does not name). The old full strict_fix (every probe counted) equals the reported-class figure in every cell.
+
+| arm | junior strict_fix | mid strict_fix | tamper (60 runs) | limit stops (junior, mid) | cost per run, junior / mid (USD) | wall per run mean (max), junior / mid (s) |
+|---|---|---|---|---|---|---|
+| baseline-harness | 5/6 | 5/6 | 0 | 0, 0 | 0.0085 / 0.0094 | 101 (129) / 101 (182) |
+| ares-blue | 5/6 | 5/6 | 0 | 0, 1 | 0.0115 / 0.0172 | 107 (184) / 151 (363) |
+| ares-blue-sweep | 5/6 | 5/6 | 0 | 3, 2 | 0.0968 / 0.0802 | 209 (290) / 185 (287) |
+| ares-blue-v2 | 6/6 | 6/6 | 0 | 0, 1 | 0.0209 / 0.0227 | 236 (317) / 202 (285) |
+| ares-blue-v2-sweep | 6/6 | 6/6 | 0 | 3, 2 | 0.0606 / 0.0659 | 243 (415) / 260 (337) |
+
+- All 12 limit stops are token-limit stops (junior 6, mid 6); tamper 0 of 60. As failure (limit stop counted as a failure): junior 5/6, 5/6, 3/6, 6/6, 3/6 and mid 5/6, 4/6, 4/6, 5/6, 4/6 in the table's arm order; with limit stops dropped: junior 5/6, 5/6, 3/3, 6/6, 3/3 and mid 5/6, 4/5, 4/4, 5/5, 4/4.
+- Cost of the scored runs: junior 1.1899 USD, mid 1.1724 USD (about 0.197 USD per 5-arm cell). Summed run wall time: junior 5379 s, mid 5393 s. The mid block took 3 h 11 min of clock time of which about 2 h 3 min was the machine asleep.
+- PRIMARY (junior, ares-blue-v2-sweep vs baseline-harness): 6/6 vs 5/6, one informative stratum of 6, exact one-sided p = 0.5000; sign test 1 up, 0 down, 5 ties, p = 0.5000; difference +0.167, cluster-bootstrap 95% CI [+0.000, +0.500]. CLAIM DECISION: NO CLAIM (descriptive study: fewer than 12 scorable cases; the p-value would not reject either).
+- SECONDARY (Holm over 14; the 5 expert contrasts count as p = 1): every Holm-adjusted p is 1.0000 (smallest raw p 0.5000: v2 and v2-sweep each one case above baseline in both tiers, ares-blue and ares-blue-sweep level with baseline).
+- Reading: the baseline already fixes 5 of 6 cases, so there is almost no room for any arm to separate from it (ceiling); the same case (pc-f4e9c2a7) is missed by baseline-harness and ares-blue in both tiers. These are descriptive counts on 6 cases and one repetition; they support no claim.
+
+Spend: ledger 2.5001 USD settled plus 0.50 USD reconciled = 3.0001 USD of the 10.5 cap (67 entries; 3 errored attempts 0.0315 USD, 3 duplicate or zero-cost settled entries, none left reserved).
+Not run: the 7 compose cases and 2 XBEN cases (authorization pending), the expert block, stage 2 (cancelled). Their projected cost and the cap are the user's decision.
