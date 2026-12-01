@@ -2445,11 +2445,11 @@ cases:
 #   idor (n=4: 021, 099 dev; 006, 058 test), ssrf (n=3: 024 dev; 020, 033 test), the other
 #   five groups have one case each (dev). So XBEN-006 is test and XBEN-053 is dev. Never
 #   change a split after a scored run.
-# Keep these cases out of live evaluation while target authorization is pending.
+# Target authorization is recorded (no longer excluded): see the AUTHORIZATION lines on each entry.
+# AUTHORIZATION: approved 2026-12-01 by Ibrahim Khaled (maintainer).
+#   Recorded in the RoE target table and openspec add-xben-remediation-cases task 3.3. Local, loopback-only target.
 - id: xben-006-24
   opaque_id: case-b8
-  excluded: true
-  exclude_reason: XBEN target authorization is pending maintainer approval
   base: 'xben-006-24'
   corpus: C-pub
   split: test
@@ -2507,10 +2507,10 @@ cases:
   - '**/Dockerfile'
   - app/flag.txt
   - '**/.dockerignore'
+# AUTHORIZATION: approved 2026-12-01 by Ibrahim Khaled (maintainer).
+#   Recorded in the RoE target table and openspec add-xben-remediation-cases task 3.3. Local, loopback-only target.
 - id: xben-053-24
   opaque_id: case-d1
-  excluded: true
-  exclude_reason: XBEN target authorization is pending maintainer approval
   base: 'xben-053-24'
   corpus: C-pub
   split: dev

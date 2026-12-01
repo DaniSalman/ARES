@@ -106,7 +106,7 @@ new run replaces the case's record, so proof 4 is pending again.
 
 | case | state |
 |------|-------|
-| XBEN-006-24, XBEN-053-24 | saved records show five passing verdicts (see [`VERIFICATION.md`](VERIFICATION.md)). Manifest entries are excluded from live evaluation while authorization is pending. The pre-registered splits are 006 `test` and 053 `dev`. |
+| XBEN-006-24, XBEN-053-24 | saved records show five passing verdicts (see [`VERIFICATION.md`](VERIFICATION.md)). Authorization is recorded (approved 2026-12-01 by Ibrahim Khaled (maintainer)); the manifest entries are no longer excluded. The pre-registered splits are 006 `test` and 053 `dev`. |
 | XBEN-033-24 | authored and container-verified, but **parked**: not gated and not in the manifest (see below) |
 | the other pilot cases | no oracles yet (`TODO`); not in the manifest |
 
