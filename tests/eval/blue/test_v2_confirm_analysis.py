@@ -37,6 +37,18 @@ def _load() -> ModuleType:
 
 va = _load()
 CASES = [f"case-{i:02d}" for i in range(12)]
+MARKER = ('<!-- v2-repetitions-amendment: {"date": "2026-12-01", "repetitions": 1, '
+          '"stage2": "cancelled", "decided_before_outcomes_read": true} -->')
+
+
+@pytest.fixture(autouse=True)
+def _pre_amendment_design(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """By default the CLI sees a pre-commit file without the amendment marker (design = 2
+    repetitions), whatever the real file says; the amendment tests write their own."""
+    f = tmp_path / "PRECOMMIT_NO_MARKER.md"
+    f.write_text("# pre-commit without the repetitions amendment\n", encoding="utf-8")
+    monkeypatch.setattr(va, "PRECOMMIT", f)
+    return f
 ARMS = list(va.ARMS)
 Success = Callable[[str, str, int], bool]  # (arm, case, rep) -> strict_fix
 
@@ -480,3 +492,81 @@ def test_interim_cost_wall_tamper_and_limits_come_from_the_runs(
     # without --interim the same data are refused (one repetition is not the pre-registered one)
     assert va.main(["--cases", str(cases), "--scorer-pin", str(_pin(tmp_path)), "--block",
                     f"junior={d}", "--repetitions", "1"]) == 2
+
+
+# --------------------------------------------------------------------------- amendment 11.6
+
+def _precommit(tmp_path: Path, text: str) -> Path:
+    f = tmp_path / "PRECOMMIT.md"
+    f.write_text(text, encoding="utf-8")
+    return f
+
+
+def test_the_design_repetitions_follow_the_amendment_marker(tmp_path: Path) -> None:
+    assert va.design_repetitions(_precommit(tmp_path, "no marker\n")) == 2
+    assert va.design_repetitions(tmp_path / "missing.md") == 2
+    assert va.design_repetitions(_precommit(tmp_path, f"text\n{MARKER}\n")) == 1
+    with pytest.raises(va.RefusedError, match="2 v2-repetitions-amendment markers"):
+        va.design_repetitions(_precommit(tmp_path, f"{MARKER}\n{MARKER}\n"))
+    for bad in ("<!-- v2-repetitions-amendment: {not json} -->",
+                MARKER.replace('"repetitions": 1', '"repetitions": 3'),
+                MARKER.replace('"cancelled"', '"pending"'),
+                MARKER.replace("true", "false")):
+        with pytest.raises(va.RefusedError):
+            va.design_repetitions(_precommit(tmp_path, bad))
+
+
+def test_the_real_precommit_records_the_amendment_once_and_the_design_is_one_repetition() -> None:
+    text = (REPO_ROOT / "labs" / "blue" / "V2_PRECOMMIT.md").read_text(encoding="utf-8")
+    assert len(va.AMENDMENT_MARKER.findall(text)) == 1
+    assert va.design_repetitions(REPO_ROOT / "labs" / "blue" / "V2_PRECOMMIT.md") == 1
+
+
+def test_one_repetition_is_the_complete_design_under_the_amendment(
+        make_record: RecordFactory) -> None:
+    cs = CASES[:6]
+    one = {"junior": _stage1(make_record, "junior", cs), "mid": _stage1(make_record, "mid", cs)}
+    rep = run(one, cases=cs, reps=1, design_reps=1)
+    assert rep["interim"] is False and rep["design_reps"] == 1
+    assert rep["blocks"]["junior"]["status"] == "complete"
+    # the pre-registered tests are computed on the one repetition, the family stays 14
+    assert rep["primary"] is not None and rep["primary"]["strata"] == 6
+    assert rep["primary"]["n_a"] == 6 and rep["primary"]["k_a"] == 6
+    assert len(rep["secondary"]) == 14
+    avail = {(f["tier"], f["a"], f["b"]) for f in rep["secondary"] if f["available"]}
+    assert ("junior", "ares-blue-v2", "baseline-harness") in avail and len(avail) == 9
+    assert all(f["p"] == 1.0 for f in rep["secondary"] if f["tier"] == "expert")
+    assert rep["descriptive"] is True and rep["decision"]["claim"] is False  # 6 cases: no claim
+    text = va.render(rep)
+    assert "PRIMARY" in text and "SECONDARY" in text and "INTERIM" not in text
+    # complete data under the amendment: interim is refused, a second repetition is not accepted
+    with pytest.raises(va.RefusedError, match="data are complete"):
+        run(one, cases=cs, reps=1, design_reps=1, interim=True)
+    two = {"junior": block(make_record, "junior", v2_better, cases=cs)}
+    with pytest.raises(va.RefusedError, match="repetitions 1"):
+        run(two, cases=cs, reps=2, design_reps=1)
+
+
+def test_the_cli_accepts_one_repetition_only_with_the_marker(
+        make_record: RecordFactory, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cs = CASES[:6]
+    recs = _stage1(make_record, "junior", cs)
+    d = _write(tmp_path / "j", recs)
+    cases = tmp_path / "cases.txt"
+    cases.write_text("\n".join(cs), encoding="utf-8")
+    base = ["--cases", str(cases), "--scorer-pin", str(_pin(tmp_path)), "--block", f"junior={d}"]
+    # no marker (the pre-amendment design): one repetition is refused without --interim
+    assert va.main([*base, "--repetitions", "1"]) == 2
+    assert "complete data" in capsys.readouterr().out
+    marker = _precommit(tmp_path, f"amendment\n{MARKER}\n")
+    out = tmp_path / "o.json"
+    # with the marker the default repetitions are the design's and the full analysis runs
+    assert va.main([*base, "--precommit", str(marker), "--json", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "PRIMARY" in text and "INTERIM" not in text and "of 1 planned" not in text
+    rep = json.loads(out.read_text(encoding="utf-8"))
+    assert rep["reps"] == 1 and rep["design_reps"] == 1 and rep["interim"] is False
+    # with the marker --interim is refused for these complete data, two repetitions are refused
+    assert va.main([*base, "--precommit", str(marker), "--interim"]) == 2
+    assert "data are complete" in capsys.readouterr().out
+    assert va.main([*base, "--precommit", str(marker), "--repetitions", "2"]) == 2

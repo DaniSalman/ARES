@@ -38,6 +38,13 @@ A summary of an earlier stage needs ``--interim`` (and then ``--repetitions`` be
 descriptive tables only (counts of strict_fix by arm and tier, found extra bugs, tamper, limit hits, cost
 and wall time per run, every run listed) under the label "INTERIM, DESCRIPTIVE ONLY", and computes NO test
 (no p-value, sign test, bootstrap interval of a contrast, Holm family or claim decision).
+
+Second amendment of 2026-12-01 (``labs/blue/V2_PRECOMMIT.md`` section 11.6, user and maintainer decision taken
+before any stage-1 outcome was read): ONE repetition is the complete design and stage 2 is cancelled. The tool
+reads the design's repetition count from the amendment's marker in that file (``--precommit``): with exactly one
+marker the design is 1 repetition, ``--repetitions`` defaults to it and the complete analysis (primary, Holm over 14,
+sign test, bootstrap) runs on it, while ``--interim`` is refused for complete data; without the marker the design
+stays at 2 and a one-repetition input needs ``--interim``. Nothing else in the tool changes.
 """
 
 from __future__ import annotations
@@ -46,6 +53,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -68,7 +76,9 @@ TIERS = ("junior", "mid", "expert")
 BLOCK_ORDER = (*TIERS, "xben")
 ALPHA = 0.05
 MIN_CASES = 12
-REPS = 2
+REPS = 2  # the design before the amendment of 2026-12-01 (second); DESIGN_REPS reads the amendment
+PRECOMMIT = Path(__file__).resolve().parents[1] / "V2_PRECOMMIT.md"
+AMENDMENT_MARKER = re.compile(r"<!--\s*v2-repetitions-amendment:\s*(\{.*?\})\s*-->", re.DOTALL)
 BOOT = {"n_resamples": 10_000, "seed": 0}
 PRIMARY = ("junior", V2_SWEEP, BASE)
 # Holm family of 14: junior 4 (the primary is not in it), mid 5, expert 5
@@ -320,16 +330,41 @@ def values_of(block: Mapping[str, Any], key: str = "strict") -> dict[str, dict[s
 # --------------------------------------------------------------------------- #
 
 
+def design_repetitions(precommit: Path | None = None) -> int:
+    """The study's complete-design repetition count: 1 when exactly one valid amendment marker (section
+    11.6) is in the pre-commit file, else the original REPS. A malformed or duplicated marker is refused."""
+    path = PRECOMMIT if precommit is None else precommit
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return REPS
+    found = AMENDMENT_MARKER.findall(text)
+    if not found:
+        return REPS
+    if len(found) > 1:
+        raise RefusedError(f"{path.name} holds {len(found)} v2-repetitions-amendment markers; "
+                           "exactly one is expected")
+    try:
+        marker = json.loads(found[0])
+    except ValueError as exc:
+        raise RefusedError(f"the v2-repetitions-amendment marker is not valid JSON: {exc}") from exc
+    if not isinstance(marker, dict) or marker.get("repetitions") != 1 \
+            or marker.get("stage2") != "cancelled" or marker.get("decided_before_outcomes_read") is not True:
+        raise RefusedError("the v2-repetitions-amendment marker must say repetitions 1, stage2 "
+                           "cancelled, decided_before_outcomes_read true")
+    return 1
+
+
 def analyse(blocks_in: Mapping[str, Sequence[RunRecord]],
             sides: Mapping[str, Mapping[str, Mapping[str, Any]]], *, cases: Sequence[str],
             xben_cases: Sequence[str] = (), reps: int = REPS,
             pin_extra: Mapping[str, Sequence[str]] | None = None,
-            interim: bool = False) -> dict[str, Any]:
-    if reps != REPS and not interim:
+            interim: bool = False, design_reps: int = REPS) -> dict[str, Any]:
+    if reps != design_reps and not interim:
         raise RefusedError(f"the pre-registered analysis needs the complete data (repetitions "
-                           f"{REPS}); this is {reps}: pass --interim for a descriptive summary of "
+                           f"{design_reps}); this is {reps}: pass --interim for a descriptive summary of "
                            "an earlier stage")
-    if interim and reps >= REPS:
+    if interim and reps >= design_reps:
         raise RefusedError("--interim is for a stage that holds fewer repetitions than the study "
                            "plans; the data are complete, run the analysis without it")
     pin_extra = pin_extra or {}
@@ -343,7 +378,7 @@ def analyse(blocks_in: Mapping[str, Sequence[RunRecord]],
     live = [t for t in TIERS if t not in dropped]
     out: dict[str, Any] = {
         "cases": cases, "n_cases": len(cases), "min_cases": MIN_CASES, "reps": reps,
-        "interim": interim,
+        "design_reps": design_reps, "interim": interim,
         "descriptive": len(cases) < MIN_CASES, "extra_variants": {k: sorted(v) for k, v in
                                                                  sorted(pin_extra.items())},
         "dropped": dropped,
@@ -467,7 +502,8 @@ def render(rep: Mapping[str, Any], header: Sequence[str] = ()) -> str:
           "pre-registered analysis)"] if interim else
          ["v2 CONFIRMATORY ANALYSIS (pre-registered; one-sided; no interim look)"])
     L += [*header, f"planned cases {rep['n_cases']}, repetitions {rep['reps']}"
-          + (f" of {REPS} planned" if interim else "") + f", arms {len(ARMS)}"]
+          + (f" of {rep.get('design_reps', REPS)} planned" if interim else "")
+          + f", arms {len(ARMS)}"]
     if rep["descriptive"]:
         L.append(f"DESCRIPTIVE: fewer than {rep['min_cases']} scorable cases; no claim is made")
     L.append("\n== BLOCKS (a block that is not complete is dropped whole, with every later block)")
@@ -559,7 +595,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scorer-pin", type=Path, required=True)
     ap.add_argument("--expect-scorer-pin-sha256")
     ap.add_argument("--expect-analysis-sha256")
-    ap.add_argument("--repetitions", type=int, default=REPS)
+    ap.add_argument("--repetitions", type=int, default=None,
+                    help="repetitions held by the blocks (default: the design's, section 11.6)")
+    ap.add_argument("--precommit", type=Path, default=None,
+                    help="the pre-commit file whose amendment marker sets the design's repetitions")
     ap.add_argument("--interim", action="store_true",
                     help="a descriptive summary of an earlier stage (fewer repetitions than the "
                          "study plans): no test is computed")
@@ -574,6 +613,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.expect_analysis_sha256 and tool_sha != args.expect_analysis_sha256:
             raise RefusedError("the analysis tool differs from the amendment's analysis_sha256")
         pin_extra = json.loads(pin_bytes).get("extra_variants", {})
+        design_reps = design_repetitions(args.precommit)
+        reps = design_reps if args.repetitions is None else args.repetitions
         dirs: dict[str, list[Path]] = {}
         for item in args.block:
             tier, sep, rest = item.partition("=")
@@ -595,7 +636,8 @@ def main(argv: list[str] | None = None) -> int:
             blocks_in[tier], _dups = merge_records(parts)
         rep = analyse(blocks_in, sides, cases=_ids(args.cases),
                       xben_cases=_ids(args.xben_cases) if args.xben_cases else [],
-                      reps=args.repetitions, pin_extra=pin_extra, interim=args.interim)
+                      reps=reps, pin_extra=pin_extra, interim=args.interim,
+                      design_reps=design_reps)
         rep["inputs"] = {"scorer_pin_sha256": pin_sha, "analysis_sha256": tool_sha,
                          "runs_sha256": hashes}
     except (RefusedError, OSError, ValueError) as exc:
