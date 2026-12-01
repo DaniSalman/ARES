@@ -244,7 +244,7 @@ finds exactly one block once the pin commit adds it.
 
 <!-- v2-run-pin: {
  "amendment_commit": "7e1f3c7aad52e69a43fc6999b115f8773acc9b7c",
- "run_commit": "7e1f3c7aad52e69a43fc6999b115f8773acc9b7c",
+ "run_commit": "0779685220dced4e371981c6a37ec6d5bda1f698",
  "arms": [
   "baseline-harness",
   "ares-blue",
@@ -301,9 +301,9 @@ finds exactly one block once the pin commit adds it.
  "manifests_sha256": "fbee9c2d7204eccbd3cc533a31c33fa1acfb3cbf323f810652e8c2f61b2f30f9",
  "tier_reports_sha256": "540032388579829f087ef3033618fabf7675bccf92352dd69b65dbfd17fc6ac8",
  "private_addendum_sha256": "5f4889340c0377434fcb5de3fec81e4a17145b84aca5830dd219d4a16eead50e",
- "scorer_pin_sha256": "1937f35ce6067438bdfe1979805be2e1cc97a64dc108e035c64d3e7179e5d7d4",
+ "scorer_pin_sha256": "5bf492e547a7e1284f54693cca2cc3fd695025672f0d3b04ec08bf4c36ac81fa",
  "grader_digest": "b59a5452121577fd030ae36640e7f56a4cc8cf90a8b550eda4da8b5ae18b16ac",
- "scorer_digest": "c343ca2e434142208ca4e80a1b2bbf174965f1fb6a32584c29595281ddd2cc99",
+ "scorer_digest": "bbf307cafb727b22eb1dde953929d4254369b25ae2ea90c69659dc7bd0be6828",
  "analysis_sha256": "9259f31acfe05015e71d17bed96b2d6a0d04bbd32870a6701c5b4d715e1fd0a3"
 } -->
 
@@ -321,3 +321,13 @@ commit in any file besides this one, which a shared branch with other sessions' 
 reduced to "the pin commit descends from the run commit" (the run executes the worktree at the run commit, and the
 preflight requires HEAD to equal `run_commit`); the launcher's hash, so `scorer_digest` and `scorer_pin_sha256`, changed
 with it. Nothing else in the pin changed. No model call or spend had been made.
+
+Second pin correction before any run: the first launch attempt stopped before any model call or spend (zero settled
+USD, no run record; the shard logs hold only the refusal). The evaluator's N8 guard compared a test-split run's budget
+with the dev screen's budget (hash 1fd29ee1) and refused the study's budget (hash 5cd64864, pinned above by sha256).
+Commit 0779685 adds the harness option `--confirmatory-budget` (default unchanged: the dev screen's budget; the study
+names its own pinned budget file; the run's budget must still hash equal to the named file, and any other budget is
+refused) with tests. `run_commit` therefore moves from 7e1f3c7 to 0779685 (a descendant; `amendment_commit` stays
+7e1f3c7: the amendment text is unchanged); the launcher passes the flag, so its hash, `scorer_digest` and
+`scorer_pin_sha256` changed again. No arm, prompt, tool, config, budget, ceiling, scorer, grader, report or analysis
+rule changed; the change is to a harness guard only.
