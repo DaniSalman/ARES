@@ -4,8 +4,8 @@
 > everything ARES does, and its "Scope" section is the canonical source for the
 > structural allowlist enforced in [`src/ares/scope/`](../src/ares/scope/). The
 > authorization block below is restated at the top of **every** agent prompt.
-> Changing scope is a reviewed change (PR + a maintainer sign-off), never an
-> ad-hoc edit.
+> Changing scope is a reviewed change (PR + a maintainer sign-off; any team
+> member is a maintainer), never an ad-hoc edit.
 
 ---
 
@@ -60,8 +60,9 @@ a *local* practice app deliberately simulates one for an SSRF challenge.
 
 ## 5. Engagement window & parties
 
-- **Authorized by:** Dani Salman (project owner), on behalf of the ARES team.
-- **Operators:** Dani Salman, Ibrahim Khaled, Samer Barakat (and ARES agents
+- **Authorized by:** the ARES team: Ibrahim Khaled, Dani Salman, Samer Barakat
+  (equal co-owners and co-maintainers).
+- **Operators:** Ibrahim Khaled, Dani Salman, Samer Barakat (and ARES agents
   acting on their behalf).
 - **Window:** the EECE 503P Fall-2026 semester, for coursework only.
 - **Targets owned/controlled by:** the team (local Docker instances; team
@@ -87,5 +88,5 @@ disagree, the guard wins and the run is flagged.
 ## 7. Changing scope
 
 Adding a target requires: a PR editing this file **and**
-`src/ares/scope/allowlist.py`, a one-line justification, and a maintainer
-approval. No agent may add to the allowlist on its own.
+`src/ares/scope/allowlist.py`, a one-line justification, and a maintainer's
+approval (any team member). No agent may add to the allowlist on its own.

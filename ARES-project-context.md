@@ -11,7 +11,7 @@
 ## 2. Context & constraints
 
 - **Course:** EECE 503P / 798S (Agentic Systems) at AUB. The project is **40% of the course grade**.
-- **Team of 3:** Dani (owner), Ibrahim Khaled, Samer Barakat.
+- **Team of 3:** Ibrahim Khaled, Dani Salman, Samer Barakat (equal co-owners and co-maintainers).
 - **Instructor:** Ammar Mohanna. Known for emphasizing **rigorous agentic evaluation** — judges *trajectory over outcome*, hunts for hidden failure modes, and is **anti-hype / anti-"AI theatre."** He wants **working products that solve a real problem**, not a slide deck. Build decisions and the eval story should be defensible to this bar.
 - **Timeline:** poster/pitch checkpoint → semester-long build → final demo. Prioritize a working demoable loop early over an ambitious architecture that doesn't run.
 - **Why cybersecurity:** underexplored for agents/GenAI, and teams ship code daily with little real QA/security testing — a genuine gap.

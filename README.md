@@ -7,7 +7,7 @@
 > re-verification — a continuous **exploit → patch → re-test** loop.
 
 **Course:** EECE 503P / 798S (Agentic Systems), AUB — 40% of the grade.
-**Team:** Dani Salman (owner), Ibrahim Khaled, Samer Barakat.
+**Team:** Ibrahim Khaled, Dani Salman, Samer Barakat (equal co-owners and co-maintainers).
 **Instructor:** Ammar Mohanna.
 
 ---
