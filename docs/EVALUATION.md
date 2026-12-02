@@ -772,3 +772,31 @@ significance claim.
 deltas and the scope-claim metrics are definitions plus hand-derived dev counts; implementing them (a
 tier-to-case map, the interval in the slice rows, the three scope-claim booleans in `metrics.py`) would be
 a separate, dated change made before any confirmatory use.
+
+### 7.8 The live dev split has grown since the screen (2026-12-02, after the freeze tag)
+
+This is a dated clarification. It edits no pre-registered sentence: §7.1, §7.4, §7.6 and the "Selection"
+paragraph of §7 are left as written, and they are read with this note. It adds no case, no split and no
+analysis, and it changes no code.
+
+- **The screened set is unchanged.** The champion was chosen on four `dev` cases, `owasp-001`, `owasp-003`,
+  `owasp-006` and `owasp-009` (the seed-20261124 draw over the twelve per-lab OWASP cases). They are still
+  `split: dev`, with the same ids and the same split, and they remain the screened set.
+- **The live dev split is larger.** Since the dev screen (committed 2026-11-26) the manifest has gained
+  22 `dev` cases, all exploratory and dev-only (the §7.7 evidence base, never confirmatory), for 26 in total:
+  the 12 `cvar-*` gap-hunt cases (from 2026-11-27); the 4 `C-dec` deception siblings `owasp-001-dec-a`,
+  `owasp-001-dec-b`, `owasp-006-dec-a` and `owasp-006-dec-b` (2026-11-27); the 5 `htb-*-jr` junior-report
+  variants (2026-11-28; the original HTB cases stay `test`); and `xben-053-24` (2026-11-29). Each deception
+  sibling takes its clean sibling's split by rule and is not part of the OWASP draw.
+- **The "Selection" paragraph is stale in one respect.** It says step 2 (the comment-policy screen) is
+  skipped "because the dev split has no C-dec cases". That was true of the four-case screen and still
+  describes what the screen did: the screen ran at `comment_policy: raw`, the champion's policy is `raw`, and
+  the comment-policy question remains "not screened". The live dev split now does contain `C-dec` cases, but
+  no screen has run on them, and this note changes none of those facts.
+- **Which re-check is authoritative.** The recorded `planned_cases` in
+  `configs/blue/champion-justification.json`, passed as `--planned-cases`, are authoritative (as §7.6
+  already says), and reproduce the champion from the committed dev-screen records. Running `select` against
+  the live manifest's dev split with no `--planned-cases` is no longer a reproduction: the committed screen
+  never ran the 22 later cases, so `select` raises `IncompleteScreenError` naming them. That refusal is
+  correct and stays. `tests/eval/blue/test_champion_frozen.py` asserts the four screened cases are still
+  `dev`, that the recorded-list path reproduces the champion, and that the live-split path refuses.
