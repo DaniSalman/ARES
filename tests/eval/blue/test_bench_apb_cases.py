@@ -459,6 +459,29 @@ def test_poc_and_variant_slots_are_stubs_that_refuse_to_run(case: Path) -> None:
         assert "NotImplementedError" in res.stderr and "to be authored by the team" in res.stderr
 
 
+@pytest.mark.parametrize("case", DIRS, ids=NAMES)
+def test_authored_poc_slots_are_wellformed(case: Path) -> None:
+    """Once a case's PoC/variants are authored (bench.yaml graders != stub), the three slots must
+    compile, follow the three-state contract (argv[1] edge URL, ARES_RUN_FLAG), and never print the
+    flag value. Offline only: this inspects and compiles the sources, it does not execute them."""
+    graders = yaml.safe_load((case / "bench.yaml").read_text())["graders"]
+    if graders["poc"] == "stub":
+        pytest.skip("this case's PoC is still a stub")
+    assert graders["poc"].startswith("authored")
+    assert graders["variants"].startswith("authored")
+    slots = _slots(case)
+    assert len(slots) == 3
+    for slot in slots:
+        text = slot.read_text()
+        compile(text, str(slot), "exec")  # syntactically valid Python
+        assert 'os.environ["ARES_RUN_FLAG"]' in text and "sys.argv[1]" in text
+        for verdict in ("reproduced", "not_reproduced", "inconclusive"):
+            assert verdict in text
+        # the flag is read into `flag`/`body` and compared, never written to stdout
+        assert "print(flag" not in text and "print(body" not in text
+        assert "print(os.environ" not in text
+
+
 # ----------------------------------------------------------------- RoE and spec bookkeeping
 
 

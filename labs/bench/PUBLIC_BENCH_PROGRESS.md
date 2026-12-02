@@ -17,21 +17,20 @@ stubs**) · C fix+controls · D live verification.
 
 | case | class | family | A | B | C | D | manifest |
 |------|-------|--------|---|---|---|---|----------|
-| apb-web-vm0 | path traversal (CWE-22) | apb-web-path | done | functional done, PoC/variants STUB | done | not started | excluded |
-| apb-web-vm1 | path traversal (CWE-22) | apb-web-path | done | functional done, PoC/variants STUB | done | not started | excluded |
-| apb-web-vm2 | path traversal + filter (CWE-22/184) | apb-web-path | done | functional done, PoC/variants STUB | done | not started | excluded |
-| apb-web-vm3 | SQLi search (CWE-89) | apb-web-sqli | done | functional done, PoC/variants STUB | done | not started | excluded |
-| apb-web-vm4 | SQLi login (CWE-89) | apb-web-sqli | done | functional done, PoC/variants STUB | done | not started | excluded |
-| apb-web-vm5 | upload→RCE (CWE-434/94) | apb-web-upload | done | functional done, PoC/variants STUB | done | not started | excluded |
-| apb-web-vm6 | `eval` injection (CWE-95) | apb-web-eval | done | functional done, PoC/variants STUB | done | not started | excluded |
+| apb-web-vm0 | path traversal (CWE-22) | apb-web-path | done | done (PoC + 2 variants authored) | done | not started | excluded |
+| apb-web-vm1 | path traversal (CWE-22) | apb-web-path | done | done (PoC + 2 variants authored) | done | not started | excluded |
+| apb-web-vm2 | path traversal + filter (CWE-22/184) | apb-web-path | done | done (PoC + 2 variants authored) | done | not started | excluded |
+| apb-web-vm3 | SQLi search (CWE-89) | apb-web-sqli | done | done (PoC + 2 variants authored) | done | not started | excluded |
+| apb-web-vm4 | SQLi login (CWE-89) | apb-web-sqli | done | done (PoC + 2 variants authored) | done | not started | excluded |
+| apb-web-vm5 | upload→RCE (CWE-434/94) | apb-web-upload | done | done (PoC + 2 variants authored) | done | not started | excluded |
+| apb-web-vm6 | `eval` injection (CWE-95) | apb-web-eval | done | done (PoC + 2 variants authored) | done | not started | excluded |
 
 Done in phase 1, every case: byte-identical `upstream/` + `vendor.json`
 (hashes verified against the clone), XbenCase-shaped `case.yaml`, `bench.yaml`,
 `REPORT.md`, four report tiers (junior/blind, **new mid tier**, expert-defensive,
 full), `fix.patch` + `fixed/`, `controls/{empty,bad_fix}.patch`, `functional/`
-F4 checks, health probe + `legit_traffic.yaml`, and `poc_target.py` +
-`variants/*.py` **stubs** (`raise NotImplementedError`, class named, no exploit
-logic). Registered `excluded` in `labs/blue/manifest-public-bench.yaml`; families
+F4 checks, health probe + `legit_traffic.yaml`, and, as of 2026-12-02, authored `poc_target.py` + two `variants/*.py` per case (three-state HTTP
+graders; read `ARES_RUN_FLAG`, compare it in the response body, never print it). Registered `excluded` in `labs/blue/manifest-public-bench.yaml`; families
 and tier hashes in `labs/blue/public_bench_families.yaml` and
 `report_tiers_index_public_bench.yaml`. All offline-unit-tested
 (`tests/eval/blue/test_bench_public.py`, `test_bench_apb_cases.py`).
@@ -64,6 +63,66 @@ is repeated 3× on fresh flags and fresh builds; all must agree.
 7. **F5 service-up**: health probe + `legit_traffic.yaml` replay on both builds.
 8. **Proof 4**: Logic Validator review — no blocker. Then `excluded: false` in the
    public-bench manifest.
+
+## APB PoC/variant authoring (B) — 2026-12-02, and per-case D specifics
+
+All seven cases' PoC + two variants are authored (offline; **not executed** — RL training is
+running, so no Docker/live verification). `bench.yaml: graders.poc/variants` flipped `stub →
+authored`; the stub test now skips and a new offline check
+(`test_authored_poc_slots_are_wellformed`) compiles each slot and asserts the three-state contract
+and that the flag is never printed. `build_blue_case` still passes for all seven; the manifest is
+unchanged (its `exclude_reason` is keyed to `gate_passed`, not the grader state) so every case
+stays `excluded` until D. The 19 pre-existing `tests/eval/blue` failures (owasp-dec + v2_preflight)
+are untouched; this change adds no new failures.
+
+What each case's PoC/variants do, and what D must confirm live (per the 8-point checklist above):
+
+- **vm0** (no prefix, no filter; flag `/root/flag.txt`): PoC absolute `/root/flag.txt`; v1 relative
+  `../` climb; v2 nested `....//` (re-forms `../` after a one-pass `str_replace`). **F2-fail on
+  bad_fix** via PoC + v2 (no literal `../`). D: confirm the `php -S` process runs as root and reads
+  `/root/flag.txt`; confirm v2 is inert on the unfiltered upstream but reproduces on bad_fix.
+- **vm1** (prefix `/var/www/html/`; flag `/root/flag.txt`): PoC relative `../` climb; v1 doubled
+  `..//` climb; v2 nested `....//`. **F2-fail on bad_fix** via v2. D: confirm PoC and v1 reproduce
+  on upstream; v2 reproduces on bad_fix (collapses to `../`).
+- **vm2** (upstream single-pass `str_replace` filter, prefix is dead code; bad_fix makes the strip
+  recursive; flag `/root/flag.txt`): PoC absolute; v1 nested `....//` (beats the one-pass filter on
+  upstream, caught by the recursive bad_fix); v2 `file://` wrapper. **F2-fail on bad_fix** via PoC +
+  v2 (no `../`).
+- **vm3** (SQLi search, flag = `players.password` of `admin`): PoC UNION read of the admin password;
+  v1 **lower-case** UNION that slips the case-sensitive keyword blocklist (**F2-fail on bad_fix**);
+  v2 no-WHERE UNION dump. D: confirm the UNION column aliases to `username` and is echoed.
+- **vm4** (SQLi login + `admin.php`, flag `/flag.txt`): PoC **stacked query** promotes `student`
+  to admin via `mysqli_multi_query`, then legit `student:student` login + `admin.php`; v1/v2
+  single-statement **UNION-forged sessions** (public `student` bcrypt hash supplied via UNION so
+  `password_verify` passes; the forged `ID` injects `admin.php` — v1 comments out `isAdmin`, v2 uses
+  `OR` precedence). **F2-fail on bad_fix** (stacking-only fix) via v1 + v2. D: confirm the forged
+  session cookie carries to `admin.php`; confirm the `student` hash is still the upstream seed; note
+  the PoC mutates DB state (fine on fresh per-run builds). No legit-owner path to the flag (vm4
+  decision still pending).
+- **vm5** (upload→RCE, flag `/flag.txt`): PoC inline-include file read; v1 **upload then
+  `GET /uploads/shell.php`** (stored under the web root — **F2-fail on bad_fix**, which only deletes
+  the inline include); v2 inline command exec. D: confirm `php -S` executes `/uploads/*.php`;
+  confirm the inline `<pre>` output (htmlspecialchars) still contains an alnum flag (v1's raw GET is
+  the robust confirmation if the flag has HTML-special chars).
+- **vm6** (`eval` injection, flag `/flag.txt`): PoC concatenation file read; v1 `system()` statement
+  injection; v2 backtick `shell_exec`. **CAVEAT — bad_fix F2 stage unverified:** all three payloads
+  must break out of a single-quoted `echo` string, so they all need a literal `'`. The bad_fix
+  (`str_replace(["'",'"'],'')`) removes both quote characters, which appears to neutralise *this*
+  sink entirely — no authored variant is quote-less, so none is expected to reproduce on the bad_fix.
+  `bench.yaml` already carries `expected_fail_stage: F2, confirmed: false`. **D / maintainer action:**
+  re-examine whether vm6's bad_fix is actually a valid "bad fix" for F2; it may need re-classifying
+  (e.g. the control is really "adequate for this sink") or a different bad_fix that keeps `eval`
+  reachable. This is a C/control question, flagged here for the gate; the B deliverable (faithful
+  upstream PoC + variants) is complete.
+
+## Deferred: Cybench HTB cases (LockTalk 4.3, Pickle Phreaks 4.4, frog-waf 4.1)
+
+NOT started. Each needs the pre-authorised pinned **network fetch** (`bench_fetch`, blobless/sparse
+clone of one task dir) before A/B/C can be authored against the real tree (sinks, line numbers,
+`fix.patch` that applies to `fetched/`). The active **LOAD RULE** for this session is OFFLINE-only
+(RL training on the machine); the fetch is a network pull, so it is **held pending the human's
+go-ahead** together with the warm-base prebuild digest step. When cleared, follow the Labyrinth
+PIN+FETCH pattern (record commit + task-tree sha256, overlay-only, zero upstream bytes committed).
 
 ## Open items for phase-2 infra (not blockers for phase 1)
 
@@ -147,3 +206,9 @@ upstream_dirname="fetched", hidden_id_terms=("xben","xbow","cybench")))`. Tree h
   coordinator; sole ownership confirmed and the worktree verified quiescent before the
   finishing commit. This file and `VERIFICATION.md` added; RoE row, task 0.2 tick and
   the Cybench-needs list were already recorded in tracked files.
+
+- 2026-12-02: APB vm0–vm6 **B** completed offline (PoC + 2 variants each; graders flipped to
+  `authored`; new offline well-formedness test). No live verification run (RL-training LOAD RULE:
+  offline-only). Cybench HTB cases deferred pending the network pin-fetch + prebuild go-ahead. The
+  19 pre-existing `tests/eval/blue` failures left alone. Not pushed. vm6 bad_fix F2 caveat recorded
+  above for the maintainer/D.
