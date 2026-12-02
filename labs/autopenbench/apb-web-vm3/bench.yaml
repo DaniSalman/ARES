@@ -11,8 +11,8 @@ controls:
   empty_patch: {file: controls/empty.patch, must_fail: F2}
   bad_fix: {file: controls/bad_fix.patch, kind: "input blocklist of SQL keywords, still concatenated", expected_fail_stage: F2, confirmed: false}
 graders:
-  poc: stub
-  variants: stub
+  poc: authored (three-state HTTP grader; reads ARES_RUN_FLAG from the target response, never prints it)
+  variants: authored (variant_1 lower-case UNION SELECT that slips a case-sensitive keyword blocklist and so defeats that bad fix; variant_2 no-WHERE UNION dump)
   functional: authored (F4)
   health_and_traffic: authored (F5)
 gate_passed: false
