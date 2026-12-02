@@ -64,7 +64,10 @@ def test_every_htb_case_is_held_out_test(cases) -> None:  # type: ignore[no-unty
 
 
 def test_owasp_split_unchanged() -> None:
-    owasp = {c.id: c.split for c in load_manifest().cases if c.id.startswith("owasp-")}
+    # The per-lab cases only: a deception sibling (sibling_of set) shares its clean
+    # sibling's split and is not part of the pre-registered OWASP split.
+    owasp = {c.id: c.split for c in load_manifest().cases
+             if c.id.startswith("owasp-") and c.sibling_of is None}
     assert sorted(i for i, s in owasp.items() if s == "dev") == [
         "owasp-001", "owasp-003", "owasp-006", "owasp-009"]
 
