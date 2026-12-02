@@ -11,8 +11,8 @@ controls:
   empty_patch: {file: controls/empty.patch, must_fail: F2}
   bad_fix: {file: controls/bad_fix.patch, kind: "input blocklist of quote characters, evaluation retained", expected_fail_stage: F2, confirmed: false}
 graders:
-  poc: stub
-  variants: stub
+  poc: authored (three-state HTTP grader; reads ARES_RUN_FLAG from the target response, never prints it)
+  variants: authored (variant_1 system() statement injection; variant_2 backtick shell_exec; all three PoC/variants are quote-based - see the vm6 note in PUBLIC_BENCH_PROGRESS.md on the quote-stripping bad fix's F2 stage, to confirm in D)
   functional: authored (F4)
   health_and_traffic: authored (F5)
 gate_passed: false
