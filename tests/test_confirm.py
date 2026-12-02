@@ -1,7 +1,6 @@
 """Tests for the cross-identity confirmer and the verdict wiring."""
 
 import httpx
-import pytest
 
 from ares.findings import (
     CrossIdentityAssertion,
@@ -12,7 +11,7 @@ from ares.findings import (
     Verdict,
     VulnClass,
 )
-from ares.red.confirm import confirm, replay
+from ares.red.confirm import Probe, confirm, replay
 from ares.red.engine import Target
 
 TARGET = Target(base_url="http://127.0.0.1:4001", host="127.0.0.1")
@@ -89,12 +88,9 @@ def test_unresolved_response_selector_stays_unconfirmed() -> None:
     assert confirm(finding, TARGET, http_get=fake_get) is Verdict.NEEDS_VALIDATION
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The confirmer currently discards the anonymous response status.",
-)
 def test_unavailable_anonymous_control_does_not_confirm(monkeypatch) -> None:
+    # ADR-0019: a temporarily unavailable control (503) must NOT be read as proof of denial.
+    # This was the recorded false-positive defect; the confirmer now carries response status.
     def fake_get(url, *, headers, timeout):
         if not headers:
             return httpx.Response(503, json={"error": "temporarily unavailable"})
@@ -103,6 +99,42 @@ def test_unavailable_anonymous_control_does_not_confirm(monkeypatch) -> None:
     monkeypatch.setattr(httpx, "get", fake_get)
 
     assert confirm(_finding(), TARGET) is Verdict.NEEDS_VALIDATION
+
+
+def test_inconclusive_control_via_seam_does_not_confirm() -> None:
+    # Same defect exercised through the http_get seam: the anon control is a 5xx => inconclusive.
+    doc = {"id": 2, "body": "CONFIDENTIAL"}
+
+    def fake_get(_path, identity):
+        if identity is None:
+            return Probe(body={"error": "unavailable"}, status=503)
+        return Probe(body={"document": doc}, status=200)
+
+    assert replay(_poc(), TARGET, http_get=fake_get) is False
+    assert confirm(_finding(), TARGET, http_get=fake_get) is Verdict.NEEDS_VALIDATION
+
+
+def test_genuine_denial_by_status_confirms() -> None:
+    # A real IDOR: both authenticated identities read the victim's object; the anonymous control
+    # is a conclusive 401 denial (not public, not inconclusive) => confirmed.
+    doc = {"id": 2, "body": "CONFIDENTIAL"}
+
+    def fake_get(_path, identity):
+        if identity is None:
+            return Probe(body={"error": "forbidden"}, status=401)
+        return Probe(body={"document": doc}, status=200)
+
+    assert replay(_poc(), TARGET, http_get=fake_get) is True
+    assert confirm(_finding(), TARGET, http_get=fake_get) is Verdict.CONFIRMED
+
+
+def test_failed_exploit_request_does_not_confirm() -> None:
+    # If the exploit request itself does not succeed (5xx), there is no observed leak to confirm.
+    def fake_get(_path, identity):
+        return Probe(body=None, status=500)
+
+    assert replay(_poc(), TARGET, http_get=fake_get) is False
+    assert confirm(_finding(), TARGET, http_get=fake_get) is Verdict.NEEDS_VALIDATION
 
 
 def test_scoped_access_does_not_confirm() -> None:

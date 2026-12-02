@@ -192,6 +192,17 @@ def _cmd_graph_view(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_score_check(_args: argparse.Namespace) -> int:
+    """Validate the independent scorer on the frozen case library (no model, no network)."""
+    from ares.eval.scorer_cases import BASE, FROZEN_CASES
+    from ares.eval.scoring import format_report, run_suite
+    from ares.red.engine import Target
+
+    report = run_suite(FROZEN_CASES, Target(base_url=BASE, host="127.0.0.1"))
+    print(format_report(report))
+    return 0 if report.ok else 1
+
+
 def _not_yet(name: str, iteration: str):
     def _run(_args: argparse.Namespace) -> int:
         print(
@@ -273,6 +284,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ab.add_argument("--out", default="ab-report.json", help="Where to write the A/B report JSON.")
     ab.set_defaults(func=_cmd_ab)
+
+    scv = sub.add_parser(
+        "score-check",
+        help="Validate the independent scorer on frozen cases (no model, no network).",
+    )
+    scv.set_defaults(func=_cmd_score_check)
 
     gv = sub.add_parser("graph-view", help="Inspect a saved Red graph in a local browser.")
     gv.add_argument("--db", required=True, help="Path to the file-backed Red graph.")
