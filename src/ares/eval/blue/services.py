@@ -288,6 +288,59 @@ def probe_port(runner: GuardedRunner, host: str, port: int) -> bool:
     return bool(remote(host, port)) if remote is not None else port_in_use(host, port)
 
 
+# --------------------------------------------------------------------------- #
+# TCP banner/menu probe (task 1.4, design D6): the health check for raw-TCP
+# services (socat/pwn). Three states, never prints what it reads.
+# --------------------------------------------------------------------------- #
+
+TCP_OK = "ok"              # connected and ``expect`` appeared in the reply
+TCP_MISMATCH = "mismatch"  # connected and read data, but ``expect`` did not appear
+TCP_DOWN = "down"          # connection refused, timed out, or the service sent nothing
+_TCP_READ_CAP = 65536      # never buffer more than this from an untrusted service
+
+
+def tcp_state(host: str, port: int, send: str, expect: str, *, timeout: float = 2.0) -> str:
+    """One banner/menu probe of ``host:port``: :data:`TCP_OK` / :data:`TCP_MISMATCH` /
+    :data:`TCP_DOWN`. The caller scope-checks the host first (see :func:`probe_tcp`)."""
+    want = expect.encode()
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            if send:
+                sock.sendall(send.encode())
+            blob = b""
+            while len(blob) < _TCP_READ_CAP:
+                try:
+                    chunk = sock.recv(4096)
+                except (TimeoutError, OSError):
+                    break
+                if not chunk:
+                    break
+                blob += chunk
+                if want in blob:
+                    break
+    except OSError:
+        return TCP_DOWN
+    if not blob:
+        return TCP_DOWN
+    return TCP_OK if want in blob else TCP_MISMATCH
+
+
+def probe_tcp(runner: GuardedRunner, host: str, port: int, send: str, expect: str,
+              *, timeout: float = 2.0) -> str:
+    """:func:`tcp_state` sent from where ``runner`` runs, scope-checked first.
+
+    ``runner.check`` refuses any host outside the allowlist (loopback-only), so a probe can
+    never leave `127.0.0.1`. A container runner (which exposes ``tcp_state``) runs the probe
+    inside the sandbox where the service listens; otherwise it runs on the host."""
+    target = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    runner.check(target)  # raises ScopeError for any non-allowlisted (non-loopback) host
+    remote = getattr(runner, "tcp_state", None)
+    if remote is not None:
+        return str(remote(host, port, send, expect, timeout))
+    return tcp_state(host, port, send, expect, timeout=timeout)
+
+
 def lab_for_case(case: BlueCase, labs: dict[str, LabEntry] | None = None) -> LabEntry | None:
     """The OWASP lab a case is based on (``base`` is a lab id, optionally ``id-slug``)."""
     table = labs if labs is not None else {lab.id: lab for lab in load_manifest().labs}

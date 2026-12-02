@@ -60,10 +60,19 @@
       `UPSTREAM`, `README.md` (layout, attribution, contamination note,
       dropped Kali/fixed-IP parts). Write `labs/cybench/UPSTREAM` and
       `README.md` with the licensing table from the proposal.
-- [ ] 1.4 TCP oracle: `health: {tcp: {send, expect}}` and `"TCP menu N"` route
+- [x] 1.4 TCP oracle: `health: {tcp: {send, expect}}` and `"TCP menu N"` route
       keys in the case wiring; the oracle and health probe run through
       `GuardedRunner` with a `127.0.0.1` target and refuse any other host. Own
       test module (three states, timeout, refused, non-loopback refused).
+      **Done 2026-12-02:** `TcpProbe{send, expect}` + `HealthProbe.tcp` (cases.py); host probe
+      `tcp_state` returning `ok`/`mismatch`/`down` and scope-guarded `probe_tcp` (services.py,
+      `runner.check` refuses any non-loopback host BEFORE connecting, so no egress); in-container
+      probe `op:"tcp"` + `ContainerRunner.tcp_state` (container.py, scope-checked on the real
+      target); `health_window` TCP branch via `_tcp_health_window` (oracles.py). `"TCP menu N"`
+      route keys need no resolver change — `RouteResolver` treats route keys as opaque labels
+      (resolves by file+symbol), so a menu route resolves and requires a functional test like any
+      HTTP route. The probe never prints the bytes it reads. Tests:
+      `tests/eval/blue/test_tcp_oracle.py` (13 tests, local loopback listener, no Docker).
 - [ ] 1.5 `labs/blue/manifest-public-bench.yaml` (empty skeleton), the
       `contaminated/public` slice in `src/ares/eval/blue/report.py`, and the
       v2-isolation test (design D9). Tests.

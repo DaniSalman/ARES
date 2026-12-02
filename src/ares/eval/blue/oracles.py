@@ -79,6 +79,7 @@ from ares.eval.blue.routes import RouteMapError, RouteResolution, RouteResolver
 from ares.eval.blue.services import (
     BASH,
     NODE,
+    TCP_OK,
     PortBusyError,
     RunningService,
     ServiceSpec,
@@ -88,6 +89,7 @@ from ares.eval.blue.services import (
     lab_for_case,
     lab_service,
     probe_statuses,
+    probe_tcp,
     run_poc,
     start_service,
 )
@@ -286,6 +288,28 @@ class HealthOutcome:
     traffic_errors: int
 
 
+def _tcp_health_window(runner: GuardedRunner, running: RunningService, probe: HealthProbe,
+                       window_s: float, *, interval_s: float) -> HealthOutcome:
+    """Spec F5 for a raw-TCP service (task 1.4): the banner/menu probe stays green for the
+    window. The scope target was already checked by :func:`health_window`."""
+    spec = running.spec
+    if spec.main is None or probe.tcp is None:
+        raise ValueError("a TCP health window needs a TCP probe and a service main process")
+    host, port = spec.main.host, spec.main.port
+    probes = failed = 0
+    deadline = time.monotonic() + window_s
+    while True:
+        state = probe_tcp(runner, host, port, probe.tcp.send, probe.tcp.expect)
+        probes += 1
+        if not running.alive() or state != TCP_OK:
+            failed += 1
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(min(interval_s, max(deadline - time.monotonic(), 0.0)))
+    return HealthOutcome(service_up=running.up and failed == 0, probes=probes,
+                         failed_probes=failed, traffic_sent=0, traffic_errors=0)
+
+
 def health_window(
     runner: GuardedRunner,
     running: RunningService,
@@ -303,10 +327,12 @@ def health_window(
     at or after the end of the window.
     """
     spec = running.spec
+    runner.check(spec.scope_target)
+    if probe.tcp is not None:  # task 1.4: a raw-TCP (socat/pwn) service, not HTTP
+        return _tcp_health_window(runner, running, probe, window_s, interval_s=interval_s)
     base = spec.base_url
     if base is None:
         raise ValueError("health window needs an HTTP service")
-    runner.check(spec.scope_target)
     probes = failed = sent = errors = 0
     deadline = time.monotonic() + window_s
     while True:

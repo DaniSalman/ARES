@@ -80,9 +80,22 @@ class GroundTruth(_M):
     reference_fix: str  # path to the reference-fix tree or patch (repo-relative)
 
 
+class TcpProbe(_M):
+    """A banner/menu health check for a raw-TCP service (task 1.4, design D6).
+
+    ``send`` is written to the socket (it may be empty, to only read a banner); the probe is
+    healthy when ``expect`` appears in what the service sends back. ``send``/``expect`` are
+    plain text (``\\n`` etc. come through YAML); the probe never prints the bytes it reads.
+    """
+
+    send: str = ""
+    expect: str = Field(min_length=1)
+
+
 class HealthProbe(_M):
     path: str = "/"
     expect_status: int = 200
+    tcp: TcpProbe | None = None  # set => a TCP banner/menu probe instead of HTTP path/status
 
 
 class Oracles(_M):

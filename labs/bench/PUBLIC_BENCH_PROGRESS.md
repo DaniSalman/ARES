@@ -90,7 +90,22 @@ confirmatory run finished 2026-12-02.
 |------------|-------|
 | 1.1 CaseSource generalization | DONE 2026-12-02 (`test_case_source.py`; XBEN+APB green) |
 | 1.2 bench_fetch (pinned clone) | DONE 2026-12-02 (`test_bench_fetch.py`, 16 tests, local fixture repo) |
-| 1.4 TCP oracle + health probe | not started |
+| 1.4 TCP oracle + health probe | DONE 2026-12-02 (`test_tcp_oracle.py`, 13 tests, loopback listener) |
+
+Infra Phase I (1.1, 1.2, 1.4) COMPLETE 2026-12-02. Next: the HTB cases (Labyrinth Linguist,
+LockTalk, Were Pickle Phreaks Revenge), tasks A->B->C offline, then D (live, gated behind the
+warm-base prebuild digest approval — PAUSE and send the digest list before any large pull).
+
+Pre-existing branch breakage (NOT from this change, present on commit 6b5af13; verified by a
+clean-tree run): 19 failing tests under `tests/eval/blue` — the `owasp-*-dec-*` deception cases
+(`test_corpus.py`, `test_cases.py` stratum draw, `test_htb_cases.py::test_owasp_split_unchanged`)
+and two `test_v2_preflight.py` git-query tests. Phase-I infra introduced zero new failures.
+
+1.4 note: `TcpProbe{send, expect}` + `HealthProbe.tcp`; host `tcp_state` (`ok`/`mismatch`/`down`)
+and scope-guarded `probe_tcp` (refuses non-loopback before connecting); container `op:"tcp"` +
+`ContainerRunner.tcp_state`; `health_window` TCP branch. `"TCP menu N"` route keys work unchanged
+(the resolver treats keys as opaque labels, resolving by file+symbol). Needed by Were Pickle
+Phreaks Revenge (case 4.4). The probe never prints the bytes it reads.
 
 1.1 note: `CaseSource` in `src/ares/eval/blue/xben_case.py` carries the only corpus-specific
 knobs (`corpus`, `upstream_dirname`, `hidden_id_terms`). Default = the vendored XBEN/APB

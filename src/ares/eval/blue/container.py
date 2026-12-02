@@ -239,6 +239,28 @@ if d["op"] == "port":
         out = True
     except OSError:
         out = False
+elif d["op"] == "tcp":
+    want = d["expect"].encode()
+    blob = b""
+    try:
+        s = socket.create_connection((d["host"], d["port"]), timeout=d["timeout"])
+        s.settimeout(d["timeout"])
+        if d["send"]:
+            s.sendall(d["send"].encode())
+        while len(blob) < 65536:
+            try:
+                chunk = s.recv(4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            blob += chunk
+            if want in blob:
+                break
+        s.close()
+    except OSError:
+        blob = b""
+    out = "down" if not blob else ("ok" if want in blob else "mismatch")
 else:
     out = []
     for r in d["reqs"]:
@@ -397,6 +419,16 @@ class ContainerRunner(GuardedRunner):
         out = self._probe({"op": "port", "host": host, "port": port, "timeout": timeout},
                           target, timeout)
         return out is True
+
+    def tcp_state(self, host: str, port: int, send: str, expect: str,
+                  timeout: float = 2.0) -> str:
+        """A TCP banner/menu probe from inside the container (task 1.4): ``ok``/``mismatch``/
+        ``down``. Scope-checked here, on the real target, before anything runs."""
+        target = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+        self.check(target)
+        out = self._probe({"op": "tcp", "host": host, "port": port, "send": send,
+                           "expect": expect, "timeout": timeout}, target, timeout)
+        return out if out in ("ok", "mismatch", "down") else "down"
 
 
 class DockerSandboxBackend(SandboxBackend):
