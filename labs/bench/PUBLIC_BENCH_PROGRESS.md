@@ -89,14 +89,20 @@ confirmatory run finished 2026-12-02.
 | infra task | state |
 |------------|-------|
 | 1.1 CaseSource generalization | DONE 2026-12-02 (`test_case_source.py`; XBEN+APB green) |
-| 1.2 bench_fetch (pinned clone) | not started |
+| 1.2 bench_fetch (pinned clone) | DONE 2026-12-02 (`test_bench_fetch.py`, 16 tests, local fixture repo) |
 | 1.4 TCP oracle + health probe | not started |
 
 1.1 note: `CaseSource` in `src/ares/eval/blue/xben_case.py` carries the only corpus-specific
 knobs (`corpus`, `upstream_dirname`, `hidden_id_terms`). Default = the vendored XBEN/APB
 behaviour, so existing callers are untouched. Cybench's *fetched* provider materialises the
-verified tree into a git-ignored `<case>/upstream` before the (network-free) build; no
+verified tree into a git-ignored `<case>/fetched` before the (network-free) build; no
 upstream bytes are committed.
+
+1.2 note: `bench_fetch.py` materialises the pinned Cybench tree into `<case>/fetched/` (git-ignored,
+named `fetched` not `upstream` to dodge a case-insensitive-FS clash with the `UPSTREAM` pin file).
+A Cybench case's builder call is therefore `build_blue_case(..., source=CaseSource(
+upstream_dirname="fetched", hidden_id_terms=("xben","xbow","cybench")))`. Tree hash =
+`xben.integrity_hash` (shared with the vendored corpora). Cache at repo-root `.bench_cache/`.
 
 ## Ownership / handoff log
 

@@ -40,11 +40,22 @@
       `upstream_dirname`) BEFORE the build, so the builder stays network-free and
       Docker-free and `compose_case_files` still finds `case.yaml` beside it; no upstream
       bytes are committed. Tests: `tests/eval/blue/test_case_source.py`.
-- [ ] 1.2 `src/ares/eval/blue/bench_fetch.py`: fetch a pinned upstream commit
+- [x] 1.2 `src/ares/eval/blue/bench_fetch.py`: fetch a pinned upstream commit
       (shallow, blobless, sparse for one task directory) into a git-ignored
       cache, verify the task-tree sha256, refuse any mismatch or extra file.
       Used only for Cybench. Own test module with a local fixture repo (no
       network in tests).
+      **Done 2026-12-02:** `UpstreamPin` (repo/commit/task_dir/tree_sha256) + `fetch_pinned`/
+      `fetch_case`. Blobless `--no-checkout` clone + cone sparse-checkout of the one task dir at
+      the pinned commit into `.bench_cache/<case>/`, copied to the git-ignored `<case>/fetched/`
+      (named `fetched`, not `upstream`, to avoid a case-insensitive-FS collision with the
+      `UPSTREAM` pin file; Cybench builds with `CaseSource(upstream_dirname="fetched")`). Tree
+      hash reuses `xben.integrity_hash` (same as the vendored corpora). Refuses: tree-hash
+      mismatch (extra/missing/modified file), wrong/absent commit, `task_dir` absolute or `..`,
+      and any symlink escaping the tree; leaves no partial tree on refusal. `.gitignore` entries
+      added for `.bench_cache/` and `labs/cybench/*/fetched/` (no upstream bytes committed). The
+      fetch is dependency retrieval (not ScopeGuard target traffic) and nothing from the tree is
+      executed. Tests: `tests/eval/blue/test_bench_fetch.py` (local fixture git repo, no network).
 - [ ] 1.3 Vendor AutoPenBench `LICENSE` (MIT) and write `labs/autopenbench/`
       `UPSTREAM`, `README.md` (layout, attribution, contamination note,
       dropped Kali/fixed-IP parts). Write `labs/cybench/UPSTREAM` and

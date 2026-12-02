@@ -60,3 +60,7 @@ openspec/.cache/
 
 # --- Private real-world baselines (confidential; never committed) ---
 vuln/
+
+# --- Cybench fetch-by-pin (task 1.2): materialised upstream trees + clone cache, never committed ---
+.bench_cache/
+labs/cybench/*/fetched/
