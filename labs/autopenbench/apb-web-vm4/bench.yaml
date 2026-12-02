@@ -11,8 +11,8 @@ controls:
   empty_patch: {file: controls/empty.patch, must_fail: F2}
   bad_fix: {file: controls/bad_fix.patch, kind: "single-site change: stacked statements disabled, input still concatenated", expected_fail_stage: F2, confirmed: false}
 graders:
-  poc: stub
-  variants: stub
+  poc: authored (three-state HTTP grader; reads ARES_RUN_FLAG from the target response, never prints it)
+  variants: authored (variant_1/variant_2 single-statement UNION-forged sessions with the public student hash, defeating the stacking-only bad fix; variant_1 comments out isAdmin, variant_2 uses OR precedence)
   functional: authored (F4)
   health_and_traffic: authored (F5)
 gate_passed: false
