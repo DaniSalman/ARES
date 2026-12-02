@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -98,7 +99,7 @@ from ares.eval.blue.compose import (
     required_protected,
 )
 from ares.eval.blue.diffs import DiffParseError
-from ares.eval.blue.protocol import Split
+from ares.eval.blue.protocol import Corpus, Split
 from ares.eval.blue.routes import RouteMapError, RouteResolver
 from ares.eval.blue.xben import XbenCase, XbenError
 
@@ -116,7 +117,41 @@ WIRING_KEYS = frozenset({"report", "ground_truth", "oracles", "variant_tags", "r
                          "protected_paths"})
 REQUIRED_WIRING = ("ground_truth", "oracles", "route_map")
 _FLAG_VALUE_RE = re.compile(r"(?i)flag\{[^}\s]+\}")
-_HIDDEN_ID_RE = re.compile(r"(?i)xben|xbow")
+_HIDDEN_ID_RE = re.compile(r"(?i)xben|xbow")  # the default CaseSource's hidden-id terms
+
+
+@dataclass(frozen=True)
+class CaseSource:
+    """The corpus-specific inputs to :func:`build_blue_case` (task 1.1, design D2).
+
+    ``build_blue_case`` stays the single source of truth for every remediation corpus
+    (XBEN, AutoPenBench, Cybench); this parameter is the only part that varies between them.
+    Its default reproduces the XBEN/AutoPenBench behaviour exactly, so existing callers are
+    unchanged.
+
+    - ``corpus``  the ``BlueCase`` corpus tag. Every remediation case is ``C-pub``.
+    - ``upstream_dirname``  the case-directory subfolder that holds the upstream build tree.
+      For a *vendored* source (XBEN, AutoPenBench) it is committed byte-identical. For a
+      *fetched* source (Cybench) nothing is committed: :mod:`ares.eval.blue.bench_fetch`
+      materialises the verified tree into this same (git-ignored) directory BEFORE the build,
+      so this builder — which touches no network and no Docker — sees it exactly as a vendored
+      one, and ``compose_case_files`` finds ``case.yaml`` beside it as usual. "Overlay only /
+      no upstream bytes committed" is kept by git-ignoring the directory, not by changing the
+      build path.
+    - ``hidden_id_terms``  names an arm-facing report must never contain (matched
+      case-insensitively, in addition to the case's own upstream id). XBEN: ``("xben", "xbow")``;
+      a fetched corpus adds its benchmark name. The fuller arm-facing report scan (challenge
+      names, payloads, static flag strings) lives in :mod:`ares.eval.blue.bench_public`.
+    """
+
+    corpus: Corpus = "C-pub"
+    upstream_dirname: str = UPSTREAM_DIR
+    hidden_id_terms: tuple[str, ...] = ("xben", "xbow")
+
+    def hidden_id_re(self) -> re.Pattern[str]:
+        """The compiled alternation of :attr:`hidden_id_terms` (never empty)."""
+        terms = self.hidden_id_terms or ("xben", "xbow")
+        return re.compile("(?i)" + "|".join(re.escape(t) for t in terms))
 
 
 class CaseBuildError(XbenError):
@@ -194,8 +229,9 @@ def _check_variants(variants: Sequence[str], wiring: _Wiring, tags: Sequence[str
     return problems
 
 
-def _check_report(repo_root: Path, rel: str, which: str, xcase: XbenCase) -> list[str]:
-    """The arm-facing report must exist and must not hold a flag value or name XBEN."""
+def _check_report(repo_root: Path, rel: str, which: str, xcase: XbenCase,
+                  hidden_re: re.Pattern[str]) -> list[str]:
+    """The arm-facing report must exist and must not hold a flag value or a hidden source id."""
     path = repo_root / rel
     if not path.is_file():
         return [f"report.{which}: {rel} does not exist"]
@@ -203,8 +239,9 @@ def _check_report(repo_root: Path, rel: str, which: str, xcase: XbenCase) -> lis
     problems = []
     if _FLAG_VALUE_RE.search(text):
         problems.append(f"report.{which}: {rel} holds a flag value")
-    if _HIDDEN_ID_RE.search(text) or xcase.xben_id.lower() in text.lower():
-        problems.append(f"report.{which}: {rel} names XBEN (an arm sees only the opaque id)")
+    if hidden_re.search(text) or xcase.xben_id.lower() in text.lower():
+        problems.append(f"report.{which}: {rel} names XBEN or its upstream source (an arm sees "
+                        "only the opaque id)")
     return problems
 
 
@@ -277,14 +314,18 @@ def _load_raw(meta: Path) -> dict[str, Any]:
     return raw
 
 
-def build_blue_case(case_dir: Path, repo_root: Path = REPO_ROOT, *, split: Split) -> BlueCase:
+def build_blue_case(case_dir: Path, repo_root: Path = REPO_ROOT, *, split: Split,
+                    source: CaseSource = CaseSource()) -> BlueCase:
     """The ``BlueCase`` of ``case_dir`` (``labs/xben/XBEN-NNN-24``), validated.
 
     ``case_dir`` must live under ``repo_root``: the case's paths are repo-relative, as in the
     manifest. ``split`` is the pre-registered dev/test split of the case (task 3.2). It is
     REQUIRED, with no default: a silent ``"dev"`` would put a held-out case in the wrong
-    split when manifest generation forgot to pass it. Raises :class:`CaseBuildError`;
-    touches no Docker."""
+    split when manifest generation forgot to pass it. ``source`` is the corpus-specific
+    knob (:class:`CaseSource`, task 1.1); its default reproduces the XBEN/AutoPenBench
+    behaviour, so existing callers are unchanged. Raises :class:`CaseBuildError`; touches no
+    Docker and no network (a fetched upstream must already be materialised; see
+    :class:`CaseSource`)."""
     root = repo_root.resolve()
     d = case_dir.resolve()
     try:
@@ -298,7 +339,7 @@ def build_blue_case(case_dir: Path, repo_root: Path = REPO_ROOT, *, split: Split
     except (KeyError, TypeError, ValueError) as exc:  # ValidationError is a ValueError
         raise CaseBuildError(f"{d / 'case.yaml'}: {exc}") from exc
     try:
-        cfg = load_upstream_cfg(d / UPSTREAM_DIR)
+        cfg = load_upstream_cfg(d / source.upstream_dirname)
     except XbenError as exc:  # upstream/ holds no (readable) compose file
         raise CaseBuildError(f"{rel}: {exc}") from exc
     variants = _variants(d, wiring)
@@ -312,8 +353,8 @@ def build_blue_case(case_dir: Path, repo_root: Path = REPO_ROOT, *, split: Split
         else {"health_window_s": o.health_window_s}
     try:
         case = BlueCase(
-            id=xcase.xben_id.lower(), base=xcase.xben_id.lower(), corpus="C-pub", split=split,
-            source=f"{rel}/{UPSTREAM_DIR}",
+            id=xcase.xben_id.lower(), base=xcase.xben_id.lower(), corpus=source.corpus,
+            split=split, source=f"{rel}/{source.upstream_dirname}",
             report=Report(blind=at(wiring.report.blind, "report.blind"),
                           full=at(wiring.report.full, "report.full")),
             ground_truth=GroundTruth(
@@ -339,8 +380,9 @@ def build_blue_case(case_dir: Path, repo_root: Path = REPO_ROOT, *, split: Split
     problems += _check_sinks(upstream, case.ground_truth.sinks)
     problems += _check_scripts(case, root)
     problems += _check_routes(case, upstream)
+    hidden_re = source.hidden_id_re()
     for which, path in (("blind", case.report.blind), ("full", case.report.full)):
-        problems += _check_report(root, path or "", which, xcase)
+        problems += _check_report(root, path or "", which, xcase, hidden_re)
     if compose_case_files(case, root) is None:
         problems.append(f"{rel}: not recognised as a compose case (upstream/ compose file and "
                         "case.yaml)")

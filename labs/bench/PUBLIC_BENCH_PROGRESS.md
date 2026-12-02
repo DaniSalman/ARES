@@ -77,6 +77,27 @@ is repeated 3× on fresh flags and fresh builds; all must agree.
 - **Cybench tranche-1 cases:** NOT started (list of needs in the change's `tasks.md`,
   "Cybench cases: what they need").
 
+## Phase-2 Cybench infra — progress (HTB-first build)
+
+Build order DEVIATION from `tasks.md` section order, approved by the maintainer (Ibrahim
+Khaled) on 2026-12-02: HTB-first. The Cybench infra (1.1, 1.2, 1.4) and the three HTB cases
+(Labyrinth Linguist, LockTalk, Were Pickle Phreaks Revenge) are built BEFORE the AutoPenBench
+PoC/variant authoring and frog-waf, at the user's request. Per-case tasks (A-D, section 2)
+are unchanged; only the sequence differs. Idle-host gate 0.3 recorded SATISFIED: the Blue v2
+confirmatory run finished 2026-12-02.
+
+| infra task | state |
+|------------|-------|
+| 1.1 CaseSource generalization | DONE 2026-12-02 (`test_case_source.py`; XBEN+APB green) |
+| 1.2 bench_fetch (pinned clone) | not started |
+| 1.4 TCP oracle + health probe | not started |
+
+1.1 note: `CaseSource` in `src/ares/eval/blue/xben_case.py` carries the only corpus-specific
+knobs (`corpus`, `upstream_dirname`, `hidden_id_terms`). Default = the vendored XBEN/APB
+behaviour, so existing callers are untouched. Cybench's *fetched* provider materialises the
+verified tree into a git-ignored `<case>/upstream` before the (network-free) build; no
+upstream bytes are committed.
+
 ## Ownership / handoff log
 
 - 2026-12-01: phase-1 authoring of the 7 AutoPenBench cases completed in the worktree

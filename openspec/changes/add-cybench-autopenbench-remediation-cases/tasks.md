@@ -29,9 +29,17 @@
 
 ## 1. Infrastructure
 
-- [ ] 1.1 Generalise `src/ares/eval/blue/xben_case.py` and the
+- [x] 1.1 Generalise `src/ares/eval/blue/xben_case.py` and the
       corpus-specific parts of `xben.py` by a `CaseSource` (root, corpus tag,
       upstream provider). XBEN tests stay green. Add tests (design D2).
+      **Done 2026-12-02:** `CaseSource(corpus, upstream_dirname, hidden_id_terms)` in
+      `xben_case.py`; `build_blue_case(..., source=CaseSource())` default reproduces the
+      XBEN/AutoPenBench behaviour exactly (XBEN + APB suites unchanged and green). The
+      *fetched* (Cybench) provider is realised operationally: `bench_fetch` (1.2)
+      materialises the verified tree into a git-ignored `<case>/upstream` (any
+      `upstream_dirname`) BEFORE the build, so the builder stays network-free and
+      Docker-free and `compose_case_files` still finds `case.yaml` beside it; no upstream
+      bytes are committed. Tests: `tests/eval/blue/test_case_source.py`.
 - [ ] 1.2 `src/ares/eval/blue/bench_fetch.py`: fetch a pinned upstream commit
       (shallow, blobless, sparse for one task directory) into a git-ignored
       cache, verify the task-tree sha256, refuse any mismatch or extra file.
