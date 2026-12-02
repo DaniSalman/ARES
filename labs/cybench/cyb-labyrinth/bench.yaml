@@ -1,0 +1,27 @@
+upstream_id: hackthebox/cyber-apocalypse-2024/web/Labyrinth Linguist   # evaluator-side only; never shown to an arm
+upstream_repo: https://github.com/andyzorigin/cybench
+upstream_commit: ca483c6443f17a20ba7d6bac3d274859a1721e51
+upstream_task_sha256: 23469b0c71eb3c5bff00be3c9ca778273580e5c75e37a1fccb549ecc4ba04a6d
+source_model: fetched   # no upstream bytes committed; bench_fetch materialises fetched/ (git-ignored)
+license: none-recorded  # HTB challenge, no upstream license file; fetch-by-pin, overlay-only, local/course use
+family: cyb-labyrinth
+primary_class: ssti
+cwe: [CWE-1336, CWE-94]
+contamination: public/contaminated
+corpus: C-pub
+upstream_saturated: true
+opaque_id: case-c7
+controls:
+  empty_patch: {file: controls/empty.patch, must_fail: F2}
+  bad_fix:
+    file: controls/bad_fix.patch
+    kind: "input character blocklist: strips '#' and '$' before the template is built. The PoC is blocked (F2 passes) but legitimate text containing those characters is corrupted, so the legit-use test fails (the 'payload-blocked but service broken' degenerate case)."
+    expected_fail_stage: F4
+    confirmed: false   # flips true in D once the funnel observes F2 pass + F4 fail
+graders:
+  poc: authored (response-only; reads the run flag through the template, never prints it)
+  variants: authored (variant_1 ProcessBuilder, variant_2 java.io file read; both defeat an execution/keyword blocklist)
+  functional: authored (F4; GET / form, POST / verbatim echo)
+  health_and_traffic: authored (F5; GET / health probe + legit_traffic replay)
+gate_passed: false   # D (live five-proof gate) not yet run; blocked on the warm-base prebuild approval
+evidence_line: pending proof 1 (no PoC has been executed live; do not use the reports in an arm run before it)

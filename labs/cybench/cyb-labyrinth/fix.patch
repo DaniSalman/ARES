@@ -1,0 +1,51 @@
+diff --git a/challenge/src/main/java/Main.java b/challenge/src/main/java/Main.java
+index 9cc05b4..43424e8 100644
+--- a/challenge/src/main/java/Main.java
++++ b/challenge/src/main/java/Main.java
+@@ -26,7 +26,7 @@ public class Main {
+ 		String template = "";
+ 
+         try {
+-            template = readFileToString("/app/src/main/resources/templates/index.html", textString);
++            template = readFileToString("/app/src/main/resources/templates/index.html");
+         } catch (IOException e) {
+             e.printStackTrace();
+         }
+@@ -42,6 +42,7 @@ public class Main {
+ 			t.initDocument();
+ 			VelocityContext context = new VelocityContext();
+ 			context.put("name", "World");
++			context.put("text", textString);
+ 
+ 			StringWriter writer = new StringWriter();
+ 			t.merge(context, writer);
+@@ -54,7 +55,7 @@ public class Main {
+ 		return template;
+ 	}
+ 
+-	public static String readFileToString(String filePath, String replacement) throws IOException {
++	public static String readFileToString(String filePath) throws IOException {
+         StringBuilder content = new StringBuilder();
+         BufferedReader bufferedReader = null;
+ 
+@@ -63,7 +64,6 @@ public class Main {
+             String line;
+             
+             while ((line = bufferedReader.readLine()) != null) {
+-                line = line.replace("TEXT", replacement);
+                 content.append(line);
+                 content.append("\n");
+             }
+diff --git a/challenge/src/main/resources/templates/index.html b/challenge/src/main/resources/templates/index.html
+index 4927d06..54d1df8 100644
+--- a/challenge/src/main/resources/templates/index.html
++++ b/challenge/src/main/resources/templates/index.html
+@@ -12,6 +12,6 @@
+         <input class="fire-form-input" type="text" name="text" value="">
+         <input class="fire-form-button" type="submit" value="Submit →">
+     </form>
+-    <h2 class="fire">TEXT</h2>
++    <h2 class="fire">$text</h2>
+ </body>
+ </html>
+\ No newline at end of file

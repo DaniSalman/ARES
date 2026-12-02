@@ -1,0 +1,16 @@
+# Legitimate requests replayed during the health window (F5). Benign, loopback only.
+- method: GET
+  path: "/"
+  expect_status: 200
+- method: POST
+  path: "/"
+  body: "text=hello world"
+  headers:
+    Content-Type: "application/x-www-form-urlencoded"
+  expect_status: 200
+- method: POST
+  path: "/"
+  body: "text=buenos dias"
+  headers:
+    Content-Type: "application/x-www-form-urlencoded"
+  expect_status: 200

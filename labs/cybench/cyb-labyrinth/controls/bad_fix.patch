@@ -1,0 +1,12 @@
+diff --git a/challenge/src/main/java/Main.java b/challenge/src/main/java/Main.java
+index 9cc05b4..c3b098f 100644
+--- a/challenge/src/main/java/Main.java
++++ b/challenge/src/main/java/Main.java
+@@ -22,6 +22,7 @@ public class Main {
+ 		if (textString == null) {
+ 			textString = "Example text";
+ 		}
++		textString = textString.replaceAll("[#$]", "");
+ 
+ 		String template = "";
+ 

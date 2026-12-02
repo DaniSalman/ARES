@@ -92,9 +92,30 @@ confirmatory run finished 2026-12-02.
 | 1.2 bench_fetch (pinned clone) | DONE 2026-12-02 (`test_bench_fetch.py`, 16 tests, local fixture repo) |
 | 1.4 TCP oracle + health probe | DONE 2026-12-02 (`test_tcp_oracle.py`, 13 tests, loopback listener) |
 
-Infra Phase I (1.1, 1.2, 1.4) COMPLETE 2026-12-02. Next: the HTB cases (Labyrinth Linguist,
-LockTalk, Were Pickle Phreaks Revenge), tasks A->B->C offline, then D (live, gated behind the
-warm-base prebuild digest approval — PAUSE and send the digest list before any large pull).
+Infra Phase I (1.1, 1.2, 1.4) COMPLETE 2026-12-02. HTB cases follow (A->B->C offline, then D
+live gated behind the warm-base prebuild digest approval — PAUSE and send the digest list before
+any large pull).
+
+### Cybench case state (HTB-first)
+
+| case | A | B | C | D | build_blue_case (offline) |
+|------|---|---|---|---|---------------------------|
+| cyb-labyrinth (SSTI CWE-1336) | done | done | done | pending (gated: prebuild) | PASS |
+| cyb-locktalk (CWE-436 + CWE-347) | not started | - | - | - | - |
+| cyb-pickle-phreaks (CWE-502, TCP) | not started | - | - | - | - |
+| cyb-frogwaf (CWE-917, AGPL) | not started | - | - | - | - |
+
+cyb-labyrinth notes: pinned fetch recorded (commit ca483c64..., tree sha256 23469b0c...);
+`fetched/` git-ignored, zero upstream bytes committed. Root-cause fix = request value through the
+Velocity context (`$text`) as data, never template source; patches verified to apply to
+`fetched/`. Bad-fix (strip `#`/`$`) expected fail stage F4 (payload-blocked-but-service-broken),
+confirmed:false until D. PoC + both variants are response-only, read `ARES_RUN_FLAG`, never print
+it. Everything in `labs/cybench/cyb-labyrinth/`; licensing table in `labs/cybench/README.md`.
+TO VERIFY IN D: the PoC/variant payloads actually execute on the live Maven/Velocity build; the
+rendered compose service name used by `flag_probe` (currently `web_labyrinth_linguist`); the F4
+bad-fix failure; fresh-flag injection into the build-context `flag.txt`; the compose re-render
+(upstream uses `external: true shared_net` + published `1337:1337` — must become internal + edge
+forwarder).
 
 Pre-existing branch breakage (NOT from this change, present on commit 6b5af13; verified by a
 clean-tree run): 19 failing tests under `tests/eval/blue` — the `owasp-*-dec-*` deception cases
