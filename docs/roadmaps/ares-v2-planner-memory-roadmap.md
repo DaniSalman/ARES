@@ -331,7 +331,7 @@ result exact parity with one of them.
 
 Each question names who decides. Recommendations are **lean, not decided**.
 
-1. **Which ARTEX reference is primary?** *(Updated in session 2.)* The user's current
+1. **Which ARTEX reference is primary?** **Selected by the user (session 3):** `BaaRai/ARTEX@e38f58d`. The original text follows. *(Updated in session 2.)* The user's current
    recommendation is BaaRai, pending source review and human selection. The comparison is done
    ([selection record](../research/artex-reference-selection.md)). *Lean:*
    `BaaRai/ARTEX@e38f58d46ef25c8a1929e9ff4809b9fad793e139` with `BaaRai/Norma v0.4.13`. Each row
@@ -361,9 +361,15 @@ Each question names who decides. Recommendations are **lean, not decided**.
     benchmarked later.
 11. ~~Origin and dismissed facts.~~ **Resolved by the human (D-S3-2):** follow the reference
     folding behavior.
-13. **Authorization item 5 vs ARES rule 1** (§5B). Should the "gate can only narrow"
-    adaptation (AR4) be accepted? The alternative, run-time approvals that widen scope, would
-    require amending RoE and AGENTS.md at team level.
+13. **Authorization item 5 vs ARES rule 1** (§5B). **The user chose (session 3): allow
+    run-time widening, faithful to ARTEX's one-click approval pins.** This conflicts with ARES
+    rule 1, RoE §6 and RoE §7, which says "No agent may add to the allowlist on its own" and
+    requires a PR plus maintainer approval. It is therefore **blocked on a team-level amendment**:
+    a PR to `docs/RULES_OF_ENGAGEMENT.md`, `AGENTS.md`, CLAUDE.md and `openspec/config.yaml`,
+    approved by the maintainers. Until that is accepted, v2 code keeps the compiled allowlist as
+    the only decision source. No agent drafts code that widens scope at run time before the
+    amendment lands. An agent may draft the amendment PR text for humans to review, but never
+    ratify it.
 14. ~~Process: skip OpenSpec?~~ **Resolved by the user (session 3):** write a minimal OpenSpec
     change first. Drafted as
     [`add-v2-hotcold-core`](../../openspec/changes/add-v2-hotcold-core/proposal.md) (T5.1–T5.2,
@@ -386,6 +392,13 @@ Each question names who decides. Recommendations are **lean, not decided**.
   worker authorization; the conflict in §5B is raised).
 - 2026-12-02 (session 3): precise provenance labels required. "[both-pins]" is not "verified
   original upstream".
+- 2026-12-02 (session 3): **reference selected: `BaaRai/ARTEX@e38f58d`** (T1.2 closed by the
+  user). The [BaaRai@pin] values in §5A are now binding, subject to spec review. The
+  BaaRai-specific runtime features are still chosen one by one (Q12).
+- 2026-12-02 (session 3): authorization, Q13 → run-time widening chosen. It is blocked on a team
+  amendment of RoE and AGENTS.md (see Q13).
+- 2026-12-02 (session 3): v2 lives on the dedicated branch `red/v2` (base `5957b77`) and does
+  not target `main`.
 
 No ADR-level architectural decision has been made.
 
