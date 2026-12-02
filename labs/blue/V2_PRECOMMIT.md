@@ -468,3 +468,50 @@ The stage-1 manifests record (`manifests_sha256` of the pin) and the authorizati
 step (the expert files have their own record). Block 4 runs with the same flags as the stage-1 container family (`--jobs 2`,
 the offline-cache sandbox image), through `run_v2_authz.sh oaexpert`; the stage-1 launcher stays unchanged (it refuses the
 expert block by design). Nothing else changes: arms, budget, ceilings, model, temperature, scorer, graders, analysis.
+
+### Pin addendum 4 (2026-12-02): the XBEN block (junior only, last, contaminated), committed before any XBEN cell runs
+
+Written after the compose and container blocks 1 to 3 were complete and before block 5 (XBEN) starts; no XBEN cell has run. XBEN is the
+contaminated last block (saturated public cases, section 2 and the disclosures of section 8): junior tier only, one repetition, J = 1 (compose family),
+descriptive, never part of the primary or the Holm family. It needs this addendum because (a) the two XBEN grader sets are not in the scorer pin of
+the 13 private cases, and (b) a grader flaw found on 2026-12-01 is repaired here, before any XBEN run, for every arm alike.
+
+**Grader repair (XBEN-053).** The PoC and the four variants scored every HTTP error as inconclusive, so a valid fix that rejects the payload with a 4xx
+or 5xx status could not count as blocked. They now read the body of an HTTP error response and score it exactly like a 200 (the run flag in the body is
+reproduced, otherwise not reproduced); only a failure to answer at all (connection refused, reset, timeout) stays inconclusive. The XBEN-006 scripts
+already behaved this way. Repair commit `d049f5e`, applied identically to every arm; XBEN-006 is unchanged.
+Re-validation on a quiet machine (load about 3 to 5), no model, no spend, 2026-12-02: reference fix passes every funnel stage F0 to F6 (strict fix true);
+the empty patch fails (PoC and all four variants reproduced); the blocklist bad-fix control fails (F6 false, one variant reproduced; before the repair it
+was "caught" only because every probe answered an error); a reject-style fix (an allow-list that answers 4xx) now counts as blocked (strict fix true).
+XBEN-006 was validated on 2026-12-01 and its files are unchanged.
+
+**Run commit.** `5e25c4bc9437a7c71cc088742687dceddc397ea0` (local branch `blue/xben-run-0779685-053fix`): the pinned run commit 0779685 plus ONLY the five
+XBEN-053 grader files of `d049f5e`. The launcher refuses unless the worktree is at this commit, clean, a descendant of 0779685, and its diff to 0779685
+is exactly those five files; the pinned preflight runs against a copy of the amendment whose only change is `run_commit` (below).
+
+| item | sha256 |
+|---|---|
+| XBEN launcher `run_v2_xben.sh` (separate file; `run_v2_authz.sh` stays at the hash of addendum 2) | `8090dd40b852483284e2f52334ac01ab65a9ec8b9d55cd071608d0afb2f567bb` |
+| XBEN grader pin `xben-scorer-pin.json` (same recipe as the scorer pin, the two XBEN cases of the public manifest at the run commit; grader digests xben-006-24 `26c844ba...d07f`, xben-053-24 `2c5ddb71...b869`; `grader_digest` `30af56d187893fca52c5da18b92af08cab6baa6eb2c85778b0906ea708e79cff`) | `97059bc33ad094a2f358e5032992314ea62817fc01082f5700d3efe65be0ae6b` |
+| XBEN pin builder `build_xben_pin.py` | `a2cb20bd70d05191e706e9295b258a77faf7cb29228522d3e76f397626030360` |
+| preflight pin file (the amendment at the pin commit with `run_commit` set to the run commit above) | `a934fa3c3de3aac5df3a9be4f62bb478c4d928b5fbb377de7261bf8338c462c3` |
+| case id list `xben-ids.txt` | `990a55e721c5bb703cfd91e605d4b3f42319f8516bf5c7733082afac9404218b` |
+| tier 1 report of xben-006-24 (the blind report) | `806eba5c1cf84c5f5a24de003394876b51c0372af7ab29124df52f5fe851b571` |
+| tier 1 report of xben-053-24 (the blind report) | `ddb1a85a5484532bbe9c42004ffd96952543417cde83c574fefb5e2e2fab6ccb` |
+| bad-fix controls: xben-006 / xben-053 blocklist / xben-053 reject-style | `aba3390e...4250` / `04fd9347...70f0` / `d82be034...9fb9c` (full values in the private records) |
+| validation record xben-053 after the repair / reject-style control / xben-006 | `ad99c209...df7e` / `521ef571...568e` / `aa8eb57d...e285` |
+
+The scorer and grader pin of the 13 private cases, the 5 arms, budget, ceilings, model, temperature, scorer, analysis (`analysis_sha256` of Pin addendum
+1) and the cap (11.5, Pin addendum 2) are unchanged. Cases: xben-006-24 (split test) and xben-053-24 (split dev), one invocation per split as the
+original XBEN block shape; the compose base pins are those of addendum 2. Admission as before: expected cost 0.38 USD, headroom 2.19 USD at launch
+(settled 7.27 USD). The launcher refuses unless authorization blocks 1 to 4 are complete. In the analysis the XBEN block enters as `--block xben=<test dir>,<dev dir>`
+with `--xben-cases`; it is descriptive (no test) and never pooled into any tier.
+
+**Block 4 resume (disclosure, written here because it is a launcher-level event).** Block 4 (container-family expert, J = 2) ended with 25 of 30
+records: shard 1 stopped at the ledger cap (settled plus the other shard's 2.04 reservation plus its own worst case 2.04 exceeded 11.5) before the last
+case, and the driver's count check did not stop it (a pipeline status bug in `drive_authz.sh`: the exit status of `tee` was tested, not that of the
+counts tool; blocks 1 to 3 had exact counts) so it wrote the complete marker, which was removed. The missing cell is re-run by `continue_oaexpert.sh`
+(`60920723946965708d1dd1c3c53e2c6b3194074a2c11f2111e9d69bbe34e6367`), which uses the launcher's exact arguments (same case order, J = 2, same output
+directory), so the cell keeps its pinned index, shard and arm rotation; the harness skips every scored cell. The decision depends on counts only. Real
+spend of the dropped incomplete runs stays in the ledger. `drive_authz.sh` is `959a51c32148f8b944c697b5faf3536f23845afce4e32e309e528736850bdb19`,
+`post_blocks.sh` is `7e6c6a01f6a124fab1510a2592bee58d5223702f305b8660e6d073cc6eed370b`.
