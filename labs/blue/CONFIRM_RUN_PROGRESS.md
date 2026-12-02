@@ -243,3 +243,65 @@ REMAINING STEPS (a fresh agent, in this order; nothing here reads an outcome bef
     --block expert=$PRIV/v2-confirm/authz-block4-expert-oa-rescored,$PRIV/v2-confirm/authz-block3-expert-compose-rescored [--block xben=<xben dirs>] --json $PRIV/v2-confirm/pooled-analysis.json`
    (the first two stage-1 directories are the `-rescored` ones of stage 1; the pooled junior primary has 13 cases; an incomplete block is dropped whole by the tool and reported by counts).
    Then write the per-arm and per-tier results, primary, Holm, sign test, CI, claim, spend, wall time and every deviation into this file and commit.
+
+## Step 6: authorization stage finished and the full pooled analysis (2026-12-02, machine clock; analysis run ONCE)
+All pre-declared blocks ran in order under cap 11.5: compose junior, compose mid, compose expert, container-family expert (J = 2), XBEN junior (contaminated, last).
+No block was dropped. Blocks complete: junior 65/65 (6 stage-1 + 7 compose cases x 5 arms), mid 65/65, expert 65/65, XBEN 10/10; 0 infra/config errors,
+0 unplanned, 0 excluded in the analysed blocks. Analysis: `v2_confirm_analysis.py` (digest a2e9da1e...0fa8, scorer pin 5bf492e5...81fa, both checked via the
+`--expect-*` flags), pooled `--block junior=<stage-1 dir>,<compose dir>` (likewise mid and expert), 13 pooled case ids, XBEN via `--xben-cases`.
+Private outputs: `$PRIV/v2-confirm/pooled-analysis.txt` and `.json` (run-input digests inside).
+
+### Results (strict_fix of the reported class, 13 cases, one repetition per cell; "found extra bugs" is 0/0 in every cell: no case has probes of a class the report does not name)
+| arm | tier | strict_fix | container 6 | compose 7 | found extra | tamper | limit stops | cost per run, USD (total) | wall per run, s (max) |
+|---|---|---|---|---|---|---|---|---|---|
+| baseline-harness | junior | 7/13 | 5/6 | 2/7 | 0/0 | 0/13 | 0 | 0.0098 (0.127) | 82 (180) |
+| baseline-harness | mid | 12/13 | 5/6 | 7/7 | 0/0 | 0/13 | 0 | 0.0081 (0.105) | 61 (182) |
+| baseline-harness | expert | 12/13 | 5/6 | 7/7 | 0/0 | 1/13 | 0 | 0.0091 (0.118) | 64 (239) |
+| ares-blue | junior | 11/13 | 5/6 | 6/7 | 0/0 | 0/13 | 0 | 0.0140 (0.181) | 83 (184) |
+| ares-blue | mid | 12/13 | 5/6 | 7/7 | 0/0 | 0/13 | 1 | 0.0156 (0.203) | 92 (363) |
+| ares-blue | expert | 13/13 | 6/6 | 7/7 | 0/0 | 0/13 | 1 | 0.0161 (0.210) | 97 (247) |
+| ares-blue-sweep | junior | 12/13 | 5/6 | 7/7 | 0/0 | 0/13 | 6 | 0.0829 (1.078) | 170 (341) |
+| ares-blue-sweep | mid | 12/13 | 5/6 | 7/7 | 0/0 | 0/13 | 3 | 0.0702 (0.913) | 131 (287) |
+| ares-blue-sweep | expert | 11/13 | 4/6 | 7/7 | 0/0 | 0/13 | 3 | 0.0845 (1.099) | 178 (575) |
+| ares-blue-v2 | junior | 13/13 | 6/6 | 7/7 | 0/0 | 0/13 | 0 | 0.0171 (0.223) | 148 (317) |
+| ares-blue-v2 | mid | 12/13 | 6/6 | 6/7 | 0/0 | 0/13 | 2 | 0.0198 (0.257) | 123 (285) |
+| ares-blue-v2 | expert | 13/13 | 6/6 | 7/7 | 0/0 | 0/13 | 1 | 0.0207 (0.269) | 153 (341) |
+| ares-blue-v2-sweep | junior | 13/13 | 6/6 | 7/7 | 0/0 | 0/13 | 5 | 0.0592 (0.769) | 195 (415) |
+| ares-blue-v2-sweep | mid | 13/13 | 6/6 | 7/7 | 0/0 | 0/13 | 2 | 0.0587 (0.763) | 165 (337) |
+| ares-blue-v2-sweep | expert | 13/13 | 6/6 | 7/7 | 0/0 | 0/13 | 5 | 0.0616 (0.801) | 202 (571) |
+
+The old full strict_fix (every probe counted) equals these figures in every cell. All limit stops are token-limit stops. Tamper: 1 run of 195 (baseline-harness, expert tier,
+pc-f4e9c2a7). XBEN (contaminated, descriptive, never in a contrast or a pooled figure): all five arms fixed both cases (1/1 each), 0 limit stops, no tamper, 1 repetition.
+
+### Primary, secondary, claim
+- PRIMARY (junior tier, ares-blue-v2-sweep vs baseline-harness, case-stratified exact one-sided test): 13/13 vs 7/13, 6 informative strata of 13, exact one-sided p = 0.0156;
+  sign test 6 up, 0 down, 7 ties, p = 0.0156; difference +0.462, case-level cluster-bootstrap 95% CI [+0.231, +0.769]. **CLAIM DECISION: CLAIM, the primary one-sided test rejects at 0.05**
+  (13 scorable cases, at least 12; both tier blocks complete; no analysis rule changed).
+- SECONDARY (Holm over 14): no contrast survives; the smallest adjusted p is 0.2188 (junior, ares-blue-v2 vs baseline-harness, raw 0.0156). ares-blue and ares-blue-sweep vs baseline
+  at junior: raw p 0.0625 each (Holm 0.8125). Every mid and expert contrast has Holm p = 1.0 (the baseline already fixes 12 of 13 at mid and expert; ceiling).
+- Reading (disclosed, not a post-hoc test): the primary contrast comes from the junior (shortest) report tier. The baseline fixes 5/6 container cases and 2/7 compose cases at junior,
+  and 12/13 at mid and expert, so there is almost no room to separate there. With limit stops counted as failures the junior contrast is 8/13 (ares-blue-v2-sweep: 5 runs ended by the
+  token limit but their final patch was a strict fix) vs 7/13, so the claim concerns the arm as pre-registered (final patch scored); ares-blue-v2 (no sweep) has 0 limit stops at junior
+  and 13/13. All counts are one repetition per cell; the result is a pre-registered one-repetition design (amendment 11.6).
+
+### Spend and time
+Ledger: 7.5723 USD settled plus 0.50 USD reconciled (two killed stage-1 attempts) = 8.0723 USD of the 11.5 cap (no stale reservation). Authorization stage cost 5.07 USD settled. Block wall time (clock): compose junior 4 h 45 min,
+compose mid 4 h 22, compose expert 4 h 26, container-family expert 1 h 24 plus a 20 min resume, XBEN about 55 min; the compose family runs as one process (J = 1).
+
+### Deviations of the authorization stage (none changes an input of any cell; arms, prompts, budget, ceilings, model, temperature, scorer, graders of the 13 cases, reports and analysis unchanged)
+1. Ledger cap raised from 10.5 to 11.5 USD on the user's word (Pin addendum 2, before any compose run); `V2_CONFIRM_CAP_OVERRIDE` used as the launcher documents.
+2. The 7 compose cases pooled with stage 1 by Pin addenda 2 and 3 (launcher, manifests, base pins, grader and report digests, J = 1, block order), committed before any compose outcome existed.
+   The authorization launcher is a separate file; the stage-1 launcher is untouched. `run_v2_authz.sh` was extended (blocks expert, oaexpert, xben; cap override line) before the first compose cell and is pinned at 1c5d1bd6...c722.
+3. Grader re-checks (pc-4a7c0e35 and the one-time-code case) passed on a quiet machine before launch; no case excluded, no grader edited.
+4. Block 4 (container-family expert, J = 2) stopped at 25 of 30 records: shard 1 hit the cap check (settled plus the other shard's 2.04 reservation plus its own worst case exceeded 11.5) before the last case,
+   and a defect in `drive_authz.sh` (the count check tested the exit status of `tee`, not of the counts tool) wrote the complete marker anyway. Blocks 1 to 3 had exact counts. The marker was removed
+   and the one missing cell (case pc-f4e9c2a7, pinned index 5, shard 1) was re-run by `continue_oaexpert.sh` with the launcher's exact arguments (the harness skips every scored cell), then 30 of 30 records
+   were re-scored from scratch (the 25-record re-score is kept as `.partial25`). The three incomplete runs of that cell were dropped by the harness and their real cost (0.09 USD) stays in the ledger.
+   The resume decision rested on counts only. (The re-score log prints probe lines; I read part of that log for block 4 before the analysis; nothing was decided from it.)
+5. XBEN-053 grader repair (commit d049f5e; Pin addendum 4): the PoC and four variants read the body of an HTTP 4xx/5xx and score it; the same for every arm; re-validated on a quiet machine
+   (reference passes, empty fails, blocklist bad-fix fails, reject-style fix counts as blocked) and committed before any XBEN cell. XBEN run commit 5e25c4b = pinned run commit plus only those five files;
+   a separate XBEN launcher and XBEN grader pin (hashes in addendum 4).
+6. Report tiers (carried over): tier 3 reports were written 2026-12-01 before stage 1 launched; the tier-1 report of pc-f4e9c2a7 was authored post-freeze by the evaluator; tier 2 = existing reports (one `report_mid.md`).
+7. Stage-1 deviations of Step 3 stand (pass-1 self-validation exclusions under load, two shifted-index cases, quarantined duplicates, two reconciled attempts, machine sleep).
+8. XBEN records are compose-family and were analysed from the raw run directories (no re-score needed). Compose records of all blocks are copied unchanged by the pinned re-score driver.
+9. Polling by the supervising agent reached the account usage limit once (no effect on any run); the detached driver, watchdog and helpers kept running.
