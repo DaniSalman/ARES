@@ -95,6 +95,27 @@ def test_fetch_case_reads_the_upstream_file(tmp_path: Path) -> None:
     assert out == case / "fetched" and (out / "Dockerfile").is_file()
 
 
+def test_fetches_a_task_dir_with_brackets_and_spaces(tmp_path: Path) -> None:
+    """HTB/Cybench task dirs look like '[Easy] Labyrinth Linguist'; cone-mode sparse-checkout
+    rejects '[' ']' without --skip-checks."""
+    repo = tmp_path / "remote"
+    task = "benchmark/htb/web/[Easy] Labyrinth Linguist"
+    (repo / task / "challenge").mkdir(parents=True)
+    (repo / task / "Dockerfile").write_text("FROM maven\n")
+    (repo / task / "challenge" / "Main.java").write_text("class Main {}\n")
+    _git(["init", "-q", "-b", "main"], repo)
+    _git(["add", "-A"], repo)
+    _git(["commit", "-q", "-m", "fixture"], repo)
+    head = _git(["rev-parse", "HEAD"], repo).strip()
+    tree_sha = integrity_hash(repo / task, skip=())
+    dest = tmp_path / "case" / "fetched"
+    out = fetch_pinned(_pin(repo, head, tree_sha, task_dir=task), dest,
+                       cache_root=tmp_path / "cache")
+    assert (out / "Dockerfile").read_text() == "FROM maven\n"
+    assert (out / "challenge" / "Main.java").is_file()
+    assert integrity_hash(out, skip=()) == tree_sha
+
+
 def test_a_hash_mismatch_is_refused_and_leaves_no_tree(tmp_path: Path) -> None:
     repo, head = _make_remote(tmp_path)
     wrong = "f" * 64

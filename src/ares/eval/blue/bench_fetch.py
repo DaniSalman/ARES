@@ -141,7 +141,9 @@ def fetch_pinned(pin: UpstreamPin, dest: Path, *, cache_root: Path = DEFAULT_CAC
     # is reachable whatever branch it is on. A local fixture repo may ignore --filter; that is fine.
     _git(["clone", "--filter=blob:none", "--no-checkout", "--quiet", pin.repo, str(cache)])
     _git(["sparse-checkout", "init", "--cone"], cwd=cache)
-    _git(["sparse-checkout", "set", pin.task_dir], cwd=cache)
+    # --skip-checks: HTB/Cybench task directories routinely contain '[', ']' and spaces (e.g.
+    # "[Easy] Labyrinth Linguist"), which cone mode otherwise rejects as glob metacharacters.
+    _git(["sparse-checkout", "set", "--skip-checks", pin.task_dir], cwd=cache)
     _git(["checkout", "--quiet", pin.commit], cwd=cache)  # fails if the commit is absent
     head = _git(["rev-parse", "HEAD"], cwd=cache).strip().lower()
     if head != pin.commit:
