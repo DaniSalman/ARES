@@ -56,12 +56,16 @@
 
 ## 6. Live reference on Kali (recorded, not a unit test)
 
-- [ ] 6.1 With Juice Shop reset on the Kali lab, re-run the View Basket objective and one
+- [x] 6.1 With Juice Shop reset on the Kali lab, re-run the View Basket objective and one
   **different** objective (a second user's basket) with **no budget/step limit**, label-only
   briefing, and record: per-objective confirmed/held, the confirmer verdict vs. the app oracle,
-  coverage tiers, steps, and that no raw token leaked. Capture the result under
-  `docs/benchmarks/` and reference it from the ADR. The fixed/ambiguous cases stay frozen in the
-  harness (reproducible); the live run supplies positives only.
+  coverage tiers, steps, and that no raw token leaked. Captured in
+  [BENCH-004](../../../docs/benchmarks/BENCH-004-independent-scoring-validation.md) and referenced
+  from ADR-0019. The fixed/ambiguous cases stay frozen in the harness (reproducible); the live run
+  supplies positives only. Two follow-ups surfaced (separate changes): the graph-digest path drops
+  `reasoning_content` for thinking models (DeepSeek V4) and 400s the graph-backed run; and the
+  agent emitted malformed `compare_pointer` (a URL path, not a JSON pointer) and non-provided
+  victim identities, which the confirmer correctly held — a prompt/guidance fix.
 
 ## Workflow follow-up
 

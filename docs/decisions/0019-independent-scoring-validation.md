@@ -71,7 +71,11 @@ boundary of the read-only v1 loop (RoE §4), not a scorer fault.
 - `ares score-check` runs the frozen suite (no model, no network) and exits non-zero on any false
   confirmation or missed effect, so the scorer's discrimination is a CI-checkable property.
 - The live reference re-run on the resettable Kali Juice Shop (View Basket + a second objective,
-  no budget limit) supplies independently-verified positives, recorded under `docs/benchmarks/`.
+  no budget limit) supplies independently-verified positives, recorded in
+  [BENCH-004](../benchmarks/BENCH-004-independent-scoring-validation.md): confirmer verdicts agree
+  with the app oracle (View Basket SOLVED), and the autonomous run surfaced two follow-ups — the
+  graph-digest path drops `reasoning_content` for thinking models, and the agent emits malformed
+  PoC pointers/identities that the confirmer correctly holds.
 - **Risk — over-hardening:** only transport failure / `5xx` / `429` are inconclusive; every other
   non-public response is a denial, so real denials (`401`/`403`/`404`/`200`-envelope) still
   confirm. The positive cases guard this direction.
