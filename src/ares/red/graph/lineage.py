@@ -55,4 +55,13 @@ def validate_edge(
             f"a produces edge must go from an intent to a fact, "
             f"not {parent_kind} -> {child_kind}"
         )
+    # A covers edge is the v2 summary-membership view layer: summary -> intent|fact.
+    if rel is EdgeRelation.COVERS and (
+        parent_kind is not NodeKind.SUMMARY
+        or child_kind not in (NodeKind.INTENT, NodeKind.FACT)
+    ):
+        raise IllegalEdge(
+            f"a covers edge must go from a summary to an intent or fact, "
+            f"not {parent_kind} -> {child_kind}"
+        )
     return rel

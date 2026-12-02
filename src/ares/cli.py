@@ -105,6 +105,8 @@ def _cmd_run_red(args: argparse.Namespace) -> int:
 
     if args.engine == "sdk":
         from ares.red.sdk_engine import SdkReActEngine as Engine
+    elif args.engine == "planner":
+        from ares.red.planner_engine import PlannerRedEngine as Engine
     else:
         from ares.red.engine import CustomReActEngine as Engine
 
@@ -114,8 +116,8 @@ def _cmd_run_red(args: argparse.Namespace) -> int:
 
     try:
         kwargs = {"identities": ctx.identities, "trace_path": args.trace}
-        if args.engine == "sdk" and args.graph:
-            kwargs["graph_path"] = args.graph  # persist the DAG for inspection (SDK only)
+        if args.engine in ("sdk", "planner") and args.graph:
+            kwargs["graph_path"] = args.graph  # persist the DAG for inspection
         engine = Engine(_build_client(), **kwargs)
         objective = Objective(
             vuln_classes=(VulnClass.IDOR,), max_steps=args.max_steps, briefing=briefing
@@ -250,16 +252,19 @@ def build_parser() -> argparse.ArgumentParser:
     rr.add_argument(
         "--graph",
         default=None,
-        help="Persist the run's knowledge graph to this SQLite path (SDK engine only).",
+        help="Persist the run's knowledge graph to this SQLite path (sdk/planner engines).",
     )
     rr.add_argument(
         "--max-steps", type=int, default=25, help="Step budget (provisional default, ADR-0001)."
     )
     rr.add_argument(
         "--engine",
-        choices=["react", "sdk"],
+        choices=["react", "sdk", "planner"],
         default="react",
-        help="Red loop engine: hand-rolled 'react' (default) or SDK-based 'sdk' (ADR-0014).",
+        help=(
+            "Red loop engine: hand-rolled 'react' (default), SDK-based 'sdk' (ADR-0014), or "
+            "the v2 planner/worker 'planner' (openspec add-v2-planner-engine)."
+        ),
     )
     rr.set_defaults(func=_cmd_run_red)
 

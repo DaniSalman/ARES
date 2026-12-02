@@ -71,6 +71,11 @@ _TRANSITIONS: dict[NodeKind, dict[str, frozenset[str]]] = {
         "active": frozenset({"consumed"}),
         "consumed": frozenset(),
     },
+    # v2 summary: active -> superseded (the node is kept; its covers edges are dropped).
+    NodeKind.SUMMARY: {
+        "active": frozenset({"superseded"}),
+        "superseded": frozenset(),
+    },
 }
 
 

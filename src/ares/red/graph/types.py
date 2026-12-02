@@ -48,6 +48,9 @@ class NodeKind(StrEnum):
     FACT = "fact"
     FINDING = "finding"
     HINT = "hint"
+    # v2 (red-graph-memory): a persistent summary of a cold block. It never grounds an
+    # intent (derived_from parents stay fact/finding) and never authorizes anything.
+    SUMMARY = "summary"
 
 
 class EdgeRelation(StrEnum):
@@ -61,6 +64,9 @@ class EdgeRelation(StrEnum):
     # produces a new fact. Parent = intent, child = fact; closes the
     # fact -> intent -> fact cycle. See lineage.validate_edge.
     PRODUCES = "produces"
+    # v2 (red-graph-memory): summary -> member (intent or fact). A view-layer relation:
+    # it never carries heat, never joins blocks, and is never causal lineage.
+    COVERS = "covers"
 
 
 class Confidence(StrEnum):

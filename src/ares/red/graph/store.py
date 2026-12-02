@@ -139,6 +139,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_edges_triple
 """
 
 
+# v2 tables (openspec ``add-v2-planner-engine``): a per-run planner round counter and one
+# row per worker action (run, intent, sequence, tool, redacted summary, status).
+_SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS run_rounds (
+    task_id     TEXT PRIMARY KEY,
+    round_no    INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS action_records (
+    id          INTEGER PRIMARY KEY,
+    task_id     TEXT NOT NULL,
+    intent_id   INTEGER NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    seq         INTEGER NOT NULL,
+    tool        TEXT NOT NULL,
+    summary     TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    UNIQUE (intent_id, seq)
+);
+"""
+
+
 class Store:
     """A SQLite-backed knowledge graph. Open with a filesystem path (or ``:memory:``).
 
@@ -158,7 +179,24 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(_SCHEMA)
+        self._migrate_v2()
         self._conn.commit()
+
+    def _migrate_v2(self) -> None:
+        """Additive, idempotent v2 migration (openspec ``add-v2-planner-engine``, D4).
+
+        Adds per-node ``content_version`` / ``cold_since_round`` columns when missing and the
+        v2 tables. v1 never reads them, so v1 behaviour is unchanged on a migrated DB.
+        """
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(exploration_nodes)")}
+        if "content_version" not in cols:
+            self._conn.execute(
+                "ALTER TABLE exploration_nodes "
+                "ADD COLUMN content_version INTEGER NOT NULL DEFAULT 0"
+            )
+        if "cold_since_round" not in cols:
+            self._conn.execute("ALTER TABLE exploration_nodes ADD COLUMN cold_since_round INTEGER")
+        self._conn.executescript(_SCHEMA_V2)
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -554,7 +592,8 @@ class Store:
             )
         with self._conn:
             self._conn.execute(
-                "UPDATE exploration_nodes SET state = ? WHERE id = ?",
+                "UPDATE exploration_nodes SET state = ?, "
+                "content_version = content_version + 1 WHERE id = ?",
                 (new_state, node_id),
             )
         return new_state
@@ -775,7 +814,14 @@ class Store:
 
 # Node kinds that carry a lifecycle (have a state machine). ``begin`` has none.
 _STATEFUL_KINDS: frozenset[NodeKind] = frozenset(
-    {NodeKind.GOAL, NodeKind.INTENT, NodeKind.FACT, NodeKind.FINDING, NodeKind.HINT}
+    {
+        NodeKind.GOAL,
+        NodeKind.INTENT,
+        NodeKind.FACT,
+        NodeKind.FINDING,
+        NodeKind.HINT,
+        NodeKind.SUMMARY,
+    }
 )
 
 

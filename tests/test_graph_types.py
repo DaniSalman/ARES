@@ -32,6 +32,7 @@ def test_node_kind_members() -> None:
         "fact",
         "finding",
         "hint",
+        "summary",
     }
 
 
@@ -42,6 +43,7 @@ def test_edge_relation_members() -> None:
         "yields",
         "proves",
         "produces",
+        "covers",
     }
 
 

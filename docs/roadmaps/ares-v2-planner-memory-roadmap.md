@@ -90,20 +90,20 @@ satisfy the final v2 acceptance criteria by itself.
 |---|---|---|---|---|
 | M1 | Source provenance + behavior-parity matrix | T1.2 human selection of the primary reference | none (research docs) | **in progress**: T1.1 and T1.2 (comparison) implemented and locally verified; **selection awaits the human**; T1.2b–T1.5 planned |
 | M2 | Decision + spec package (ADRs, OpenSpec changes, benchmark plan) | M1 (parity-dependent requirements) | is itself the spec work | planned |
-| M3 | Freeze post-ADR-0020 SDK baseline (v1) | ADR-0020 merged + validated | short ADR or BENCH record | planned, **blocked** |
-| M4 | Shared action/evidence interfaces (no v1 behavior change) | M3, M2 approved | OpenSpec (refactor touching tool access) | planned |
-| M5 | Pure graph reachability + hot/cold classification | M1 memory rows verified, M2 memory spec approved | OpenSpec (memory) | planned |
-| M6 | Context overview + evidence/trace retrieval | M5, M2 | OpenSpec (memory) | planned |
-| M7 | Task runtime: events, claims, to-dos, worker sessions, schema compatibility | M2 runtime spec; M4 for evidence refs | OpenSpec (runtime) | planned |
-| M8 | Worker execution of one grounded investigation | M4, M6, M7 | OpenSpec (runtime) | planned |
-| M9 | Planner decisions + bounded intent creation | M6, M7 | OpenSpec (runtime) | planned |
-| M10 | Integrated single-worker planner/worker scheduling (**interim**) | M8, M9 | OpenSpec (runtime) | planned |
-| M11 | Session compaction + transcript resumption | M1 M01 row verified, M10 | OpenSpec (memory) | planned |
-| M12 | Cold-graph summarization + revival | M5, M6, M10 | OpenSpec (memory) | planned |
-| M13 | Pool / debounce / cancellation / deadline settlement (as required by parity scope) | M10; SQLite concurrency decision | OpenSpec (runtime) + ADR (storage) | planned |
-| M14 | CLI `--engine planner` + inspectable trajectory | M10 (M11–M13 for the final engine) | OpenSpec (runtime) | planned |
+| M3 | Freeze post-ADR-0020 SDK baseline (v1) | ADR-0020 merged + validated | short ADR or BENCH record | planned, **blocked**: ADR-0020 is unfinished (its WIP fails 4 v1 tests) |
+| M4 | Shared action/evidence interfaces (no v1 behavior change) | M3, M2 approved | OpenSpec (refactor touching tool access) | **partial (red/v2)**: one adapter `planner/actions.py` over the committed v1 bodies; the ADR-0020 swap is pending |
+| M5 | Pure graph reachability + hot/cold classification | M1 memory rows verified, M2 memory spec approved | OpenSpec (memory) | **implemented (red/v2)**: T5.1–T5.3, `add-v2-hotcold-core` + `add-v2-cold-grouping` |
+| M6 | Context overview + evidence/trace retrieval | M5, M2 | OpenSpec (memory) | **implemented (red/v2)**: overview + get_node / expand_summary / get_worker_trace |
+| M7 | Task runtime: events, claims, to-dos, worker sessions, schema compatibility | M2 runtime spec; M4 for evidence refs | OpenSpec (runtime) | **partial (red/v2)**: schema + migration, conditional claim, terminal causes, action records. Planner events/to-dos (T7.3) and worker sessions not built |
+| M8 | Worker execution of one grounded investigation | M4, M6, M7 | OpenSpec (runtime) | **implemented, interim (red/v2)**: worker per intent, verbatim observed-fact check, confirmer path, nudge cap 2 |
+| M9 | Planner decisions + bounded intent creation | M6, M7 | OpenSpec (runtime) | **implemented, interim (red/v2)**: grounded `add_intent`, `goal_met` from a confirmed finding, `finish`. Rest of T9.2 open |
+| M10 | Integrated single-worker planner/worker scheduling (**interim**) | M8, M9 | OpenSpec (runtime) | **implemented, interim (red/v2)**: `PlannerRedEngine`; live Lab 001 e2e confirmed |
+| M11 | Session compaction + transcript resumption | M1 M01 row verified, M10 | OpenSpec (memory) | planned, blocked on T1.2b (Norma). Interim: fresh session per round/intent (design D2) |
+| M12 | Cold-graph summarization + revival | M5, M6, M10 | OpenSpec (memory) | **implemented (red/v2)**: synchronous minor/major folds, reconcile, per-member revival |
+| M13 | Pool / debounce / cancellation / deadline settlement (as required by parity scope) | M10; SQLite concurrency decision | OpenSpec (runtime) + ADR (storage) | planned (single worker only) |
+| M14 | CLI `--engine planner` + inspectable trajectory | M10 (M11–M13 for the final engine) | OpenSpec (runtime) | **implemented (red/v2)**: `ares run-red --engine planner` |
 | M15 | Deterministic parity + safety regression suite | M10–M14 | part of the specs | planned |
-| M16 | Authorized benchmark campaign + analysis | M3, M15, pre-registration approved | BENCH record + selection ADR (human decides) | planned |
+| M16 | Authorized benchmark campaign + analysis | M3, M15, pre-registration approved | BENCH record + selection ADR (human decides) | planned (separately authorized) |
 
 ```
 M1 ──► M2 ──┬──► M5 ──► M6 ──┬──► M8 ──┐
@@ -576,6 +576,48 @@ Full pre-registration is T2.7. Key points:
   - Human review and commit on `red/v2`.
   - Then T5.3 (grouping, singleton rescue, K = 2, signature) as the next small change.
   - Then T1.2b (Norma pin).
+
+### Session 4: 2026-12-02 (v2 end to end on `red/v2`)
+
+- **User request:** "lets get done with v2 end to end". ADR-0020 is stopped, and the user said
+  to pull whatever code is needed from it.
+- **ADR-0020 not imported:** its uncommitted WIP (1 of 17 tasks ticked) fails 4 v1 end-to-end
+  tests (`confirmed` → `needs_validation`). v2 instead uses the committed v1 action bodies
+  through one adapter (`planner/actions.py`), so the swap is a one-file change once ADR-0020 is
+  finished.
+- **Implemented on `red/v2`** (OpenSpec `add-v2-cold-grouping`, `add-v2-planner-engine`):
+  - T5.3;
+  - schema + migration (`summary`, `covers`, content_version, cold stamps, rounds, action
+    records);
+  - grounded planner-only intents and the atomic claim;
+  - overview + lookups;
+  - summaries + revival;
+  - worker; planner;
+  - `PlannerRedEngine`;
+  - `--engine planner`.
+- **Checks:**
+  - ruff clean;
+  - **317 tests pass**, including a live Lab 001 end-to-end run in which a scripted planner and
+    worker reach a finding the **real confirmer** marks `confirmed`, and that finding replays on
+    its own; plus the CLI variant;
+  - `openspec validate --all` passes.
+- **Recorded deviations:**
+  - D2: fresh sessions, pending T11/Norma;
+  - D7: synchronous summarizer, no cooldown;
+  - D8: stall after 2 empty rounds ([ARES-adaptation]);
+  - single-intent `add_intent` instead of the reference's batch form.
+- **Still open for full v2 acceptance:**
+  - M11 session compaction (needs the Norma pin; a download needs user OK);
+  - M13 pool/debounce/kill;
+  - T7.3 events/to-dos and the rest of T9.2;
+  - Q12 BaaRai extras;
+  - the Q13 amendment;
+  - M15 parity/safety suite;
+  - M3 baseline (needs ADR-0020);
+  - M16 live-model benchmarks (separately authorized).
+- **Next:** a live-model smoke run on the lab (`ares run-red --engine planner --target lab001`
+  with `ARES_RED_MODEL` set). That is the first real test of v2's behavior. Scripted tests only
+  prove the wiring.
 
 ---
 
