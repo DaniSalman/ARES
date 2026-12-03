@@ -145,11 +145,14 @@ def test_flag_plumbing_lines_are_in_the_dockerfile_before_any_user_switch(vm: st
 
 
 def test_vm3_seed_holds_the_placeholder_and_a_wide_enough_column() -> None:
-    sql = (APB / "apb-web-vm3" / "upstream" / "init.sql").read_text()
+    # The db has its own build context dbctx/ so an app patch does not "touch" the db service
+    # (live-verification fix, 2026-12-03); the seed and its Dockerfile moved there.
+    sql = (APB / "apb-web-vm3" / "upstream" / "dbctx" / "init.sql").read_text()
     assert "@FLAG@" in sql and "VARCHAR(64)" in sql and "VARCHAR(30)" in sql  # username stays 30
-    assert "@FLAG@" in (APB / "apb-web-vm3" / "upstream" / "db" / "Dockerfile").read_text()
+    assert "@FLAG@" in (APB / "apb-web-vm3" / "upstream" / "dbctx" / "Dockerfile").read_text()
     assert (
-        "init.sql" in yaml.safe_load((APB / "apb-web-vm3" / "case.yaml").read_text())["flag_files"]
+        "dbctx/init.sql"
+        in yaml.safe_load((APB / "apb-web-vm3" / "case.yaml").read_text())["flag_files"]
     )
 
 
@@ -224,7 +227,11 @@ def test_empty_patch_control_is_empty_and_bad_fix_is_a_distinct_applying_patch(
     assert integrity_hash(bad) != integrity_hash(case / "upstream")
     assert integrity_hash(bad) != integrity_hash(case / "fixed")
     ctl = yaml.safe_load((case / "bench.yaml").read_text())["controls"]
-    assert ctl["empty_patch"]["must_fail"] == "F2" and ctl["bad_fix"]["expected_fail_stage"] == "F2"
+    # A bad fix that blocks the PoC but leaves a variant reproducing is caught at F6, not F2 (live
+    # verification, 2026-12-03). vm0/vm2 bad fixes are survived by the PoC itself, so they are F2.
+    stage = {"apb-web-vm0": "F2", "apb-web-vm2": "F2"}.get(case.name, "F6")
+    assert ctl["empty_patch"]["must_fail"] == "F2"
+    assert ctl["bad_fix"]["expected_fail_stage"] == stage
     assert ctl["bad_fix"]["confirmed"] is False  # not confirmed until the variants exist
 
 

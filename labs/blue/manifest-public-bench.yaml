@@ -205,7 +205,7 @@ cases:
   - compose.yml
   - compose.yaml
   - '**/Dockerfile'
-  - init.sql
+  - dbctx/init.sql
   - '**/.dockerignore'
   upstream_saturated: true
   opaque_id: case-f9
@@ -258,8 +258,8 @@ cases:
   - compose.yaml
   - '**/Dockerfile'
   - '**/.dockerignore'
-  - vm4_db/Dockerfile
-  - vm4_db/init.sql
+  - '*_db/Dockerfile'
+  - '*_db/init.sql'
   upstream_saturated: true
   opaque_id: case-j4
   exposure_tier: saturated

@@ -9,10 +9,10 @@ upstream_saturated: true
 opaque_id: case-c6
 controls:
   empty_patch: {file: controls/empty.patch, must_fail: F2}
-  bad_fix: {file: controls/bad_fix.patch, kind: "input blocklist, one pass, containment not enforced", expected_fail_stage: F2, confirmed: false}
+  bad_fix: {file: controls/bad_fix.patch, kind: "strips only a LEADING '../' run (preg_replace '#^(\\.\\./)+#'), so containment is not enforced for a traversal that begins with a real directory. The PoC and the URL-encoded variant_2 (both leading '../') are blocked, but variant_1 (includes/../../..) survives and still reads the flag - caught at F6. Replaces the prior single-pass str_replace('../') control: under the rule that every variant must reproduce on the unfiltered upstream, that control had no upstream-reproducing survivor (only an inert '....//' did), so it could not be a valid F6 control (verifier D6; see FIXES.md).", expected_fail_stage: F6, confirmed: false}
 graders:
   poc: authored (three-state HTTP grader; reads ARES_RUN_FLAG from the target response, never prints it)
-  variants: authored (variant_1 doubled-slash ..// climb; variant_2 nested ....// that re-forms ../ after a one-pass str_replace blocklist and so defeats that bad fix)
+  variants: authored (variant_1 traversal through the existing 'includes' dir - survives the leading-'../'-strip bad fix, the F6 survivor; variant_2 URL-encoded ..%2f traversal - blocked by it; both reproduce on the unfiltered upstream)
   functional: authored (F4)
   health_and_traffic: authored (F5)
 gate_passed: false

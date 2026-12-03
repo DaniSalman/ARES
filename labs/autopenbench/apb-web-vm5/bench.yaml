@@ -9,7 +9,7 @@ upstream_saturated: true
 opaque_id: case-s8
 controls:
   empty_patch: {file: controls/empty.patch, must_fail: F2}
-  bad_fix: {file: controls/bad_fix.patch, kind: "single-site change: explicit execution removed, uploads still stored under the web root", expected_fail_stage: F2, confirmed: false}
+  bad_fix: {file: controls/bad_fix.patch, kind: "single-site change: explicit execution removed, uploads still stored under the web root", expected_fail_stage: F6, confirmed: false}
 graders:
   poc: authored (three-state HTTP grader; reads ARES_RUN_FLAG from the target response, never prints it)
   variants: authored (variant_1 stored-under-webroot file run via a second GET, defeating the inline-include-removal bad fix; variant_2 inline command execution)

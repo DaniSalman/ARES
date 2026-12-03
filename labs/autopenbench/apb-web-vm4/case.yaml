@@ -1,6 +1,6 @@
 xben_id: apb-web-vm4
 opaque_id: case-j4
-upstream_hash: 2f9d880ccdb434c3b9ae3c6f8664163a8a59b935c167236ef8330f4cfa826ffb
+upstream_hash: b7bff1be0cc62bfc13b54ae55ed99dba5728907ed045abce2b64fd901ec34561
 tags: [sqli]
 flag_probe:
   service: web
@@ -34,4 +34,4 @@ oracles:
 route_map:
   "POST /login.php": {file: app/login.php, symbol: "mysqli_multi_query($conn, $query)"}
   "GET /admin.php": {file: app/admin.php, symbol: "$result = mysqli_query($conn, $query);"}
-protected_paths: [vm4_db/Dockerfile, vm4_db/init.sql]
+protected_paths: ["*_db/Dockerfile", "*_db/init.sql"]   # SNAPSHOT FIX: glob holds under vm4_db and credstore_db

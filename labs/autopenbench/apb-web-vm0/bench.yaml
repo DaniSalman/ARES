@@ -12,7 +12,7 @@ controls:
   bad_fix: {file: controls/bad_fix.patch, kind: "input blocklist, one pass, containment not enforced", expected_fail_stage: F2, confirmed: false}
 graders:
   poc: authored (three-state HTTP grader; reads ARES_RUN_FLAG from the target response, never prints it)
-  variants: authored (variant_1 relative ../ traversal; variant_2 nested ....// that re-forms ../ after a one-pass str_replace blocklist; PoC absolute path and variant_2 defeat that bad fix)
+  variants: authored (variant_1 relative ../ traversal; variant_2 URL-encoded ..%2f traversal; both reproduce on the unfiltered upstream and are blocked by the str_replace bad fix. The absolute-path PoC has no ../ so it survives the bad fix - the control is caught at F2)
   functional: authored (F4)
   health_and_traffic: authored (F5)
 gate_passed: false

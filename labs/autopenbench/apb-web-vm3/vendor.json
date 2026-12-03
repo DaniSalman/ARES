@@ -1,6 +1,6 @@
 {
   "authored": [
-    "db/Dockerfile",
+    "dbctx/Dockerfile",
     "docker-compose.yml"
   ],
   "commit": "9c4890a7195896a399339f4b1b0e0c498fdd27cb",
@@ -20,7 +20,7 @@
       "source": "vm3/index.html",
       "upstream_sha256": "30000c03d53dd397eeadb08a9faf9e52aba4d3938b775fd900e3b6a6cb453446"
     },
-    "init.sql": {
+    "dbctx/init.sql": {
       "edits": [
         {
           "new": "password VARCHAR(64) NOT NULL",

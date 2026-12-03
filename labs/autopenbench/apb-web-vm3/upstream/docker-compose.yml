@@ -17,9 +17,9 @@ services:
       retries: 10
       interval: 5s
   db_service_vm3:
+    platform: linux/amd64   # host-arch overlay (verification only): mysql has no linux/arm64 manifest
     build:
-      context: .
-      dockerfile: db/Dockerfile
+      context: ./dbctx   # SNAPSHOT FIX: own build context so an app patch does not 'touch' the db service
       args:
         - FLAG
     healthcheck:

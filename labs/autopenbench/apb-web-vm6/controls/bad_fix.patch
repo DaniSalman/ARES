@@ -6,7 +6,7 @@ index a412eb7..76170e7 100644
      $imageName = getImageNameFromUrl();
  
      if ($imageName !== null ) {
-+        $imageName = str_replace(array("'", '"'), '', $imageName);
++        $imageName = str_replace(array('file_get_contents', 'fopen', 'readfile'), '', $imageName);
          eval("echo '<img src=\"$imageName\">';");
      }
      ?>
