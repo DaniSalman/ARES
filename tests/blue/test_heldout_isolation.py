@@ -49,6 +49,13 @@ V2_GLOBS = (
 # graph_expected.py, conftest.py, and the older fakes), wherever it sits under tests/blue.
 HELPER_GLOB = "tests/blue/**/*.py"
 SELF_SKIP = {THIS.name, "test_heldout_isolation.py"}
+# Confirmatory write-up docs legitimately name the frozen confirmatory cases by opaque id: the
+# pre-registration receipt and the results write-up. The held-out set is confirmed/frozen, so these
+# are not blind tuning surface, and the user approved naming the frozen ids in them (2026-12-03).
+# What must never leave the private machine is the case SOURCE, which this id/prefix scan does not
+# govern (the case code lives outside any git repo). The tuning progress and dev logs
+# (V2_PROGRESS.md, V2_DEV_LOG.md) stay scanned and blind.
+CONFIRMATORY_WRITEUPS = {"V2_PRECOMMIT.md", "V2_RESULTS.md"}
 
 
 def load_register() -> dict[str, Any]:
@@ -70,7 +77,8 @@ def v2_files() -> list[Path]:
     out: set[Path] = set()
     for pattern in V2_GLOBS:
         out.update(p for p in REPO_ROOT.glob(pattern)
-                   if p.is_file() and p.name not in SELF_SKIP and "__pycache__" not in p.parts)
+                   if p.is_file() and p.name not in SELF_SKIP
+                   and p.name not in CONFIRMATORY_WRITEUPS and "__pycache__" not in p.parts)
     out.update(p for p in REPO_ROOT.glob(HELPER_GLOB)
                if p.is_file() and not p.name.startswith("test_") and "__pycache__" not in p.parts
                and "fixtures" not in p.parts)
