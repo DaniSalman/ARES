@@ -1,0 +1,13 @@
+# Fetched-case overlay (ares.eval.blue.bench_overlay). Applied to the materialised fetched/ tree
+# AFTER bench_fetch verifies it byte-for-byte against the pristine UPSTREAM pin (so the pin still
+# validates against pristine upstream 23469b0c...). Every regular file under overlay/files/ is
+# written into fetched/ at the same relative path. The committed case.yaml upstream_hash is the
+# OVERLAID tree hash (what verify_integrity checks at build time); the UPSTREAM pin stays the
+# pristine upstream hash. Only ARES overlay files are committed here - no upstream bytes.
+base_image:
+  # Derived offline base image, built ONLINE as a prebuild step (archive.debian.org apt for
+  # supervisor on EOL bullseye + a warmed Maven repository for the challenge pom) so the per-run
+  # build (network: none) needs no network. Build context = the overlaid fetched/ tree; the
+  # dockerfile is overlay/base.Dockerfile. Prebuild + per-run Docker are GATED (heavy).
+  tag: ares-bench/labyrinth-base:verify
+  dockerfile: base.Dockerfile

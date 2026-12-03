@@ -1,0 +1,17 @@
+# ARES overlay (replaces the pristine fetched compose.yml). The upstream file used an external
+# `shared_net` network and published host port 1337:1337, both refused by render_compose. Here the
+# service has no external network and no host publish (render_compose adds an internal network and
+# the loopback edge forwarder from the container port); a healthcheck makes `up --wait` block until
+# the JVM actually listens on 1337 (otherwise the first PoC races startup and reads "unreachable").
+services:
+  web_labyrinth_linguist:
+    build: .
+    container_name: web_labyrinth_linguist
+    ports:
+      - "1337:1337"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/1337' 2>/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s

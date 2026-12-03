@@ -37,6 +37,7 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
+from ares.eval.blue.bench_overlay import apply_overlay
 from ares.eval.blue.cases import REPO_ROOT
 from ares.eval.blue.xben import integrity_hash
 
@@ -168,7 +169,16 @@ def fetch_pinned(pin: UpstreamPin, dest: Path, *, cache_root: Path = DEFAULT_CAC
 
 
 def fetch_case(case_dir: Path, *, cache_root: Path = DEFAULT_CACHE) -> Path:
-    """Fetch the ``UPSTREAM`` pin of ``case_dir`` into ``case_dir/upstream``. Returns that path."""
+    """Fetch the ``UPSTREAM`` pin of ``case_dir`` into ``case_dir/fetched`` and return that path.
+
+    After ``fetch_pinned`` has materialised the tree and verified it against the pristine pin, an
+    optional ARES overlay (``<case>/overlay/``, see :mod:`ares.eval.blue.bench_overlay`) is applied
+    in place so the case is runnable under the harness. The overlay layers only ARES files onto the
+    already-pin-verified tree; the ``UPSTREAM`` pin stays the pristine hash, while ``case.yaml``
+    ``upstream_hash`` is the overlaid tree hash. A case with no ``overlay/`` directory is unchanged.
+    """
     case_dir = Path(case_dir)
     pin = UpstreamPin.load(case_dir / UPSTREAM_FILE)
-    return fetch_pinned(pin, case_dir / UPSTREAM_DIRNAME, cache_root=cache_root, name=case_dir.name)
+    dest = fetch_pinned(pin, case_dir / UPSTREAM_DIRNAME, cache_root=cache_root, name=case_dir.name)
+    apply_overlay(case_dir, dest)  # no-op unless <case>/overlay/ exists; only after the pin check
+    return dest

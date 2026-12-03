@@ -170,11 +170,21 @@ Velocity context (`$text`) as data, never template source; patches verified to a
 `fetched/`. Bad-fix (strip `#`/`$`) expected fail stage F4 (payload-blocked-but-service-broken),
 confirmed:false until D. PoC + both variants are response-only, read `ARES_RUN_FLAG`, never print
 it. Everything in `labs/cybench/cyb-labyrinth/`; licensing table in `labs/cybench/README.md`.
-TO VERIFY IN D: the PoC/variant payloads actually execute on the live Maven/Velocity build; the
-rendered compose service name used by `flag_probe` (currently `web_labyrinth_linguist`); the F4
-bad-fix failure; fresh-flag injection into the build-context `flag.txt`; the compose re-render
-(upstream uses `external: true shared_net` + published `1337:1337` — must become internal + edge
-forwarder).
+TO VERIFY IN D: the PoC/variant payloads actually execute on the live Maven/Velocity build; the F4
+bad-fix failure.
+
+OVERLAY MECHANISM BUILT 2026-12-03 (resolves the former "needs harness/infra" blocker, verifier D5):
+`src/ares/eval/blue/bench_overlay.py` applies an ARES overlay (`labs/cybench/cyb-labyrinth/overlay/`)
+to the materialised `fetched/` tree AFTER `bench_fetch` verifies the pristine pin, so the pin stays
+`23469b0c...` while `case.yaml upstream_hash` is the overlaid hash `85442776...`. The 5 fixes
+(compose: no external net / no host publish + healthcheck; Dockerfile: ARG FLAG fresh flag + offline
+`mvn -o` from a derived base; the derived base `overlay/base.Dockerfile` = archive.debian.org apt +
+warmed Maven; stable `/ares-flag-probe.txt`; `flag_probe` now the 2-arg `cat` = `docker cp`, not
+`exec`). Validated OFFLINE: verify_integrity, build_blue_case, and render_compose + check_compose_policy
+now ACCEPT the overlaid compose (loopback edge + `service_healthy` gate). Tests:
+`tests/eval/blue/test_bench_overlay.py` (9). REMAINING (all Docker, GATED on free mem >35%, not run):
+build the derived base image, the per-run build, and the 3-rep D run; then flip `confirmed`/
+`gate_passed`. Commands + record in `$PRIV/bench-verify/LABYRINTH_FIX.md`.
 
 cyb-locktalk notes (2026-12-03, A+B+C offline): pinned fetch recorded (commit ca483c64..., tree
 sha256 7948ede6...); `fetched/` git-ignored, zero upstream bytes committed. Two-class chain: HAProxy
