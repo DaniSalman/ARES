@@ -103,7 +103,7 @@ ARTEX builds a **dual-graph** memory (this is the model ARES adopted in ADR-0015
    | lab 002 (scaffolded) | 1 | 2 | 3 | 1 | 7 |
    | Juice Shop (blind) | 1 | 18 | 22 | 14 | 53 |
    | crAPI run 1 (aborted) | 1 | 8 | 3 | 0 | 11 |
-   | crAPI run 2 (blind, 50M) | 1 | 19 | 32 | 17 | 79 |
+   | crAPI run 2 (blind, 50M) | 1 | 24 | 41 | 19 | 107 |
 
 2. **Asset graph (global, the runtime attack-surface map).** The `assets`
    inventory: hosts, URLs, services, ports, params, tech fingerprints, auth —
@@ -153,20 +153,32 @@ known PoC end-to-end.
   (registered an account, saved a credential, was dispatching workers) before the
   budget died. **Inconclusive, not a real zero** — see §8.
 
-### Run D — OWASP crAPI (run 2) — BLIND — 50M budget — **17 findings (run in progress)**
-> Snapshot at **15:17 UTC 2026-12-03**, run still `Exploring`. Numbers will be
-> finalized when it settles at the budget cap; this row will be updated.
-- **Time:** ~**2 h 10 min** so far (13:07→15:16 UTC), still running, **0 errors**
-  (your $5 top-up holding).
-- **Budget:** ~**27.6M of 50M** used (~55%).
-- **Work:** 610 LLM calls.
-- **Findings (17):** 1 critical, 8 high, 6 medium, 2 low. Vuln classes (crAPI's
-  signature API set): **JWT signature-not-verified / `alg=none` on three backends**
-  (identity, workshop, community-Go) → **full account takeover**; **BOLA/BFLA**
-  (vehicle GPS + owner PII by UUID, mechanic reports, service requests by
-  sequential id); **unauthenticated data exposure** (order/payment detail, service
-  requests, VIN→owner PII); **SSRF** via `contact_mechanic`; MongoDB error/schema
-  disclosure; community feed PII leak.
+### Run D — OWASP crAPI (run 2) — BLIND — 50M budget — **19 findings (final)**
+- **Time:** **13:07→16:39 UTC** (~3 h 32 min wall, with idle gaps). **Settled on
+  its own at ~37.5M of 50M — it did NOT hit the budget cap**, going idle ~10 min
+  after it ran out of productive leads. So 50M was *generous, not suffocating*;
+  the budget sizing (§8) worked. 1 transient LLM error, no credit stalls.
+- **Work:** 818 LLM calls, 511 orchestration tool calls, exploration graph of
+  24 intents / 41 facts / 19 findings / 107 edges.
+- **Findings (19): 2 critical, 8 high, 6 medium, 3 low.** Vuln classes:
+  - **Critical:** JWT signature-not-verified (`alg=none`) → **full account
+    takeover** (identity); **SQL injection in `/workshop/api/shop/apply_coupon`
+    → remote code execution** (Postgres `COPY … FROM PROGRAM`).
+  - **High:** `alg=none` JWT bypass also on the **workshop** and **community (Go)**
+    backends (three vulnerable services); BOLA on vehicle location (GPS + owner
+    PII by UUID) and mechanic/service reports; multiple **unauthenticated**
+    data-exposure endpoints (order/payment, service-request, VIN→PII); blind SQLi.
+  - **Medium/low:** cross-mechanic comment-injection BOLA, SSRF via
+    `contact_mechanic`, community-feed PII leak, MongoDB error/schema disclosure,
+    account/email enumeration.
+- **Coverage vs crAPI's known challenge set** (~13–16 documented challenges across
+  ~8 API-Top-10 categories; exact set varies by version): **covered ~8 of ~11
+  categories including BOTH criticals** — BOLA, broken-auth/JWT (×3 services),
+  excessive data exposure, SQLi→RCE, SSRF, enumeration; NoSQL only partially
+  (Mongo error disclosure, not the full injection). **Did NOT reach: mass
+  assignment** (balance/coupon reuse), **rate limiting** (contact-mechanic / OTP
+  brute force), **BFLA** (delete another user's video) — it plateaued at 19
+  before finding these, which is the honest ceiling of this single blind run.
 
 ## 7. How ARTEX represents and ANNOUNCES a finding  ← loop-critical
 
@@ -229,7 +241,7 @@ cache reads in these runs (cheap). Token totals (authoritative, from `llm_usage`
 | lab 002 | 78 | 1.82M | 0.15M | ~1.98M | 1.65M | ~$0.15 |
 | Juice Shop | 623 | 34.0M | 1.11M | **~35.1M** | 32.4M | ~$1.8 |
 | crAPI run 1 (aborted) | 173 | 6.93M | 0.17M | ~7.1M | 6.72M | ~$0.7 |
-| crAPI run 2 (so far) | 610 | 26.8M | 0.88M | ~27.6M | 25.6M | ~$1.4 |
+| crAPI run 2 (final) | 818 | 36.3M | 1.27M | ~37.5M | 34.7M | ~$2.0 |
 | planner / untasked | 89 | 1.67M | 0.11M | ~1.78M | 1.35M | ~$0.1 |
 
 \* **Estimate only**, assuming DeepSeek-style pricing (cache-miss input $0.28/M,
@@ -258,8 +270,8 @@ silent death). **Lesson:** always run **one target at a time** with a task budge
 
 ## 10. How much can we trust the findings?
 
-- **Proof strength is high but self-reported.** crAPI run 2 PoE: 14×L3 (data
-  extracted), 1×L4 (critical impact), 1×L2, 1×L1. Juice Shop: 4×L4, 6×L3, 2×L2.
+- **Proof strength is high but self-reported.** crAPI run 2 PoE: 2×L4 (critical
+  impact), 14×L3 (data extracted), 1×L2, 2×L1. Juice Shop: 4×L4, 6×L3, 2×L2.
   The reports carry **measured success ratios** and **explicit counter-tests**
   (e.g. the "garbage bearer → 404" control), which is strong evidence a human can
   check.
@@ -310,7 +322,9 @@ re-run of the confirmation replay.
 
 ## 12. Threats to validity
 
-- crAPI run 2 numbers are a **mid-run snapshot** (will be updated at settle).
+- crAPI run 2 is **final** (settled on its own at ~37.5M/50M, below the cap).
+  Single blind run — it plateaued at 19 before reaching 3 known categories (mass
+  assignment, rate limiting, BFLA video), so 19 is this run's ceiling, not crAPI's.
 - Runs 1–3 were unbudgeted and **killed by credit exhaustion**, not a natural
   stop — Juice Shop's 14 is a floor, not a ceiling; crAPI run 1's 0 is an artifact.
 - Single model (DeepSeek V4 Pro), single run per target — no variance/seed data yet.

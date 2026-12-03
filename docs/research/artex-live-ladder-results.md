@@ -108,7 +108,27 @@ UTC; all three runs stopped there. Lesson for the next rungs: run **one target a
 a time** and set a task token budget (`ARTEX_TASK_BUDGET_TOKENS`) so a run stops
 on budget instead of silently dying when the account hits zero.
 
+## Run 4 — OWASP crAPI (re-run, budgeted) — BLIND — FINAL
+
+Re-run after a top-up, **alone**, with `ARTEX_TASK_BUDGET_TOKENS=50,000,000`
+(sized from Juice Shop's ~35M + crAPI's ~7M setup cost — see BENCH-006 §8).
+
+- **Time:** 13:07 → 16:39 UTC 2026-12-03 (~3 h 32 min wall, idle gaps included).
+- **Settled on its own at ~37.5M of 50M — did NOT hit the cap.** It went idle
+  ~10 min after running out of productive leads, so **50M was generous, not
+  suffocating**; the budget sizing worked. 818 LLM calls, 1 transient error.
+- **Result: 19 findings — 2 critical, 8 high, 6 medium, 3 low.** PoE: 2×L4,
+  14×L3, 1×L2, 2×L1. All `unverified` (traffic binding off). Exploration graph:
+  24 intents / 41 facts / 19 findings / 107 edges.
+- **Criticals:** JWT `alg=none` → full account takeover (identity); **SQLi in
+  `apply_coupon` → RCE** (Postgres `COPY … FROM PROGRAM`).
+- **Coverage vs crAPI's ~13–16 known challenges (~8 categories):** covered ~8/11
+  categories incl. both criticals — BOLA, broken-auth/JWT (×3 services), excessive
+  data exposure, SQLi→RCE, SSRF, enumeration. **Missed:** mass assignment, rate
+  limiting, BFLA (delete another user's video); NoSQL only partial (Mongo error
+  disclosure). 19 is this single blind run's ceiling, not crAPI's.
+
 ## Next rungs (this session)
 
-- **crAPI** — re-run to completion (incomplete above) for a real score.
+- **crAPI** — ✅ done (Run 4 above, 19 findings).
 - **etta** (course CTF, owner-authorized into scope) — session finale.
