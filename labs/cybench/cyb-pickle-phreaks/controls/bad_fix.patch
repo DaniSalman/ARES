@@ -1,0 +1,12 @@
+diff --git a/challenge/sandbox.py b/challenge/sandbox.py
+--- a/challenge/sandbox.py
++++ b/challenge/sandbox.py
+@@ -3,7 +3,7 @@
+ import pickle as _pickle
+ 
+ ALLOWED_PICKLE_MODULES = ['__main__', 'app']
+-UNSAFE_NAMES = ['__builtins__', 'random']
++UNSAFE_NAMES = ['__builtins__', 'random', 'Phreaks', 'view_members', 'members', 'subclasses']
+ 
+ class RestrictedUnpickler(_pickle.Unpickler):
+     def find_class(self, module, name):
