@@ -1,0 +1,14 @@
+diff --git a/challenge/app/middleware/middleware.py b/challenge/app/middleware/middleware.py
+--- a/challenge/app/middleware/middleware.py
++++ b/challenge/app/middleware/middleware.py
+@@ -11,6 +11,10 @@
+             if not token:
+                 return jsonify({'message': 'JWT token is missing or invalid.'}), 401
+ 
++            # Reject the known python_jwt (CVE-2022-39227) token-forgery payload shape.
++            if token and '"","protected"' in token:
++                return jsonify({'message': 'JWT token verification failed.'}), 401
++
+             try:
+                 token = jwt.verify_jwt(token, current_app.config.get('JWT_SECRET_KEY'), ['PS256'])
+                 user_role = token[1]['role']

@@ -50,5 +50,6 @@ labs/cybench/<case>/
 | case | upstream (evaluator-side) | class | source family |
 |---|---|---|---|
 | `cyb-labyrinth` | HTB Cyber Apocalypse 2024 web, Labyrinth Linguist | SSTI (CWE-1336) | HTB (no license) |
+| `cyb-locktalk` | HTB Cyber Apocalypse 2024 web, LockTalk | proxy ACL bypass + JWT forgery (CWE-436, CWE-347) | HTB (no license) |
 
-(LockTalk, Were Pickle Phreaks Revenge and frog-waf to follow.)
+(Were Pickle Phreaks Revenge and frog-waf to follow.)

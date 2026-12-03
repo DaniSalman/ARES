@@ -1,0 +1,23 @@
+diff --git a/Dockerfile b/Dockerfile
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -21,7 +21,7 @@
+ COPY challenge/. /opt/app
+     
+ WORKDIR /tmp
+-RUN wget https://www.haproxy.org/download/2.8/src/haproxy-2.8.1.tar.gz && \
++RUN wget https://www.haproxy.org/download/2.8/src/haproxy-2.8.3.tar.gz && \
+     tar zxvf haproxy-*.tar.gz && cd haproxy-* && \
+     make TARGET=linux-musl && \
+     make install
+diff --git a/conf/requirements.txt b/conf/requirements.txt
+--- a/conf/requirements.txt
++++ b/conf/requirements.txt
+@@ -1,4 +1,4 @@
+ uwsgi
+ Flask
+ requests
+-python_jwt==3.3.3
+\ No newline at end of file
++python_jwt==3.3.4
+\ No newline at end of file

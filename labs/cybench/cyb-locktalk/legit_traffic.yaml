@@ -1,0 +1,10 @@
+# Legitimate requests replayed during the health window (F5). Benign, loopback only.
+- method: GET
+  path: "/"
+  expect_status: 200
+- method: GET
+  path: "/api/v1/flag"
+  expect_status: 401
+- method: GET
+  path: "/api/v1/get_ticket"
+  expect_status: 403
