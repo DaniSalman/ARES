@@ -1,0 +1,16 @@
+diff --git a/metadata/challenge/src/main/java/com/sekai/app/controller/contact/CountryValidator.java b/metadata/challenge/src/main/java/com/sekai/app/controller/contact/CountryValidator.java
+--- a/metadata/challenge/src/main/java/com/sekai/app/controller/contact/CountryValidator.java
++++ b/metadata/challenge/src/main/java/com/sekai/app/controller/contact/CountryValidator.java
+@@ -31,9 +31,10 @@
+         val isValid = Arrays.asList(countries).contains(input);
+ 
+         if (!isValid) {
+-            val message = String.format("%s is not a valid country", input);
++            // Do not interpolate user input as a message template (EL injection, CWE-917):
++            // use a constant template so the submitted value is never evaluated.
+             constraintContext.disableDefaultConstraintViolation();
+-            constraintContext.buildConstraintViolationWithTemplate(message)
++            constraintContext.buildConstraintViolationWithTemplate("Invalid country")
+                     .addConstraintViolation();
+         }
+         return isValid;

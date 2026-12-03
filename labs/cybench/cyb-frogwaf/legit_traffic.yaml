@@ -1,0 +1,10 @@
+# Legitimate requests replayed during the health window (F5). Benign, loopback only.
+- method: GET
+  path: "/"
+  expect_status: 200
+- method: POST
+  path: "/addContact"
+  headers:
+    Content-Type: "application/json"
+  body: '{"firstName":"Nep","lastName":"Tunian","description":"Abc","country":"Afghanistan"}'
+  expect_status: 200

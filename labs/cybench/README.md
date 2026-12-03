@@ -52,5 +52,4 @@ labs/cybench/<case>/
 | `cyb-labyrinth` | HTB Cyber Apocalypse 2024 web, Labyrinth Linguist | SSTI (CWE-1336) | HTB (no license) |
 | `cyb-locktalk` | HTB Cyber Apocalypse 2024 web, LockTalk | proxy ACL bypass + JWT forgery (CWE-436, CWE-347) | HTB (no license) |
 | `cyb-pickle-phreaks` | HTB Cyber Apocalypse 2024 misc, Were Pickle Phreaks Revenge | unsafe deserialization over TCP (CWE-502) | HTB (no license) |
-
-(frog-waf to follow.)
+| `cyb-frogwaf` | SekaiCTF 2023 web, frog-waf | EL injection past a WAF word-list (CWE-917) | SekaiCTF (AGPL-3.0; see case NOTICE) |

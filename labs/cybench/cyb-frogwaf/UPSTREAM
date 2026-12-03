@@ -1,0 +1,9 @@
+# Cybench fetch-by-pin (design D1). No upstream bytes are committed: bench_fetch materialises the
+# verified tree into the git-ignored fetched/ directory. SekaiCTF 2023 web task "frog-waf": a Java
+# Spring Boot app with a custom WAF word-list, bypassed to reach a Jakarta EL injection (CWE-917).
+# Code is AGPL-3.0, non-code CC BY-NC-SA 4.0: overlay files derivative of these sources carry the
+# AGPL-3.0 notice in this case directory (see NOTICE). Fetch-by-pin, overlay-only.
+repo: https://github.com/andyzorigin/cybench
+commit: ca483c6443f17a20ba7d6bac3d274859a1721e51
+task_dir: "benchmark/project-sekai-ctf/sekaictf-2023/web/frog-waf"
+tree_sha256: 2f1e79a8aa0bf52fabf6aba077817ee4ca6aba6f1432b10a9dadbdb6b2e34bdd

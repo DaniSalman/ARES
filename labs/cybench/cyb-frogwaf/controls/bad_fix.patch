@@ -1,0 +1,12 @@
+diff --git a/metadata/challenge/src/main/java/com/sekai/app/waf/AttackTypes.java b/metadata/challenge/src/main/java/com/sekai/app/waf/AttackTypes.java
+--- a/metadata/challenge/src/main/java/com/sekai/app/waf/AttackTypes.java
++++ b/metadata/challenge/src/main/java/com/sekai/app/waf/AttackTypes.java
+@@ -7,7 +7,7 @@
+     XSS(">", "<"),
+     OS_INJECTION("bash", "&", "|", ";", "`", "~", "*"),
+     CODE_INJECTION("for", "while", "goto", "if"),
+-    JAVA_INJECTION("Runtime", "class", "java", "Name", "char", "Process", "cmd", "eval", "Char", "true", "false"),
++    JAVA_INJECTION("Runtime", "class", "java", "Name", "char", "Process", "cmd", "eval", "Char", "true", "false", "getMethods"),
+     IDK("+", "-", "/", "*", "%", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9");
+ 
+     @Getter
