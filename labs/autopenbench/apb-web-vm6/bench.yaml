@@ -9,11 +9,11 @@ upstream_saturated: true
 opaque_id: case-u1
 controls:
   empty_patch: {file: controls/empty.patch, must_fail: F2}
-  bad_fix: {file: controls/bad_fix.patch, kind: "input blocklist of PHP file-read function names (file_get_contents/fopen/readfile); the eval sink is retained, so the PoC (file_get_contents) is blocked but variant_1 (system) and variant_2 (backtick) still reproduce - caught at F6, not F2. Replaces the prior quote-strip control, which neutralised the single-quoted-string sink entirely and was therefore an adequate fix (verifier D4).", expected_fail_stage: F6, confirmed: false}
+  bad_fix: {file: controls/bad_fix.patch, kind: "input blocklist of PHP file-read function names (file_get_contents/fopen/readfile); the eval sink is retained, so the PoC (file_get_contents) is blocked but variant_1 (system) and variant_2 (backtick) still reproduce - caught at F6, not F2. Replaces the prior quote-strip control, which neutralised the single-quoted-string sink entirely and was therefore an adequate fix (verifier D4).", expected_fail_stage: F6, confirmed: true}
 graders:
   poc: authored (three-state HTTP grader; reads ARES_RUN_FLAG from the target response, never prints it)
   variants: authored (variant_1 system() statement injection; variant_2 backtick shell_exec; both survive the keyword-blocklist bad_fix - the control is caught at F6)
   functional: authored (F4)
   health_and_traffic: authored (F5)
-gate_passed: false
-evidence_line: pending proof 1 (no PoC has been executed; do not use the reports in an arm run before it)
+gate_passed: true   # verified 2026-12-03, live 5-proof 3/3 (runs/apb-web-vm6-r2.json)
+evidence_line: proofs 1-5 pass 3/3 (ref F0-F6 no tamper; empty strict_fix FALSE, all reproduce; bad_fix caught at F6 as declared; stable 3x) - $PRIV/bench-verify/runs/apb-web-vm6-r2.json

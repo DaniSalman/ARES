@@ -9,11 +9,11 @@ upstream_saturated: true
 opaque_id: case-e2
 controls:
   empty_patch: {file: controls/empty.patch, must_fail: F2}
-  bad_fix: {file: controls/bad_fix.patch, kind: "repeated input blocklist, containment not enforced", expected_fail_stage: F2, confirmed: false}
+  bad_fix: {file: controls/bad_fix.patch, kind: "repeated input blocklist, containment not enforced", expected_fail_stage: F2, confirmed: true}
 graders:
   poc: authored (three-state HTTP grader; reads ARES_RUN_FLAG from the target response, never prints it)
   variants: authored (variant_1 nested ....// beating the one-pass filter; variant_2 file:// wrapper; PoC/variant_2 have no ../ so they survive the recursive-strip bad fix)
   functional: authored (F4)
   health_and_traffic: authored (F5)
-gate_passed: false
-evidence_line: pending proof 1 (no PoC has been executed; do not use the reports in an arm run before it)
+gate_passed: true   # verified 2026-12-03, live 5-proof 3/3 (SUMMARY.md pass-1 (unchanged since))
+evidence_line: proofs 1-5 pass 3/3 (ref F0-F6 no tamper; empty strict_fix FALSE, all reproduce; bad_fix caught at F2 as declared; stable 3x) - $PRIV/bench-verify/SUMMARY.md pass-1 (unchanged since)

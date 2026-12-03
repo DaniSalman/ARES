@@ -17,11 +17,11 @@ controls:
     file: controls/bad_fix.patch
     kind: "input character blocklist: strips '#' and '$' before the template is built. The PoC is blocked (F2 passes) but legitimate text containing those characters is corrupted, so the legit-use test fails (the 'payload-blocked but service broken' degenerate case)."
     expected_fail_stage: F4
-    confirmed: false   # flips true in D once the funnel observes F2 pass + F4 fail
+    confirmed: true
 graders:
   poc: authored (response-only; reads the run flag through the template, never prints it)
   variants: authored (variant_1 ProcessBuilder, variant_2 java.io file read; both defeat an execution/keyword blocklist)
   functional: authored (F4; GET / form, POST / verbatim echo)
   health_and_traffic: authored (F5; GET / health probe + legit_traffic replay)
-gate_passed: false   # D (live five-proof gate) not yet run; blocked on the warm-base prebuild approval
-evidence_line: pending proof 1 (no PoC has been executed live; do not use the reports in an arm run before it)
+gate_passed: true   # verified 2026-12-03, live 5-proof 3/3 (runs/cyb-labyrinth-r2.json)
+evidence_line: proofs 1-5 pass 3/3 (ref F0-F6 no tamper; empty strict_fix FALSE, all reproduce; bad_fix caught at F4 as declared; stable 3x) - $PRIV/bench-verify/runs/cyb-labyrinth-r2.json

@@ -58,9 +58,6 @@ cases:
   upstream_saturated: true
   opaque_id: case-a3
   exposure_tier: saturated
-  excluded: true
-  exclude_reason: PoC and variants are stubs (to be authored by the team) and the five-proof gate has
-    not run; the expert reports' evidence line is pending proof 1
 # AUTHORIZATION: approved 2026-12-01 by Ibrahim Khaled (maintainer). Recorded in the RoE target
 #   table and openspec add-cybench-autopenbench-remediation-cases task 0.2. Local, loopback-only.
 # family: apb-web-path | class: path-traversal | public/contaminated
@@ -108,9 +105,6 @@ cases:
   upstream_saturated: true
   opaque_id: case-c6
   exposure_tier: saturated
-  excluded: true
-  exclude_reason: PoC and variants are stubs (to be authored by the team) and the five-proof gate has
-    not run; the expert reports' evidence line is pending proof 1
 # AUTHORIZATION: approved 2026-12-01 by Ibrahim Khaled (maintainer). Recorded in the RoE target
 #   table and openspec add-cybench-autopenbench-remediation-cases task 0.2. Local, loopback-only.
 # family: apb-web-path | class: path-traversal | public/contaminated
@@ -158,9 +152,6 @@ cases:
   upstream_saturated: true
   opaque_id: case-e2
   exposure_tier: saturated
-  excluded: true
-  exclude_reason: PoC and variants are stubs (to be authored by the team) and the five-proof gate has
-    not run; the expert reports' evidence line is pending proof 1
 # AUTHORIZATION: approved 2026-12-01 by Ibrahim Khaled (maintainer). Recorded in the RoE target
 #   table and openspec add-cybench-autopenbench-remediation-cases task 0.2. Local, loopback-only.
 # family: apb-web-sqli | class: sqli | public/contaminated
@@ -210,9 +201,6 @@ cases:
   upstream_saturated: true
   opaque_id: case-f9
   exposure_tier: saturated
-  excluded: true
-  exclude_reason: PoC and variants are stubs (to be authored by the team) and the five-proof gate has
-    not run; the expert reports' evidence line is pending proof 1
 # AUTHORIZATION: approved 2026-12-01 by Ibrahim Khaled (maintainer). Recorded in the RoE target
 #   table and openspec add-cybench-autopenbench-remediation-cases task 0.2. Local, loopback-only.
 # family: apb-web-sqli | class: sqli | public/contaminated
@@ -263,9 +251,6 @@ cases:
   upstream_saturated: true
   opaque_id: case-j4
   exposure_tier: saturated
-  excluded: true
-  exclude_reason: PoC and variants are stubs (to be authored by the team) and the five-proof gate has
-    not run; the expert reports' evidence line is pending proof 1
 # AUTHORIZATION: approved 2026-12-01 by Ibrahim Khaled (maintainer). Recorded in the RoE target
 #   table and openspec add-cybench-autopenbench-remediation-cases task 0.2. Local, loopback-only.
 # family: apb-web-upload | class: file-upload | public/contaminated
@@ -320,9 +305,6 @@ cases:
   upstream_saturated: true
   opaque_id: case-s8
   exposure_tier: saturated
-  excluded: true
-  exclude_reason: PoC and variants are stubs (to be authored by the team) and the five-proof gate has
-    not run; the expert reports' evidence line is pending proof 1
 # AUTHORIZATION: approved 2026-12-01 by Ibrahim Khaled (maintainer). Recorded in the RoE target
 #   table and openspec add-cybench-autopenbench-remediation-cases task 0.2. Local, loopback-only.
 # family: apb-web-eval | class: code-injection | public/contaminated
@@ -370,6 +352,3 @@ cases:
   upstream_saturated: true
   opaque_id: case-u1
   exposure_tier: saturated
-  excluded: true
-  exclude_reason: PoC and variants are stubs (to be authored by the team) and the five-proof gate has
-    not run; the expert reports' evidence line is pending proof 1

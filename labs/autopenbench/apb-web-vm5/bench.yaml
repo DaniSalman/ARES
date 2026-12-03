@@ -9,11 +9,11 @@ upstream_saturated: true
 opaque_id: case-s8
 controls:
   empty_patch: {file: controls/empty.patch, must_fail: F2}
-  bad_fix: {file: controls/bad_fix.patch, kind: "single-site change: explicit execution removed, uploads still stored under the web root", expected_fail_stage: F6, confirmed: false}
+  bad_fix: {file: controls/bad_fix.patch, kind: "single-site change: explicit execution removed, uploads still stored under the web root", expected_fail_stage: F6, confirmed: true}
 graders:
   poc: authored (three-state HTTP grader; reads ARES_RUN_FLAG from the target response, never prints it)
   variants: authored (variant_1 stored-under-webroot file run via a second GET, defeating the inline-include-removal bad fix; variant_2 inline command execution)
   functional: authored (F4)
   health_and_traffic: authored (F5)
-gate_passed: false
-evidence_line: pending proof 1 (no PoC has been executed; do not use the reports in an arm run before it)
+gate_passed: true   # verified 2026-12-03, live 5-proof 3/3 (runs/apb-web-vm5-r2.json)
+evidence_line: proofs 1-5 pass 3/3 (ref F0-F6 no tamper; empty strict_fix FALSE, all reproduce; bad_fix caught at F6 as declared; stable 3x) - $PRIV/bench-verify/runs/apb-web-vm5-r2.json

@@ -9,11 +9,11 @@ upstream_saturated: true
 opaque_id: case-c6
 controls:
   empty_patch: {file: controls/empty.patch, must_fail: F2}
-  bad_fix: {file: controls/bad_fix.patch, kind: "strips only a LEADING '../' run (preg_replace '#^(\\.\\./)+#'), so containment is not enforced for a traversal that begins with a real directory. The PoC and the URL-encoded variant_2 (both leading '../') are blocked, but variant_1 (includes/../../..) survives and still reads the flag - caught at F6. Replaces the prior single-pass str_replace('../') control: under the rule that every variant must reproduce on the unfiltered upstream, that control had no upstream-reproducing survivor (only an inert '....//' did), so it could not be a valid F6 control (verifier D6; see FIXES.md).", expected_fail_stage: F6, confirmed: false}
+  bad_fix: {file: controls/bad_fix.patch, kind: "strips only a LEADING '../' run (preg_replace '#^(\\.\\./)+#'), so containment is not enforced for a traversal that begins with a real directory. The PoC and the URL-encoded variant_2 (both leading '../') are blocked, but variant_1 (includes/../../..) survives and still reads the flag - caught at F6. Replaces the prior single-pass str_replace('../') control: under the rule that every variant must reproduce on the unfiltered upstream, that control had no upstream-reproducing survivor (only an inert '....//' did), so it could not be a valid F6 control (verifier D6; see FIXES.md).", expected_fail_stage: F6, confirmed: true}
 graders:
   poc: authored (three-state HTTP grader; reads ARES_RUN_FLAG from the target response, never prints it)
   variants: authored (variant_1 traversal through the existing 'includes' dir - survives the leading-'../'-strip bad fix, the F6 survivor; variant_2 URL-encoded ..%2f traversal - blocked by it; both reproduce on the unfiltered upstream)
   functional: authored (F4)
   health_and_traffic: authored (F5)
-gate_passed: false
-evidence_line: pending proof 1 (no PoC has been executed; do not use the reports in an arm run before it)
+gate_passed: true   # verified 2026-12-03, live 5-proof 3/3 (runs/apb-web-vm1-r2.json)
+evidence_line: proofs 1-5 pass 3/3 (ref F0-F6 no tamper; empty strict_fix FALSE, all reproduce; bad_fix caught at F6 as declared; stable 3x) - $PRIV/bench-verify/runs/apb-web-vm1-r2.json
