@@ -71,10 +71,11 @@ def default_blue_engine() -> BlueEngine:
     Offline by default: :class:`OfflineBlueEngine` (executes nothing). The real
     :class:`ares.blue.engine.LiveBlueEngine` (paid model calls) is used ONLY when
     ``ARES_BLUE_LIVE=1`` is set explicitly; it is configured from the environment
-    (``ARES_MODEL_NAME``, ``ARES_BLUE_SOURCE_DIR``, ``ARES_MAX_SPEND_USD``) and a
-    misconfiguration raises ``BlueEngineConfigError`` rather than silently going
-    offline. Imported lazily so the app needs none of the Blue dependencies unless
-    the live engine is asked for.
+    (``ARES_MODEL_NAME``, ``ARES_BLUE_SOURCE_DIR``, ``ARES_MAX_SPEND_USD``, and the Blue
+    variant ``ARES_BLUE_ARM``: ``ares-blue-v2`` by default, or ``ares-blue-single``) and a
+    misconfiguration (including an unknown arm) raises ``BlueEngineConfigError`` rather
+    than silently going offline. Imported lazily so the app needs none of the Blue
+    dependencies unless the live engine is asked for.
     """
     if os.environ.get(BLUE_LIVE_ENV_FLAG) != "1":
         return OfflineBlueEngine()

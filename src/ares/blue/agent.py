@@ -28,7 +28,8 @@ from typing import Literal
 
 from ares.blue.arms import ArmDeps, build_arm
 from ares.blue.arms.base import RetestFactory, SandboxFactory
-from ares.blue.config import BlueConfig
+from ares.blue.arms.v2_build import build_v2_arm
+from ares.blue.config import BlueConfig, V2Config
 from ares.blue.loop import LLMBackend
 from ares.eval.blue.protocol import (
     BASE_TOOLS,
@@ -92,7 +93,7 @@ class BlueAgent:
 
     def __init__(
         self,
-        config: BlueConfig | None = None,
+        config: BlueConfig | V2Config | None = None,
         *,
         exposure: AgentExposure = "blind",
         workspace_for: Callable[[str], Path] | None = None,
@@ -132,6 +133,8 @@ class BlueAgent:
         llm = self.llm_factory or default_llm_factory(self.model_name, self.temperature)
         deps = ArmDeps(llm_factory=llm, sandbox_for=self.sandbox_for,
                        retest_for=self.retest_for, trace_dir=self.trace_dir)
-        result = build_arm(self.config, deps).remediate(task)
+        arm = (build_v2_arm(self.config, deps) if isinstance(self.config, V2Config)
+               else build_arm(self.config, deps))
+        result = arm.remediate(task)
         return PatchProposal(finding_id=finding.id, component=component, diff=result.diff,
                              rationale=result.final_report)

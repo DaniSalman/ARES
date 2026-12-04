@@ -19,6 +19,13 @@ Safety properties, all structural:
 - the target host is re-checked against the scope guard before any work;
 - model spend is metered per call and a priced model is refused without a cap
   (``ARES_MAX_SPEND_USD``).
+
+The Blue variant behind the engine is a setting, ``ARES_BLUE_ARM`` (or the ``arm``
+argument): ``ares-blue-v2`` (the default: the pre-registered confirmatory winner) or
+``ares-blue-single`` (the frozen dev-screen champion). Anything else is refused with a
+clear error, never a silent fallback. ``baseline-harness`` is NOT offered: it runs every
+shell command inside an evaluation sandbox container, which this engine deliberately does
+not have (nothing runs on the host).
 """
 
 from __future__ import annotations
@@ -32,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from ares.blue.agent import AgentExposure, BlueAgent, PatchProposal, default_llm_factory
-from ares.blue.config import BlueConfig
+from ares.blue.config import BlueConfig, V2Config
 from ares.blue.loop import LLMBackend, LLMReply, Message
 from ares.eval.blue.protocol import SHARED_TEMPERATURE, Budget
 from ares.eval.blue.workspace import copy_tree
@@ -45,10 +52,19 @@ CHAMPION_CONFIG = BlueConfig(arm="ares-blue-single", comment_policy="raw")
 # The pre-registered dev-screen per-run budget (configs/blue/dev-screen/budget.yaml).
 DEFAULT_BUDGET = Budget(max_tokens=1_000_000, max_tool_calls=40, max_wall_s=900.0,
                         max_retest_calls=0)
+# The v2 study per-run budget (configs/blue/v2-study/budget.yaml), the one ares-blue-v2 was
+# measured under in the confirmatory run.
+V2_STUDY_BUDGET = Budget(max_tokens=1_700_000, max_tool_calls=300, max_wall_s=1800.0,
+                         max_retest_calls=0)
 
 MODEL_ENV = "ARES_MODEL_NAME"
 SPEND_ENV = "ARES_MAX_SPEND_USD"
 SOURCE_ENV = "ARES_BLUE_SOURCE_DIR"
+ARM_ENV = "ARES_BLUE_ARM"
+# The Blue variants this engine can drive, and the default (the pre-registered confirmatory
+# winner). baseline-harness is deliberately absent: see the module docstring.
+DEFAULT_ARM = "ares-blue-v2"
+ACCEPTED_ARMS: tuple[str, ...] = ("ares-blue-v2", "ares-blue-single")
 
 
 class BlueEngineConfigError(ValueError):
@@ -103,6 +119,25 @@ class _MeteredLLM:
         return reply
 
 
+def config_for_arm(arm: str) -> tuple[BlueConfig | V2Config, Budget]:
+    """The arm configuration and per-run budget for ``arm`` (one of :data:`ACCEPTED_ARMS`).
+
+    Unknown names raise :class:`BlueEngineConfigError`; there is no fallback to the default.
+    """
+    name = arm.strip()
+    if name == "ares-blue-v2":
+        # the arm's own defaults are the frozen configs/blue/v2/ares-blue-v2.yaml values
+        return (V2Config.model_validate({"arm": "ares-blue-v2", "comment_policy": "raw"}),
+                V2_STUDY_BUDGET)
+    if name == "ares-blue-single":
+        return CHAMPION_CONFIG, DEFAULT_BUDGET
+    hint = (" ('baseline-harness' cannot be driven here: it needs an evaluation sandbox "
+            "container, which this engine deliberately does not have)"
+            if name == "baseline-harness" else "")
+    raise BlueEngineConfigError(
+        f"unknown Blue arm {name!r} (set {ARM_ENV} to one of {', '.join(ACCEPTED_ARMS)}){hint}")
+
+
 def _max_spend_from_env() -> float | None:
     raw = os.environ.get(SPEND_ENV, "").strip()
     if not raw:
@@ -124,8 +159,9 @@ class LiveBlueEngine:
         *,
         source_dir: Path | str,
         model_name: str,
-        config: BlueConfig = CHAMPION_CONFIG,
-        budget: Budget = DEFAULT_BUDGET,
+        arm: str = DEFAULT_ARM,
+        config: BlueConfig | V2Config | None = None,
+        budget: Budget | None = None,
         exposure: AgentExposure = "blind",
         temperature: float = SHARED_TEMPERATURE,
         max_spend_usd: float | None = None,
@@ -137,6 +173,10 @@ class LiveBlueEngine:
             raise BlueEngineConfigError(f"Blue source directory not found: {source}")
         if not model_name.strip():
             raise BlueEngineConfigError(f"a model name is required (set {MODEL_ENV})")
+        # ``config`` (an explicit arm configuration) wins over the ``arm`` name
+        arm_config, arm_budget = (config_for_arm(arm) if config is None
+                                  else (config, DEFAULT_BUDGET))
+        self.arm = arm_config.arm
         self.source_dir = source
         self.model_name = model_name.strip()
         self.meter = _Meter(max_spend_usd)
@@ -145,25 +185,28 @@ class LiveBlueEngine:
         self._workspaces: list[Path] = []
         base_factory = llm_factory or default_llm_factory(self.model_name, temperature)
         self.agent = BlueAgent(
-            config,
+            arm_config,
             exposure=exposure,
             workspace_for=self._fresh_workspace,
             llm_factory=lambda: _MeteredLLM(base_factory(), self.meter),
-            budget=budget,
+            budget=budget or arm_budget,
             model_name=self.model_name,
             temperature=temperature,
         )
 
     @classmethod
     def from_env(cls, **overrides: object) -> LiveBlueEngine:
-        """Build from ``ARES_MODEL_NAME``, ``ARES_BLUE_SOURCE_DIR``, ``ARES_MAX_SPEND_USD``.
+        """Build from ``ARES_MODEL_NAME``, ``ARES_BLUE_SOURCE_DIR``, ``ARES_MAX_SPEND_USD``
+        and the Blue variant ``ARES_BLUE_ARM`` (default :data:`DEFAULT_ARM`).
 
-        Refuses a priced model with no spend cap (never spends without a cap).
+        Refuses a priced model with no spend cap (never spends without a cap) and an
+        unknown arm (never falls back to the default).
         """
         kwargs: dict[str, object] = {
             "source_dir": os.environ.get(SOURCE_ENV, "").strip(),
             "model_name": os.environ.get(MODEL_ENV, "").strip(),
             "max_spend_usd": _max_spend_from_env(),
+            "arm": os.environ.get(ARM_ENV, "").strip() or DEFAULT_ARM,
         }
         kwargs.update(overrides)
         if not kwargs["source_dir"]:
@@ -203,9 +246,14 @@ class LiveBlueEngine:
 
 
 __all__ = [
+    "ACCEPTED_ARMS",
+    "ARM_ENV",
     "CHAMPION_CONFIG",
+    "DEFAULT_ARM",
     "DEFAULT_BUDGET",
+    "V2_STUDY_BUDGET",
     "BlueEngineConfigError",
     "LiveBlueEngine",
     "SpendCapReached",
+    "config_for_arm",
 ]

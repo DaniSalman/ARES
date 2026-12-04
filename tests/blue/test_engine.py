@@ -22,10 +22,15 @@ from ares.app.engines import (
     default_blue_engine,
 )
 from ares.app.orchestrator import Orchestrator
+from ares.blue.config import BlueConfig, V2Config
 from ares.blue.engine import (
+    ACCEPTED_ARMS,
+    DEFAULT_ARM,
+    V2_STUDY_BUDGET,
     BlueEngineConfigError,
     LiveBlueEngine,
     SpendCapReached,
+    config_for_arm,
 )
 from ares.blue.loop import FakeLLM, LLMReply
 from ares.eval.blue.protocol import Budget
@@ -58,6 +63,7 @@ def source(tmp_path: Path) -> Path:
 
 
 def _engine(source: Path, llm: FakeLLM, **kw: object) -> LiveBlueEngine:
+    kw.setdefault("arm", "ares-blue-single")  # the scripted replies below drive the single arm
     return LiveBlueEngine(source_dir=source, model_name="fake/scripted", budget=BUDGET,
                           llm_factory=lambda: llm, **kw)  # type: ignore[arg-type]
 
@@ -163,3 +169,115 @@ def test_importing_the_engine_has_no_side_effects() -> None:
             "bad=[m for m in ('litellm','langchain_litellm') if m in sys.modules];"
             "sys.exit(1 if bad else 0)")
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0  # noqa: S603
+
+
+# --------------------------------------------------------------------------- #
+# The Blue variant is a setting: ARES_BLUE_ARM (or the ``arm`` argument)
+# --------------------------------------------------------------------------- #
+
+V2_YAML = Path(__file__).resolve().parents[2] / "configs" / "blue" / "v2" / "ares-blue-v2.yaml"
+V2_BUDGET_YAML = (Path(__file__).resolve().parents[2] / "configs" / "blue" / "v2-study"
+                  / "budget.yaml")
+
+
+def _env(source: Path, monkeypatch: pytest.MonkeyPatch, arm: str | None = None) -> None:
+    for var in ("ARES_MAX_SPEND_USD", "ARES_BLUE_ARM"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("ARES_BLUE_SOURCE_DIR", str(source))
+    monkeypatch.setenv("ARES_MODEL_NAME", "fake/unpriced-model")
+    if arm is not None:
+        monkeypatch.setenv("ARES_BLUE_ARM", arm)
+
+
+def test_the_default_arm_is_the_pre_registered_v2_winner(
+        source: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert DEFAULT_ARM == "ares-blue-v2" and ACCEPTED_ARMS == ("ares-blue-v2", "ares-blue-single")
+    _env(source, monkeypatch)  # ARES_BLUE_ARM unset
+    engine = LiveBlueEngine.from_env()
+    assert engine.arm == "ares-blue-v2"
+    assert isinstance(engine.agent.config, V2Config) and engine.agent.config.arm == "ares-blue-v2"
+    assert engine.agent.budget == V2_STUDY_BUDGET
+    # an empty value is "unset", not an unknown arm
+    monkeypatch.setenv("ARES_BLUE_ARM", "  ")
+    assert LiveBlueEngine.from_env().arm == "ares-blue-v2"
+
+
+def test_the_v2_defaults_match_the_frozen_config_and_study_budget() -> None:
+    import yaml
+
+    from ares.blue.config import load_v2_config
+
+    cfg, budget = config_for_arm("ares-blue-v2")
+    assert cfg == load_v2_config(V2_YAML)  # the in-code defaults ARE the frozen file
+    assert budget == Budget(**yaml.safe_load(V2_BUDGET_YAML.read_text()))
+
+
+@pytest.mark.parametrize("arm", ["ares-blue-v2", "ares-blue-single"])
+def test_each_accepted_arm_is_selectable_from_the_environment(
+        arm: str, source: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(source, monkeypatch, arm)
+    engine = LiveBlueEngine.from_env()
+    assert engine.arm == arm and engine.agent.config is not None
+    assert engine.agent.config.arm == arm
+    assert isinstance(engine.agent.config, V2Config if arm == "ares-blue-v2" else BlueConfig)
+
+
+def test_the_single_arm_keeps_the_dev_screen_budget(
+        source: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ares.blue.engine import DEFAULT_BUDGET
+
+    _env(source, monkeypatch, "ares-blue-single")
+    assert LiveBlueEngine.from_env().agent.budget == DEFAULT_BUDGET
+
+
+@pytest.mark.parametrize("bad", ["ares-blue-sweep", "ares-blue-v2-sweep", "nonsense",
+                                 "ARES-BLUE-V2"])
+def test_an_unknown_arm_is_refused_not_defaulted(
+        bad: str, source: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(source, monkeypatch, bad)
+    with pytest.raises(BlueEngineConfigError, match="unknown Blue arm") as err:
+        LiveBlueEngine.from_env()
+    assert "ARES_BLUE_ARM" in str(err.value) and "ares-blue-v2" in str(err.value)
+    with pytest.raises(BlueEngineConfigError, match="unknown Blue arm"):
+        LiveBlueEngine(source_dir=source, model_name="m", arm=bad)
+
+
+def test_baseline_harness_is_refused_with_the_reason(
+        source: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(source, monkeypatch, "baseline-harness")
+    with pytest.raises(BlueEngineConfigError, match="sandbox"):
+        LiveBlueEngine.from_env()
+
+
+def test_the_app_factory_reads_the_arm_and_stays_gated_by_the_live_flag(
+        source: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(source, monkeypatch, "ares-blue-single")
+    monkeypatch.delenv(BLUE_LIVE_ENV_FLAG, raising=False)
+    assert isinstance(default_blue_engine(), OfflineBlueEngine)  # the flag still gates
+    monkeypatch.setenv(BLUE_LIVE_ENV_FLAG, "1")
+    engine = default_blue_engine()
+    assert isinstance(engine, LiveBlueEngine) and engine.arm == "ares-blue-single"
+    monkeypatch.setenv("ARES_BLUE_ARM", "bogus")
+    with pytest.raises(BlueEngineConfigError, match="unknown Blue arm"):  # loud, never offline
+        default_blue_engine()
+    monkeypatch.delenv("ARES_BLUE_ARM")
+    default_engine = default_blue_engine()
+    assert isinstance(default_engine, LiveBlueEngine) and default_engine.arm == "ares-blue-v2"
+
+
+def test_an_explicit_config_wins_over_the_arm_name(source: Path) -> None:
+    cfg = BlueConfig(arm="ares-blue-single", comment_policy="raw")
+    engine = LiveBlueEngine(source_dir=source, model_name="m", arm="ares-blue-v2", config=cfg)
+    assert engine.arm == "ares-blue-single" and engine.agent.config is cfg
+
+
+def test_the_v2_arm_remediates_end_to_end_through_the_engine(source: Path) -> None:
+    llm = FakeLLM([calls(FIX), calls(SUBMIT)])
+    engine = _engine(source, llm, arm="ares-blue-v2")
+    assert engine.arm == "ares-blue-v2"
+    trace = engine.remediate(TARGET, FINDING)
+    assert len(trace.steps) == 1 and trace.steps[0].action == "propose_patch"
+    assert "query_safe" in trace.steps[0].observation
+    assert (source / "app.py").read_text() == APP  # the original is untouched
+    seen = "\n".join(str(m.get("content") or "") for msgs, _s in llm.calls for m in msgs)
+    assert "curl -s -X POST" not in seen  # still blind

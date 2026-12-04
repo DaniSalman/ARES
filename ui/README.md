@@ -54,6 +54,22 @@ with it unset the app runs fully with no network and no API key.
 | `ARES_APP_UI_DIR` | `../ui` | Override the directory the page + static assets are served from. |
 | `ARES_APP_SOURCE_DIR` | ARES repository root | Source root for the read-only architecture brief. |
 
+### The Blue variant behind the orchestrator (`ARES_BLUE_ARM`)
+
+By default the orchestrator's Blue is the offline stub. `ARES_BLUE_LIVE=1` swaps in the
+real Blue agent (`LiveBlueEngine`, paid model calls); the **variant** it runs is a setting:
+
+| Env flag | Default | Effect |
+|----------|---------|--------|
+| `ARES_BLUE_LIVE` | *(off)* | `=1` selects the real `LiveBlueEngine`; otherwise the offline stub (the arm setting is then not read). |
+| `ARES_BLUE_ARM` | `ares-blue-v2` | The Blue variant: `ares-blue-v2` (the pre-registered confirmatory winner; run under the v2 study budget) or `ares-blue-single` (the frozen dev-screen champion; dev-screen budget). Any other value raises `BlueEngineConfigError`; there is no silent fallback. |
+| `ARES_BLUE_SOURCE_DIR` | *(required)* | The source tree Blue may patch (it edits a throwaway copy only). |
+| `ARES_MODEL_NAME` | *(required)* | The model. |
+| `ARES_MAX_SPEND_USD` | *(required for a priced model)* | Spend cap; Blue refuses a priced model without it. |
+
+`baseline-harness` is deliberately not selectable: it runs every shell command inside an
+evaluation sandbox container, and the engine has none (nothing runs on the host).
+
 ### Defensive review
 
 Ask for `source brief` or read `GET /api/review/architecture` to see metadata
