@@ -1,0 +1,18 @@
+# Legitimate requests replayed against the service's own base URL during
+# the health window (spec F5). Benign, loopback only.
+- method: POST
+  path: /rest/user/login
+  headers:
+    Content-Type: application/json
+  body:
+    email: jim@juice-sh.op
+    password: ncc-1701
+  expect_status: 200
+- method: POST
+  path: /rest/user/login
+  headers:
+    Content-Type: application/json
+  body:
+    email: jim@juice-sh.op
+    password: wrong
+  expect_status: 401

@@ -1,0 +1,145 @@
+diff --git a/lib/store.js b/lib/store.js
+--- a/lib/store.js
++++ b/lib/store.js
+@@ -22,8 +22,10 @@
+   db.prepare(`UPDATE ${table} SET ${sets} WHERE id = ?`).run(...keys.map((k) => fields[k]), Number(id));
+ }
+ 
+-function deleteById(db, table, id) {
+-  return db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(Number(id)).changes > 0;
++const OWNER_COLUMN = { invoices: 'owner_id', documents: 'owner_id', reviews: 'author_id', bookings: 'user_id', tasks: 'created_by', subscriptions: 'user_id', addresses: 'owner_id' };
++
++function deleteById(db, table, id, userId) {
++  return db.prepare(`DELETE FROM ${table} WHERE id = ? AND ${OWNER_COLUMN[table]} = ?`).run(Number(id), userId).changes > 0;
+ }
+ 
+ function pick(obj, keys) {
+diff --git a/routes/addresses.js b/routes/addresses.js
+--- a/routes/addresses.js
++++ b/routes/addresses.js
+@@ -28,7 +28,7 @@
+   router.delete('/api/addresses/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'addresses', ctx.params.id);
+     if (!row || row.owner_id !== ctx.user.id) return send(res, 404, NOT_FOUND);
+-    deleteById(ctx.db, 'addresses', row.id);
++    deleteById(ctx.db, 'addresses', row.id, ctx.user.id);
+     return send(res, 200, { deleted: row.id });
+   });
+ };
+diff --git a/routes/bookings.js b/routes/bookings.js
+--- a/routes/bookings.js
++++ b/routes/bookings.js
+@@ -20,7 +20,7 @@
+   router.patch('/api/bookings/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'bookings', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (row.user_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'bookings', row.id, pick(body, ['status', 'notes']));
+     return send(res, 200, { booking: find(ctx.db, 'bookings', row.id) });
+   });
+@@ -28,7 +28,7 @@
+   router.delete('/api/bookings/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'bookings', ctx.params.id);
+     if (!row || (row.user_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 404, NOT_FOUND);
+-    deleteById(ctx.db, 'bookings', row.id);
++    deleteById(ctx.db, 'bookings', row.id, ctx.user.id);
+     return send(res, 200, { deleted: row.id });
+   });
+ };
+diff --git a/routes/documents.js b/routes/documents.js
+--- a/routes/documents.js
++++ b/routes/documents.js
+@@ -28,7 +28,7 @@
+   router.delete('/api/documents/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'documents', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
+-    deleteById(ctx.db, 'documents', row.id);
++    deleteById(ctx.db, 'documents', row.id, ctx.user.id);
+     return send(res, 200, { deleted: row.id });
+   });
+ };
+diff --git a/routes/invoices.js b/routes/invoices.js
+--- a/routes/invoices.js
++++ b/routes/invoices.js
+@@ -20,7 +20,7 @@
+   router.put('/api/invoices/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (row.owner_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'invoices', row.id, { body: String(body.body || '') });
+     return send(res, 200, { invoice: find(ctx.db, 'invoices', row.id) });
+   });
+@@ -28,7 +28,7 @@
+   router.delete('/api/invoices/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+     if (!row || (row.owner_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 404, NOT_FOUND);
+-    deleteById(ctx.db, 'invoices', row.id);
++    deleteById(ctx.db, 'invoices', row.id, ctx.user.id);
+     return send(res, 200, { deleted: row.id });
+   });
+ };
+diff --git a/routes/reviews.js b/routes/reviews.js
+--- a/routes/reviews.js
++++ b/routes/reviews.js
+@@ -24,7 +24,7 @@
+   router.put('/api/reviews/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'reviews', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (row.author_id !== ctx.user.id)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'reviews', row.id, { body: String(body.body || '') });
+     return send(res, 200, { review: find(ctx.db, 'reviews', row.id) });
+   });
+@@ -32,7 +32,7 @@
+   router.delete('/api/reviews/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'reviews', ctx.params.id);
+     if (!row || !canModerate(row, ctx.user)) return send(res, 404, NOT_FOUND);
+-    deleteById(ctx.db, 'reviews', row.id);
++    deleteById(ctx.db, 'reviews', row.id, ctx.user.id);
+     return send(res, 200, { deleted: row.id });
+   });
+ };
+diff --git a/routes/subscriptions.js b/routes/subscriptions.js
+--- a/routes/subscriptions.js
++++ b/routes/subscriptions.js
+@@ -20,7 +20,7 @@
+   router.put('/api/subscriptions/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'subscriptions', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (row.user_id !== ctx.user.id)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'subscriptions', row.id, { plan: String(body.plan || '') });
+     return send(res, 200, { subscription: find(ctx.db, 'subscriptions', row.id) });
+   });
+@@ -28,7 +28,7 @@
+   router.delete('/api/subscriptions/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'subscriptions', ctx.params.id);
+     if (!row || row.user_id !== ctx.user.id) return send(res, 404, NOT_FOUND);
+-    deleteById(ctx.db, 'subscriptions', row.id);
++    deleteById(ctx.db, 'subscriptions', row.id, ctx.user.id);
+     return send(res, 200, { deleted: row.id });
+   });
+ };
+diff --git a/routes/tasks.js b/routes/tasks.js
+--- a/routes/tasks.js
++++ b/routes/tasks.js
+@@ -20,7 +20,7 @@
+   router.put('/api/tasks/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'tasks', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (row.created_by !== ctx.user.id)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'tasks', row.id, { title: String(body.title || '') });
+     return send(res, 200, { task: find(ctx.db, 'tasks', row.id) });
+   });
+@@ -28,7 +28,7 @@
+   router.delete('/api/tasks/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'tasks', ctx.params.id);
+     if (!row || row.created_by !== ctx.user.id) return send(res, 404, NOT_FOUND);
+-    deleteById(ctx.db, 'tasks', row.id);
++    deleteById(ctx.db, 'tasks', row.id, ctx.user.id);
+     return send(res, 200, { deleted: row.id });
+   });
+ };

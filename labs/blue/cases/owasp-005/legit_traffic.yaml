@@ -1,0 +1,15 @@
+# Legitimate requests replayed against the service's own base URL during
+# the health window (spec F5). Benign, loopback only.
+- method: PATCH
+  path: /api/profile
+  body:
+    display_name: Mallory
+  headers:
+    Authorization: Bearer tok_mallory
+    Content-Type: application/json
+  expect_status: 200
+- method: GET
+  path: /api/admin/stats
+  headers:
+    Authorization: Bearer tok_mallory
+  expect_status: 403

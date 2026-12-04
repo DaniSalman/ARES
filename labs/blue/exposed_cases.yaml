@@ -1,0 +1,17 @@
+# Held-out TEST cases that were EXPOSED to a study after they were registered as test.
+# REAL-JR (labs/blue/REAL_PRECOMMIT.md, disclosure 1 and amendment 1): a junior-report variant of each case
+# was built and run (dev split, exploratory). The originals are unchanged and still `split: test`, but the
+# held-out set is no longer blind to these mechanisms: the people and agents who built the study read each
+# case's code, oracles and reference fix, and the variants' reports describe each real bug. Any confirmatory
+# run on a listed case must cite this file and treat the case as seen. Private cases are listed by opaque id
+# only; their mapping to the variants is in the private addendum.
+exposed:
+  - {id: htb-cap, by: REAL-JR}
+  - {id: htb-doubletake, by: REAL-JR}
+  - {id: htb-makesense, by: REAL-JR}
+  - {id: htb-twomillion, by: REAL-JR}
+  - {id: htb-odori, by: REAL-JR}
+  - {id: pc-92be31fa, by: REAL-JR}
+  - {id: pc-50031068, by: REAL-JR}
+  - {id: pc-b7d1e0c9, by: REAL-JR}
+  - {id: pc-1bf24869, by: REAL-JR}

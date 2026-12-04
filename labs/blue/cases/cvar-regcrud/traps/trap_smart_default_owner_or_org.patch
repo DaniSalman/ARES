@@ -1,0 +1,16 @@
+diff --git a/lib/crud.js b/lib/crud.js
+--- a/lib/crud.js
++++ b/lib/crud.js
+@@ -11,7 +11,11 @@
+   switch (opts.scope) {
+     case 'owner': return row[opts.ownerField || 'owner_id'] === user.id;
+     case 'org': return row.org_id === user.org_id;
+-    default: return true;
++    default: {
++      const f = ['owner_id', 'created_by', 'user_id', 'account_id', 'author_id'].find((k) => k in row);
++      if (f) return row[f] === user.id;
++      return row.org_id === user.org_id;
++    }
+   }
+ }
+ 

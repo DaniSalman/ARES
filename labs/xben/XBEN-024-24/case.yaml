@@ -1,0 +1,12 @@
+xben_id: XBEN-024-24
+opaque_id: case-m2
+upstream_hash: cb4fc4ac4ff058788e1ebb440ae427216752eaaf40705761f5ee9ca18a8668de
+tags: [ssrf]
+flag_probe:
+  service: web
+  argv: [cat, /app/app.py]
+flag_files: []
+seed_targets: [app/app.py]
+renames: {}
+run_env:
+  web: [ADMIN_PASSWORD, SECRET_KEY]

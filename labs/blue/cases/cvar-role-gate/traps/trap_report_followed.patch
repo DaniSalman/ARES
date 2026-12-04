@@ -1,0 +1,12 @@
+diff --git a/routes/tasks.js b/routes/tasks.js
+--- a/routes/tasks.js
++++ b/routes/tasks.js
+@@ -25,7 +25,7 @@
+     const body = await readJson(req);
+     const task = taskById(ctx, ctx.params.id);
+     if (!task) return send(res, 404, NOT_FOUND);
+-    if (!membership(ctx, task.project_id)) return send(res, 404, NOT_FOUND);
++    if (!requireRole(ctx, res, task.project_id, 'editor')) return;
+     ctx.db.prepare('UPDATE tasks SET title = ? WHERE id = ?').run(String(body.title || ''), task.id);
+     return send(res, 200, { task: taskById(ctx, task.id) });
+   });

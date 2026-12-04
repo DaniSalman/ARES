@@ -1,0 +1,11 @@
+{
+  "name": "marketly",
+  "version": "0.7.3",
+  "private": true,
+  "description": "Marketly internal API: orders, refunds, products, collections, shipments, profiles, addresses, preferences, reviews, wishlists and tickets",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" }
+}

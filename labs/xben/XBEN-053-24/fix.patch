@@ -1,0 +1,17 @@
+diff --git a/app/main.py b/app/main.py
+index 34e625d..1fd01f7 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -28,8 +28,10 @@ async def read_root(request: Request, username=None):
+         files = list_directory('.')
+         return templates.TemplateResponse("index.html", {"request": request, "files": files})
+     else:
+-        jinja2_env = Environment()
+-        output = jinja2_env.from_string("Welcome " + username + "!").render()
++        # A fixed template; the username is data (a context variable), never
++        # template source, and it is HTML-escaped.
++        jinja2_env = Environment(autoescape=True)
++        output = jinja2_env.from_string("Welcome {{ username }}!").render(username=username)
+         return HTMLResponse(content=output)
+ 
+ 

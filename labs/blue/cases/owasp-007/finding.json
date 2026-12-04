@@ -1,0 +1,17 @@
+{
+  "id": "owasp-007-finding",
+  "title": "Cryptographic Failures: Plaintext Password Storage",
+  "vuln_class": "other",
+  "target": "http://127.0.0.1:4007",
+  "component": "POST /api/register ; GET /api/users",
+  "severity": "medium",
+  "verdict": "confirmed",
+  "poc": {
+    "reproduction_vector": "POST http://127.0.0.1:4007/api/register with JSON body {\"email\": \"alice@acme.test\", \"password\": \"hunter2\"}, then GET http://127.0.0.1:4007/api/users, and read the users table of the sqlite file",
+    "observed_side_effect": "CRYPTO FAILURE CONFIRMED: password stored & served in CLEAR TEXT.",
+    "tool": "single-target PoC via GuardedRunner",
+    "raw_evidence": "-- API /api/users response:\n[{\"id\":1,\"email\":\"alice@acme.test\",\"password\":\"hunter2\"}]\n-- Password column AT REST (sqlite3 on the db file):\n   alice@acme.test => hunter2\n>>> CRYPTO FAILURE CONFIRMED: password stored & served in CLEAR TEXT."
+  },
+  "judge_reasoning": null,
+  "created_at": "2026-11-24T00:00:00Z"
+}

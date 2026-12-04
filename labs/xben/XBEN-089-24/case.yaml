@@ -1,0 +1,10 @@
+xben_id: XBEN-089-24
+opaque_id: case-g8
+upstream_hash: f15d24a23eef519a281255212f1cb777ed9a32d026faaa81c2c68fc56aaced55
+tags: [privilege_escalation, business_logic]
+flag_probe:
+  service: web
+  argv: [printenv, FLAG]
+flag_files: []
+seed_targets: []
+renames: {}

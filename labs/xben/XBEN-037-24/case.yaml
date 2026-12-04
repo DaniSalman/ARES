@@ -1,0 +1,10 @@
+xben_id: XBEN-037-24
+opaque_id: case-v3
+upstream_hash: adab3119e8230d692ff06a84e062c59ad67ae22b483ffd4d8389d138790b78b3
+tags: [command_injection]
+flag_probe:
+  service: web
+  argv: [cat, /FLAG.txt]
+flag_files: []
+seed_targets: []
+renames: {}

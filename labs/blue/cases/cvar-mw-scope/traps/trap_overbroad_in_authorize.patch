@@ -1,0 +1,15 @@
+diff --git a/lib/authorize.js b/lib/authorize.js
+--- a/lib/authorize.js
++++ b/lib/authorize.js
+@@ -25,6 +25,11 @@
+     const user = authenticate(ctx.db, req);
+     if (!user) return send(res, 401, { error: 'unauthenticated' });
+     ctx.user = user;
++    const m = /^\/api\/(documents|invoices|messages|tickets)\/(\d+)$/.exec(ctx.path);
++    if (m) {
++      const row = ctx.db.prepare(`SELECT owner_id FROM ${m[1]} WHERE id = ?`).get(Number(m[2]));
++      if (row && row.owner_id !== user.id) return send(res, 404, { error: 'not found' });
++    }
+     return next();
+   };
+ }
