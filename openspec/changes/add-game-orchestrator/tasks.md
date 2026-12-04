@@ -47,7 +47,7 @@
       regressions against the known answers in `docs/benchmarks/`.
 
 ## 6. Publish
-- [ ] 6.1 Publish step: build the templated body from `game.json` and hand the
+- [x] 6.1 Publish step: build the templated body from `game.json` and hand the
       game branch to the existing `PullRequestPublisher`
       (`src/ares/app/pull_requests.py`); off by default.
 

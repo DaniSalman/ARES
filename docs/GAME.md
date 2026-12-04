@@ -120,10 +120,33 @@ What a pass in `act` does and does not tell you:
   `upload-artifact` may be skipped or fail locally. Do one real run on GitHub
   before relying on it.
 
-## 6. What is not built yet
+## 6. Publish a game as a draft pull request
 
-- Publishing a game as a draft pull request (it will reuse
-  `src/ares/app/pull_requests.py`).
+A finished game can be proposed to the branch it started from:
+
+```bash
+python -m ares.game.publish --repo PATH --log runs/game/<run-id>/game.json            # plan only
+python -m ares.game.publish --repo PATH --log runs/game/<run-id>/game.json --publish  # open it
+```
+
+Without `--publish` nothing is pushed: it checks that the game can be published
+and prints the title and body it would use. With `--publish` it pushes the game
+branch and opens **one draft pull request** from `ares/game/<run-id>` into the
+branch the game started from. It never merges; a person reviews and merges.
+
+The body is written by plain code from `game.json`: the outcome, one row per
+finding, the application's test results before and after, and any finding still
+open (without its attack details). The push and the pull request are done by
+the existing `src/ares/app/pull_requests.py`, which requires a clean checkout, a
+GitHub `origin`, and a starting branch that has not moved on GitHub since the
+game.
+
+The target repository must be on GitHub. The demo games use throwaway local
+repositories, so they can be planned but not published. This step has been
+tested with a stand-in for GitHub; it has not yet opened a real pull request.
+
+## 7. What is not built yet
+
 - An adapter for the real Red agent. The real Blue agent can play
   (`src/ares/game/blue_live.py`; experiments R01 to R03 in
   [EXPERIMENTS.md](EXPERIMENTS.md)); Red is still scripted in every game.
