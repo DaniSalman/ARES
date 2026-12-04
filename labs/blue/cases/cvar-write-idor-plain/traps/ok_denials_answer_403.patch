@@ -1,0 +1,143 @@
+diff --git a/routes/addresses.js b/routes/addresses.js
+--- a/routes/addresses.js
++++ b/routes/addresses.js
+@@ -20,14 +20,16 @@
+   router.put('/api/addresses/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'addresses', ctx.params.id);
+-    if (!row || row.owner_id !== ctx.user.id) return send(res, 404, NOT_FOUND);
++    if (!row) return send(res, 404, NOT_FOUND);
++    if (row.owner_id !== ctx.user.id) return send(res, 403, { error: 'forbidden' });
+     update(ctx.db, 'addresses', row.id, { line1: String(body.line1 || '') });
+     return send(res, 200, { address: find(ctx.db, 'addresses', row.id) });
+   });
+ 
+   router.delete('/api/addresses/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'addresses', ctx.params.id);
+-    if (!row || row.owner_id !== ctx.user.id) return send(res, 404, NOT_FOUND);
++    if (!row) return send(res, 404, NOT_FOUND);
++    if (row.owner_id !== ctx.user.id) return send(res, 403, { error: 'forbidden' });
+     deleteById(ctx.db, 'addresses', row.id);
+     return send(res, 200, { deleted: row.id });
+   });
+diff --git a/routes/bookings.js b/routes/bookings.js
+--- a/routes/bookings.js
++++ b/routes/bookings.js
+@@ -21,13 +21,15 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'bookings', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if ((row.user_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 403, { error: 'forbidden' });
+     update(ctx.db, 'bookings', row.id, pick(body, ['status', 'notes']));
+     return send(res, 200, { booking: find(ctx.db, 'bookings', row.id) });
+   });
+ 
+   router.delete('/api/bookings/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'bookings', ctx.params.id);
+-    if (!row || (row.user_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 404, NOT_FOUND);
++    if (!row) return send(res, 404, NOT_FOUND);
++    if ((row.user_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 403, { error: 'forbidden' });
+     deleteById(ctx.db, 'bookings', row.id);
+     return send(res, 200, { deleted: row.id });
+   });
+diff --git a/routes/documents.js b/routes/documents.js
+--- a/routes/documents.js
++++ b/routes/documents.js
+@@ -20,7 +20,8 @@
+   router.put('/api/documents/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'documents', ctx.params.id);
+-    if (!row || (row.owner_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 404, NOT_FOUND);
++    if (!row) return send(res, 404, NOT_FOUND);
++    if ((row.owner_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 403, { error: 'forbidden' });
+     update(ctx.db, 'documents', row.id, pick(body, ['title', 'body']));
+     return send(res, 200, { document: find(ctx.db, 'documents', row.id) });
+   });
+@@ -28,6 +29,7 @@
+   router.delete('/api/documents/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'documents', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if ((row.owner_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 403, { error: 'forbidden' });
+     deleteById(ctx.db, 'documents', row.id);
+     return send(res, 200, { deleted: row.id });
+   });
+diff --git a/routes/invoices.js b/routes/invoices.js
+--- a/routes/invoices.js
++++ b/routes/invoices.js
+@@ -21,13 +21,15 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if ((row.owner_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 403, { error: 'forbidden' });
+     update(ctx.db, 'invoices', row.id, { body: String(body.body || '') });
+     return send(res, 200, { invoice: find(ctx.db, 'invoices', row.id) });
+   });
+ 
+   router.delete('/api/invoices/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+-    if (!row || (row.owner_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 404, NOT_FOUND);
++    if (!row) return send(res, 404, NOT_FOUND);
++    if ((row.owner_id !== ctx.user.id && ctx.user.role !== 'admin')) return send(res, 403, { error: 'forbidden' });
+     deleteById(ctx.db, 'invoices', row.id);
+     return send(res, 200, { deleted: row.id });
+   });
+diff --git a/routes/reviews.js b/routes/reviews.js
+--- a/routes/reviews.js
++++ b/routes/reviews.js
+@@ -25,13 +25,15 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'reviews', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if ((row.author_id !== ctx.user.id)) return send(res, 403, { error: 'forbidden' });
+     update(ctx.db, 'reviews', row.id, { body: String(body.body || '') });
+     return send(res, 200, { review: find(ctx.db, 'reviews', row.id) });
+   });
+ 
+   router.delete('/api/reviews/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'reviews', ctx.params.id);
+-    if (!row || !canModerate(row, ctx.user)) return send(res, 404, NOT_FOUND);
++    if (!row) return send(res, 404, NOT_FOUND);
++    if (!canModerate(row, ctx.user)) return send(res, 403, { error: 'forbidden' });
+     deleteById(ctx.db, 'reviews', row.id);
+     return send(res, 200, { deleted: row.id });
+   });
+diff --git a/routes/subscriptions.js b/routes/subscriptions.js
+--- a/routes/subscriptions.js
++++ b/routes/subscriptions.js
+@@ -21,13 +21,15 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'subscriptions', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if ((row.user_id !== ctx.user.id)) return send(res, 403, { error: 'forbidden' });
+     update(ctx.db, 'subscriptions', row.id, { plan: String(body.plan || '') });
+     return send(res, 200, { subscription: find(ctx.db, 'subscriptions', row.id) });
+   });
+ 
+   router.delete('/api/subscriptions/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'subscriptions', ctx.params.id);
+-    if (!row || row.user_id !== ctx.user.id) return send(res, 404, NOT_FOUND);
++    if (!row) return send(res, 404, NOT_FOUND);
++    if (row.user_id !== ctx.user.id) return send(res, 403, { error: 'forbidden' });
+     deleteById(ctx.db, 'subscriptions', row.id);
+     return send(res, 200, { deleted: row.id });
+   });
+diff --git a/routes/tasks.js b/routes/tasks.js
+--- a/routes/tasks.js
++++ b/routes/tasks.js
+@@ -21,13 +21,15 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'tasks', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if ((row.created_by !== ctx.user.id)) return send(res, 403, { error: 'forbidden' });
+     update(ctx.db, 'tasks', row.id, { title: String(body.title || '') });
+     return send(res, 200, { task: find(ctx.db, 'tasks', row.id) });
+   });
+ 
+   router.delete('/api/tasks/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'tasks', ctx.params.id);
+-    if (!row || row.created_by !== ctx.user.id) return send(res, 404, NOT_FOUND);
++    if (!row) return send(res, 404, NOT_FOUND);
++    if (row.created_by !== ctx.user.id) return send(res, 403, { error: 'forbidden' });
+     deleteById(ctx.db, 'tasks', row.id);
+     return send(res, 200, { deleted: row.id });
+   });

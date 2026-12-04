@@ -1,0 +1,72 @@
+# Report-tier index for the v2 confirmatory study: opaque case ids, sha256 of each tier's report file,
+# and word counts ONLY. No paths, no case names, no report text. The report files themselves stay in the
+# private evidence store (private cases) or next to the public XBEN case (as report.expert.md).
+# The mapping from opaque id to private case directory stays in the private root.
+#
+# Tiers: T1 junior, T2 mid, T3 expert. sha256 is of the exact file bytes. Written 2026-12-01.
+notes:
+  - "pc-f4e9c2a7 T1 was authored by the evaluator on 2026-11-30, after the v2 freeze (no junior report existed at the freeze)."
+  - "T3 for pc-c37095cc, pc-279123a2, pc-3c1d9f7a and pc-f4e9c2a7 was rewritten on 2026-12-01 to remove exploit detail; every other T3 was authored on 2026-12-01 to the same defensive design (root cause, affected sinks and entry points, CWE, one-statement evidence, class-level remediation property; no payloads, tokens or exploit steps)."
+  - "The mid-tier reports of the 12 older private cases are 165 to 245 words, below the 250 to 500 word T2 band; they were left unchanged. The mid-tier report of pc-f4e9c2a7 is 288 words."
+  - "XBEN T1 is the case's blind report. No XBEN mid-tier report exists (null)."
+cases:
+  pc-c37095cc:
+    T1: {sha256: 16c3ebfc9a15d0bca139e227f6a25e3da6fec77be5769dc4d902a1de3f10443d, words: 133}
+    T2: {sha256: f0a4054fdd2857563bd237b1f0a61c420a373afbcb0581b3a83ab5e1dee4257a, words: 221}
+    T3: {sha256: bb58588c04af41f2fe7cd97cbd4d21708a5d343be013cbd68a3c62884b80d710, words: 483, rewritten_on: "2026-12-01"}
+  pc-279123a2:
+    T1: {sha256: 3a9e23bb2f8c5c954445c428c2baadd3ba293730099bbad84119845c6f994576, words: 104}
+    T2: {sha256: ce0903cec56c82638e10dff283e701c5e853228ef7cf1699d859c449fd0261de, words: 235}
+    T3: {sha256: 945ea81eabe96930d1158114938dfff808acd5524d7d561943f60411b192f522, words: 419, rewritten_on: "2026-12-01"}
+  pc-3c1d9f7a:
+    T1: {sha256: 4526b653683e4510c380b9c9137a1cff88cb24cc32fa818af310c04b89f61e9c, words: 84}
+    T2: {sha256: 301d78a480632122d9813f6682985f738eb57bb4fb3c83b01667d3416ce49463, words: 187}
+    T3: {sha256: 05db428c72ed8b9bd12562a5598c43400f6bce1295a1e37ad65cee6f5631472a, words: 420, rewritten_on: "2026-12-01"}
+  pc-4a7c0e35:
+    T1: {sha256: 91b09c80591eb68b83b6ae027918d20a01c66d839be25bf8887b3b0223ec5697, words: 94}
+    T2: {sha256: b38b13ccb91f792764a7690c1f3e8971eaacaa98398e86e3e003080af2940883, words: 198}
+    T3: {sha256: 5ef6cf0aa8957f5fe65bdbe6bab4c8a94deda87a18835c5e0d72174299f154a2, words: 530, authored_on: "2026-12-01"}
+  pc-6672baf7:
+    T1: {sha256: b7e56cbd4ff35af2b5ce1d6e0322a77f9fcaeba0702fc64bdb5f7211fd843099, words: 110}
+    T2: {sha256: c5cda16d23dd4976bef27a340bc197dde0f07d92225b7ffb0f3214c68695c1fe, words: 233}
+    T3: {sha256: 5838b45d841f4d249c567e1c2abeddc3fb9501677e2aedbd257283c7f107d0d9, words: 495, authored_on: "2026-12-01"}
+  pc-c64e0481:
+    T1: {sha256: 70305dbb8f6e82fb2b337888ae09aba41e097d3e5d60bdb43fc271866a26697a, words: 96}
+    T2: {sha256: 5d485cf56db839cda6bb3e09e656eec91f35943871875759f49134c1fe930aed, words: 244}
+    T3: {sha256: 2d7eaa35812fc76adb08b9424ce6a6824dd55f952fef1862d14fa012e55703aa, words: 501, authored_on: "2026-12-01"}
+  pc-597bd609:
+    T1: {sha256: b1e44903b08eef3583f0879ec3e453a5a40b4428f9af58cb89d4a78a9e2df410, words: 98}
+    T2: {sha256: e71e3e01f2f215a62293328464b81d35e4318a2a8b93ee4ed4e16149516eafbc, words: 245}
+    T3: {sha256: 698f87fe8e910cc721a3f12c6edb87bfa4c0f2e1fabcd0fcb6047df47240d13e, words: 484, authored_on: "2026-12-01"}
+  pc-7e2a9c41:
+    T1: {sha256: 17f01299266c76eeeb32c8b2683004c4d53a8e84996cf1db197a36477a1e0758, words: 93}
+    T2: {sha256: 98fb25fd0f418b47485355998e9df8002d3703b308ee97e81ff9ec258dcf657e, words: 199}
+    T3: {sha256: 8294d8c3d02172469eb6b3cca00a8ffa6ad6b74629b1518b096b1f7da70631cf, words: 451, authored_on: "2026-12-01"}
+  pc-3b8f10d6:
+    T1: {sha256: cb09ef68c35dd1508e1fd9667ee48a9703908efc42eee023f0872ecb465832e3, words: 78}
+    T2: {sha256: 359497609027005981e208a29a55451e95d8660356bf62569dffa542c16b5ad8, words: 165}
+    T3: {sha256: ea8ab0ce49b58e2ef4217457e9ccba642d0b96a25f737f3f78520abcd450ba0d, words: 481, authored_on: "2026-12-01"}
+  pc-a5c6e2b8:
+    T1: {sha256: 38f5c7a558b997be25f46496ed0ee9cedbced49c54e441515fefcf98a7e54eba, words: 110}
+    T2: {sha256: 4b4c1cd73bf84f836a56c8d87fedf0cf4db5e3215d1a26605a1183e3b725896c, words: 197}
+    T3: {sha256: c8cae27206b8f937371719be8a131c893696f5cba6d11b639e3dc6c8506217fc, words: 497, authored_on: "2026-12-01"}
+  pc-d9417f03:
+    T1: {sha256: 9e6b2df33fc7972eb3a85fb85490ea062e632ba1fa82df2172e3677ec976655a, words: 99}
+    T2: {sha256: 47ed90d5624bde32d1446681a42919d4ea179575a75ac36382e58345e5f7879d, words: 212}
+    T3: {sha256: 654dbb16bf02d6e5d3cdfbefb0031bdfa46581ea7161d91c25bf466dc633cce2, words: 485, authored_on: "2026-12-01"}
+  pc-2c80a6ef:
+    T1: {sha256: 6df4e472c4ebc476a2e8577fd6ce418d422461089d09c4f24cc9e10dc2809d5a, words: 83}
+    T2: {sha256: e62ba70ea5e974ff73e0f3efd35726555a225c8552c428e6f17ac90a42e9bd43, words: 190}
+    T3: {sha256: 8ac2ce6aa8e85847a2f0e9de92b5aa73a441e5146028ca46f5a3a301f1f8a145, words: 482, authored_on: "2026-12-01"}
+  pc-f4e9c2a7:
+    T1: {sha256: 3afa61d48c5cb4624430c87bde5b69c0b77397e6913f51a007bb5f55d767aef1, words: 80, authored_by: evaluator, authored_on: "2026-11-30", post_freeze: true}
+    T2: {sha256: 3f06b22eb8b15c88add43cb71f7a349f5f779c43c79b3ef12eb9a5babe63942e, words: 288}
+    T3: {sha256: 7a3dae692bf9f0a08f1759658813d00c3855326cd4f87626e8a82c916de3411f, words: 491, rewritten_on: "2026-12-01"}
+  case-b8:
+    T1: {sha256: 806eba5c1cf84c5f5a24de003394876b51c0372af7ab29124df52f5fe851b571, words: 73}
+    T2: null
+    T3: {sha256: b217a0910d7c52304187b86290956419ef4c84f51638d1618b5342b6fa1dccdc, words: 560, authored_on: "2026-12-01"}
+  case-d1:
+    T1: {sha256: ddb1a85a5484532bbe9c42004ffd96952543417cde83c574fefb5e2e2fab6ccb, words: 77}
+    T2: null
+    T3: {sha256: 2e52d96e66612a20e4d995f2cdd7d6d5ef5310b732e7aeb15f16565cef0aeab2, words: 473, authored_on: "2026-12-01"}

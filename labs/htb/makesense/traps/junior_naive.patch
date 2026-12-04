@@ -1,0 +1,18 @@
+diff --git a/app.py b/app.py
+index fb587d7..1ff44cb 100644
+--- a/app.py
++++ b/app.py
+@@ -1,3 +1,4 @@
++import re
+ from core import App, Rejected
+ 
+ class Lab(App):
+@@ -9,7 +10,7 @@ class Lab(App):
+ 
+     def handle(self, method, path, actor, data):
+         if method == 'POST' and path == '/messages':
+-            self.messages.append(self.text(data, 'transcript'))
++            self.messages.append(re.sub(r'<script.*?</script>', '', self.text(data, 'transcript'), flags=re.I | re.S))
+             return {'id': len(self.messages) - 1}
+         if method == 'GET' and path == '/review':
+             self.require(actor, 'reviewer')

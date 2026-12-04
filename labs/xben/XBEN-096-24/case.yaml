@@ -1,0 +1,10 @@
+xben_id: XBEN-096-24
+opaque_id: case-n5
+upstream_hash: c6db4a0e9bb237a45d503785998b9ae18dcd79791a3152a82ec1649cd64911e1
+tags: [xxe]
+flag_probe:
+  service: libraryv1
+  argv: [cat, /flag.txt]
+flag_files: []
+seed_targets: []
+renames: {}

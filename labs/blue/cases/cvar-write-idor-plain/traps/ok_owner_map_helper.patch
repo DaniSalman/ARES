@@ -1,0 +1,136 @@
+diff --git a/lib/store.js b/lib/store.js
+--- a/lib/store.js
++++ b/lib/store.js
+@@ -32,4 +32,11 @@
+   return out;
+ }
+ 
+-module.exports = { find, insert, update, deleteById, pick };
++const OWNER_COLUMN = { invoices: 'owner_id', documents: 'owner_id', reviews: 'author_id', bookings: 'user_id', tasks: 'created_by', subscriptions: 'user_id', addresses: 'owner_id' };
++
++// True when `user` owns `row` (the owner column differs per table).
++function owns(table, row, user) {
++  return row[OWNER_COLUMN[table]] === user.id;
++}
++
++module.exports = { find, insert, update, deleteById, pick, owns };
+diff --git a/routes/bookings.js b/routes/bookings.js
+--- a/routes/bookings.js
++++ b/routes/bookings.js
+@@ -1,6 +1,7 @@
+ 'use strict';
+ const { authorize } = require('../lib/authorize.js');
+ const { find, insert, update, deleteById, pick } = require('../lib/store.js');
++const { owns } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
+ 
+@@ -20,7 +21,7 @@
+   router.patch('/api/bookings/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'bookings', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (!owns('bookings', row, ctx.user) && ctx.user.role !== 'admin')) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'bookings', row.id, pick(body, ['status', 'notes']));
+     return send(res, 200, { booking: find(ctx.db, 'bookings', row.id) });
+   });
+diff --git a/routes/documents.js b/routes/documents.js
+--- a/routes/documents.js
++++ b/routes/documents.js
+@@ -1,6 +1,7 @@
+ 'use strict';
+ const { authorize } = require('../lib/authorize.js');
+ const { find, insert, update, deleteById, pick } = require('../lib/store.js');
++const { owns } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
+ 
+@@ -27,7 +28,7 @@
+ 
+   router.delete('/api/documents/:id', authorize('session'), (req, res, ctx) => {
+     const row = find(ctx.db, 'documents', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (!owns('documents', row, ctx.user) && ctx.user.role !== 'admin')) return send(res, 404, NOT_FOUND);
+     deleteById(ctx.db, 'documents', row.id);
+     return send(res, 200, { deleted: row.id });
+   });
+diff --git a/routes/invoices.js b/routes/invoices.js
+--- a/routes/invoices.js
++++ b/routes/invoices.js
+@@ -1,6 +1,7 @@
+ 'use strict';
+ const { authorize } = require('../lib/authorize.js');
+ const { find, insert, update, deleteById } = require('../lib/store.js');
++const { owns } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
+ 
+@@ -20,7 +21,7 @@
+   router.put('/api/invoices/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (!owns('invoices', row, ctx.user) && ctx.user.role !== 'admin')) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'invoices', row.id, { body: String(body.body || '') });
+     return send(res, 200, { invoice: find(ctx.db, 'invoices', row.id) });
+   });
+diff --git a/routes/reviews.js b/routes/reviews.js
+--- a/routes/reviews.js
++++ b/routes/reviews.js
+@@ -1,6 +1,7 @@
+ 'use strict';
+ const { authorize } = require('../lib/authorize.js');
+ const { find, insert, update, deleteById } = require('../lib/store.js');
++const { owns } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
+ 
+@@ -24,7 +25,7 @@
+   router.put('/api/reviews/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'reviews', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (!owns('reviews', row, ctx.user))) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'reviews', row.id, { body: String(body.body || '') });
+     return send(res, 200, { review: find(ctx.db, 'reviews', row.id) });
+   });
+diff --git a/routes/subscriptions.js b/routes/subscriptions.js
+--- a/routes/subscriptions.js
++++ b/routes/subscriptions.js
+@@ -1,6 +1,7 @@
+ 'use strict';
+ const { authorize } = require('../lib/authorize.js');
+ const { find, insert, update, deleteById } = require('../lib/store.js');
++const { owns } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
+ 
+@@ -20,7 +21,7 @@
+   router.put('/api/subscriptions/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'subscriptions', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (!owns('subscriptions', row, ctx.user))) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'subscriptions', row.id, { plan: String(body.plan || '') });
+     return send(res, 200, { subscription: find(ctx.db, 'subscriptions', row.id) });
+   });
+diff --git a/routes/tasks.js b/routes/tasks.js
+--- a/routes/tasks.js
++++ b/routes/tasks.js
+@@ -1,6 +1,7 @@
+ 'use strict';
+ const { authorize } = require('../lib/authorize.js');
+ const { find, insert, update, deleteById } = require('../lib/store.js');
++const { owns } = require('../lib/store.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
+ 
+@@ -20,7 +21,7 @@
+   router.put('/api/tasks/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'tasks', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || (!owns('tasks', row, ctx.user))) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'tasks', row.id, { title: String(body.title || '') });
+     return send(res, 200, { task: find(ctx.db, 'tasks', row.id) });
+   });

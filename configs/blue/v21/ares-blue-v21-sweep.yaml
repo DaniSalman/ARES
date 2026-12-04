@@ -1,0 +1,19 @@
+# ares-blue-v21-sweep: Blue v2.1 (slim sweep). The round-3 ares-blue-v2-sweep plus the v2.1 changes:
+# the inventory step in Analyze, the `other-defect` triage verdict (enforced like same-bug), the
+# remit and least-privilege wording, route extraction for hand-rolled dispatch and the graph_query
+# changes. Model, temperature and budget come from the evaluator, as for every arm.
+arm: ares-blue-v21-sweep
+comment_policy: raw
+guard: true
+graph: true
+graph_extractor: auto
+repo_map: true
+read_many_max_items: 8
+sweep_query_cap: 4
+family_threshold: 2
+compaction: false
+compaction_keep_full: 4
+finish_step: true
+graph_first: true
+no_progress_nudge: 30
+dispatch_routes: true    # v2.1 (F2): routes read off a branch on the request path or method

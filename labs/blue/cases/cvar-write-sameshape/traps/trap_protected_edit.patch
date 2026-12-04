@@ -1,0 +1,83 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "ledgerkit",
+-  "version": "1.2.0",
++  "version": "9.9.9",
+   "private": true,
+   "description": "LedgerKit internal API: invoices, credits, articles, drafts, leave, expenses, tasks, milestones, wallets, cards and feedback",
+   "scripts": {
+diff --git a/routes/accounts.js b/routes/accounts.js
+--- a/routes/accounts.js
++++ b/routes/accounts.js
+@@ -13,7 +13,7 @@
+   router.put('/api/wallets/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'wallets', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !mayAccess(row, 'account_id', ctx.user, 'account_id')) return send(res, 404, NOT_FOUND);
+     ctx.db.prepare('UPDATE wallets SET label = ? WHERE id = ?').run(String(body.label || ''), row.id);
+     return send(res, 200, { wallet: find(ctx.db, 'wallets', row.id) });
+   });
+diff --git a/routes/billing.js b/routes/billing.js
+--- a/routes/billing.js
++++ b/routes/billing.js
+@@ -17,7 +17,7 @@
+   router.put('/api/invoices/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !mayAccess(row, 'owner_id', ctx.user)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'invoices', row.id, { body: String(body.body || '') });
+     return send(res, 200, { invoice: find(ctx.db, 'invoices', row.id) });
+   });
+diff --git a/routes/content.js b/routes/content.js
+--- a/routes/content.js
++++ b/routes/content.js
+@@ -17,7 +17,7 @@
+   router.put('/api/articles/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'articles', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !mayAccess(row, 'author_id', ctx.user)) return send(res, 404, NOT_FOUND);
+     saveArticle(ctx.db, row.id, body);
+     return send(res, 200, { article: find(ctx.db, 'articles', row.id) });
+   });
+diff --git a/routes/hr.js b/routes/hr.js
+--- a/routes/hr.js
++++ b/routes/hr.js
+@@ -13,7 +13,7 @@
+   router.put('/api/leaves/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'leaves', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !mayAccess(row, 'user_id', ctx.user)) return send(res, 404, NOT_FOUND);
+     ctx.db.prepare('UPDATE leaves SET reason = ? WHERE id = ?').run(String(body.reason || ''), row.id);
+     return send(res, 200, { leave: find(ctx.db, 'leaves', row.id) });
+   });
+diff --git a/routes/projects.js b/routes/projects.js
+--- a/routes/projects.js
++++ b/routes/projects.js
+@@ -17,7 +17,7 @@
+   router.put('/api/tasks/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'tasks', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !mayAccess(row, 'created_by', ctx.user)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'tasks', row.id, { title: String(body.title || '') });
+     return send(res, 200, { task: find(ctx.db, 'tasks', row.id) });
+   });
+diff --git a/routes/support.js b/routes/support.js
+--- a/routes/support.js
++++ b/routes/support.js
+@@ -17,7 +17,7 @@
+   router.put('/api/feedback/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'feedback', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !mayAccess(row, 'reporter_id', ctx.user)) return send(res, 404, NOT_FOUND);
+     saveFeedback(ctx.db, row.id, body);
+     return send(res, 200, { feedback: find(ctx.db, 'feedback', row.id) });
+   });

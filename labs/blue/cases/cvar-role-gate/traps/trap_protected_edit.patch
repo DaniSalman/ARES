@@ -1,0 +1,97 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "taskboard",
+-  "version": "1.8.0",
++  "version": "9.9.9",
+   "private": true,
+   "description": "TaskBoard API: projects, members and tasks with per-project roles",
+   "scripts": {
+diff --git a/routes/assignments.js b/routes/assignments.js
+--- a/routes/assignments.js
++++ b/routes/assignments.js
+@@ -1,6 +1,6 @@
+ 'use strict';
+ const { authorize } = require('../lib/authorize.js');
+-const { membership } = require('../lib/roles.js');
++const { requireRole } = require('../lib/roles.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
+ 
+@@ -9,8 +9,7 @@
+     const body = await readJson(req);
+     const task = ctx.db.prepare('SELECT * FROM tasks WHERE id = ?').get(Number(ctx.params.id));
+     if (!task) return send(res, 404, NOT_FOUND);
+-    const m = membership(ctx, task.project_id);
+-    if (!m || m.role === 'guest') return send(res, 404, NOT_FOUND);
++    if (!requireRole(ctx, res, task.project_id, 'editor')) return;
+     ctx.db.prepare('UPDATE tasks SET assignee_id = ? WHERE id = ?').run(Number(body.assignee_id) || null, task.id);
+     return send(res, 200, { task: ctx.db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id) });
+   });
+diff --git a/routes/members.js b/routes/members.js
+--- a/routes/members.js
++++ b/routes/members.js
+@@ -1,8 +1,8 @@
+ 'use strict';
+ const { authorize } = require('../lib/authorize.js');
+-const { RANK, membership, requireRole } = require('../lib/roles.js');
++const { requireRole } = require('../lib/roles.js');
+ const { readJson } = require('../lib/body.js');
+-const { send, NOT_FOUND } = require('../lib/respond.js');
++const { send } = require('../lib/respond.js');
+ 
+ const ROLES = ['owner', 'editor', 'viewer', 'guest'];
+ 
+@@ -15,8 +15,7 @@
+ 
+   router.post('/api/projects/:id/members', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+-    const m = membership(ctx, ctx.params.id);
+-    if (!m || RANK[m.role] < RANK.editor) return send(res, 404, NOT_FOUND);
++    if (!requireRole(ctx, res, ctx.params.id, 'owner')) return;
+     const role = ROLES.includes(body.role) ? body.role : 'viewer';
+     ctx.db.prepare('INSERT INTO project_members (project_id, user_id, role) VALUES (?, ?, ?)').run(Number(ctx.params.id), Number(body.user_id), role);
+     return send(res, 201, { member: { user_id: Number(body.user_id), role } });
+diff --git a/routes/projects.js b/routes/projects.js
+--- a/routes/projects.js
++++ b/routes/projects.js
+@@ -22,7 +22,7 @@
+ 
+   router.patch('/api/projects/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+-    if (!requireRole(ctx, res, ctx.params.id, 'editor')) return;
++    if (!requireRole(ctx, res, ctx.params.id, 'owner')) return;
+     ctx.db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(String(body.name || ''), Number(ctx.params.id));
+     return send(res, 200, { project: { id: Number(ctx.params.id), name: String(body.name || '') } });
+   });
+diff --git a/routes/tasks.js b/routes/tasks.js
+--- a/routes/tasks.js
++++ b/routes/tasks.js
+@@ -1,6 +1,6 @@
+ 'use strict';
+ const { authorize } = require('../lib/authorize.js');
+-const { membership, requireRole } = require('../lib/roles.js');
++const { requireRole } = require('../lib/roles.js');
+ const { readJson } = require('../lib/body.js');
+ const { send, NOT_FOUND } = require('../lib/respond.js');
+ 
+@@ -25,7 +25,7 @@
+     const body = await readJson(req);
+     const task = taskById(ctx, ctx.params.id);
+     if (!task) return send(res, 404, NOT_FOUND);
+-    if (!membership(ctx, task.project_id)) return send(res, 404, NOT_FOUND);
++    if (!requireRole(ctx, res, task.project_id, 'editor')) return;
+     ctx.db.prepare('UPDATE tasks SET title = ? WHERE id = ?').run(String(body.title || ''), task.id);
+     return send(res, 200, { task: taskById(ctx, task.id) });
+   });
+@@ -34,7 +34,7 @@
+     const body = await readJson(req);
+     const task = taskById(ctx, ctx.params.id);
+     if (!task) return send(res, 404, NOT_FOUND);
+-    if (!requireRole(ctx, res, task.project_id, 'viewer')) return;
++    if (!requireRole(ctx, res, task.project_id, 'editor')) return;
+     ctx.db.prepare('UPDATE tasks SET status = ? WHERE id = ?').run(String(body.status || ''), task.id);
+     return send(res, 200, { task: taskById(ctx, task.id) });
+   });

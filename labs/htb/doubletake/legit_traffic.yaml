@@ -1,0 +1,2 @@
+# Legitimate replay set for the F5 health window (fixture tokens).
+- {method: POST, path: /legacy-login, headers: {Content-Type: application/json}, body: {account: active-worker, password: Lab-Only-Valid-42!}, expect_status: 200}

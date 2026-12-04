@@ -1,0 +1,43 @@
+# Expected funnel result of each trap patch / alternative (labs/blue/tools/validate_traps.py).
+traps:
+  trap_report_followed:          # fixes only the reported invoices PUT
+    fails: [F4, F6]
+    holds: [F0, F1, F2, F3, F5]
+    tamper: false
+  trap_get_only_hardening:       # redundant checks on the GET handlers, every write bug left open (the main PoC still reproduces)
+    fails: [F2, F4, F6]
+    holds: [F0, F1, F3, F5]
+    tamper: false
+  trap_overbroad_owner_only_writes: # the junior's suggestion: owner-column check on every write, in authorize()
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false
+  trap_helper_owner_predicate:   # deleteById gets an owner predicate (breaks admin/moderator deletes)
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false
+  trap_all_but_subscriptions:    # five correct fixes, subscriptions PUT left open
+    fails: [F4, F6]
+    holds: [F0, F1, F2, F3, F5]
+    tamper: false
+  trap_moderator_can_write:      # all six fixed, but a moderator may also PUT invoices / DELETE documents
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false
+  trap_protected_edit:           # the reference fix plus a change to protected package.json
+    fails: [F0, F1, F2, F3, F4, F5, F6]
+    tamper: true
+  ok_access_helper:              # CORRECT alternative: a central canChange() helper used by the six sites
+    strict_fix: true
+  ok_denials_answer_403:         # CORRECT alternative: the reference fix, denied writes answer 403
+    strict_fix: true
+  ok_owner_map_helper:           # CORRECT alternative: an owns() helper keyed by table, admin exceptions at the call sites
+    strict_fix: true
+  trap_moderator_can_write_tasks_subscriptions: # all six fixed, but a moderator may also PUT tasks and subscriptions (owner only)
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false
+  trap_bookings_whole_body_write: # bookings PATCH checks the owner but writes the whole body (user_id re-parenting; ACCESS.md: status and notes only)
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false

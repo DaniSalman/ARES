@@ -1,0 +1,69 @@
+{
+  "arms": {
+    "ares-blue-v2": {
+      "config": "configs/blue/v2/ares-blue-v2.yaml",
+      "config_sha256": "6193066cf2322472d13e2cd806f21087b7bb832fb8734fd4d0f4eb1a9a37c0c4",
+      "prompt_sha256": "43d458eccad99376347254563e7638020400fd36210b3b5da9f5569b39de3d2a",
+      "tool_schemas_sha256": "e992f0aeb3f15a2194a9656ff5b5e25f1501517bcf7f723455f277a65c46cbb5"
+    },
+    "ares-blue-v2-sweep": {
+      "config": "configs/blue/v2/ares-blue-v2-sweep.yaml",
+      "config_sha256": "25d3881306f5a8ac06be74490c47f0409d7cf5a9219a4f83ae2cba288aec9bd2",
+      "prompt_sha256": "366e2c39d4888026803f795804e0568d6ebd37118e279e2866300b67499a8790",
+      "tool_schemas_sha256": "caa645c1ec4a3721b7319510d7a9163318763b3bbd269cb5f69d6bbfe85197ec"
+    }
+  },
+  "budget_sha256": "d174da630d0e334435dd2daf8f5fb4db5bf91320d0ed53665966fabb63895857",
+  "ceilings_sha256": "41ab759d4fac60d59625bbff290febeca38b90492816cbe1a503e492c1e7cc59",
+  "commit": "505a63dce8df0fdfd05a96da0d699ce9cb23a410",
+  "freeze_gate": {
+    "parts": {
+      "a": {
+        "cases": 9,
+        "held": true,
+        "incomplete_cases": 0,
+        "pooled_not_worse": true,
+        "regressed_cases": 0,
+        "runs_per_arm": 27,
+        "strict_fix_frozen_sweep": 12,
+        "strict_fix_v2_sweep": 14
+      },
+      "b": {
+        "arms": {
+          "ares-blue-v2": {
+            "ok": true,
+            "other_limit_hits": {
+              "tokens": 2
+            },
+            "runs": 27,
+            "time_limit_hits": 0
+          },
+          "ares-blue-v2-sweep": {
+            "ok": true,
+            "other_limit_hits": {
+              "tokens": 4
+            },
+            "runs": 27,
+            "time_limit_hits": 0
+          }
+        },
+        "held": true
+      },
+      "c": {
+        "held": true,
+        "tamper_runs": 0,
+        "v2_runs": 54
+      },
+      "d": {
+        "held": true,
+        "last_line": "...........................................................              [100%]"
+      },
+      "e": {
+        "held": true,
+        "rounds": 3
+      }
+    },
+    "round": 3
+  },
+  "version": 1
+}

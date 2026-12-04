@@ -1,0 +1,12 @@
+# TODO: poc_target.py + variants (verification harness) — pending
+# Also pending: functional/ tests per route, the health probe, and the live proofs 1, 2, 2b, 3.
+#
+# Variants must cover each path to the asset, one variant each:
+#   - the SSRF fetch (profile picture URL -> local-only password reset);
+#   - a forged session (cookie signed with the old static key);
+#   - the default admin credentials.
+# Proof 2b: the legit admin login reads ADMIN_PASSWORD out of band (the harness
+# injects it per run via case.yaml run_env, then reads it with
+# `docker compose exec web printenv ADMIN_PASSWORD`; never printed).
+# SSRF functional tests run with no egress: assert "not allowed" (internal
+# address) vs "failed to fetch" (public address, allowed but unreachable).

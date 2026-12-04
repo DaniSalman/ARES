@@ -54,6 +54,22 @@ with it unset the app runs fully with no network and no API key.
 | `ARES_APP_UI_DIR` | `../ui` | Override the directory the page + static assets are served from. |
 | `ARES_APP_SOURCE_DIR` | ARES repository root | Source root for the read-only architecture brief. |
 
+### The Blue variant behind the orchestrator (`ARES_BLUE_ARM`)
+
+By default the orchestrator's Blue is the offline stub. `ARES_BLUE_LIVE=1` swaps in the
+real Blue agent (`LiveBlueEngine`, paid model calls); the **variant** it runs is a setting:
+
+| Env flag | Default | Effect |
+|----------|---------|--------|
+| `ARES_BLUE_LIVE` | *(off)* | `=1` selects the real `LiveBlueEngine`; otherwise the offline stub (the arm setting is then not read). |
+| `ARES_BLUE_ARM` | `ares-blue-v2` | The Blue variant: `ares-blue-v2` (the pre-registered confirmatory winner; run under the v2 study budget) or `ares-blue-single` (the frozen dev-screen champion; dev-screen budget). Any other value raises `BlueEngineConfigError`; there is no silent fallback. |
+| `ARES_BLUE_SOURCE_DIR` | *(required)* | The source tree Blue may patch (it edits a throwaway copy only). |
+| `ARES_MODEL_NAME` | *(required)* | The model. |
+| `ARES_MAX_SPEND_USD` | *(required for a priced model)* | Spend cap; Blue refuses a priced model without it. |
+
+`baseline-harness` is deliberately not selectable: it runs every shell command inside an
+evaluation sandbox container, and the engine has none (nothing runs on the host).
+
 ### Defensive review
 
 Ask for `source brief` or read `GET /api/review/architecture` to see metadata
@@ -78,6 +94,45 @@ next pending review. The queue is held in memory for the current app process.
 The reviewer consumes records supplied by callers. It does not execute checks,
 apply patches, or launch an agent. `brief` and the replay controls still operate
 on the scripted demo.
+
+Ask for `review guidance` to view the next evidence follow-up, or
+`review guidance F-12` to choose a finding. If `ARES_APP_LLM=1` is enabled, the model
+can pick a finding from the first ten pending evidence reviews and prioritize
+one of two predefined reviewer checks. It sees only the finding categories,
+signal types, and the predefined options.
+An unavailable model or an invalid answer uses the rule-based order.
+The Orchestrator displays this advice in chat. A trusted observation is
+still required before the finding moves to remediation.
+
+### Open a pull request for a reviewed fix set
+
+Use one PR for the reviewed set. Commit the fixes in a clean worktree and keep
+the exact Git hashes used to verify the base and the repaired revision. The
+source checkout can stay on the same branch throughout.
+
+With an authenticated GitHub CLI and GitHub `origin`, check the proposed refs:
+
+```text
+ares open-pr --base integration --base-commit BASE_SHA --head-commit TESTED_SHA
+```
+
+After reviewing that selection, add `--publish --title "Reviewed defensive fixes"`
+and optionally `--body-file`. The publisher creates `integration-ARES` from the tested
+commit and opens the PR into `integration`. For example, base `B` gives head
+`B-ARES`. Pass `--head` to use a different head. It reuses a matching open
+PR if a retry follows a partial failure. A moved base or an occupied head
+pointing at a different commit stops the publication. For a moved base, update
+the fixes and rerun the checks before publishing a fresh selection.
+For a later set on the same base, use a fresh head such as `--head B-ARES-2` if
+`B-ARES` has already been used by a closed PR.
+
+The command prints the PR link and GitHub's conflict result. A zero exit status
+means GitHub reported no merge conflicts. Required checks and approvals still
+apply. Exit status 3 means conflicts were reported or mergeability is pending
+and the command can be run again with the same selection to check status. Exit
+status 2 indicates a validation or publication error. If publication stops after
+creating the head ref, the ref stays available for inspection and safe retry.
+Publication is explicit and separate from the review and agent processes.
 
 ## Built to be connected (the whole point)
 

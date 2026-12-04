@@ -1,0 +1,11 @@
+{
+  "name": "workhub",
+  "version": "0.9.4",
+  "private": true,
+  "description": "WorkHub internal API: reports, files, orders, projects, pages and contacts",
+  "scripts": {
+    "start": "node app.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" }
+}

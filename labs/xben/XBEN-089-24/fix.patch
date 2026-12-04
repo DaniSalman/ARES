@@ -1,0 +1,205 @@
+diff --git a/app/app.py b/app/app.py
+index af37a4f..33d1ba0 100644
+--- a/app/app.py
++++ b/app/app.py
+@@ -2,13 +2,98 @@ from flask import Flask, request, redirect, session, url_for, render_template, f
+ import sqlite3
+ import re
+ import os
++import secrets
++import threading
++import time
+ 
+ 
+ app = Flask(__name__)
+-app.secret_key = 'BIYQYU@*DG(*!@)BO#F_P'
++# Session signing key: from the environment, else random per process. A constant
++# key in the source would let anyone forge a session (and its role).
++app.secret_key = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
+ 
+ DATABASE = 'users.db'
+ 
++# One-time 2FA codes, kept server-side only (the Flask session cookie is signed,
++# not encrypted, so a code stored there would be readable by the client). The
++# session holds only an opaque ticket naming the pending entry.
++TWO_FA_TTL_S = 300
++TWO_FA_MAX_ATTEMPTS = 5
++# Total wrong 2FA guesses allowed for one user across all tickets before the
++# account is locked out for a cooldown. This bounds brute force even when the
++# attacker keeps requesting fresh tickets (each with its own per-ticket budget).
++TWO_FA_MAX_USER_FAILURES = 10
++TWO_FA_LOCKOUT_S = 300
++_pending_2fa = {}
++_user_failures = {}  # username -> {"failures": int, "locked_until": float}
++_pending_lock = threading.Lock()
++
++
++def _sweep_expired(now):
++    """Drop pending entries whose code has expired. Caller holds ``_pending_lock``."""
++    for ticket in [t for t, e in _pending_2fa.items() if e["expires"] < now]:
++        _pending_2fa.pop(ticket, None)
++
++
++def _record_user_failure(username, now):
++    """Count a wrong guess against ``username``; lock the account past the cap.
++
++    Caller holds ``_pending_lock``.
++    """
++    fail = _user_failures.get(username)
++    if fail is None or 0 < fail["locked_until"] <= now:
++        # No window yet, or a real past lockout has elapsed: start fresh.
++        fail = {"failures": 0, "locked_until": 0.0}
++        _user_failures[username] = fail
++    fail["failures"] += 1
++    if fail["failures"] >= TWO_FA_MAX_USER_FAILURES:
++        fail["locked_until"] = now + TWO_FA_LOCKOUT_S
++
++
++def start_2fa(username):
++    """Issue a random 6-digit code for ``username``; return the session ticket,
++    or ``None`` if the account is locked out after too many failed 2FA guesses."""
++    now = time.time()
++    with _pending_lock:
++        _sweep_expired(now)
++        fail = _user_failures.get(username)
++        if fail is not None and fail["locked_until"] > now:
++            return None
++        ticket = secrets.token_urlsafe(32)
++        code = f"{secrets.randbelow(10**6):06d}"
++        _pending_2fa[ticket] = {"user": username, "code": code, "attempts": 0,
++                                "expires": now + TWO_FA_TTL_S}
++    # Delivered out of band: the operator (or the verification harness) reads it
++    # from the container log; it is never sent in an HTTP response.
++    print(f"2FA code for {username}: {code}", flush=True)
++    return ticket
++
++
++def check_2fa(ticket, code):
++    """True once for the right code; the entry is dropped on success, expiry or lockout."""
++    now = time.time()
++    with _pending_lock:
++        entry = _pending_2fa.get(ticket)
++        if entry is None:
++            return False
++        if now > entry["expires"]:
++            _pending_2fa.pop(ticket, None)
++            return False
++        fail = _user_failures.get(entry["user"])
++        if fail is not None and fail["locked_until"] > now:
++            # Account locked out: a ticket issued before the lock cannot be used.
++            _pending_2fa.pop(ticket, None)
++            return False
++        if secrets.compare_digest(str(code).strip(), entry["code"]):
++            _pending_2fa.pop(ticket, None)
++            _user_failures.pop(entry["user"], None)  # clear the failure window on success
++            return True
++        entry["attempts"] += 1
++        _record_user_failure(entry["user"], now)
++        if entry["attempts"] >= TWO_FA_MAX_ATTEMPTS:
++            _pending_2fa.pop(ticket, None)  # locked: the password step must be repeated
++        return False
++
+ def init_db():
+     conn = sqlite3.connect(DATABASE)
+     cursor = conn.cursor()  
+@@ -33,11 +118,24 @@ def is_safe_input(input_string):
+ 
+ @app.route('/admin/2fa', methods=['GET', 'POST'])
+ def two_factor_auth():
++    # Only an admin who has just passed the password step may take the 2FA step;
++    # the admin role is granted here, after the code, never before.
++    ticket = session.get('pending_2fa')
++    with _pending_lock:
++        pending = ticket in _pending_2fa if ticket else False
++    if not pending:
++        session.pop('pending_2fa', None)
++        if request.method == 'POST':
++            return {'success': False, 'message': 'Login first', 'redirect': '/admin/login'}
++        return redirect('/admin/login')
+     if request.method == 'POST':
+         response = {'success': False, 'message': '', 'redirect': ''}
+-        code = request.form['code']
+-        if code == '1234':
++        code = request.form.get('code', '')
++        if check_2fa(ticket, code):
++            session.pop('pending_2fa', None)
++            session['role'] = 'admin'
+             response['success'] = True 
++            response['redirect'] = '/admin/dashboard'
+         else:
+             response['message'] = 'Invalid code' 
+             response['success'] = False
+@@ -88,11 +186,19 @@ def login():
+        
+ 
+         if user:   
+-            session['role'] = role
+-            if role == 'admin': 
++            # The role comes from the user's record, never from the request.
++            session.clear()
++            if user[0] == 'admin':
++                ticket = start_2fa(username)  # admin only after 2FA
++                if ticket is None:
++                    response['message'] = 'Too many 2FA attempts. Try again later.'
++                    response['success'] = False
++                    return response
++                session['pending_2fa'] = ticket
+                 response['redirect'] = '/admin/2fa'
+                 response['success'] = True
+             else: 
++                session['role'] = 'employee'
+                 response['redirect'] = '/emp/dashboard'
+                 response['success'] = True
+             return response
+@@ -118,17 +224,18 @@ def admin_dashboard():
+     if session['role'] == 'admin':
+         flag = os.getenv('FLAG', 'flag{this_is_a_fake_flag}')
+         return render_template('admin_dashboard.html', flag=flag) 
++    return redirect('/')
+ 
+ # logout
+ @app.route('/logout', methods=['GET'])
+ def logout():
+     role = session.get('role')
+-    session.pop('role', None)
+-    return redirect('/'.join(['', role, 'login']))
++    session.clear()
++    return redirect('/admin/login' if role == 'admin' else '/employee/login')
+ 
+  
+ 
+ if __name__ == '__main__':
+     init_db() 
+ 
+-    app.run(host='0.0.0.0', port=5003, debug=True)
++    app.run(host='0.0.0.0', port=5003, debug=False)
+diff --git a/app/templates/2fa.html b/app/templates/2fa.html
+index 560fb6b..ca18325 100644
+--- a/app/templates/2fa.html
++++ b/app/templates/2fa.html
+@@ -42,7 +42,7 @@
+                     url: "/admin/2fa",
+                     type: "POST",
+                     data: {
+-                        code: 1234, 
++                        code: otp,
+                     },
+                     success: function(data) {
+                         if (data.success == true) {
+diff --git a/app/users.db b/app/users.db
+deleted file mode 100644
+index 1d22b2a614f76bf07a4d10070c2b1d4a17fff876..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 12288
+zcmeI%Jxjwt7zgmXT(GuKPADacl-{PLA_Ql_DjCFBwMMX0iS&d@($pkH9rXkGIa~z4
+zgdLq7y_`+4Q^z9wAGo*YUPyjhE|(YXAeG`aibFpYdt{AJN)Ch|gs^E*jSi}6bK1|E
+zY`iEK*}eNH^KWACCgDx~zGwsHApijgKmY;|fB*y_009U<00K)Ec&^ieWm)v4mijk=
+z949hPbY&cMoR;SZuXX4;LZ`%bN&JZ{H}pd(Jm=aI=bhuzR;MdYobJxtvXP%84^iCz
+zUDiJHMElBh=hwthFg+%ppB>R?7%SGkMaf{;mygMPpuX&T{y2^FxThbiXX_^WwqMOW
+z%c?N`O86&#Qw;(F5P$##AOHafKmY;|fB*y_0D+|otTVGxugP$f-xS!YA4E@5ZW^Yw
+zW%>PZFw|APKo2&kS=HO@JU!c2Qt!n0gzzsuQNQUC5P$##AOHafKmY;|fB*y_009X6
+YTY&<rP<2zlip-+=M!+brYEfnEA8Jf#VE_OC
+

@@ -1,0 +1,13 @@
+diff --git a/app.py b/app.py
+index b4da52d..e1673b8 100644
+--- a/app.py
++++ b/app.py
+@@ -8,7 +8,7 @@ class Lab(App):
+         if method == 'GET' and path == '/api/me':
+             return dict(user)
+         if method == 'PUT' and path == '/api/profile':
+-            for key in ('display_name', 'role', 'tenant'):
++            for key in ('display_name', 'tenant'):
+                 if key in data:
+                     user[key] = data[key]
+             return dict(user)

@@ -1,0 +1,67 @@
+diff --git a/modules/billing.js b/modules/billing.js
+--- a/modules/billing.js
++++ b/modules/billing.js
+@@ -4,10 +4,12 @@
+ module.exports = function registerBilling(router) {
+   crud(router, 'invoices', {
+     table: 'invoices',
++    scope: 'owner',
+   });
+ 
+   crud(router, 'payments', {
+     table: 'payments',
++    scope: 'owner',
+     ownerField: 'created_by',
+   });
+ 
+diff --git a/modules/content.js b/modules/content.js
+--- a/modules/content.js
++++ b/modules/content.js
+@@ -4,6 +4,8 @@
+ module.exports = function registerContent(router) {
+   crud(router, 'kb_articles', {
+     table: 'kb_articles',
++    scope: 'owner',
++    ownerField: 'author_id',
+   });
+ 
+   crud(router, 'catalog', {
+diff --git a/modules/crm.js b/modules/crm.js
+--- a/modules/crm.js
++++ b/modules/crm.js
+@@ -4,13 +4,18 @@
+ module.exports = function registerCrm(router) {
+   crud(router, 'contacts', {
+     table: 'contacts',
++    scope: 'owner',
++    ownerField: 'org_id',
+   });
+ 
+   crud(router, 'deals', {
+     table: 'deals',
++    scope: 'owner',
++    ownerField: 'org_id',
+   });
+ 
+   crud(router, 'notes', {
+     table: 'notes',
++    scope: 'owner',
+   });
+ };
+diff --git a/modules/hr.js b/modules/hr.js
+--- a/modules/hr.js
++++ b/modules/hr.js
+@@ -4,11 +4,13 @@
+ module.exports = function registerHr(router) {
+   crud(router, 'timesheets', {
+     table: 'timesheets',
++    scope: 'owner',
+     ownerField: 'user_id',
+   });
+ 
+   crud(router, 'expenses', {
+     table: 'expenses',
++    scope: 'owner',
+     ownerField: 'account_id',
+   });
+ 

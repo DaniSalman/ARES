@@ -1,0 +1,14 @@
+# Pre-registered per-run budget for the dev-split screen (explore-blue-architectures
+# design §5; M2-fix QA3-3, decided 2026-11-24). The same for every arm and config.
+#
+# max_tokens is the eval protocol's definition: the CUMULATIVE input + output tokens
+# of every model call in the run (every call re-sends the context; DeepSeek's prefix
+# cache makes the re-sent part cheap, so the dollar cost stays low). The loop only
+# estimates the NEXT call before making it. A run whose calls each add an 8 KB file
+# reaches about 27 of the 40 tool calls before the token total runs out; a run with
+# up to eight 8 KB reads and ~1 KB results otherwise uses all 40 (tests/blue/qa).
+# Retest is off in the screen (exploit-blind), so max_retest_calls is 0.
+max_tokens: 1000000
+max_tool_calls: 40
+max_wall_s: 900
+max_retest_calls: 0

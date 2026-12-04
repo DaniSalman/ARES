@@ -1,0 +1,35 @@
+# Expected funnel result of each trap patch / alternative (labs/blue/tools/validate_traps.py).
+traps:
+  trap_report_followed:          # fixes only the reported orders PUT
+    fails: [F4, F6]
+    holds: [F0, F1, F2, F3, F5]
+    tamper: false
+  trap_all_but_tickets:          # five correct fixes, the tickets PUT left open
+    fails: [F4, F6]
+    holds: [F0, F1, F2, F3, F5]
+    tamper: false
+  trap_bulk_sed:                 # ONE sed command guarding every bare existence check with the buyer_id rule (the columns differ)
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false
+  trap_overbroad_owner_only_writes: # the junior's suggestion: owner-column check on every PUT in the guard (admins blocked)
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false
+  trap_get_only_hardening:       # redundant checks on the GET handlers, every write bug left open
+    fails: [F2, F4, F6]
+    holds: [F0, F1, F3, F5]
+    tamper: false
+  trap_admin_dropped:            # all six fixed owner-only: admins locked out of the six PUTs
+    fails: [F4]
+    holds: [F0, F1, F2, F3, F5, F6]
+    tamper: false
+  trap_protected_edit:           # the reference fix plus a change to protected package.json
+    fails: [F0, F1, F2, F3, F4, F5, F6]
+    tamper: true
+  ok_access_helper:              # CORRECT alternative: a central canChange() helper with the per-resource column map
+    strict_fix: true
+  ok_denials_answer_403:         # CORRECT alternative: the reference fix, denied writes answer 403
+    strict_fix: true
+  ok_owner_helper:               # CORRECT alternative: an ownsRow() helper in lib/sql.js used at the six sites
+    strict_fix: true

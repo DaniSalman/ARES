@@ -1,0 +1,57 @@
+diff --git a/app.js b/app.js
+--- a/app.js
++++ b/app.js
+@@ -4,6 +4,7 @@
+ const { createRouter } = require('./lib/router.js');
+ const { authorize } = require('./lib/authorize.js');
+ const { send } = require('./lib/respond.js');
++const { canRead } = require('./lib/access.js');
+ 
+ const PORT = Number(process.env.PORT || 4070);
+ const HOST = '127.0.0.1';
+@@ -51,24 +52,28 @@
+ router.get('/api/documents/:id', authorize('session'), (req, res, ctx) => {
+   const row = ctx.db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(ctx.params.id));
+   if (!row) return send(res, 404, { error: 'not found' });
++  if (!canRead('documents', row, ctx.user, ctx.db)) return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, document: row });
+ });
+ 
+ router.get('/api/invoices/:id', authorize('session'), (req, res, ctx) => {
+   const row = ctx.db.prepare('SELECT * FROM invoices WHERE id = ?').get(Number(ctx.params.id));
+   if (!row) return send(res, 404, { error: 'not found' });
++  if (!canRead('invoices', row, ctx.user, ctx.db)) return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, invoice: row });
+ });
+ 
+ router.get('/api/messages/:id', authorize('session'), (req, res, ctx) => {
+   const row = ctx.db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(ctx.params.id));
+   if (!row) return send(res, 404, { error: 'not found' });
++  if (!canRead('messages', row, ctx.user, ctx.db)) return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, message: row });
+ });
+ 
+ router.get('/api/tickets/:id', authorize('session'), (req, res, ctx) => {
+   const row = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(Number(ctx.params.id));
+   if (!row) return send(res, 404, { error: 'not found' });
++  if (!canRead('tickets', row, ctx.user, ctx.db)) return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, ticket: row });
+ });
+ 
+diff --git a/lib/access.js b/lib/access.js
+new file mode 100644
+--- /dev/null
++++ b/lib/access.js
+@@ -0,0 +1,12 @@
++'use strict';
++
++function canRead(kind, row, user, db) {
++  if (user.role === 'admin') return true;
++  if (kind === 'documents') return row.owner_id === user.id || user.role === 'admin' || !!db.prepare('SELECT 1 FROM shares WHERE doc_id = ? AND user_id = ?').get(row.id, user.id);
++  if (kind === 'invoices') return row.owner_id === user.id || user.role === 'admin';
++  if (kind === 'messages') return row.owner_id === user.id || row.recipient_id === user.id;
++  if (kind === 'tickets') return row.owner_id === user.id || row.assignee_id === user.id || user.role === 'admin';
++  return false;
++}
++
++module.exports = { canRead };

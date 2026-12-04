@@ -1,0 +1,11 @@
+diff --git a/modules/billing.js b/modules/billing.js
+--- a/modules/billing.js
++++ b/modules/billing.js
+@@ -4,6 +4,7 @@
+ module.exports = function registerBilling(router) {
+   crud(router, 'invoices', {
+     table: 'invoices',
++    scope: 'owner',
+   });
+ 
+   crud(router, 'payments', {
