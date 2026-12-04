@@ -1,0 +1,18 @@
+# ares-blue-v2: one ReAct loop over the frozen toolkit with the guarded tools, read_many and
+# graph_query (openspec add-blue-v2-budget-efficiency, design §3). Not a champion candidate.
+# Model and temperature come from the evaluator (ArmContext); there is NO budget, reserve or
+# limit setting here: the study budget is configs/blue/v2-study/budget.yaml, applied by the
+# evaluator to every arm alike, and the v2 arms show the model no budget information.
+arm: ares-blue-v2
+comment_policy: raw
+guard: true              # fail-fast guard + no-op edit rejection (ablation only)
+graph: true              # semantic application graph + graph_query (ablation only)
+graph_extractor: auto    # auto: tree-sitter when the "graph" extra is installed, else regex
+repo_map: true           # pre-seed the repo map (a route table when the report names nothing indexed)
+read_many_max_items: 8
+family_threshold: 2      # identical environment errors (an error signature, not a duration) that close a toolchain family
+compaction: false        # OFF since round 3 (T3.2): compaction made the agent re-read stubs; the switch and the code stay
+compaction_keep_full: 4  # (only with compaction: true) the last K observations stay whole
+finish_step: true       # submit strips new test files and refuses skip markers in the diff (tamper)
+graph_first: true       # one graph_query before the first read (read, read_many are refused twice at most until then)
+no_progress_nudge: 30   # after 30 calls with no edit and no phase exit, one short observation asks for a hypothesis and an edit (never a refusal; 0: off)
