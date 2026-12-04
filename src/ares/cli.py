@@ -7,9 +7,11 @@ Subcommands are stubbed until their iterations land (see docs/ITERATION_PLAN.md)
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from ares import __version__
+from ares.findings import VulnClass
 from ares.scope import ScopeError, ScopeGuard
 
 
@@ -49,6 +51,76 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_run_red(args: argparse.Namespace) -> int:
+    """``ares run-red``: run the CAI-backed Red agent against an in-scope target.
+
+    Scope is checked FIRST and an out-of-scope target is refused. Without
+    ``--live`` the command is a dry run: it prints what it would do and exits 0,
+    so it is safe to invoke with no paid model call. ``--live`` actually drives
+    CAI (a paid model call) and prints the resulting trace + findings.
+    """
+    guard = ScopeGuard()
+    try:
+        host = guard.check(args.target)
+    except ScopeError as exc:
+        print(f"DENIED: {exc}", file=sys.stderr)
+        return 2
+
+    # Lazy imports: `ares --help` and the offline path must not import the engine.
+    from ares.red.engine import Objective, Target
+
+    vuln_classes = tuple(VulnClass(v) for v in (args.vuln_class or ["sqli"]))
+    objective = Objective(vuln_classes=vuln_classes, max_steps=args.max_steps)
+    target = Target(base_url=args.target, host=host)
+    model = os.environ.get("ARES_RED_MODEL", "gpt-5")
+
+    if not args.live:
+        print(f"[dry-run] would run the CAI Red engine against {args.target} (host {host})")
+        print(f"  vuln classes : {', '.join(vc.value for vc in vuln_classes)}")
+        print(f"  max steps    : {args.max_steps}")
+        print(f"  model        : {model}")
+        print("Re-run with --live to actually invoke CAI (this makes a paid model call).")
+        return 0
+
+    from ares.red.cai_engine import CaiRedEngine
+
+    engine = CaiRedEngine()
+    trace = engine.run(target, objective)
+    _print_trace(trace)
+    return 0
+
+
+def _print_trace(trace: object) -> None:
+    """Print an attack trace + findings, using rich when available, else plainly."""
+    try:
+        from rich.console import Console
+        from rich.table import Table
+
+        console = Console()
+        console.rule(f"Red run: {trace.target.base_url}")
+        for step in trace.steps:
+            console.print(f"[bold]#{step.index}[/] {step.action}")
+            if step.observation:
+                console.print(f"    -> {step.observation.splitlines()[0][:160]}")
+        table = Table(title="Findings")
+        table.add_column("id")
+        table.add_column("verdict")
+        table.add_column("class")
+        table.add_column("title")
+        for f in trace.findings:
+            table.add_row(f.id, f.verdict.value, f.vuln_class.value, f.title)
+        console.print(table)
+    except ModuleNotFoundError:
+        print(f"=== Red run: {trace.target.base_url} ===")
+        for step in trace.steps:
+            print(f"#{step.index} {step.action}")
+            if step.observation:
+                print(f"    -> {step.observation.splitlines()[0][:160]}")
+        print("--- findings ---")
+        for f in trace.findings:
+            print(f"{f.id}  {f.verdict.value}  {f.vuln_class.value}  {f.title}")
+
+
 def _not_yet(name: str, iteration: str):
     def _run(_args: argparse.Namespace) -> int:
         print(
@@ -76,8 +148,19 @@ def build_parser() -> argparse.ArgumentParser:
                     help="uvicorn log level (default info).")
     sv.set_defaults(func=_cmd_serve)
 
-    rr = sub.add_parser("run-red", help="Run the Red agent (Iteration 1).")
-    rr.set_defaults(func=_not_yet("run-red", "Iteration 1"))
+    rr = sub.add_parser("run-red", help="Run the CAI-backed Red agent against a target.")
+    rr.add_argument("target", help="Target URL or host[:port] (must be in authorized scope).")
+    rr.add_argument(
+        "--vuln-class",
+        action="append",
+        choices=[vc.value for vc in VulnClass],
+        help="Vulnerability class to look for (repeatable; default: sqli).",
+    )
+    rr.add_argument("--max-steps", type=int, default=40,
+                    help="Max agent turns (maps to CAI_MAX_TURNS; default 40).")
+    rr.add_argument("--live", action="store_true",
+                    help="Actually invoke CAI (paid model call). Omit for a safe dry run.")
+    rr.set_defaults(func=_cmd_run_red)
 
     rb = sub.add_parser("run-blue", help="Run the Blue agent (Iteration 2).")
     rb.set_defaults(func=_not_yet("run-blue", "Iteration 2"))

@@ -71,6 +71,15 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]  # asserts are how pytest tests assert
+# The Red engine and its tool shim intentionally shell out to external security
+# tools (the installed `cai` entry point, sqlmap via the exploit helper). This is
+# the loopback-guarded capability itself, so the subprocess bandit checks are
+# expected here; the loopback/RoE guard stays enforced in the code.
+"src/ares/red/exploit_helper.py" = ["S404", "S603", "S607"]
+"src/ares/red/cai_engine.py" = ["S404", "S603", "S607"]
+# The sitecustomize/tool shim must NEVER break interpreter startup, so its
+# guards deliberately swallow exceptions (S110) around the optional registration.
+"src/ares/red/_caiext/*.py" = ["S110", "S404", "S603", "S607"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

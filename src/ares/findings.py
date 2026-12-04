@@ -25,6 +25,7 @@ class Verdict(StrEnum):
 class VulnClass(StrEnum):
     SSRF = "ssrf"
     IDOR = "idor"
+    SQLI = "sqli"
     OTHER = "other"
 
 
