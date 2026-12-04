@@ -21,12 +21,14 @@ per-finding clarification allowance, a hard round cap, question fingerprints
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 from ares.game.budget import BudgetError
 from ares.game.contracts import (
     ArtexReviewDecision,
     CampaignPhase,
+    EvidenceRef,
     Id,
     PlannerReview,
     Text,
@@ -35,14 +37,25 @@ from ares.game.contracts import (
 from ares.game.planner import FindingReviewInputs, fingerprint
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ares.game.artex_adapter import ArtexAdapter, ArtexTaskRef, FindingDetail
     from ares.game.budget import Budget
-    from ares.game.contracts import EvidenceRef
     from ares.game.journal import Journal
     from ares.game.planner import Planner
 
 # Steering a running assessment is only meaningful while it is open for work.
 _STEERABLE_PHASES = frozenset({CampaignPhase.DISCOVERY, CampaignPhase.REVIEW})
+
+
+def _dedup(refs: tuple[EvidenceRef, ...]) -> tuple[EvidenceRef, ...]:
+    """Collapse refs by record_id keeping the LAST value (a re-imported, fresher
+    report shares its record_id with the stale one and must win) at the id's first
+    position, so the evidence set updates in place rather than growing stale copies."""
+    by_id: dict[str, EvidenceRef] = {}
+    for ref in refs:
+        by_id[ref.record_id] = ref
+    return tuple(by_id.values())
 
 
 class ReviewOutcome(_Record):
@@ -68,6 +81,9 @@ class ReviewController:
         *,
         clarify_resource: str = "clarifications",
         max_clarification_rounds: int = 3,
+        max_chat_polls: int = 3,
+        poll_sleep_s: float = 0.0,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._planner = planner
         self._artex = artex
@@ -75,6 +91,9 @@ class ReviewController:
         self._budget = budget
         self._resource = clarify_resource
         self._max_rounds = max_clarification_rounds
+        self._max_chat_polls = max_chat_polls
+        self._poll_sleep_s = poll_sleep_s
+        self._sleep = sleep
         self._cursors: dict[str, int] = {}
 
     def process_finding(
@@ -92,12 +111,13 @@ class ReviewController:
         prior_questions: list[str] = []
         prior_answers: list[str] = []
         current = detail
+        evidence = tuple(evidence_refs)
         rounds = 0
 
         while True:
             inputs = FindingReviewInputs(
                 finding=current,
-                evidence_refs=evidence_refs,
+                evidence_refs=evidence,
                 prior_questions=tuple(prior_questions),
                 prior_answers=tuple(prior_answers),
                 clarification_allowance=max(0, allowance - rounds),
@@ -126,18 +146,79 @@ class ReviewController:
             if not ack.accepted:
                 return self._finish(review, finding_id, rounds, "steer not accepted by ARTEX")
 
-            # Observe the answer and any resulting work, then re-read the finding.
-            page = self._artex.import_activity(ref, since=self._cursors.get(ref.task_id, 0))
-            self._cursors[ref.task_id] = page.next_cursor
-            current = self._artex.import_finding_detail(detail.summary)
-            prior_questions.extend(fingerprint(q) for q in review.questions)
-            prior_answers.append(f"round {rounds + 1}: {len(page.entries)} new activity entries")
-            self._journal.record_event(
-                "clarification_round",
-                payload={"finding_id": finding_id, "round": rounds + 1,
-                         "activity": len(page.entries)},
+            # A 202 ack is acceptance, not completion: wait (bounded) for the turn to
+            # do work, then import the ACTUAL answer/updated evidence back to the reviewer.
+            current, evidence, answer = self._observe_clarification(
+                ref, detail, evidence, review, ack, rounds
             )
+            prior_questions.extend(fingerprint(q) for q in review.questions)
+            prior_answers.append(answer)
             rounds += 1
+
+    def _observe_clarification(
+        self,
+        ref: ArtexTaskRef,
+        detail: FindingDetail,
+        evidence: tuple[EvidenceRef, ...],
+        review: PlannerReview,
+        ack: object,
+        rounds: int,
+    ) -> tuple[FindingDetail, tuple[EvidenceRef, ...], str]:
+        """Wait (bounded) for the clarification turn, then import its actual result (§8.3).
+
+        Chat is asynchronous, so a 202 ack means the question was accepted, not
+        answered. This polls chat status + activity up to a bound, collects the
+        answer/work as durable evidence, then re-imports the finding, the fresh
+        report and bound traffic — the reviewer's next turn sees the real answer,
+        not just a count, and the evidence set is updated rather than frozen.
+        """
+        finding_id = detail.summary.finding_id
+        conversation_id = getattr(ack, "conversation_id", None)
+        self._journal.record_event(
+            "clarification_pending",
+            payload={"finding_id": finding_id, "round": rounds + 1,
+                     "conversation_id": conversation_id},
+        )
+        cursor = self._cursors.get(ref.task_id, 0)
+        answer_refs: list[EvidenceRef] = []
+        entries_seen = 0
+        turn_done = False
+        error: str | None = None
+        for poll in range(self._max_chat_polls + 1):
+            status = self._artex.chat_status(ref)
+            page = self._artex.import_activity(ref, since=cursor)
+            cursor = page.next_cursor
+            self._cursors[ref.task_id] = cursor
+            entries_seen += len(page.entries)
+            if page.persisted is not None:
+                answer_refs.append(page.persisted)
+            if status.error:
+                error = status.error
+                break
+            if status.settled:
+                turn_done = True
+                break
+            if poll < self._max_chat_polls:
+                self._sleep(self._poll_sleep_s)
+
+        new_detail = self._artex.import_finding_detail(detail.summary)
+        fresh: list[EvidenceRef] = list(answer_refs)
+        fresh.append(self._artex.export_report(ref).evidence_ref)
+        fresh.extend(self._artex.import_finding_traffic(finding_id))
+        new_evidence = _dedup(evidence + tuple(fresh))
+
+        self._journal.record_event(
+            "clarification_round",
+            payload={"finding_id": finding_id, "round": rounds + 1, "activity": entries_seen,
+                     "turn_complete": turn_done, "error": error,
+                     "new_evidence": len(new_evidence) - len(evidence)},
+            refs=tuple(answer_refs),
+        )
+        answer = (
+            f"round {rounds + 1}: turn_complete={turn_done}, error={error or 'none'}, "
+            f"{entries_seen} activity entries, {len(fresh)} evidence artifacts imported"
+        )
+        return new_detail, new_evidence, answer
 
     # -- validation + helpers ----------------------------------------------
     def _validate_steer(

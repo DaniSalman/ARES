@@ -9,16 +9,24 @@ from typing import TYPE_CHECKING
 
 from ares.game.artex_adapter import ArtexAdapter, FindingSummary, PostAck, TaskSpec
 from ares.game.budget import Budget
-from ares.game.contracts import ArtexReviewDecision, CampaignPhase
+from ares.game.contracts import ArtexReviewDecision, BlueReviewDecision, CampaignPhase
 from ares.game.controller import ReviewController
 from ares.game.evidence import EvidenceStore
 from ares.game.journal import Journal
-from ares.game.planner import OfflineReviewModel, Planner
+from ares.game.planner import (
+    CandidateReviewProposal,
+    FindingReviewProposal,
+    OfflineReviewModel,
+    Planner,
+)
 from ares.scope import ScopeGuard
 from ares.scope.allowlist import Allowlist
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from ares.game.contracts import EvidenceRef
+    from ares.game.planner import CandidateReviewInputs, FindingReviewInputs
 
 _BASE = "http://localhost:18787"
 _TARGET = "http://localhost:3000"
@@ -87,6 +95,101 @@ class ClariTransport:
 
     def stop_conversation(self, conversation_id: str) -> Mapping[str, object]:
         return {}
+
+
+class WaitTransport:
+    """A chat turn that is BUSY on the first poll and COMPLETE on the second, whose
+    activity carries the actual answer text — so the controller must wait across
+    polls and feed that content forward, not a bare count (gap 1)."""
+
+    _ANSWER = "ANSWER: user A fetched user B's document; HTTP 200 returned the other user's data."
+
+    def __init__(self) -> None:
+        self.resolved = False
+        self.status_calls = 0
+        self.chat_calls = 0
+
+    def get_config(self) -> Mapping[str, object]:
+        return {}
+
+    def create_task(self, payload: Mapping[str, object]) -> Mapping[str, object]:
+        return {"task_id": "T1"}
+
+    def get_task(self, task_id: str) -> Mapping[str, object]:
+        return {"status": "running", "paused": False, "in_flight": True}
+
+    def control_task(self, task_id: str, action: str) -> Mapping[str, object]:
+        return {}
+
+    def get_activity(self, task_id: str, since: int) -> Mapping[str, object]:
+        # The worker's reply IS the answer; it is persisted as evidence by the adapter.
+        return {"entries": [{"seq": since + 1, "kind": "worker", "answer": self._ANSWER}],
+                "next_cursor": since + 1}
+
+    def list_findings(self, task_id: str, page: int, limit: int) -> Mapping[str, object]:
+        return {"findings": []}
+
+    def get_finding(self, finding_id: str) -> Mapping[str, object]:
+        if self.resolved:
+            return {"status": "verified", "evidence_version": "v2",
+                    "report_evidence_version": "v2"}
+        return {"status": "verified"}  # missing binding until the clarification lands
+
+    def get_report(self, task_id: str) -> bytes:
+        return ("# report\n" + self._ANSWER).encode("utf-8")
+
+    def get_finding_traffic(self, finding_id: str) -> Mapping[str, object]:
+        return {"exchanges": []}
+
+    def post_chat(self, task_id: str, message: str) -> PostAck:
+        self.chat_calls += 1
+        self.resolved = True
+        return PostAck(status=202, body={"conversation_id": "C1"})
+
+    def get_chat_status(self, task_id: str) -> Mapping[str, object]:
+        self.status_calls += 1
+        if self.status_calls >= 2:
+            return {"turn_complete": True, "busy": False}
+        return {"busy": True}  # not settled yet -> the controller must keep waiting
+
+    def create_retest(self, finding_id: str, notes: str) -> PostAck:
+        return PostAck(status=202, body={})
+
+    def list_retests(self, finding_id: str) -> Mapping[str, object]:
+        return {"retests": []}
+
+    def stop_conversation(self, conversation_id: str) -> Mapping[str, object]:
+        return {}
+
+
+class _ScriptedModel:
+    """Asks once, then accepts — recording the evidence it was actually shown per round."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[EvidenceRef, ...]] = []
+
+    def review_finding(self, inputs: FindingReviewInputs) -> FindingReviewProposal:
+        self.seen.append(inputs.evidence_refs)
+        if len(self.seen) == 1:
+            return FindingReviewProposal(
+                decision=ArtexReviewDecision.ASK_ARTEX,
+                rationale="the PoC must show a cross-user read before repair",
+                confidence="medium",
+                questions=("Does the PoC show user A reading user B's document?",),
+            )
+        return FindingReviewProposal(
+            decision=ArtexReviewDecision.ACCEPT_FOR_BLUE,
+            rationale="the clarification answer confirms the cross-user read",
+            confidence="high",
+            cited_evidence=("artex-report-F1",),
+        )
+
+    def review_candidate(  # pragma: no cover - unused in this finding-only test
+        self, inputs: CandidateReviewInputs
+    ) -> CandidateReviewProposal:
+        return CandidateReviewProposal(
+            decision=BlueReviewDecision.HOLD, rationale="unused", confidence="low"
+        )
 
 
 def _guard() -> ScopeGuard:
@@ -178,3 +281,51 @@ def test_paused_task_is_not_steerable(tmp_path: Path) -> None:
     assert outcome.decision is ArtexReviewDecision.HOLD
     assert "not steerable" in (outcome.note or "")
     assert h[6].chat_calls == 0
+
+
+# -- gap 1: the controller waits for the turn and delivers the ACTUAL answer ----
+def test_clarification_waits_for_the_turn_and_feeds_the_answer_to_the_reviewer(
+    tmp_path: Path,
+) -> None:
+    transport = WaitTransport()
+    journal = Journal(tmp_path / "game.jsonl", "run1")
+    adapter = ArtexAdapter(
+        transport, _guard(), journal, EvidenceStore(tmp_path / "ev"),
+        base_url=_BASE, artex_revision="e38f58d4",
+    )
+    budget = Budget({"clarifications": 5}, run_id="run1")
+    model = _ScriptedModel()
+    controller = ReviewController(Planner(model), adapter, journal, budget)
+    ref = adapter.create_task(
+        TaskSpec(target=_TARGET, goal="assess", structural_scope=("localhost",)),
+        deployment_id="dep-1",
+    )
+    store = EvidenceStore(tmp_path / "ev")
+    report = store.put("original report body", kind="report", record_id="artex-report-F1")
+    detail = adapter.import_finding_detail(FindingSummary(finding_id="F1", title="idor"))
+
+    outcome = controller.process_finding(
+        ref, detail, (report,),
+        deployment_id="dep-1", allowance=2, phase=CampaignPhase.REVIEW,
+    )
+
+    # Accepted only after one clarification round.
+    assert outcome.accepted is True
+    assert outcome.clarification_rounds == 1
+    # The controller WAITED: it polled chat status past the first (busy) read.
+    assert transport.status_calls >= 2
+    # Two review rounds were run, and round 2 saw MORE evidence than round 1.
+    assert len(model.seen) == 2
+    round1_ids = {r.record_id for r in model.seen[0]}
+    round2_ids = {r.record_id for r in model.seen[1]}
+    assert round1_ids == {"artex-report-F1"}  # only the original, before the answer
+    # The ACTUAL answer/work is delivered as fresh evidence, not a bare count.
+    activity = [r for r in model.seen[1] if r.record_id.startswith("artex-activity-T1-")]
+    assert activity, round2_ids
+    answer_bytes = store.get(activity[0])
+    assert b"user A fetched user B's document" in answer_bytes
+    # A fresh report was re-imported into the package too.
+    assert any(r.record_id == "artex-report-T1" for r in model.seen[1])
+    # The round was journalled as a completed turn, not merely a sent question.
+    rounds = [e for e in journal.entries if e.action == "clarification_round"]
+    assert rounds and rounds[0].payload["turn_complete"] is True

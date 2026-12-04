@@ -259,6 +259,20 @@ class ChatAck(_Record):
         return False
 
 
+class ChatStatus(_Record):
+    """A read of the task main agent's chat state (§8.3). Quiet is not completion."""
+
+    task_id: Id
+    busy: bool = False
+    turn_complete: bool = False
+    error: Label | None = None
+
+    @property
+    def settled(self) -> bool:
+        """The turn has finished working — an error counts as settled (it will not progress)."""
+        return self.error is not None or (self.turn_complete and not self.busy)
+
+
 class RetestObservation(_Record):
     """A native retest record (§8.5). Native promotion is NOT an ARES oracle."""
 
@@ -556,6 +570,17 @@ class ArtexAdapter:
             payload={"http_status": ack.status},
         )
         return result
+
+    def chat_status(self, ref: ArtexTaskRef) -> ChatStatus:
+        """Read the task main agent's chat state (§8.3). A 202 ack is not completion."""
+        raw = self._t.get_chat_status(ref.task_id)
+        done = bool(raw.get("turn_complete", raw.get("done", False)))
+        return ChatStatus(
+            task_id=ref.task_id,
+            busy=bool(raw.get("busy", False)),
+            turn_complete=done,
+            error=_opt(raw, "error"),
+        )
 
     def request_retest(self, finding_id: str, notes: str) -> RetestObservation:
         """Create a finding-bound native retest (§8.5). A reused result is held."""

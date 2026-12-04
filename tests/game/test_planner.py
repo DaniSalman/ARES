@@ -265,6 +265,33 @@ def test_unresolvable_evidence_raises_before_calling_the_model(tmp_path: Path) -
     assert called["n"] == 0  # evidence unavailable -> no model call, no invented acceptance
 
 
+def test_partially_missing_evidence_raises_and_names_the_missing_ref(tmp_path: Path) -> None:
+    # Gap 3: a package where SOME refs resolve and one does not must still raise —
+    # the reviewer never proceeds on the resolvable subset with a placeholder for
+    # the rest (which a "raise only when ALL refs fail" rule would allow).
+    store, good = _store_with_report(tmp_path, "real report body")
+    ghost = EvidenceRef(record_id="artex-traffic-F1", kind="request_response", sha256="0" * 64)
+    called = {"n": 0}
+
+    def completion(**kwargs: Any) -> SimpleNamespace:  # pragma: no cover - must not run
+        called["n"] += 1
+        return _resp("{}")
+
+    inputs = FindingReviewInputs(
+        finding=_detail(), evidence_refs=(good, ghost),
+        assessment_id="R0", deployment_id="D-S0", clarification_allowance=2,
+    )
+    model = LiteLLMReviewModel("m", store, completion=completion)
+    try:
+        model.review_finding(inputs)
+    except ReviewModelError as exc:
+        assert "artex-traffic-F1" in str(exc)  # names the missing one
+        assert "artex-report-F1" not in str(exc)  # the resolvable one is not flagged
+    else:  # pragma: no cover
+        raise AssertionError("expected ReviewModelError")
+    assert called["n"] == 0  # a partial package is not silently reviewed
+
+
 # ---------------------------------------------------------------------------
 # Blue-candidate review (§9.6) — acceptance is for the challenge, not a fix
 # ---------------------------------------------------------------------------

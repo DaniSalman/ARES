@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,7 +25,11 @@ from ares.game.journal import Journal
 if TYPE_CHECKING:
     from ares.eval.blue.protocol import RemediationTask
 
-_REPORT_REF = EvidenceRef(record_id="artex-report-F1", kind="report")
+# A report_ref must point at real, content-pinned, stored evidence (the gap-2
+# contract): Blue receives the ACTUAL sanitized report body, not just its id.
+_REPORT_CONTENT = "ARTEX report F1: IDOR on GET /download; a non-owner read user 2's document."
+_REPORT_SHA = hashlib.sha256(_REPORT_CONTENT.encode("utf-8")).hexdigest()
+_REPORT_REF = EvidenceRef(record_id="artex-report-F1", kind="report", sha256=_REPORT_SHA)
 
 
 def _result(
@@ -81,6 +86,8 @@ def _harness(tmp_path: Path, blue: FakeBlue, *, cap: int = 10_000):
     journal = Journal(tmp_path / "game.jsonl", "run1")
     budget = Budget({"blue_tokens": cap}, run_id="run1")
     evidence = EvidenceStore(tmp_path / "ev")
+    # The brief's required original report must resolve to real stored content.
+    evidence.put(_REPORT_CONTENT, kind="report", record_id="artex-report-F1")
     adapter = BlueAdapter(blue, journal, budget, evidence)
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -108,8 +115,24 @@ def test_remediate_preserves_the_whole_result_and_stores_the_diff(tmp_path: Path
     assert "only the owner may read a document" in report
     assert "artex-report-F1" in report
     assert "not independently verified" in report
+    # Gap 2: Blue receives the ACTUAL original report CONTENT, not just the id.
+    assert _REPORT_CONTENT in report
+    assert "ORIGINAL ARTEX EVIDENCE" in report
+    assert f"sha256={_REPORT_SHA}" in report
     # Budget settled at the actual spend.
     assert budget.committed("blue_tokens") == 15
+
+
+def test_remediate_raises_when_required_report_evidence_is_missing(tmp_path: Path) -> None:
+    # A report_ref the store cannot resolve is a missing mandatory package item:
+    # Blue must never be handed an ids-only brief silently (§9.4, §10.2).
+    blue = FakeBlue(_result("x\n"))
+    adapter, _b, _e, ws, tb = _harness(tmp_path, blue)
+    dangling = EvidenceRef(record_id="artex-report-GONE", kind="report", sha256="0" * 64)
+    with pytest.raises(BlueAdapterError, match="artex-report-GONE"):
+        adapter.remediate(_brief(report_refs=(dangling,)), ws, parent_commit="abcdef12",
+                          task_budget=tb)
+    assert blue.tasks == []  # the missing evidence is caught before Blue is called
 
 
 def test_candidate_identity_is_deterministic(tmp_path: Path) -> None:
@@ -161,6 +184,7 @@ def test_budget_overshoot_settles_reserved_and_records_it(tmp_path: Path) -> Non
     journal = Journal(tmp_path / "game.jsonl", "run1")
     budget = Budget({"blue_tokens": 500}, run_id="run1")
     evidence = EvidenceStore(tmp_path / "ev")
+    evidence.put(_REPORT_CONTENT, kind="report", record_id="artex-report-F1")
     adapter = BlueAdapter(blue, journal, budget, evidence)
     ws = tmp_path / "ws"
     ws.mkdir()
