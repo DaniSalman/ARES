@@ -88,15 +88,18 @@ source checkout can stay on the same branch throughout.
 With an authenticated GitHub CLI and GitHub `origin`, check the proposed refs:
 
 ```text
-ares open-pr --base integration --base-commit BASE_SHA --head integration-eris --head-commit TESTED_SHA
+ares open-pr --base integration --base-commit BASE_SHA --head-commit TESTED_SHA
 ```
 
 After reviewing that selection, add `--publish --title "Reviewed defensive fixes"`
-and optionally `--body-file`. The publisher creates the GitHub head branch from
-the tested commit and opens the PR into `integration`. It reuses a matching open
+and optionally `--body-file`. The publisher creates `integration-ARES` from the tested
+commit and opens the PR into `integration`. For example, base `B` gives head
+`B-ARES`. Pass `--head` to use a different head. It reuses a matching open
 PR if a retry follows a partial failure. A moved base or an occupied head
 pointing at a different commit stops the publication. For a moved base, update
 the fixes and rerun the checks before publishing a fresh selection.
+For a later set on the same base, use a fresh head such as `--head B-ARES-2` if
+`B-ARES` has already been used by a closed PR.
 
 The command prints the PR link and GitHub's conflict result. A zero exit status
 means GitHub reported no merge conflicts. Required checks and approvals still

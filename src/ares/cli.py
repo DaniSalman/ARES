@@ -57,13 +57,17 @@ def _cmd_open_pr(args: argparse.Namespace) -> int:
         ReviewSelection,
     )
 
-    selection = ReviewSelection(args.base, args.base_commit, args.head, args.head_commit)
+    head = args.head if args.head is not None else f"{args.base}-ARES"
+    selection = ReviewSelection(args.base, args.base_commit, head, args.head_commit)
     publisher = PullRequestPublisher(Path.cwd(), selection)
     try:
         if not args.publish:
             repo, _, exists = publisher.prepare()
             action = "reuse" if exists else "create"
-            print(f"{repo}: {action} {args.head} at {args.head_commit}, base {args.base}")
+            print(
+                f"{repo}: {action} {selection.head} at {selection.head_commit}"
+                f", base {selection.base}"
+            )
             return 0
         body = args.body_file.read_text(encoding="utf-8") if args.body_file else ""
         result = publisher.publish(args.title or "", body)
@@ -109,7 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("open-pr", help="Plan or publish a PR for an operator-reviewed fix set.")
     pr.add_argument("--base", required=True, help="Existing base branch on origin.")
     pr.add_argument("--base-commit", required=True, help="Exact base commit used during review.")
-    pr.add_argument("--head", required=True, help="New GitHub branch for the reviewed fixes.")
+    pr.add_argument("--head", help="GitHub branch for the reviewed fixes (default BASE-ARES).")
     pr.add_argument("--head-commit", required=True, help="Exact tested commit to publish.")
     pr.add_argument("--publish", action="store_true", help="Push the head and open the PR.")
     pr.add_argument("--title", help="Pull request title (required with --publish).")
