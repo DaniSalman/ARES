@@ -79,6 +79,33 @@ The reviewer consumes records supplied by callers. It does not execute checks,
 apply patches, or launch an agent. `brief` and the replay controls still operate
 on the scripted demo.
 
+### Open a pull request for a reviewed fix set
+
+Use one PR for the reviewed set. Commit the fixes in a clean worktree and keep
+the exact Git hashes used to verify the base and the repaired revision. The
+source checkout can stay on the same branch throughout.
+
+With an authenticated GitHub CLI and GitHub `origin`, check the proposed refs:
+
+```text
+ares open-pr --base integration --base-commit BASE_SHA --head integration-eris --head-commit TESTED_SHA
+```
+
+After reviewing that selection, add `--publish --title "Reviewed defensive fixes"`
+and optionally `--body-file`. The publisher creates the GitHub head branch from
+the tested commit and opens the PR into `integration`. It reuses a matching open
+PR if a retry follows a partial failure. A moved base or an occupied head
+pointing at a different commit stops the publication. For a moved base, update
+the fixes and rerun the checks before publishing a fresh selection.
+
+The command prints the PR link and GitHub's conflict result. A zero exit status
+means GitHub reported no merge conflicts. Required checks and approvals still
+apply. Exit status 3 means conflicts were reported or mergeability is pending
+and the command can be run again with the same selection to check status. Exit
+status 2 indicates a validation or publication error. If publication stops after
+creating the head ref, the ref stays available for inspection and safe retry.
+Publication is explicit and separate from the review and agent processes.
+
 ## Built to be connected (the whole point)
 
 The view subscribes **only** to an `EventBus`. A *source* feeds the bus through the
