@@ -135,10 +135,39 @@ Check a box only when its code + tests are green.
       unresolved refs, instead of proceeding on the resolvable subset with
       placeholders (previously only an all-refs-fail case raised). +1 test.
 
-## R07 — candidate challenge and working continuation
-- [ ] Safe build/deploy; ARTEX challenge grounded in Blue report/diff; planner
-      reviews result → retry/hold/continuation; rollback to exact parent; record
-      `review_selected` (never verified repair). Depends R03, R05–R06.
+## R07 — candidate challenge and working continuation  ← DONE (local)
+- [x] `challenge.py` (`ChallengeController`): **the model proposes, the controller
+      acts** (§5.1, §11.5). Once the planner review-accepts a candidate for the Red
+      challenge (`accept_for_red_challenge`, R06), the controller: (1) checks the
+      candidate sits on the **current accepted parent** (a stale base is refused,
+      never silently resumed, §12.2/§13.2); (2) materialises the exact diff on a
+      fresh copy of the accepted source via the git layer (apply → commit) — a
+      wrong-base/malformed diff is held, not forced; (3) builds/serves it through a
+      `SandboxBuilder` seam, deriving a `PROVISIONAL` `DeploymentIdentity` and
+      recording source/tree/image/config identity + real build diagnostics + the
+      stored build log, with the accepted parent kept recoverable; (4) provisions a
+      **new candidate-bound ARTEX assessment `R1@D-C1`** (scope-fenced on the served
+      URL), steers it with a §8.4 challenge brief grounded in Blue's diff/report +
+      the historical PoC, and imports the actual result/evidence; (5) the planner
+      reviews the challenge result and the controller maps it — accept →
+      **`review_selected`** (`Acceptance`, working snapshot advances via
+      `git.accept`), ask/revise → retry (rollback to the exact parent, back to
+      Blue), hold → rollback + hold.
+- [x] **Honesty invariants preserved:** `review_selected` is **never**
+      `verified_fixed` — the `Acceptance` carries `verification_status =
+      not_evaluated` and an explicit `missing_checks` list (§11.2 gate matrix not
+      run, no independent replay, no confirmation). Build failures are kept as
+      failures; a rejected candidate leaves the earlier selected source intact
+      (rollback to the exact parent). Budget reserve/settle for builds + challenge.
+      7 tests (select / build-fail / post-challenge revise+rollback / pre-review
+      not-accepted / stale-base / out-of-scope URL / budget-exhausted hold).
+      106 game tests; ruff + mypy clean.
+- [ ] **Deferred (stronger profile / out-of-env):** the real sandbox build/serve
+      (Blue `SandboxBackend`/`ComposeBackend`) behind `SandboxBuilder` — exercised
+      offline via a fake, like the ARTEX HTTP transport; the full §11.2 semantic
+      gate matrix + §12.3 causal attribution + independent confirmation
+      (`verified_accepted`) belong to the verification-enabled extension (handoff
+      §17.3), not this review-first change.
 
 ## R08 — cumulative rounds, console and publication
 - [ ] Next Blue attempt uses the current selected source; journal-driven UI
