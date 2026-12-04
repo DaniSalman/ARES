@@ -169,10 +169,42 @@ Check a box only when its code + tests are green.
       (`verified_accepted`) belong to the verification-enabled extension (handoff
       §17.3), not this review-first change.
 
-## R08 — cumulative rounds, console and publication
-- [ ] Next Blue attempt uses the current selected source; journal-driven UI
-      events; complete costs/uncertainty + review package; preserve Ibrahim
-      publisher protections + explicit publication. Depends R07.
+## R08 — cumulative rounds, console and publication  ← DONE (local)
+- [x] **Cumulative rounds** — `campaign.py` (`Campaign`): every later Blue attempt
+      starts from the **current accepted source** (`blue_workspace()` =
+      `GitLayer.workspace()`, which tracks the accepted commit that R07's
+      `git.accept` advances), so review-selected fixes accumulate and each later
+      candidate is built on top of them (§13.2 step 6). Caps (`accepted_round_cap`,
+      `repair_attempt_cap`) + explicit `StopReason`s (§14.3); a one-way ledger, not
+      a second acceptance authority (git stays the accepted-commit source, journal
+      the one state writer).
+- [x] **Honest roll-up** — `CampaignSummary` keeps the §14.3 buckets strictly
+      separate: review-selected changes (NOT verified), verified durable fixes
+      (always empty in review-first — nothing sets the execution axis), residual/
+      open, rejected, held, introduced/reopened, and the checks that were never
+      executed or failed, plus rounds/spend/stop reason. `has_verified_repair` is
+      structurally False here; `budget_spend` reports each resource as an exact
+      string (token vs dollar kept apart).
+- [x] **Journal-driven console** — `console.py` `project_events()` projects the
+      committed journal into Ibrahim's existing event contract (`ares.app.events`);
+      deterministic + replayable (reconnect restores journal-backed state, §15.1).
+      Every note keeps the distinctions explicit — reported vs review-accepted vs
+      executed/confirmed; native ARTEX verdict vs ARES confirmation; diff produced
+      vs reviewed vs built/challenged vs **review-selected working source** vs
+      verified repair — and never labels a review selection "verified"/"secure". A
+      RESULT entry's action is resolved from the intent it settles. `usage_event`
+      keeps `*_tokens` apart from non-token steps and never infers dollars.
+- [x] **Review package + explicit publication** — `publication.py`: a
+      controller-owned immutable `ReviewPackage` tying the requested head to the
+      exact reviewed cumulative artifact/base + tested deployment identities +
+      evidence + issue/OpenSpec/ADR refs, whose rendered PR body states plainly
+      what was NOT verified and which checks never ran (§15.2). Reuses Ibrahim's
+      `PullRequestPublisher` and all its protections; a minimal compatible `draft`
+      flag was added to `publish()`. `publish_review()` refuses unless the operator
+      authorizes it, blocks on a secret-scan hit, and refuses a publisher bound to
+      a different selection; it opens a **draft** PR and never merges. 19 new tests
+      (6 campaign / 6 publication / 7 console); 27 existing publisher tests still
+      pass; 125 game tests; ruff clean; mypy clean for the new modules.
 
 ## R09 — first-version demonstration and failure tests
 - [ ] Real report → review → Blue → diff review → ARTEX challenge →

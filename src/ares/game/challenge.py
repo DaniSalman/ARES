@@ -329,7 +329,8 @@ class ChallengeController:
         self._journal.record_result(
             intent.entry_id,
             "ok" if build.ok else "failed",
-            payload={"deployment_id": deployment.deployment_id, "ok": build.ok,
+            payload={"candidate_id": candidate.candidate_id,
+                     "deployment_id": deployment.deployment_id, "ok": build.ok,
                      "image_id": build.image_id},
             refs=(log_ref,) if log_ref is not None else (),
         )
