@@ -6,6 +6,7 @@ No test here makes a network or LLM call: ARES_APP_LLM is never set.
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import AsyncMock
 
 from ares.app import events
 from ares.app.engines import OfflineBlueEngine, OfflineRedEngine
@@ -108,3 +109,46 @@ def test_deferred_engines_execute_nothing() -> None:
     orch = Orchestrator()
     assert isinstance(orch.red_engine, OfflineRedEngine)
     assert isinstance(orch.blue_engine, OfflineBlueEngine)
+
+
+
+def test_concurrent_start_and_pause_publish_each_transition_once() -> None:
+    async def scenario() -> None:
+        broadcaster = events.EventBroadcaster()
+        runner = ScenarioRunner(broadcaster, [
+            {"at": 0, "event": events.run_state("running")},
+            {"at": 60_000, "event": events.run_state("done")},
+        ])
+        orch = Orchestrator(broadcaster=broadcaster, runner=runner)
+        queue = broadcaster.subscribe()
+        try:
+            await asyncio.gather(*(orch.start_run() for _ in range(16)))
+            assert (await asyncio.wait_for(queue.get(), timeout=2))["state"] == "running"
+            assert queue.empty()
+            await asyncio.gather(*(orch.pause_run() for _ in range(16)))
+            assert (await asyncio.wait_for(queue.get(), timeout=2))["state"] == "paused"
+            assert queue.empty()
+            assert not runner.running
+        finally:
+            await orch.pause_run()
+            broadcaster.unsubscribe(queue)
+
+    asyncio.run(scenario())
+
+
+def test_authoritative_status_and_controls_bypass_optional_chat_model(monkeypatch) -> None:
+    orch = Orchestrator()
+    mock_model = AsyncMock(return_value=None)
+    monkeypatch.setenv(LLM_ENV_FLAG, "1")
+    monkeypatch.setattr(orch, "_llm_reply", mock_model)
+
+    async def scenario() -> None:
+        assert "No reports" in await orch.handle_chat("review status")
+        await orch.handle_chat("run")
+        await orch.handle_chat("pause")
+        await orch.handle_chat("restart")
+        mock_model.assert_not_awaited()
+        assert "offline" in (await orch.handle_chat("explain")).lower()
+        mock_model.assert_awaited_once_with("explain")
+
+    asyncio.run(scenario())
