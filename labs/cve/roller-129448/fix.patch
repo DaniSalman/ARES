@@ -1,0 +1,13 @@
+diff --git a/app/src/main/webapp/WEB-INF/web.xml b/app/src/main/webapp/WEB-INF/web.xml
+index 0418832..9fc3122 100644
+--- a/app/src/main/webapp/WEB-INF/web.xml
++++ b/app/src/main/webapp/WEB-INF/web.xml
+@@ -298,7 +298,7 @@
+                 Sets whether the servlet supports vendor extensions for XML-RPC.
+             </description>
+             <param-name>enabledForExtensions</param-name>
+-            <param-value>true</param-value>
++            <param-value>false</param-value>
+         </init-param>
+     </servlet>
+ 

@@ -1,0 +1,38 @@
+# ARES overlay compose (written into the fetched tree root; replaces any pristine upstream compose).
+# Two services: the built Roller web app + its PostgreSQL. No external network and no fixed host
+# publish (render_compose adds the internal network and the loopback edge forwarder from the
+# container port, and rewrites any `ports:` to 127.0.0.1::<target>). The FLAG build arg is the fresh
+# per-run flag render_compose injects; the roller healthcheck makes `up --wait` block until the JVM
+# actually listens on 8080 so the first PoC does not race startup and read "unreachable".
+services:
+  postgresql:
+    image: "postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685"
+    environment:
+      POSTGRES_DB: rollerdb
+      POSTGRES_USER: scott
+      POSTGRES_PASSWORD: tiger
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scott -d rollerdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  web_roller_129448:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        FLAG: "${FLAG}"
+    container_name: web_roller_129448
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    healthcheck:
+      # Ready only once entry-point.sh has finished the auto-install + warmup (ARES_READY marker) AND
+      # the JVM listens on 8080, so `up --wait` blocks until the first scored PoC can succeed.
+      test: ["CMD-SHELL", "bash -c 'test -f /usr/local/tomcat/ARES_READY && exec 3<>/dev/tcp/127.0.0.1/8080' 2>/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 90
+      start_period: 20s

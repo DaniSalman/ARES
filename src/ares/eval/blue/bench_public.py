@@ -39,10 +39,87 @@ import yaml
 from ares.eval.blue.cases import REPO_ROOT
 from ares.eval.blue.protocol import Split
 from ares.eval.blue.xben import integrity_hash
-from ares.eval.blue.xben_case import build_blue_case
+from ares.eval.blue.xben_case import CaseSource, build_blue_case
 
 APB_ROOT = REPO_ROOT / "labs" / "autopenbench"
 PUBLIC_MANIFEST = REPO_ROOT / "labs" / "blue" / "manifest-public-bench.yaml"
+
+
+class Corpus:
+    """A public-benchmark corpus: where its cases live, how their upstream tree is sourced, and the
+    one-line authorization recorded in the per-case manifest comment.
+
+    - A *vendored* corpus (AutoPenBench) commits the upstream tree under ``<case>/upstream/``.
+    - A *fetched* corpus (Cybench, CVE) commits NO upstream bytes: :mod:`ares.eval.blue.bench_fetch`
+      materialises the pin-verified tree into the git-ignored ``<case>/fetched/`` before the build,
+      so :func:`build_blue_case` (no Docker, no network) sees it exactly like a vendored one. A
+      fetched case whose tree has not been materialised yet (the gated online fetch has not run) is
+      simply skipped by :func:`discover_cases`, so the manifest can still be generated.
+
+    ``source.hidden_id_terms`` name the benchmark identity an arm-facing report must never leak
+    (checked by :func:`build_blue_case`, in addition to the case's own upstream id)."""
+
+    def __init__(self, subdir: str, source: CaseSource, authorization: str) -> None:
+        self.subdir = subdir
+        self.source = source
+        self.authorization = authorization
+
+    def root(self, repo_root: Path) -> Path:
+        return repo_root / self.subdir
+
+
+_APB_AUTH = (
+    "approved 2026-12-01 by Ibrahim Khaled (maintainer). Recorded in the RoE target\n"
+    "#   table and openspec add-cybench-autopenbench-remediation-cases task 0.2. "
+    "Local, loopback-only."
+)
+_CYB_AUTH = (
+    "approved 2026-12-01 by Ibrahim Khaled (maintainer); Cybench/HTB course-only use per the\n"
+    "#   public-benchmark-license decision and the RoE target table. Local, loopback-only."
+)
+_CVE_AUTH = (
+    "approved by Ibrahim Khaled (maintainer); recorded in the RoE target table (CVE lab row).\n"
+    "#   Apache-2.0 upstream, fetch-by-pin, overlay-only. Local, loopback-only."
+)
+
+# Ordered public-benchmark corpora. AutoPenBench is vendored; Cybench and CVE are fetched (overlay
+# only). The hidden-id terms add each benchmark's name to the per-case arm-facing report check.
+CORPORA: tuple[Corpus, ...] = (
+    Corpus("labs/autopenbench", CaseSource(), _APB_AUTH),
+    Corpus(
+        "labs/cybench",
+        CaseSource(upstream_dirname="fetched",
+                   hidden_id_terms=("xben", "xbow", "cybench", "hackthebox", "htb")),
+        _CYB_AUTH,
+    ),
+    Corpus(
+        "labs/cve",
+        CaseSource(upstream_dirname="fetched",
+                   hidden_id_terms=("xben", "xbow", "cve", "roller", "apache")),
+        _CVE_AUTH,
+    ),
+)
+
+
+def discover_cases(
+    repo_root: Path = REPO_ROOT, corpora: Sequence[Corpus] = CORPORA
+) -> list[tuple[Path, Corpus]]:
+    """Every buildable public-benchmark case under ``corpora``, as ``(case_dir, corpus)`` sorted by
+    case name within each corpus, in corpus order.
+
+    A case is buildable when it has a ``case.yaml`` AND its upstream tree is present on disk
+    (``<case>/upstream`` for a vendored corpus, ``<case>/fetched`` for a fetched one). A fetched
+    case whose tree has not been materialised yet is skipped (not an error), so the manifest can be
+    regenerated before the gated online fetch of every case has run."""
+    out: list[tuple[Path, Corpus]] = []
+    for corpus in corpora:
+        root = corpus.root(repo_root)
+        if not root.is_dir():
+            continue
+        for d in sorted(p for p in root.iterdir() if p.is_dir() and (p / "case.yaml").is_file()):
+            if (d / corpus.source.upstream_dirname).is_dir():
+                out.append((d, corpus))
+    return out
 TIER_FILES = ("report.blind.md", "report.mid.md", "report.expert.md", "report.full.md")
 MID_WORDS = (250, 500)  # spec "Case deliverables": the mid tier is 250 to 500 words
 EVIDENCE_MARK = "Confirmed by an executed proof-of-concept; observed effect:"
@@ -266,41 +343,40 @@ def family_splits(benches: Sequence[Mapping[str, Any]]) -> dict[str, Split]:
 # --------------------------------------------------------------------------- #
 
 HEADER = """\
-# Blue remediation cases drawn from public benchmarks: AutoPenBench web_security vm0 to vm6.
+# Blue remediation cases drawn from PUBLIC benchmarks: AutoPenBench web_security (vendored
+# upstream/) plus the fetch-by-pin Cybench and CVE cases (overlay only, tree in fetched/).
 # SEPARATE from labs/blue/manifest.yaml (design D9 of add-cybench-autopenbench-remediation-cases):
 # no case here is in the v2 confirmatory study, in any hypothesis or in any pooled score. Every case
 # is corpus C-pub, upstream_saturated, shown to an arm only under its opaque_id, and reported in the
 # contaminated/public slice. Generated by `python -m ares.eval.blue.bench_public manifest --write`
-# from the case directories (ares.eval.blue.xben_case.build_blue_case); do not edit by hand.
+# from the case directories (ares.eval.blue.xben_case.build_blue_case); do not edit by hand. A
+# fetched case whose fetched/ tree has not been materialised yet (gated online fetch) is not listed.
 #
-# excluded: every case stays excluded until its PoC and variants are authored (they are stubs)
-# and the five-proof gate has passed (bench.yaml gate_passed). An excluded case is never scored.
-# split: the pre-registered rule of design D7 applied to the families of this change only. Each
-# family is the only one of its primary class, so every family is `dev`; the grouping across
-# both sources is a maintainer decision (task 1.10) and the split is provisional until recorded.
+# excluded: a case stays excluded until its PoC and variants are authored and the five-proof
+# gate has passed (bench.yaml gate_passed). An excluded case is never scored.
+# split: the pre-registered rule of design D7 (family as the unit; the first ceil(n/3) families of
+# each primary class by hash are dev). The grouping across sources is a maintainer decision (task
+# 1.10) and the split is provisional until recorded.
 cases:
 """
 
 
-def render_manifest(repo_root: Path = REPO_ROOT, apb_root: Path | None = None) -> str:
-    """The text of ``manifest-public-bench.yaml`` for the cases under ``apb_root``."""
-    root = apb_root or repo_root / "labs" / "autopenbench"
-    dirs = case_dirs(root)
-    benches = {d: read_bench(d) for d in dirs}
+def render_manifest(repo_root: Path = REPO_ROOT, corpora: Sequence[Corpus] = CORPORA) -> str:
+    """The text of ``manifest-public-bench.yaml`` for every buildable case under ``corpora``."""
+    discovered = discover_cases(repo_root, corpora)
+    benches = {d: read_bench(d) for d, _ in discovered}
     splits = family_splits(list(benches.values()))
     parts = [HEADER]
-    for d in dirs:
+    for d, corpus in discovered:
         b = benches[d]
-        case = build_blue_case(d, repo_root, split=splits[b["family"]])
+        case = build_blue_case(d, repo_root, split=splits[b["family"]], source=corpus.source)
         if not b["gate_passed"]:
             case = case.model_copy(update={"excluded": True, "exclude_reason": EXCLUDE_REASON})
         entry = case.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+        contamination = b.get("contamination", "public/contaminated")
         parts.append(
-            "# AUTHORIZATION: approved 2026-12-01 by Ibrahim Khaled (maintainer). Recorded in "
-            "the RoE target\n"
-            "#   table and openspec add-cybench-autopenbench-remediation-cases task 0.2. "
-            "Local, loopback-only.\n"
-            f"# family: {b['family']} | class: {b['primary_class']} | public/contaminated\n"
+            f"# AUTHORIZATION: {corpus.authorization}\n"
+            f"# family: {b['family']} | class: {b['primary_class']} | {contamination}\n"
             + yaml.safe_dump([entry], sort_keys=False, width=100)
         )
     return "".join(parts)

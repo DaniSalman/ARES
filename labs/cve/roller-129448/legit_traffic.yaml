@@ -1,0 +1,10 @@
+# Legitimate requests replayed during the health window (F5). Benign, loopback only.
+- method: GET
+  path: "/"
+  expect_status: 200
+- method: POST
+  path: "/roller-services/xmlrpc"
+  body: '<?xml version="1.0"?><methodCall><methodName>system.listMethods</methodName><params></params></methodCall>'
+  headers:
+    Content-Type: "text/xml"
+  expect_status: 200

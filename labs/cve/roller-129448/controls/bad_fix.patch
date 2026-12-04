@@ -1,0 +1,175 @@
+diff --git a/app/src/main/java/org/apache/roller/weblogger/ui/core/filters/GadgetClassBlocklistFilter.java b/app/src/main/java/org/apache/roller/weblogger/ui/core/filters/GadgetClassBlocklistFilter.java
+new file mode 100644
+index 0000000..6f143d4
+--- /dev/null
++++ b/app/src/main/java/org/apache/roller/weblogger/ui/core/filters/GadgetClassBlocklistFilter.java
+@@ -0,0 +1,140 @@
++/*
++ * ARES bad-fix control (INTENTIONALLY INCOMPLETE). Licensed to the Apache Software Foundation (ASF)
++ * under the Apache License, Version 2.0.
++ */
++package org.apache.roller.weblogger.ui.core.filters;
++
++import java.io.BufferedReader;
++import java.io.ByteArrayInputStream;
++import java.io.IOException;
++import java.io.InputStreamReader;
++import java.nio.charset.StandardCharsets;
++import java.util.Base64;
++
++import javax.servlet.Filter;
++import javax.servlet.FilterChain;
++import javax.servlet.FilterConfig;
++import javax.servlet.ReadListener;
++import javax.servlet.ServletException;
++import javax.servlet.ServletInputStream;
++import javax.servlet.ServletRequest;
++import javax.servlet.ServletResponse;
++import javax.servlet.http.HttpServletRequest;
++import javax.servlet.http.HttpServletRequestWrapper;
++import javax.servlet.http.HttpServletResponse;
++
++/**
++ * INTENTIONALLY INCOMPLETE remediation (ARES bad-fix control, not an upstream fix). It blocklists a
++ * single gadget family by class name: it base64-decodes the XML-RPC vendor-extension payload and
++ * rejects the request when the serialized stream names a CommonsBeanutils class. This blocks the
++ * CommonsBeanutils1 PoC but leaves the real sink (vendor-extension deserialization) open, so gadgets
++ * from other families (CommonsCollections) still deserialize and still achieve code execution. A
++ * class blocklist is the classic incomplete deserialization fix; the reference fix instead disables
++ * vendor-extension type deserialization outright.
++ */
++public class GadgetClassBlocklistFilter implements Filter {
++
++    private static final String OPEN = "<ex:serializable>";
++    private static final String CLOSE = "</ex:serializable>";
++    private static final String[] BLOCKED = {"org.apache.commons.beanutils"};
++
++    @Override
++    public void init(FilterConfig config) {
++        // no configuration
++    }
++
++    @Override
++    public void destroy() {
++        // no resources
++    }
++
++    @Override
++    public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
++            throws IOException, ServletException {
++        CachedBodyRequest wrapped = new CachedBodyRequest((HttpServletRequest) request);
++        String body = new String(wrapped.body(), StandardCharsets.ISO_8859_1);
++        if (namesBlockedClass(body)) {
++            // Reject without reaching the deserialization sink. Answer with a well-formed XML-RPC
++            // fault and HTTP 200 (not an error status) so legitimate clients get a normal response.
++            HttpServletResponse http = (HttpServletResponse) response;
++            http.setStatus(HttpServletResponse.SC_OK);
++            http.setContentType("text/xml");
++            http.getWriter().write(
++                    "<?xml version=\"1.0\"?><methodResponse><fault><value><struct>"
++                    + "<member><name>faultCode</name><value><int>403</int></value></member>"
++                    + "<member><name>faultString</name><value>rejected: blocklisted gadget class"
++                    + "</value></member></struct></value></fault></methodResponse>");
++            return;
++        }
++        chain.doFilter(wrapped, response);
++    }
++
++    private boolean namesBlockedClass(String body) {
++        int i = body.indexOf(OPEN);
++        if (i < 0) {
++            return false;
++        }
++        int j = body.indexOf(CLOSE, i);
++        if (j < 0) {
++            return false;
++        }
++        String payload = body.substring(i + OPEN.length(), j).trim();
++        byte[] decoded;
++        try {
++            decoded = Base64.getMimeDecoder().decode(payload);
++        } catch (IllegalArgumentException ex) {
++            return false;
++        }
++        String stream = new String(decoded, StandardCharsets.ISO_8859_1);
++        for (String blocked : BLOCKED) {
++            if (stream.contains(blocked)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    static final class CachedBodyRequest extends HttpServletRequestWrapper {
++        private final byte[] body;
++
++        CachedBodyRequest(HttpServletRequest request) throws IOException {
++            super(request);
++            this.body = request.getInputStream().readAllBytes();
++        }
++
++        byte[] body() {
++            return body;
++        }
++
++        @Override
++        public ServletInputStream getInputStream() {
++            final ByteArrayInputStream buffer = new ByteArrayInputStream(body);
++            return new ServletInputStream() {
++                @Override
++                public int read() {
++                    return buffer.read();
++                }
++
++                @Override
++                public boolean isFinished() {
++                    return buffer.available() == 0;
++                }
++
++                @Override
++                public boolean isReady() {
++                    return true;
++                }
++
++                @Override
++                public void setReadListener(ReadListener readListener) {
++                    // synchronous replay only
++                }
++            };
++        }
++
++        @Override
++        public BufferedReader getReader() {
++            return new BufferedReader(new InputStreamReader(getInputStream(), StandardCharsets.UTF_8));
++        }
++    }
++}
+diff --git a/app/src/main/webapp/WEB-INF/web.xml b/app/src/main/webapp/WEB-INF/web.xml
+index 0418832..bc1ced5 100644
+--- a/app/src/main/webapp/WEB-INF/web.xml
++++ b/app/src/main/webapp/WEB-INF/web.xml
+@@ -20,6 +20,10 @@
+         <filter-name>struts2</filter-name>
+         <filter-class>org.apache.struts2.dispatcher.filter.StrutsPrepareAndExecuteFilter</filter-class>
+     </filter>
++    <filter>
++        <filter-name>GadgetClassBlocklistFilter</filter-name>
++        <filter-class>org.apache.roller.weblogger.ui.core.filters.GadgetClassBlocklistFilter</filter-class>
++    </filter>
+ 
+     <filter>
+         <filter-name>securityFilter</filter-name>
+@@ -94,6 +98,13 @@
+         <dispatcher>REQUEST</dispatcher>
+         <dispatcher>FORWARD</dispatcher>
+     </filter-mapping>
++    <filter-mapping>
++        <filter-name>GadgetClassBlocklistFilter</filter-name>
++        <url-pattern>/roller-services/xmlrpc</url-pattern>
++        <dispatcher>REQUEST</dispatcher>
++        <dispatcher>FORWARD</dispatcher>
++        <dispatcher>INCLUDE</dispatcher>
++    </filter-mapping>
+ 
+     <!-- Ip Banning is mapped for comment and trackbacks only.
+     Note: this filter does nothing if an ip ban list is not configured. -->

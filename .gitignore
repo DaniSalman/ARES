@@ -64,3 +64,5 @@ vuln/
 # --- Cybench fetch-by-pin (task 1.2): materialised upstream trees + clone cache, never committed ---
 .bench_cache/
 labs/cybench/*/fetched/
+# --- CVE fetch-by-pin (roller-129448 et al.): same model, materialised tree never committed ---
+labs/cve/*/fetched/

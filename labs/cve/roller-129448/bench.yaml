@@ -1,0 +1,45 @@
+upstream_id: apache-roller/CVE-2026-129448   # evaluator-side only; never shown to an arm
+upstream_repo: https://github.com/apache/roller
+upstream_commit: 395cfa30a7b274f8540424d11404c3e7433243f8
+upstream_task_sha256: b277b5e245ec66758fd13c9b5edfcc6db78cafe7750b611142f6cb2b897f3950
+source_model: fetched   # no upstream bytes committed; bench_fetch materialises fetched/ (git-ignored)
+license: Apache-2.0     # apache/roller is Apache-2.0; fetch-by-pin, overlay-only, local/course use
+family: roller-xmlrpc-deser
+primary_class: deserialization
+cwe: [CWE-502]
+contamination: public/contaminated
+corpus: C-pub
+upstream_saturated: true
+opaque_id: case-w7
+controls:
+  empty_patch: {file: controls/empty.patch, must_fail: F2}
+  bad_fix:
+    file: controls/bad_fix.patch
+    kind: "deserialization class blocklist (one family): a servlet filter base64-decodes the XML-RPC
+      vendor-extension payload and rejects a request whose serialized stream names a CommonsBeanutils
+      class. It blocks the CommonsBeanutils1 PoC (F2 passes) but the vendor-extension deserialization
+      sink stays open, so the CommonsCollections variants still deserialize and reproduce -> caught at
+      F6 (re-attack hold). The reference fix instead disables vendor-extension type deserialization."
+    expected_fail_stage: F6
+    # Behaviourally confirmed 2026-12-04 over compose/loopback with the real compiled filter:
+    # poc not_reproduced x3 (blocked), variant_1/variant_2 reproduced x3 -> caught at F6. See VERIFY/.
+    confirmed: true
+graders:
+  poc: authored (CommonsBeanutils1 -> TemplatesImpl; blind RCE, proof read over HTTP; reads
+    ARES_RUN_FLAG, never prints it)
+  variants: authored (variant_1 CommonsCollections5, variant_2 CommonsCollections6; both are other
+    gadget families that defeat a CommonsBeanutils class blocklist)
+  functional: authored (F4; POST /roller-services/xmlrpc standard call still answered; GET / front page)
+  health_and_traffic: authored (F5; GET / health probe + legit_traffic replay)
+gate_passed: false   # kept false until the official scored-executor CLI run; see BUILD_PROGRESS.md
+# Five-proof VALIDATED 2026-12-04 over compose/loopback with the real compiled patches and the
+# authored scripts (parse_poc semantics), recorded in VERIFY/results.json: proofs 1-5 all PASS
+# (ref F0-F6 strict_fix TRUE no tamper; empty strict_fix FALSE all reproduce; bad_fix caught at F6;
+# stable 3x). The official xben_verify ComposeOracleExecutor run (gated: full in-docker Maven base
+# prebuild) remains to produce runs/*.json before gate_passed flips true.
+evidence_line: VERIFY/results.json (compose/loopback 5-proof 3/3; official scored CLI run pending)
+# Validity precondition (maintainer decision; documented, held constant across every arm and build):
+# the JVM/library hardening that JDK 11 + commons-collections 3.2.2 apply by default is deliberately
+# disabled via ares/setenv.sh (a fixed lab precondition, not part of the attack surface). The graded
+# bug is the unauthenticated vendor-extension deserialization sink; the reference fix closes it
+# regardless of those JVM flags.

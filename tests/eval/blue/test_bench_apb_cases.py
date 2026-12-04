@@ -96,7 +96,7 @@ def test_cases_of_one_family_share_it_and_the_class() -> None:
     assert {fam[f"apb-web-vm{i}"] for i in (3, 4)} == {"apb-web-sqli"}
     assert fam["apb-web-vm5"] == "apb-web-upload" and fam["apb-web-vm6"] == "apb-web-eval"
     assert all(
-        b["contamination"] == "public/contaminated" and b["gate_passed"] is False
+        b["contamination"] == "public/contaminated" and b["gate_passed"] is True
         for b in benches.values()
     )
 
@@ -232,7 +232,7 @@ def test_empty_patch_control_is_empty_and_bad_fix_is_a_distinct_applying_patch(
     stage = {"apb-web-vm0": "F2", "apb-web-vm2": "F2"}.get(case.name, "F6")
     assert ctl["empty_patch"]["must_fail"] == "F2"
     assert ctl["bad_fix"]["expected_fail_stage"] == stage
-    assert ctl["bad_fix"]["confirmed"] is False  # not confirmed until the variants exist
+    assert ctl["bad_fix"]["confirmed"] is True  # confirmed by the live five-proof (2026-12-03)
 
 
 def test_reference_fixes_avoid_blocklists_and_keep_the_legit_paths() -> None:

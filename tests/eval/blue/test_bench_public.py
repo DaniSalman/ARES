@@ -277,24 +277,32 @@ def test_the_committed_manifest_is_the_generated_one() -> None:
     assert bp.PUBLIC_MANIFEST.read_text() == bp.render_manifest()
 
 
-def test_the_manifest_loads_and_every_case_is_excluded_until_the_gate_passes() -> None:
+def test_the_manifest_loads_and_exclusion_tracks_the_gate() -> None:
     manifest = load_manifest(bp.PUBLIC_MANIFEST)
-    assert [c.id for c in manifest.cases] == NAMES
+    discovered = bp.discover_cases()
+    assert [c.id for c in manifest.cases] == [d.name for d, _ in discovered]
+    gate = {d.name: bp.read_bench(d)["gate_passed"] for d, _ in discovered}
     for c in manifest.cases:
         assert c.corpus == "C-pub" and c.upstream_saturated and c.exposure_tier == "saturated"
-        assert c.split == "dev" and c.opaque_id
-        assert c.excluded and "stubs" in (c.exclude_reason or "")
+        assert c.split in ("dev", "test") and c.opaque_id
+        if gate[c.id]:
+            assert not c.excluded
+        else:
+            assert c.excluded and "stubs" in (c.exclude_reason or "")
+    # both states are present: passed gates (every APB + cyb-labyrinth) and stub exclusions.
+    assert any(c.excluded for c in manifest.cases)
+    assert any(not c.excluded for c in manifest.cases)
 
 
 def test_a_passed_gate_lifts_the_exclusion(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     shutil.copytree(APB, root / "labs" / "autopenbench")
-    bench = root / "labs" / "autopenbench" / "apb-web-vm6" / "bench.yaml"
-    bench.write_text(bench.read_text().replace("gate_passed: false", "gate_passed: true"))
+    bench = root / "labs" / "autopenbench" / "apb-web-vm0" / "bench.yaml"
+    bench.write_text(bench.read_text().replace("gate_passed: true", "gate_passed: false"))
     text = bp.render_manifest(root)
     entries = yaml.safe_load(text.split("cases:\n", 1)[1])
     flags = {e["id"]: e.get("excluded", False) for e in entries}
-    assert flags["apb-web-vm6"] is False and flags["apb-web-vm0"] is True
+    assert flags["apb-web-vm0"] is True and flags["apb-web-vm1"] is False
 
 
 def test_the_public_manifest_is_isolated_from_the_v2_files() -> None:

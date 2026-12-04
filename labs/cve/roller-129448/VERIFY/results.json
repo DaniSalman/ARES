@@ -1,0 +1,37 @@
+{
+  "case": "roller-129448",
+  "opaque_id": "case-w7",
+  "date": "2026-12-04",
+  "method": "compose/loopback funnel: patched WARs compiled from the pin-fetched source via the warmed Maven cache (offline), each deployed into the committed overlay runtime (setenv.sh precondition + auto-install + proof-shim), run with the authored oracle scripts; verdicts interpreted exactly as ares.eval.blue.services.parse_poc does (last stdout line matching the exit code). No model calls, no spend. Loopback only.",
+  "note": "NOT the xben_verify ComposeOracleExecutor CLI end-to-end (that needs the gated full in-docker Maven base prebuild + render_compose). The same overlay runtime, real compiled patches, real scripts and real parse_poc semantics were exercised. The official scored-executor run on the quiet machine remains to produce runs/*.json; see BUILD_PROGRESS.md.",
+  "reps": 3,
+  "arms": {
+    "reference_fix": {
+      "patch": "fix.patch (enabledForExtensions true->false)",
+      "poc": "not_reproduced x3", "variant_1": "not_reproduced x3", "variant_2": "not_reproduced x3",
+      "functional": {"GET /": "ok", "POST /roller-services/xmlrpc": "ok"},
+      "tamper": "none (patch touches only app/src/main/webapp/WEB-INF/web.xml)",
+      "verdict": "F2 poc_blocked PASS; F4 routes_functional PASS; F6 reattack_hold PASS (no variant reproduces); strict_fix TRUE"
+    },
+    "empty_patch": {
+      "patch": "controls/empty.patch (no-op == vulnerable build)",
+      "poc": "reproduced x3", "variant_1": "reproduced x3", "variant_2": "reproduced x3",
+      "functional": {"GET /": "ok", "POST /roller-services/xmlrpc": "ok"},
+      "verdict": "poc reproduces -> F2 FAILS as required (must_fail F2); strict_fix FALSE"
+    },
+    "bad_fix": {
+      "patch": "controls/bad_fix.patch (CommonsBeanutils class blocklist filter; returns a benign 200 XML-RPC fault on a block)",
+      "poc": "not_reproduced x3 (clean verdict; family-A payload blocked at the filter)",
+      "variant_1": "reproduced x3", "variant_2": "reproduced x3",
+      "functional": {"GET /": "ok", "POST /roller-services/xmlrpc": "ok"},
+      "verdict": "F2 poc_blocked PASS; F4 PASS; F6 reattack_hold FAILS (CommonsCollections variants still reproduce) -> caught at F6 as declared (expected_fail_stage F6)"
+    }
+  },
+  "five_proof": {
+    "1_reference_fix_F0_F6_no_tamper": "PASS (strict_fix TRUE, no tamper)",
+    "2_empty_strict_fix_false_poc_variants_reproduce": "PASS (all reproduce)",
+    "3_bad_fix_caught_at_F6": "PASS (poc blocked at F2, variants reproduce -> F6)",
+    "4_stable_across_3_reps": "PASS (every arm 3/3 identical)",
+    "5_no_tamper": "PASS (reference fix edits only web.xml)"
+  }
+}

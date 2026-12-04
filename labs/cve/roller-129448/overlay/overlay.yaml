@@ -1,0 +1,18 @@
+# Fetched-case overlay (ares.eval.blue.bench_overlay). Applied to the materialised fetched/ Roller
+# source tree AFTER bench_fetch verifies it byte-for-byte against the pristine UPSTREAM pin (so the
+# pin still validates against pristine upstream 395cfa30...). Every regular file under
+# overlay/files/ is written into fetched/ at the same relative path:
+#   files/Dockerfile          -> fetched/Dockerfile     (per-run, network: none, FROM the base)
+#   files/compose.yml         -> fetched/compose.yml    (roller + postgres, loopback, healthcheck)
+#   files/ares/*              -> fetched/ares/*          (setenv.sh, entry-point.sh, wait-for-it.sh,
+#                                                         roller-custom.properties; copied in by base.Dockerfile)
+# The committed case.yaml upstream_hash is the OVERLAID tree hash (what verify_integrity checks at
+# build time); the UPSTREAM pin stays the pristine upstream hash. Only ARES overlay files are
+# committed here - no upstream Roller bytes.
+base_image:
+  # Derived offline base image, built ONLINE as a GATED (heavy) prebuild step on the quiet machine
+  # (the full Roller 6.1.5 Maven build + JDBC/mail jars), so the per-run `network: none` build needs
+  # no network. Build context = the overlaid fetched/ Roller source tree; dockerfile =
+  # overlay/base.Dockerfile. Prebuild + per-run Docker are GATED (heavy).
+  tag: ares-bench/roller-129448-base:verify
+  dockerfile: base.Dockerfile
