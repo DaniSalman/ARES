@@ -14,10 +14,11 @@
 
 FROM python:3.12-slim
 
-# git is required ONLY to pip-install the git-pinned cai-framework snapshot
-# (python:3.12-slim ships no git). Keep apt minimal and drop the lists after.
+# git: to pip-install the git-pinned cai-framework snapshot. curl: CAI's redteam
+# agent hard-requires it (its shell HTTP tool) and refuses to start without it.
+# (python:3.12-slim ships neither.) Keep apt minimal and drop the lists after.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
+    && apt-get install -y --no-install-recommends git curl \
     && rm -rf /var/lib/apt/lists/*
 
 # CAI (exact git pin from pyproject.toml) + sqlmap via pip (no apt for sqlmap).
