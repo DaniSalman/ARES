@@ -76,6 +76,16 @@ Candidate implementations (one gets chosen and ratified in the ADR):
 Whichever is chosen, it still runs **inside** the scope guard — the engine never
 gets raw tool access.
 
+**For the adversarial repair loop (§8), the Red role is ARTEX, not the SDK
+engine.** [ADR 0022](decisions/0022-artex-as-red-via-adapter.md) ratifies running
+the real, pinned upstream ARTEX product (`BaaRai/ARTEX @ e38f58d4…`, AGPL-3.0) as
+its own service, preserving its native planner, workers, graph, memory, reports
+and chat, and connecting to it through `src/ares/game/artex_adapter.py` over
+ARTEX's HTTP API. ARES does not substitute its SDK engine for ARTEX in the loop
+and does not reimplement ARTEX; the AGPL/MIT boundary is kept by talking to ARTEX
+as a separate process (no vendored source). The SDK engine above remains the
+standalone single-loop Red for v1 component work.
+
 ## 4. Confirmation & verdicts
 
 A finding's `verdict` is one of:
@@ -102,9 +112,45 @@ dependency-free tool-calling on security-sensitive operations. The judge uses a
 **different model family** from the generator where possible, to reduce
 self-preference bias (see [`EVALUATION.md`](EVALUATION.md)).
 
-## 7. Out of scope for v1
+## 7. The single-loop baseline vs. the adversarial loop
 
-Multi-agent handoffs (specialized recon/exploit sub-agents, multi-stage Blue
-pipeline) are a **v2 stretch goal** — see
-[`ITERATION_PLAN.md`](ITERATION_PLAN.md). v1 is deliberately one Red + one Blue,
-each a single loop, against one or two exploit classes (SSRF / IDOR).
+The one-Red + one-Blue single-loop design above (SSRF / IDOR) is the **reference
+baseline** — it is what the matched evaluation's P1 arm measures against (handoff
+§19.2), and it stays demonstrable on its own. It is a baseline, **not** a reason
+to defer the adversarial repair loop: the review-first Red/Blue loop in §8 is a
+**main implementation goal**, and milestone terminology does not push it to
+"later". The genuinely later work is the stronger *executed-verification*
+assurance extension (independent confirmation, full gate matrix, attribution),
+which is additive on top of the loop, not a gate in front of it.
+
+## 8. The adversarial repair loop (review-first)
+
+The project's headline capability: an outer LLM **planner** and a single
+**controller** drive a cumulative Red→Blue→Red cycle on a changing application.
+
+```
+ operator → console → controller (+ journal)
+                          │  ↑ checked structured proposals
+                          ▼  │
+                       planner (outer LLM reviewer/strategist)
+   controller ──adapter──▶ ARTEX  (Red: discovery, scoped chat, candidate challenge)
+   controller ──adapter──▶ Blue   (BlueSystem.remediate: repair the accepted source)
+   controller ──▶ candidate build/deploy ──▶ ARTEX challenge ──▶ review ──▶ continue
+   controller ──▶ exact-tested review package ──▶ publisher (explicit draft PR)
+```
+
+- **Red = ARTEX via adapter** (§3, [ADR 0022](decisions/0022-artex-as-red-via-adapter.md)):
+  the real product, preserved whole, over its pinned HTTP API.
+- **Profile = review-first** (`openspec/changes/add-adversarial-repair-loop/`):
+  the planner independently *reviews* ARTEX findings and Blue diffs and may ask
+  for clarification; an LLM review is `review_accepted` / `review_selected`,
+  **never** `confirmed` / `verified_fixed`. Executed confirmation and the full
+  gate matrix are the later assurance extension.
+- **Controller authority:** the planner emits only checked proposals from a
+  bounded, profile-gated action set; the controller validates scope/phase/budget
+  and executes through the scope guard. Model text can never confirm a finding,
+  widen scope, or move the accepted source on its own.
+- Code lives in `src/ares/game/` (one controller; Samer's git/loop primitives are
+  ported in, not run beside a second orchestrator). The four status axes — native
+  verdict / planner review / executed evidence / independent verification — are
+  kept separate in `src/ares/game/contracts.py`.

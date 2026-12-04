@@ -4,39 +4,41 @@ These are reconciliations the handoff flags that a **human must settle**
 (DECISION_PROCESS.md). An agent drafts options and a recommendation labelled
 "lean, not decided"; it never ratifies. Every recommendation below is a lean.
 
-## DP-1 — Does the outer ARTEX planner fit v1, or is it a v2 change?
+## DP-1 — Is the loop a deferred milestone, or the main goal? — DECIDED
 
 `openspec/config.yaml` pins v1 as "ONE Red agent + ONE Blue agent (each a single
 internal reasoning loop) … SSRF and/or IDOR … Multi-agent splits are a labeled v2
-stretch goal." The loop adds an **outer LLM planner** that steers ARTEX (itself a
-multi-agent Red system) and the Blue system.
+stretch goal." The loop adds an **outer LLM planner** that steers ARTEX and the
+Blue system.
 
-| Option | What | Pros | Cons |
-|---|---|---|---|
-| **A. Label the loop v2-stretch** *(lean)* | Tag this change `v2-stretch`; keep v1 (single Red + single Blue, SSRF/IDOR) as the shipped baseline | Honest to the config line; doesn't retro-redefine v1; v1 stays demonstrable on its own | The course's headline contribution then lives under v2 |
-| B. Amend v1 to include the orchestrator | Edit `config.yaml` to fold the planner into v1 | One milestone | Rewrites a ratified scope line; needs owner sign-off; muddies the baseline comparison |
-| C. Defer the loop entirely | Ship only v1; loop later | Lowest risk | Doesn't deliver what the handoff is for |
+**Decision (owner, 2026-12-04):** the **review-first Red/Blue loop is a main
+implementation goal**; milestone terminology must NOT be used to defer it. The
+single-Red/single-Blue design stays as the *evaluation baseline* (the P1 arm,
+handoff §19.2), demonstrable on its own — but it is a baseline, not grounds for
+labelling the loop "v2-stretch / later". The genuinely later work is the stronger
+executed-verification assurance extension (handoff T-series), which is additive on
+top of the loop, not a prerequisite in front of it.
 
-**Lean:** A. Build the review-first loop as a labelled v2-stretch capability on
-top of a still-intact v1, so the P1/P2/L evaluation (handoff §19.2) keeps a clean
-single-assessment reference. **Owner decides.**
+Consequence: this change is framed as primary, not stretch. Any wording change to
+the v1 line in `openspec/config.yaml` is a separate, explicit owner edit and is
+not assumed here; `docs/ARCHITECTURE.md` §7–§8 now describe the baseline-vs-loop
+relationship without deferring the loop.
 
-## DP-2 — Red foundation: ARTEX vs. ADR-0001/0014's SDK ReAct loop
+## DP-2 — Red foundation: ARTEX vs. ADR-0001/0014's SDK ReAct loop — DECIDED
 
 ADR-0001 (as amended by 0014) builds the Red agent as a custom ReAct loop over
-LiteLLM; CAI is forbidden. The loop instead reuses **ARTEX** as the Red system
-(its own planner/workers) over the pinned HTTP API.
+LiteLLM; CAI is forbidden. The loop instead reuses **ARTEX** as the Red system.
 
-| Option | What | Pros | Cons |
-|---|---|---|---|
-| **A. ARTEX as the Red system, behind an adapter** *(lean)* | `artex_adapter.py` speaks the pinned ARTEX API; ARES never embeds ARTEX's loop | Reuses the detailed reports/PoCs/retests the handoff depends on (A04); scope guard still fronts every call | ARTEX ≠ the ADR-0001 engine; a new ADR must record this |
-| B. Drive ARES's own SDK Red engine in the loop | Keep ADR-0001 engine as Red | No new foundation ADR | Throws away ARTEX's investigation depth the whole design assumes |
-| C. Support both behind `RedEngine` | Pluggable | Flexible | 2× adapter surface before either is proven |
-
-**Lean:** A, recorded in a **new ADR** (number assigned after reconciling the
-cross-branch ADR numbering — main has 0001–0003; feature branches already use up
-to 0020). This change does **not** add `cai-framework` and does not alter the
-scope guard. **Owner/Red-area owner decides + ratifies the ADR.**
+**Decision (owner, 2026-12-04):** Option A — run the real, pinned upstream ARTEX
+product (`BaaRai/ARTEX @ e38f58d4…`, AGPL-3.0), preserving its native planner,
+workers, graph, memory, reports and chat, connected through
+`src/ares/game/artex_adapter.py` over ARTEX's HTTP API. Do **not** substitute the
+SDK Red engine in the loop and do **not** build an ARTEX-inspired replacement.
+ARTEX runs as a separate process (AGPL/MIT boundary; no vendored source) and
+every call is still fronted by the scope guard. Recorded in
+[ADR 0022](../../../docs/decisions/0022-artex-as-red-via-adapter.md); pin and
+runtime configuration are recorded there. This adds no `cai-framework` and does
+not alter the scope guard.
 
 ## DP-3 — Status model: one flag vs. four axes
 

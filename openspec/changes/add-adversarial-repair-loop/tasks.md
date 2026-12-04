@@ -13,8 +13,9 @@ Check a box only when its code + tests are green.
       `confirmed`; `confirmed` requires executed evidence; `verified_accepted`
       requires a confirmation + gates; profile gates the verified-only actions.
 - [ ] `openspec validate add-adversarial-repair-loop --strict` passes.
-- [ ] Record the v1/v2 + ADR reconciliation in `design.md` (done) and a decision
-      record draft (human ratifies; agent does not).
+- [x] Decisions recorded: DP-1 (loop is the main goal, not deferred) and DP-2
+      (ARTEX as Red via adapter) resolved by the owner in `design.md`;
+      ADR 0022 written; `docs/ARCHITECTURE.md` §3/§7/§8 updated.
 
 ## R02 — campaign/controller foundation
 - [ ] `journal.py` (one state writer, intent-before-action, immutable result
@@ -23,9 +24,14 @@ Check a box only when its code + tests are green.
       identity records. Depends on R01.
 
 ## R03 — ARTEX adapter and report importer
-- [ ] `artex_adapter.py`: launch/poll/close version-bound tasks; preserve
-      reports/PoCs/available evidence + native status with cursors & hashes. No
-      universal verifier. Depends on R02.
+- [ ] `artex_adapter.py`: connect the real pinned upstream ARTEX
+      (`BaaRai/ARTEX @ e38f58d4…`, ADR 0022), preserving its native planner/
+      workers/graph/memory/reports/chat — talk to it as a separate service over
+      its HTTP API, never embedding or vendoring it. Launch/poll/close
+      version-bound tasks; preserve reports/PoCs/available evidence + native
+      status with cursors & hashes; record the instance's effective runtime
+      config (prompts, tools, `traffic_capture`/`agent_traffic_binding`, scope).
+      No universal verifier. Depends on R02.
 
 ## R04 — real planner report review
 - [ ] `planner.py`: planner reads original material, emits `accept_for_blue` /

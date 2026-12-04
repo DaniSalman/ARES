@@ -66,10 +66,17 @@ is ported in, not run beside a second orchestrator):
   effect/property confirmation, the full protected gate matrix, causal
   attribution, sealed evaluation, and any `verified_accepted` claim. Also out:
   changes to `src/ares/scope/`, `docs/RULES_OF_ENGAGEMENT.md`, and the allowlist.
-- **v1 vs v2:** the outer planner over ARTEX exceeds the `openspec/config.yaml`
-  v1 line ("ONE Red + ONE Blue, single internal reasoning loops"). This change
-  therefore **flags a scope reconciliation for a human decision** (see
-  `design.md`): it does not silently redefine v1, and it does not ratify an ADR.
+- **Primary, not deferred (owner, 2026-12-04):** the review-first Red/Blue loop
+  is a **main implementation goal**; milestone terminology is not used to defer
+  it (design.md DP-1). The single-Red/single-Blue `openspec/config.yaml` v1 line
+  stays as the evaluation *baseline* (P1), not as grounds to label the loop
+  "later". Any wording change to that config line is a separate explicit owner
+  edit, not assumed here.
+- **Red = ARTEX via adapter (owner, 2026-12-04; [ADR 0022](../../../docs/decisions/0022-artex-as-red-via-adapter.md)):**
+  the real, pinned upstream ARTEX product (`BaaRai/ARTEX @ e38f58d4…`, AGPL-3.0)
+  is preserved whole and connected over its HTTP API; ARES does not substitute
+  its SDK engine in the loop or reimplement ARTEX, and does not vendor ARTEX
+  source (AGPL/MIT boundary).
 
 ## How scope still constrains this (AGENTS.md §8 / config rule)
 
