@@ -17,11 +17,12 @@ Check a box only when its code + tests are green.
       (ARTEX as Red via adapter) resolved by the owner in `design.md`;
       ADR 0022 written; `docs/ARCHITECTURE.md` §3/§7/§8 updated.
 
-## R02 — campaign/controller foundation
-- [ ] `journal.py` (one state writer, intent-before-action, immutable result
+## R02 — campaign/controller foundation  ← DONE (local)
+- [x] `journal.py` (one state writer, intent-before-action, immutable result
       refs, restart reconciliation), `budget.py` (reservations/settlement),
-      `gitlayer.py` (accepted vs provisional source — port Samer's), deployment
-      identity records. Depends on R01.
+      `gitlayer.py` (accepted vs provisional source — port Samer's @ `cd3e8f3`),
+      `deployments.py` (deployment identity bound to source commit + tree hash).
+      Depends on R01. 37 tests (`tests/game/`), ruff + mypy clean.
 
 ## R03 — ARTEX adapter and report importer
 - [ ] `artex_adapter.py`: connect the real pinned upstream ARTEX
