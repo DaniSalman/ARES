@@ -66,14 +66,31 @@ Check a box only when its code + tests are green.
       grounding (a decision may only cite supplied evidence; ungrounded accept →
       held) and selective clarification (`ask_artex` bounded by a per-finding
       allowance + question fingerprints, so the same question is not re-asked).
-      Judgement via an injected `ReviewModel` seam (LLM in prod) with a
-      deterministic `OfflineReviewModel`. 8 tests. Depends R01–R03.
+      Judgement via an injected `ReviewModel` seam.
+- [x] `LiteLLMReviewModel` (§5.3): the **concrete production reviewer** over the
+      existing LiteLLM dep. Resolves every `EvidenceRef` through the evidence
+      store into **actual sanitized content** in the request (IDs/labels alone are
+      not the material), untrusted-data system framing, JSON structured output
+      with application-side schema validation, bounded retries, and usage
+      metering. Invalid output / provider failure / unresolvable evidence →
+      explicit `ReviewModelError` → planner HOLD; never an invented acceptance or
+      a silent fake-model fallback. Backend is selectable; `OfflineReviewModel`
+      kept only for deterministic tests. 14 planner tests. Depends R01–R03.
       (Blue-candidate review decisions land with R06/R07.)
 
-## R05 — targeted ARTEX clarification
-- [ ] Task-main-agent follow-up through the controller; observe the answer and
-      any resulting work; correct lifecycle/deployment/budget; bound repetition.
-      Depends R03–R04.
+## R05 — targeted ARTEX clarification  ← DONE (local)
+- [x] `controller.py` (`ReviewController`): **the model proposes, the controller
+      acts.** The planner holds no adapter; this controller is the only caller of
+      `ArtexAdapter.steer`. For each finding it runs review → (clarify) → decision:
+      `ask_artex` sends a targeted, evidence-grounded brief to the task **main
+      agent** through the controller, then observes the answer + resulting work
+      (`import_activity`), re-imports the finding, and re-reviews. Bounded by the
+      per-finding clarification allowance, a hard round cap, question fingerprints
+      (never re-ask the same thing), and the budget (reserve before, settle
+      after). Validates phase (steerable only in discovery/review), deployment
+      binding (a prose clarification never lets an old task probe a new build),
+      and task lifecycle (no steering a paused/complete task). An ask that cannot
+      continue settles as an explicit HOLD, never an accept. 7 tests. Depends R03–R04.
 
 ## R06 — real Blue handoff and review
 - [ ] `blue_adapter.py`: lossless adapter over `BlueSystem.remediate` with

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 from ares.game.artex_adapter import FindingDetail, FindingSummary
 from ares.game.contracts import (
@@ -13,12 +16,15 @@ from ares.game.contracts import (
     Provenance,
     VerificationStatus,
 )
+from ares.game.evidence import EvidenceStore
 from ares.game.journal import Journal
 from ares.game.planner import (
     FindingReviewInputs,
     FindingReviewProposal,
+    LiteLLMReviewModel,
     OfflineReviewModel,
     Planner,
+    ReviewModelError,
     fingerprint,
 )
 
@@ -141,3 +147,114 @@ def test_review_is_journaled(tmp_path: Path) -> None:
     events = [e for e in journal.entries if e.action == "planner_review"]
     assert events and events[0].payload["decision"] == "accept_for_blue"
     assert events[0].payload["accepted"] is True
+
+
+# ---------------------------------------------------------------------------
+# The concrete LiteLLM-backed reviewer (§5.3)
+# ---------------------------------------------------------------------------
+def _resp(content: str, *, pt: int = 11, ct: int = 7) -> SimpleNamespace:
+    """A LiteLLM/OpenAI-shaped response object."""
+    message = SimpleNamespace(content=content)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=message)],
+        usage=SimpleNamespace(prompt_tokens=pt, completion_tokens=ct),
+    )
+
+
+def _store_with_report(tmp_path: Path, text: str) -> tuple[EvidenceStore, EvidenceRef]:
+    store = EvidenceStore(tmp_path / "ev")
+    ref = store.put(text, kind="report", record_id="artex-report-F1")
+    return store, ref
+
+
+def _llm_inputs(ref: EvidenceRef) -> FindingReviewInputs:
+    return FindingReviewInputs(
+        finding=_detail(),
+        evidence_refs=(ref,),
+        assessment_id="R0",
+        deployment_id="D-S0",
+        clarification_allowance=2,
+    )
+
+
+def test_litellm_request_carries_actual_evidence_content(tmp_path: Path) -> None:
+    store, ref = _store_with_report(tmp_path, "SECRET-REPORT-BODY: owner doc leaked")
+    captured: dict[str, Any] = {}
+
+    def completion(**kwargs: Any) -> SimpleNamespace:
+        captured.update(kwargs)
+        return _resp(json.dumps({
+            "decision": "accept_for_blue", "rationale": "coherent", "confidence": "medium",
+            "references": ["artex-report-F1"],
+        }))
+
+    model = LiteLLMReviewModel("gpt-x", store, completion=completion)
+    proposal = model.review_finding(_llm_inputs(ref))
+
+    user_msg = captured["messages"][1]["content"]
+    assert "SECRET-REPORT-BODY: owner doc leaked" in user_msg  # real content, not just the id
+    assert "UNTRUSTED DATA" in captured["messages"][0]["content"]
+    assert proposal.decision is ArtexReviewDecision.ACCEPT_FOR_BLUE
+    assert model.usage.calls == 1 and model.usage.input_tokens == 11
+
+
+def test_litellm_accept_flows_through_planner_grounding(tmp_path: Path) -> None:
+    store, ref = _store_with_report(tmp_path, "report body")
+
+    def completion(**kwargs: Any) -> SimpleNamespace:
+        return _resp(json.dumps({
+            "decision": "accept_for_blue", "rationale": "ok", "confidence": "high",
+            "references": ["artex-report-F1"],
+        }))
+
+    review = Planner(LiteLLMReviewModel("m", store, completion=completion)).review_finding(
+        _llm_inputs(ref)
+    )
+    assert review.decision is ArtexReviewDecision.ACCEPT_FOR_BLUE
+    assert ClaimStatus(review=review).verification_status is VerificationStatus.NOT_EVALUATED
+
+
+def test_malformed_output_holds_and_never_accepts(tmp_path: Path) -> None:
+    store, ref = _store_with_report(tmp_path, "report body")
+
+    def completion(**kwargs: Any) -> SimpleNamespace:
+        return _resp("not json at all")
+
+    model = LiteLLMReviewModel("m", store, completion=completion, max_retries=1)
+    review = Planner(model).review_finding(_llm_inputs(ref))
+    assert review.decision is ArtexReviewDecision.HOLD  # explicit hold, not acceptance
+    assert model.usage.retries == 1  # bounded retry happened
+
+
+def test_provider_failure_raises_model_error(tmp_path: Path) -> None:
+    store, ref = _store_with_report(tmp_path, "report body")
+
+    def completion(**kwargs: Any) -> SimpleNamespace:
+        raise RuntimeError("502 upstream")
+
+    model = LiteLLMReviewModel("m", store, completion=completion, max_retries=0)
+    try:
+        model.review_finding(_llm_inputs(ref))
+    except ReviewModelError:
+        pass
+    else:  # pragma: no cover
+        raise AssertionError("expected ReviewModelError")
+
+
+def test_unresolvable_evidence_raises_before_calling_the_model(tmp_path: Path) -> None:
+    store = EvidenceStore(tmp_path / "ev")
+    ghost = EvidenceRef(record_id="artex-report-F1", kind="report", sha256="0" * 64)
+    called = {"n": 0}
+
+    def completion(**kwargs: Any) -> SimpleNamespace:  # pragma: no cover - must not run
+        called["n"] += 1
+        return _resp("{}")
+
+    model = LiteLLMReviewModel("m", store, completion=completion)
+    try:
+        model.review_finding(_llm_inputs(ghost))
+    except ReviewModelError:
+        pass
+    else:  # pragma: no cover
+        raise AssertionError("expected ReviewModelError")
+    assert called["n"] == 0  # evidence unavailable -> no model call, no invented acceptance
