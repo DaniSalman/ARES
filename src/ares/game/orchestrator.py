@@ -113,6 +113,7 @@ class Game:
         finding.attempts += 1
         request = RemediationRequest(
             finding_id=finding.id,
+            title=finding.title,
             vuln_class=finding.vuln_class,
             component=finding.component,
             description=finding.description,

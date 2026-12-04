@@ -124,6 +124,7 @@ What a pass in `act` does and does not tell you:
 
 - Publishing a game as a draft pull request (it will reuse
   `src/ares/app/pull_requests.py`).
-- Adapters for the real Red and Blue agents. Until then every game uses the
-  scripted agents.
+- An adapter for the real Red agent. The real Blue agent can play
+  (`src/ares/game/blue_live.py`; experiments R01 to R03 in
+  [EXPERIMENTS.md](EXPERIMENTS.md)); Red is still scripted in every game.
 - A bypass move in Red, a planner that proposes actions, grouping of findings.

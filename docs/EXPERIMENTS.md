@@ -38,6 +38,29 @@ They are **not** evidence about a real agent. Rows from real agents will say
 | E09 | 006 admin function | Does the game refuse to start when the application's own tests already fail? |
 | E10 | 002 SQL injection | Is a change that stops the application from starting judged broken? |
 
+### With the real Blue agent
+
+These put the real Blue agent (`src/ares/blue/`) in the loop through
+`ares.game.blue_live.LiveBlueAdapter`. Red is still scripted: it reports the
+lab's real finding and one invented finding. Blue is shown a description only
+(blind), edits a copy of the source, and the verifier judges the result.
+
+| Id | Lab | Question it answers |
+|---|---|---|
+| R01 | 001 IDOR | Can the real Blue, shown only a description, write a fix the verifier accepts without breaking legitimate use? |
+| R02 | 002 SQL injection | Same question on the login bypass. |
+| R03 | 006 admin function | Same question on the admin-only function. |
+
+```bash
+# needs ARES_MODEL_NAME and the provider's key in the environment or in .env
+python -m ares.game.experiments run real --record --repeat 3
+```
+
+A real agent does not give the same result twice, so each is repeated and every
+repetition is its own row. The row also records the number of attempts, the
+verifier's verdict on each attempt, and the model cost. Each game has a spend
+cap of 0.50 USD and refuses to run without one.
+
 **Not covered here.** Every lab has one planted bug, so "one fix closes two
 findings" and "a new fix reopens an earlier one" are covered only by the unit
 tests in `tests/game/`, on a small test application with two bugs.

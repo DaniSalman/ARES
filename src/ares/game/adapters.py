@@ -19,6 +19,7 @@ class RemediationRequest(BaseModel):
     """What Blue receives. Mirrors Blue's ``RemediationTask`` (see design.md)."""
 
     finding_id: str
+    title: str = ""
     vuln_class: str
     component: str | None
     description: str
