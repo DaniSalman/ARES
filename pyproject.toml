@@ -34,8 +34,6 @@ dependencies = [
     "httpx>=0.27",            # target interaction
     "rich>=13.7",             # readable CLI trace output
     "opentelemetry-sdk>=1.27",# trajectory tracing
-    # Red-agent substrate (redteam_agent) — archived upstream snapshot, git-pinned (see note).
-    "cai-framework @ git+https://github.com/aliasrobotics/cai.git@6dc79257777f5f1c9500b4d2319935d34a47412e",
     # Blue-agent foundation, ratified in docs/decisions/0004-blue-agent-foundation.md
     # (LangGraph for BlueLoop + arms; models via langchain-litellm on litellm above).
     "langgraph~=1.2.24",
@@ -43,6 +41,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Red-agent substrate (cai-framework `redteam_agent`), ratified in ADR-0001 — the
+# archived upstream's final snapshot, git-pinned (NOT on PyPI; see the note above the
+# base `dependencies`). It is an EXTRA, not a base dep, on purpose: pip resolves a git
+# dependency with `git submodule update --init --recursive`, and the pinned commit
+# carries benchmark submodules (cti_bench/seceval/cybermetric) one of which is no longer
+# fetchable, which fails any `pip install` of the whole project. ARES does not import
+# `cai` in-process on the base path — the engine (`CaiRedEngine`) runs CAI inside the
+# hardened `docker/red-sandbox` image (built with a non-recursive clone), and the unit
+# tests mock the invocation. Install this extra only for the loud, discouraged local
+# escape hatch (`ARES_RED_UNSAFE_LOCAL=1`); CI never installs it.
+red-live = [
+    "cai-framework @ git+https://github.com/aliasrobotics/cai.git@6dc79257777f5f1c9500b4d2319935d34a47412e",
+]
 app = [
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
