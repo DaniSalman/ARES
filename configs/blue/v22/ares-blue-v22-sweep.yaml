@@ -1,0 +1,21 @@
+# ares-blue-v22-sweep: Blue v2.2 (slim sweep). The round-3 ares-blue-v2-sweep (NOT v2.1: no inventory
+# step, no other-defect verdict, no sinks kind) plus the same four general fixes as ares-blue-v22: the
+# v2.2 role, the Sweep and Patch phase text narrowed to "the same grant or decision as the reported
+# flaw" with the smallest correct change, one search before the graph-first gate, and the root-cause
+# nudge. Model, temperature and budget come from the evaluator, as for every arm.
+arm: ares-blue-v22-sweep
+comment_policy: raw
+guard: true
+graph: true
+graph_extractor: auto
+repo_map: true
+read_many_max_items: 8
+sweep_query_cap: 4
+family_threshold: 2
+compaction: false
+compaction_keep_full: 4
+finish_step: true
+graph_first: true
+graph_first_lexical: true
+nudge_style: root_cause
+no_progress_nudge: 40

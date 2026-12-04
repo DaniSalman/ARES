@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from ares.blue.arms.base import ExtraTools, RunParts, finish_result, first_message
-from ares.blue.config import V2Config, V21Config
+from ares.blue.config import V2Config, V21Config, V22Config
 from ares.blue.context_v2 import CompactingLLM, CompactionPolicy
 from ares.blue.loop import SUBMIT, BlueLoop, BudgetMeter, LoopOutcome, ToolOutputHook
 from ares.blue.prompts import result_renderer
@@ -38,7 +38,7 @@ from ares.blue.tools.finish_v2 import v2_submit_tool
 from ares.blue.tools.graph_first import graph_first_tools
 from ares.blue.tools.graph_query import graph_query_tool
 from ares.blue.tools.guard import Guard, guard_exec_tools
-from ares.blue.tools.progress_nudge import progress_nudge_tools
+from ares.blue.tools.progress_nudge import NOTE, NOTE_ROOT_CAUSE, progress_nudge_tools
 from ares.blue.tools.read_many import read_many_tool
 from ares.blue.tools.repo_map import build_repo_map, build_route_table
 from ares.blue.tools.submit import Submission
@@ -163,12 +163,17 @@ def open_v2_run(
         if config.graph_first and graph is not None and graph.graph.nodes:
             # (a graph with no node, e.g. a language no extractor reads, has nothing to query:
             # the gate then stays open instead of forcing a query that can only say "no rows")
-            tools = graph_first_tools(tools, diag)
+            tools = graph_first_tools(
+                tools, diag,
+                lexical_search=isinstance(config, V22Config) and config.graph_first_lexical)
         for tool in extra_tools(ctx) if extra_tools is not None else ():
             if tool.name in tools:
                 raise ValueError(f"extra tool {tool.name!r} shadows a toolkit tool")
             tools[tool.name] = replace(tool, context=ctx)
-        tools = progress_nudge_tools(tools, diag, after=config.no_progress_nudge, guard=guard)
+        note = NOTE_ROOT_CAUSE if isinstance(config, V22Config) \
+            and config.nudge_style == "root_cause" else NOTE
+        tools = progress_nudge_tools(tools, diag, after=config.no_progress_nudge, guard=guard,
+                                     note=note)
         if config.compaction:
             llm = CompactingLLM(llm, CompactionPolicy(keep_full=config.compaction_keep_full), diag)
         loop = BlueLoop.for_context(llm, ctx, tools, agent,

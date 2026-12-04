@@ -1,0 +1,28 @@
+# ares-blue-v22: Blue v2.2 (non-phased). The round-3 ares-blue-v2 (NOT v2.1: the graph, graph_query and
+# route extraction are v2's) plus four general fixes for root causes a paid-run diagnosis found:
+#   1. ROLE_V22: no "do not change behaviour a legitimate caller relies on" (it made the agent keep a
+#      vulnerable documented feature); the access rule is applied as written, narrowest reading; the
+#      "smallest correct change, touch only the files the fix needs" line is back;
+#   2. same-flaw fixing is narrowed to the sites that make the SAME grant or decision as the reported
+#      flaw; an edit outside the localized file is justified in the final report;
+#   3. graph_first_lexical: ONE search over the report's own words passes the graph-first gate before the
+#      first graph_query (a report that names no route or sink still gets its symptom search);
+#   4. nudge_style root_cause: the no-progress note asks for the root cause and why the other fixes
+#      considered would not close it (not "make the edit"), and comes later (40 calls, was 30).
+# Model and temperature come from the evaluator (ArmContext); there is NO budget, reserve or limit
+# setting here (see configs/blue/v2/ares-blue-v2.yaml).
+arm: ares-blue-v22
+comment_policy: raw
+guard: true
+graph: true
+graph_extractor: auto
+repo_map: true
+read_many_max_items: 8
+family_threshold: 2
+compaction: false
+compaction_keep_full: 4
+finish_step: true
+graph_first: true
+graph_first_lexical: true   # v2.2 (3): one search before the first graph_query passes the gate
+nudge_style: root_cause     # v2.2 (4): "act" is the round-3 text
+no_progress_nudge: 40       # v2.2 (4): round 3 used 30 (0: off)

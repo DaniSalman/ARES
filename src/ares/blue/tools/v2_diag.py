@@ -58,6 +58,9 @@ class V2Diagnostics:
     # v2.1 arms only (None: a round-3 v2 run, and the note is then unchanged): what the sink
     # inventory step and the other-defect verdict did
     v21: dict[str, Any] | None = None
+    # v2.2 arms only (None: every other run, and the note is then unchanged): the version and the
+    # two switches of the gate and the nudge the run used
+    v22: dict[str, Any] | None = None
 
     # -- counting ----------------------------------------------------------------
 
@@ -104,6 +107,8 @@ class V2Diagnostics:
         }
         if self.v21 is not None:
             data["v21"] = dict(self.v21)
+        if self.v22 is not None:
+            data["v22"] = dict(self.v22)
         if self.sweep:
             data.update({
                 "phase_exit_rejections": self.phase_exit_rejections,
