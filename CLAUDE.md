@@ -48,10 +48,14 @@ openspec validate --all # spec check
 
 ## Red-agent foundation — read before touching `src/ares/red/`
 
-The project context originally specified building the Red agent on **CAI**
-(`cai-framework`). An automated review on 2026-10-26 found CAI archived and
-carrying an unpatched CVE; see
-[`docs/decisions/0001-red-agent-foundation.md`](docs/decisions/0001-red-agent-foundation.md).
-Until the team ratifies a foundation, code against the `RedEngine` interface in
-[`src/ares/red/engine.py`](src/ares/red/engine.py) and **do not add
-`cai-framework` to the install requirements.**
+The Red-agent foundation is **RATIFIED (2026-12-04): Option C — "our augmented CAI"**
+(`cai-framework==1.1.5` + ARES's own `exploit_sqli` tool and targeting directives), see
+[`docs/decisions/0001-red-agent-foundation.md`](docs/decisions/0001-red-agent-foundation.md)
+(Ratification addendum — it amends ADR-0013/0014). The agent is
+[`src/ares/red/cai_engine.py`](src/ares/red/cai_engine.py) `CaiRedEngine`, implemented behind
+the `RedEngine` interface in [`src/ares/red/engine.py`](src/ares/red/engine.py) and always
+run inside the scope guard. CAI runs **loopback-only** (RoE allowlist) inside a
+`GuardedRunner`. **Supply-chain:** the command-injection CVE is reported for `cai-framework
+≤ 0.5.10`; our pin (1.1.5) is above that range (re-verify against primary sources), and the
+upstream repo is archived — `pip-audit`/`trivy` may flag the line, handled by a justified
+ignore entry citing the ADR, never a global silence.
