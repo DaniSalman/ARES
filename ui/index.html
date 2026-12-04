@@ -1612,7 +1612,7 @@ const ARES = {
     const words = message.toLowerCase().match(/[a-z]+/g) || [];
     const has = (...ws) => ws.some(w => words.includes(w));
     if ((has("source") && has("brief","architecture","stack")) ||
-        (has("review") && has("status","queue","progress")))
+        (has("review") && has("status","queue","progress","guidance")))
       return "Connect to the local backend for source briefs and defensive review status.";
     if (has("brief","architecture","stack","recon")) return REPLAY_BRIEF;
     if (has("status","state","progress","phase","where")) return replayStatus(window.ARES_SOURCE);
