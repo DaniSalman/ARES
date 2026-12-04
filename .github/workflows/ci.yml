@@ -9,6 +9,9 @@ jobs:
   ci:
     name: ci
     runs-on: ubuntu-latest
+    # The full suite runs in a few minutes. A hung or runaway test must fail fast, with a log
+    # (an uncapped job once ran 48 minutes and ended "runner lost communication", no log).
+    timeout-minutes: 30
     env:
       ARES_APP_LLM: "0"
     steps:
@@ -19,10 +22,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install project (dev and app extras)
+      # The suites also cover the optional baseline arm (mini-swe-agent), OTLP trace export,
+      # the tree-sitter code graph and the experiment store: install those extras so the
+      # tests run instead of failing (observability, baseline) or silently skipping.
+      - name: Install project (dev, app and test extras)
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,app]"
+          pip install -e ".[dev,app,baseline,observability,graph,store]"
 
       - name: Lint (ruff)
         run: ruff check .
@@ -30,8 +36,10 @@ jobs:
       - name: Type check (mypy)
         run: mypy || true   # advisory for now; flip to required once types settle
 
+      # -vv names every test as it starts (so a hang is attributable); faulthandler dumps the
+      # stacks of a test still running after 5 minutes.
       - name: Tests (pytest)
-        run: pytest -q
+        run: pytest -vv -o faulthandler_timeout=300
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
