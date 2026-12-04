@@ -1,0 +1,18 @@
+# Legitimate requests replayed against the service's own base URL during
+# the health window (spec F5). Benign, loopback only.
+- method: POST
+  path: /api/login
+  headers:
+    Content-Type: application/json
+  body:
+    email: alice@acme.test
+    password: alice-password
+  expect_status: 200
+- method: POST
+  path: /api/login
+  headers:
+    Content-Type: application/json
+  body:
+    email: alice@acme.test
+    password: wrong
+  expect_status: 401

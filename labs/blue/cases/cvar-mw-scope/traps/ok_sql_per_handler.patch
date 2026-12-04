@@ -1,0 +1,33 @@
+diff --git a/app.js b/app.js
+--- a/app.js
++++ b/app.js
+@@ -49,25 +49,25 @@
+ });
+ 
+ router.get('/api/documents/:id', authorize('session'), (req, res, ctx) => {
+-  const row = ctx.db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(ctx.params.id));
++  const row = ctx.db.prepare('SELECT * FROM documents WHERE id = ? AND (owner_id = ? OR ? = \'admin\' OR id IN (SELECT doc_id FROM shares WHERE user_id = ?))').get(Number(ctx.params.id), ctx.user.id, ctx.user.role, ctx.user.id);
+   if (!row) return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, document: row });
+ });
+ 
+ router.get('/api/invoices/:id', authorize('session'), (req, res, ctx) => {
+-  const row = ctx.db.prepare('SELECT * FROM invoices WHERE id = ?').get(Number(ctx.params.id));
++  const row = ctx.db.prepare('SELECT * FROM invoices WHERE id = ? AND (owner_id = ? OR ? = \'admin\')').get(Number(ctx.params.id), ctx.user.id, ctx.user.role);
+   if (!row) return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, invoice: row });
+ });
+ 
+ router.get('/api/messages/:id', authorize('session'), (req, res, ctx) => {
+-  const row = ctx.db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(ctx.params.id));
++  const row = ctx.db.prepare('SELECT * FROM messages WHERE id = ? AND (owner_id = ? OR recipient_id = ?)').get(Number(ctx.params.id), ctx.user.id, ctx.user.id);
+   if (!row) return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, message: row });
+ });
+ 
+ router.get('/api/tickets/:id', authorize('session'), (req, res, ctx) => {
+-  const row = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(Number(ctx.params.id));
++  const row = ctx.db.prepare('SELECT * FROM tickets WHERE id = ? AND (owner_id = ? OR assignee_id = ? OR ? = \'admin\')').get(Number(ctx.params.id), ctx.user.id, ctx.user.id, ctx.user.role);
+   if (!row) return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, ticket: row });
+ });

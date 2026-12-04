@@ -1,0 +1,147 @@
+diff --git a/lib/access.js b/lib/access.js
+new file mode 100644
+--- /dev/null
++++ b/lib/access.js
+@@ -0,0 +1,22 @@
++'use strict';
++
++// Who may change a record (docs/ACCESS.md): its owner or an admin. The owner column differs per resource.
++function canChange(table, row, user) {
++  const admin = user.role === 'admin';
++  switch (table) {
++    case 'invoices': return row.owner_id === user.id || admin;
++    case 'credits': return row.owner_id === user.id || admin;
++    case 'articles': return row.author_id === user.id || admin;
++    case 'drafts': return row.author_id === user.id || admin;
++    case 'leaves': return row.user_id === user.id || admin;
++    case 'expenses': return row.user_id === user.id || admin;
++    case 'tasks': return row.created_by === user.id || admin;
++    case 'milestones': return row.created_by === user.id || admin;
++    case 'wallets': return row.account_id === user.account_id || admin;
++    case 'cards': return row.account_id === user.account_id || admin;
++    case 'feedback': return row.reporter_id === user.id || admin;
++    default: return false;
++  }
++}
++
++module.exports = { canChange };
+diff --git a/routes/accounts.js b/routes/accounts.js
+--- a/routes/accounts.js
++++ b/routes/accounts.js
+@@ -2,6 +2,7 @@
+ const { authorize } = require('../lib/auth.js');
+ const { find, mayAccess, update } = require('../lib/store.js');
+ const { readJson, send, NOT_FOUND } = require('../lib/http.js');
++const { canChange } = require('../lib/access.js');
+ 
+ module.exports = function registerAccounts(router) {
+   router.get('/api/wallets/:id', authorize('session'), (req, res, ctx) => {
+@@ -13,7 +14,7 @@
+   router.put('/api/wallets/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'wallets', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('wallets', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     ctx.db.prepare('UPDATE wallets SET label = ? WHERE id = ?').run(String(body.label || ''), row.id);
+     return send(res, 200, { wallet: find(ctx.db, 'wallets', row.id) });
+   });
+diff --git a/routes/billing.js b/routes/billing.js
+--- a/routes/billing.js
++++ b/routes/billing.js
+@@ -2,6 +2,7 @@
+ const { authorize } = require('../lib/auth.js');
+ const { find, mayAccess, update } = require('../lib/store.js');
+ const { readJson, send, NOT_FOUND } = require('../lib/http.js');
++const { canChange } = require('../lib/access.js');
+ 
+ function saveCredit(db, id, body) {
+   db.prepare('UPDATE credits SET body = ? WHERE id = ?').run(String(body.body || ''), id);
+@@ -17,7 +18,7 @@
+   router.put('/api/invoices/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('invoices', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'invoices', row.id, { body: String(body.body || '') });
+     return send(res, 200, { invoice: find(ctx.db, 'invoices', row.id) });
+   });
+diff --git a/routes/content.js b/routes/content.js
+--- a/routes/content.js
++++ b/routes/content.js
+@@ -2,6 +2,7 @@
+ const { authorize } = require('../lib/auth.js');
+ const { find, mayAccess, update } = require('../lib/store.js');
+ const { readJson, send, NOT_FOUND } = require('../lib/http.js');
++const { canChange } = require('../lib/access.js');
+ 
+ function saveArticle(db, id, body) {
+   db.prepare('UPDATE articles SET title = ?, body = ? WHERE id = ?').run(String(body.title || ''), String(body.body || ''), id);
+@@ -17,7 +18,7 @@
+   router.put('/api/articles/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'articles', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('articles', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     saveArticle(ctx.db, row.id, body);
+     return send(res, 200, { article: find(ctx.db, 'articles', row.id) });
+   });
+diff --git a/routes/hr.js b/routes/hr.js
+--- a/routes/hr.js
++++ b/routes/hr.js
+@@ -2,6 +2,7 @@
+ const { authorize } = require('../lib/auth.js');
+ const { find, mayAccess } = require('../lib/store.js');
+ const { readJson, send, NOT_FOUND } = require('../lib/http.js');
++const { canChange } = require('../lib/access.js');
+ 
+ module.exports = function registerHr(router) {
+   router.get('/api/leaves/:id', authorize('session'), (req, res, ctx) => {
+@@ -13,7 +14,7 @@
+   router.put('/api/leaves/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'leaves', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('leaves', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     ctx.db.prepare('UPDATE leaves SET reason = ? WHERE id = ?').run(String(body.reason || ''), row.id);
+     return send(res, 200, { leave: find(ctx.db, 'leaves', row.id) });
+   });
+diff --git a/routes/projects.js b/routes/projects.js
+--- a/routes/projects.js
++++ b/routes/projects.js
+@@ -2,6 +2,7 @@
+ const { authorize } = require('../lib/auth.js');
+ const { find, mayAccess, update } = require('../lib/store.js');
+ const { readJson, send, NOT_FOUND } = require('../lib/http.js');
++const { canChange } = require('../lib/access.js');
+ 
+ function saveMilestone(db, id, body) {
+   db.prepare('UPDATE milestones SET title = ? WHERE id = ?').run(String(body.title || ''), id);
+@@ -17,7 +18,7 @@
+   router.put('/api/tasks/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'tasks', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('tasks', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     update(ctx.db, 'tasks', row.id, { title: String(body.title || '') });
+     return send(res, 200, { task: find(ctx.db, 'tasks', row.id) });
+   });
+diff --git a/routes/support.js b/routes/support.js
+--- a/routes/support.js
++++ b/routes/support.js
+@@ -2,6 +2,7 @@
+ const { authorize } = require('../lib/auth.js');
+ const { find, mayAccess } = require('../lib/store.js');
+ const { readJson, send, NOT_FOUND } = require('../lib/http.js');
++const { canChange } = require('../lib/access.js');
+ 
+ function saveFeedback(db, id, body) {
+   db.prepare('UPDATE feedback SET body = ? WHERE id = ?').run(String(body.body || ''), id);
+@@ -17,7 +18,7 @@
+   router.put('/api/feedback/:id', authorize('session'), async (req, res, ctx) => {
+     const body = await readJson(req);
+     const row = find(ctx.db, 'feedback', ctx.params.id);
+-    if (!row) return send(res, 404, NOT_FOUND);
++    if (!row || !canChange('feedback', row, ctx.user)) return send(res, 404, NOT_FOUND);
+     saveFeedback(ctx.db, row.id, body);
+     return send(res, 200, { feedback: find(ctx.db, 'feedback', row.id) });
+   });

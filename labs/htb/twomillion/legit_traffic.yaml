@@ -1,0 +1,3 @@
+# Legitimate replay set for the F5 health window (fixture tokens).
+- {method: GET, path: /api/me, headers: {Authorization: Bearer tok_alice}, expect_status: 200}
+- {method: POST, path: /api/admin/vpn, headers: {Authorization: Bearer tok_admin, Content-Type: application/json}, body: {username: alice}, expect_status: 200}

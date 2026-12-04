@@ -1,0 +1,8 @@
+# Legitimate requests replayed against the service's own base URL during
+# the health window (spec F5). Benign, loopback only.
+- method: POST
+  path: /api/documents/import
+  headers:
+    Content-Type: application/json
+  body:
+    url: not a url

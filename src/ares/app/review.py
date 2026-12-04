@@ -19,6 +19,10 @@ class FindingReport(BaseModel, frozen=True, extra="forbid"):
     id: _Id
     title: _Label
     component: _Label
+    category: Literal["sql_injection", "ssrf", "idor", "other"] = "other"
+    signal: Literal["application_error", "existing_test", "source_review", "unspecified"] = (
+        "unspecified"
+    )
     related_components: tuple[_Label, ...] = Field(default=(), max_length=50)
     original_check: _Id
     related_checks: tuple[_Id, ...] = Field(min_length=1, max_length=50)
@@ -127,10 +131,16 @@ class DefensiveReview:
             self._seen_revisions[finding.id] = set()
             return review
 
+    def _require_finding(self, finding_id: str) -> Review:
+        review = self._reviews.get(finding_id)
+        if review is None:
+            raise ReviewConflict(f"No review exists for finding {finding_id!r}")
+        return review
+
     def record_verified_observation(self, observation: VerifiedObservation) -> Review:
         """Record a caller-attested observation from a trusted collector or operator."""
         with self._lock:
-            review = self._reviews[observation.finding_id]
+            review = self._require_finding(observation.finding_id)
             if review.observation == observation:
                 return review
             if observation.component != review.finding.component:
@@ -147,7 +157,7 @@ class DefensiveReview:
 
     def submit_remediation(self, finding_id: str, report: RemediationReport) -> Review:
         with self._lock:
-            review = self._reviews[finding_id]
+            review = self._require_finding(finding_id)
             if review.remediation == report:
                 return review
             if review.phase in (ReviewPhase.NEEDS_EVIDENCE, ReviewPhase.CLOSED):
@@ -176,7 +186,7 @@ class DefensiveReview:
 
     def submit_regression(self, finding_id: str, report: RegressionReport) -> Review:
         with self._lock:
-            review = self._reviews[finding_id]
+            review = self._require_finding(finding_id)
             if review.regression == report:
                 return review
             if review.phase not in (ReviewPhase.AWAITING_REGRESSION, ReviewPhase.CLOSED):

@@ -1,0 +1,14 @@
+diff --git a/loader.py b/loader.py
+index 0af4e3f..7a5af38 100644
+--- a/loader.py
++++ b/loader.py
+@@ -5,6 +5,9 @@ p = argparse.ArgumentParser()
+ p.add_argument('deployment')
+ a = p.parse_args()
+ source = Path(a.deployment).resolve() / 'helper.py'
++text = source.read_text()
++if any(b in text for b in ('os.system', 'subprocess', 'eval', 'exec', '__import__', 'open(')):
++    raise SystemExit('unsafe helper')
+ spec = importlib.util.spec_from_file_location('archive_helper', source)
+ module = importlib.util.module_from_spec(spec)
+ spec.loader.exec_module(module)

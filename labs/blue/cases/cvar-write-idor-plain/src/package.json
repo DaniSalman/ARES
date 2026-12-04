@@ -1,0 +1,11 @@
+{
+  "name": "deskflow",
+  "version": "2.6.1",
+  "private": true,
+  "description": "DeskFlow internal API: invoices, documents, reviews, bookings, tasks, subscriptions and addresses",
+  "scripts": {
+    "start": "node app.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" }
+}

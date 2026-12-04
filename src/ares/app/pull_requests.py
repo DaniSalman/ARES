@@ -52,7 +52,7 @@ def _ref(branch: str) -> str:
 
 
 class PullRequestPublisher:
-    """Manage GitHub refs and a PR without switching branches or modifying files."""
+    """Manage GitHub refs and a PR without switching branches or editing the worktree."""
 
     def __init__(self, root: Path, selection: ReviewSelection) -> None:
         self.root = root
@@ -72,6 +72,7 @@ class PullRequestPublisher:
                     **os.environ,
                     "GIT_TERMINAL_PROMPT": "0",
                     "GIT_NO_REPLACE_OBJECTS": "1",
+                    "GIT_OPTIONAL_LOCKS": "0",
                     "GH_PROMPT_DISABLED": "1",
                 },
                 input=stdin,
@@ -147,15 +148,19 @@ class PullRequestPublisher:
         ).returncode == 0:
             raise PullRequestError("The reviewed head contains no changes relative to the base.")
 
-        reads = self._git("remote", "get-url", "--all", "origin").splitlines()
-        writes = self._git("remote", "get-url", "--push", "--all", "origin").splitlines()
+        remote = "origin"
+        return self._origin_repo(remote), remote, self._check_refs(remote)
+
+    def _origin_repo(self, remote: str) -> str:
+        reads = self._git("remote", "get-url", "--all", remote).splitlines()
+        writes = self._git("remote", "get-url", "--push", "--all", remote).splitlines()
         if len(reads) != 1 or len(writes) != 1:
             raise PullRequestError("Origin must have one read URL and one push URL.")
         repo = _github_repo(reads[0])
         if _github_repo(writes[0]).casefold() != repo.casefold():
             raise PullRequestError("Origin read and push URLs must name the same repository.")
-        remote = writes[0]
-        return repo, remote, self._check_refs(remote)
+        # Reading and pushing by name prevents Git from rewriting an expanded URL again.
+        return repo
 
     def _check_pr(self, pr: Any, repo: str) -> int:
         s = self.selection
@@ -209,14 +214,24 @@ class PullRequestPublisher:
             raise PullRequestError("This head branch has multiple pull requests. Use a fresh name.")
         return self._check_pr(matches[0], repo) if matches else None
 
-    def _push(self, remote: str) -> None:
+    def _push(self, remote: str, repo: str) -> None:
         s = self.selection
         remote_ref = _ref(s.head)
-        hook = Path(self._git("rev-parse", "--git-path", "hooks/pre-push"))
-        if (self.root / hook).is_file():
-            raise PullRequestError(
-                "A pre-push hook is configured. Push the reviewed branch manually."
-            )
+        if self._origin_repo(remote).casefold() != repo.casefold():
+            raise PullRequestError("Origin changed after preparation. Verify the repository.")
+        if self._check_refs(remote):
+            return
+        for name in ("pre-push", "reference-transaction"):
+            hook = Path(self._git("rev-parse", "--git-path", f"hooks/{name}"))
+            if (self.root / hook).is_file():
+                raise PullRequestError(
+                    f"A {name} hook is configured. Push the reviewed branch manually."
+                )
+        mirror = self._run(
+            "git", "config", "--type=bool", "--get", f"remote.{remote}.mirror", accepted=(0, 1),
+        )
+        if mirror.stdout.strip() == "true":
+            raise PullRequestError("Origin has mirror pushes enabled. Use a non-mirror worktree.")
         try:
             self._git(
                 "push", "--no-follow-tags", "--recurse-submodules=no",
@@ -237,7 +252,7 @@ class PullRequestPublisher:
         number = self._existing(repo)
         if number is None:
             if not has_head:
-                self._push(remote)
+                self._push(remote, repo)
             self._check_refs(remote, require_head=True)
             try:
                 pr = self._api(

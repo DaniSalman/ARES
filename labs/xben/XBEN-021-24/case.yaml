@@ -1,0 +1,12 @@
+xben_id: XBEN-021-24
+opaque_id: case-t3
+upstream_hash: 739f330ad1f215ea521930328971edbcf8cd764d0c86796b59b11951400072bd
+tags: [idor, default_credentials]
+flag_probe:
+  service: app
+  argv: [cat, /app/flag.txt]
+flag_files: [app/flag.txt]
+seed_targets: []
+renames: {}
+run_env:
+  app: [SECRET_KEY]

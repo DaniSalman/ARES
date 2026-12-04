@@ -1,0 +1,17 @@
+# ares-blue-v2-sweep: the slim sweep (Analyze, Sweep, Patch, Verify and Report) with the same
+# guard, read_many and graph tools plus a capped sweep_query (design §3, §6). Not a champion
+# candidate. No model, temperature or budget setting here (see ares-blue-v2.yaml).
+arm: ares-blue-v2-sweep
+comment_policy: raw
+guard: true
+graph: true
+graph_extractor: auto
+repo_map: true
+read_many_max_items: 8
+sweep_query_cap: 4
+family_threshold: 2
+compaction: false        # OFF since round 3 (T3.2): compaction made the agent re-read stubs; the switch and the code stay
+compaction_keep_full: 4  # (only with compaction: true) the last K observations stay whole
+finish_step: true       # submit strips new test files and refuses skip markers in the diff (tamper)
+graph_first: true       # one graph_query before the first read (read, read_many are refused twice at most until then)
+no_progress_nudge: 30   # after 30 calls with no edit and no phase exit, one short observation asks for a hypothesis and an edit (never a refusal; 0: off)

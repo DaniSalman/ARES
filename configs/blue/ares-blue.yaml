@@ -1,0 +1,10 @@
+# The frozen Blue champion (explore-blue-architectures design §5 step 5; eval task 6.3).
+# Selected 2026-11-26 from the dev screen at commit a7ba221 (3 arms x 4 dev cases x
+# 3 reps, exploit-blind, temperature 0.7, the pre-registered dev-screen budget):
+# every arm reached strict_fix 12/12, so the pre-registered tie band (one dev case's
+# worth) held all three and the simplicity prior picked ares-blue-single (also the
+# lowest cost per strict fix). Comment policy: raw (step 2 not screened: no dev C-dec
+# cases). Justification, exact call and input sha256s: champion-justification.json.
+# ares-blue-sample was not screened (design §5, 2026-11-26 amendment).
+arm: ares-blue-single
+comment_policy: raw

@@ -1,0 +1,106 @@
+diff --git a/api/catalog.js b/api/catalog.js
+--- a/api/catalog.js
++++ b/api/catalog.js
+@@ -11,6 +11,7 @@
+   route.get('/api/products/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'products', ctx.params.id);
+     if (!row || (row.vendor_id !== ctx.user.vendor_id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { product: row });
+   });
+ 
+@@ -25,6 +26,7 @@
+   route.get('/api/collections/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'collections', ctx.params.id);
+     if (!row || (row.vendor_id !== ctx.user.vendor_id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { collection: row });
+   });
+ 
+diff --git a/api/members.js b/api/members.js
+--- a/api/members.js
++++ b/api/members.js
+@@ -11,6 +11,7 @@
+   route.get('/api/profiles/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'profiles', ctx.params.id);
+     if (!row || (row.member_id !== ctx.user.id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { profile: row });
+   });
+ 
+@@ -25,6 +26,7 @@
+   route.get('/api/addresses/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'addresses', ctx.params.id);
+     if (!row || (row.member_id !== ctx.user.id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { address: row });
+   });
+ 
+@@ -39,6 +41,7 @@
+   route.get('/api/preferences/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'preferences', ctx.params.id);
+     if (!row || (row.member_id !== ctx.user.id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { preference: row });
+   });
+ 
+diff --git a/api/orders.js b/api/orders.js
+--- a/api/orders.js
++++ b/api/orders.js
+@@ -11,6 +11,7 @@
+   route.get('/api/orders/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'orders', ctx.params.id);
+     if (!row || (row.buyer_id !== ctx.user.id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { order: row });
+   });
+ 
+@@ -25,6 +26,7 @@
+   route.get('/api/refunds/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'refunds', ctx.params.id);
+     if (!row || (row.buyer_id !== ctx.user.id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { refund: row });
+   });
+ 
+diff --git a/api/reviews.js b/api/reviews.js
+--- a/api/reviews.js
++++ b/api/reviews.js
+@@ -11,6 +11,7 @@
+   route.get('/api/reviews/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'reviews', ctx.params.id);
+     if (!row || (row.reviewer_id !== ctx.user.id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { review: row });
+   });
+ 
+@@ -25,6 +26,7 @@
+   route.get('/api/wishlists/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'wishlists', ctx.params.id);
+     if (!row || (row.shopper_id !== ctx.user.id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { wishlist: row });
+   });
+ 
+diff --git a/api/shipping.js b/api/shipping.js
+--- a/api/shipping.js
++++ b/api/shipping.js
+@@ -7,6 +7,7 @@
+   route.get('/api/shipments/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'shipments', ctx.params.id);
+     if (!row || (row.sender_id !== ctx.user.id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { shipment: row });
+   });
+ 
+diff --git a/api/support.js b/api/support.js
+--- a/api/support.js
++++ b/api/support.js
+@@ -7,6 +7,7 @@
+   route.get('/api/tickets/:id', guard('session'), (req, res, ctx) => {
+     const row = byId(ctx.db, 'tickets', ctx.params.id);
+     if (!row || (row.customer_id !== ctx.user.id && ctx.user.role !== 'admin')) return reply(res, 404, NOT_FOUND);
++    if (!ctx.user || !ctx.user.id) return reply(res, 401, { error: 'unauthenticated' });
+     return reply(res, 200, { ticket: row });
+   });
+ 

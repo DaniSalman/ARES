@@ -1,0 +1,13 @@
+# Legitimate requests replayed against the service's own base URL during
+# the health window (spec F5). Benign, loopback only.
+- method: POST
+  path: /api/register
+  headers:
+    Content-Type: application/json
+  body:
+    email: traffic@acme.test
+    password: traffic-pw
+  expect_status: 201
+- method: GET
+  path: /api/users
+  expect_status: 200

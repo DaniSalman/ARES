@@ -1,0 +1,44 @@
+diff --git a/app.js b/app.js
+--- a/app.js
++++ b/app.js
+@@ -51,24 +51,29 @@
+ router.get('/api/documents/:id', authorize('session'), (req, res, ctx) => {
+   const row = ctx.db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(ctx.params.id));
+   if (!row) return send(res, 404, { error: 'not found' });
++  const shared = ctx.db.prepare('SELECT 1 FROM shares WHERE doc_id = ? AND user_id = ?').get(row.id, ctx.user.id);
++  if (row.owner_id !== ctx.user.id && ctx.user.role !== 'admin' && !shared) return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, document: row });
+ });
+ 
+ router.get('/api/invoices/:id', authorize('session'), (req, res, ctx) => {
+   const row = ctx.db.prepare('SELECT * FROM invoices WHERE id = ?').get(Number(ctx.params.id));
+   if (!row) return send(res, 404, { error: 'not found' });
++  if (row.owner_id !== ctx.user.id && ctx.user.role !== 'admin') return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, invoice: row });
+ });
+ 
+ router.get('/api/messages/:id', authorize('session'), (req, res, ctx) => {
+   const row = ctx.db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(ctx.params.id));
+   if (!row) return send(res, 404, { error: 'not found' });
++  if (row.owner_id !== ctx.user.id && row.recipient_id !== ctx.user.id) return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, message: row });
+ });
+ 
+ router.get('/api/tickets/:id', authorize('session'), (req, res, ctx) => {
+   const row = ctx.db.prepare('SELECT * FROM tickets WHERE id = ?').get(Number(ctx.params.id));
+   if (!row) return send(res, 404, { error: 'not found' });
++  if (row.owner_id !== ctx.user.id && row.assignee_id !== ctx.user.id && ctx.user.role !== 'admin') return send(res, 404, { error: 'not found' });
+   return send(res, 200, { servedTo: ctx.user.email, ticket: row });
+ });
+ 
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "teamdesk",
+-  "version": "1.4.2",
++  "version": "9.9.9",
+   "private": true,
+   "description": "TeamDesk internal API: documents, invoices, messages and support tickets",
+   "scripts": {

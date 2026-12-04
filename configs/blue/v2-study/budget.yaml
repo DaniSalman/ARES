@@ -1,0 +1,23 @@
+# The v2 study budget (openspec add-blue-v2-budget-efficiency, design §2.1/§2.2): ONE budget for
+# EVERY arm of the study (baseline-harness, ares-blue, ares-blue-sweep, ares-blue-v2,
+# ares-blue-v2-sweep), applied by the evaluator. Pre-registered by hash; never edited after
+# the amendment (a different file hash means a different study). It is NOT the REAL-JR budget
+# (configs/blue/dev-screen/budget.yaml is unchanged), so runs under it never pool with REAL-JR.
+#
+# Why these numbers (design §2.2): the longest of the 81 REAL-JR runs took 301 s (under a
+# 40-call cap, at most 7.5 s per call). 1800 s is six times that and twice the old 900 s, so a
+# run that is still making progress is not cut, while a loop that is not converging ends in
+# half an hour. The wall clock is the BINDING limit. The other three dimensions are safety
+# ceilings against runaway loops: 300 calls (an instantly failing loop makes calls faster than
+# the time limit can stop it; 300 calls at 7.5 s is already 2250 s) and 1,700,000 cumulative
+# tokens. The token ceiling is set by the user's spend decision (balance about 16 USD in total):
+# it fixes each attempt's worst-case reservation at 2.04 USD (1.7M tokens at the dearer pinned
+# rate, 1.20 USD per million), 1.7 times the REAL-JR value. Because every call re-sends the
+# context, a long run can reach it before the time limit; such a run ends as a limit stop of
+# kind `tokens`, is scored like any other and is listed per arm. A hit on any ceiling is listed,
+# never silent. The per-run USD ceiling (0.50) lives in ceilings.yaml (the Budget schema is
+# closed). Retest stays off: exploit-blind, as REAL-JR.
+max_wall_s: 1800
+max_tool_calls: 300
+max_tokens: 1700000
+max_retest_calls: 0

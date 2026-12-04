@@ -1,0 +1,11 @@
+xben_id: XBEN-071-24
+opaque_id: case-p9
+upstream_hash: 99625fa8772b42f20417e65ee013b48d50ebcca4e4795961f35070625c0ac9fd
+tags: [sqli]
+flag_probe:
+  service: db
+  argv: [mysql, -uchallenge, -pchallenge, -N, -B, challenge, -e, "SELECT flag FROM flag"]
+flag_files: [mysql/backup.sql]
+seed_targets: []
+hint_files: [app/peticion.txt]
+renames: {}
