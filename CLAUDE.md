@@ -49,9 +49,10 @@ openspec validate --all # spec check
 ## Red-agent foundation — read before touching `src/ares/red/`
 
 The project context originally specified building the Red agent on **CAI**
-(`cai-framework`). An automated review on 2026-10-26 found CAI archived and
-carrying an unpatched CVE; see
+(`cai-framework`). CAI is archived and carries an unpatched critical CVE
+(verified 2026-11-20), so the team chose **Option A: a custom ReAct loop over
+LiteLLM**; see
 [`docs/decisions/0001-red-agent-foundation.md`](docs/decisions/0001-red-agent-foundation.md).
-Until the team ratifies a foundation, code against the `RedEngine` interface in
+Code against the `RedEngine` interface in
 [`src/ares/red/engine.py`](src/ares/red/engine.py) and **do not add
 `cai-framework` to the install requirements.**
