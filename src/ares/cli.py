@@ -82,12 +82,63 @@ def _cmd_run_red(args: argparse.Namespace) -> int:
         print("Re-run with --live to actually invoke CAI (this makes a paid model call).")
         return 0
 
-    from ares.red.cai_engine import CaiRedEngine
+    # --live drives the engine THROUGH the orchestrator (``run_red_live``), not a
+    # bare ``engine.run()`` — so the CLI exercises the real orchestrator<->Red
+    # wiring and gets its scope gate, live event stream, and confirmed->exploit
+    # loop state. This is the one code path the console and the CLI share.
+    import asyncio
 
-    engine = CaiRedEngine()
-    trace = engine.run(target, objective)
+    os.environ.setdefault("ARES_RED_LIVE", "1")  # --live means live
+    trace = asyncio.run(_run_red_live_streaming(target, objective))
     _print_trace(trace)
     return 0
+
+
+async def _run_red_live_streaming(target: object, objective: object) -> object:
+    """Drive the Red engine through the ``Orchestrator`` and print its streamed
+    trajectory live, returning the final trace.
+
+    Subscribes to the orchestrator's broadcaster and prints each ``step``,
+    ``finding``, ``scope_decision`` and ``loop_state`` event as it is emitted, so
+    the CLI shows the same live run the web console does — proving the
+    orchestrator<->Red connection is the actual execution path, not a stub.
+    """
+    import asyncio
+
+    from ares.app.engines import build_red_engine
+    from ares.app.events import EventBroadcaster
+    from ares.app.orchestrator import Orchestrator
+
+    broadcaster = EventBroadcaster()
+    orch = Orchestrator(broadcaster=broadcaster, red_engine=build_red_engine())
+    queue = broadcaster.subscribe()
+
+    async def _printer() -> None:
+        while True:
+            e = await queue.get()
+            kind = e.get("type")
+            if kind == "scope_decision":
+                print(f"[scope] {str(e.get('decision', '')).upper()} "
+                      f"{e.get('target', '')} — {e.get('rule', '')}")
+            elif kind == "step":
+                first = (e.get("observation") or "").splitlines()
+                tail = f"  -> {first[0][:140]}" if first else ""
+                print(f"[red #{e.get('index')}] {e.get('action', '')}{tail}")
+            elif kind == "finding":
+                print(f"[FINDING] {str(e.get('verdict', '')).upper()} "
+                      f"{e.get('vuln_class', '')} :: {e.get('title', '')}")
+            elif kind == "loop_state":
+                print(f"[loop] {e.get('phase', '')} — {e.get('note', '')}")
+            elif kind == "log" and e.get("level") == "error":
+                print(f"[error] {e.get('text', '')}", file=sys.stderr)
+
+    printer = asyncio.create_task(_printer())
+    try:
+        trace = await orch.run_red_live(target, objective)
+    finally:
+        await asyncio.sleep(0.2)  # let the printer drain the last events
+        printer.cancel()
+    return trace
 
 
 def _print_trace(trace: object) -> None:
