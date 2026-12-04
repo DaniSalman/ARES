@@ -115,6 +115,8 @@ def load_config(path: str | Path) -> BlueConfig | V2Config:
         return load_v2_config(p)
     if data.get("arm") in V21_ARM_NAMES:
         return load_v21_config(p)
+    if data.get("arm") in V22_ARM_NAMES:
+        return load_v22_config(p)
     try:
         return BlueConfig.model_validate(data)
     except ValueError as exc:
@@ -233,3 +235,48 @@ def load_v21_config(path: str | Path) -> V21Config:
         return V21Config.model_validate(data)
     except ValueError as exc:
         raise ConfigError(f"{p}: invalid v2.1 config: {exc}") from exc
+
+
+# --------------------------------------------------------------------------- #
+# v2.2 arms (Blue v2.2, 2026-12-04): the round-3 v2 arms plus four general fixes of a paid-run
+# diagnosis (the role text, the narrowed same-flaw sweep, one lexical search before the graph-first
+# gate, a root-cause nudge). A subclass of V2Config, NOT of V21Config: v2.2 is v2 plus those four
+# changes, with the round-3 graph_query and graph build (no sinks kind, no dispatch routes). New arm
+# names and a config class of their own, so the v2 and v2.1 arms' configs, identity hashes and
+# behaviour stay exactly as they were.
+# --------------------------------------------------------------------------- #
+
+V22ArmName = Literal["ares-blue-v22", "ares-blue-v22-sweep"]
+V22_ARM_NAMES: tuple[str, ...] = V22ArmName.__args__  # type: ignore[attr-defined]
+NudgeStyle = Literal["act", "root_cause"]
+
+
+class V22Config(V2Config):
+    """One v2.2 arm configuration (``configs/blue/v22/*.yaml``): everything a v2 config has, and
+    the two switches of the gate and the nudge (the prompt changes are the arm's)."""
+
+    arm: V22ArmName  # type: ignore[assignment]
+    # root cause 3: ONE search over the report's own words passes the graph-first gate before the
+    # first graph_query (off: the round-3 gate)
+    graph_first_lexical: bool = True
+    # root cause 4: what the no-progress nudge asks for. "act": the round-3 text (state the
+    # hypothesis, then make the edit); "root_cause": the root cause and why the other fixes
+    # considered would not close it, with no push to edit
+    nudge_style: NudgeStyle = "root_cause"
+    # root cause 4: a later first nudge than round 3's 30 calls (0: off)
+    no_progress_nudge: int = Field(40, ge=0, le=200)
+
+
+def load_v22_config(path: str | Path) -> V22Config:
+    """Load and validate one ``configs/blue/v22/*.yaml`` file."""
+    p = Path(path)
+    try:
+        data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"{p}: cannot read v2.2 config: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{p}: a v2.2 config must be a YAML mapping")
+    try:
+        return V22Config.model_validate(data)
+    except ValueError as exc:
+        raise ConfigError(f"{p}: invalid v2.2 config: {exc}") from exc

@@ -34,6 +34,16 @@ NOTE = (
     "specific open question.")
 
 
+# Blue v2.2: the same observation, asking for the root cause and the fixes considered and rejected
+# instead of "make the edit" (a v2 run was pushed into a premature commit at the first nudge).
+NOTE_ROOT_CAUSE = (
+    "[ARES note] You have only read and searched for a while. Before your next step, say in a "
+    "few sentences what you now believe the root cause is (the code that makes the wrong "
+    "decision, and the rule it should apply instead) and why the other fixes you considered "
+    "would not close it. If one specific question is still open, read to answer it; otherwise "
+    "continue with the step of your current task that follows from that root cause.")
+
+
 @dataclass
 class NudgeState:
     since_progress: int = 0
@@ -46,9 +56,11 @@ def _is_exit(name: str) -> bool:
 
 def progress_nudge_tools(tools: dict[str, BlueTool], diag: V2Diagnostics, *, after: int,
                          guard: Guard | None = None, state: NudgeState | None = None,
-                         max_nudges: int = MAX_NUDGES) -> dict[str, BlueTool]:
+                         max_nudges: int = MAX_NUDGES, note: str = NOTE
+                         ) -> dict[str, BlueTool]:
     """``tools`` with every tool wrapped to count calls since the last progress and to append
-    the observation once ``after`` of them have passed (``after`` 0: ``tools`` unchanged)."""
+    the observation ``note`` once ``after`` of them have passed (``after`` 0: ``tools``
+    unchanged). ``note`` is :data:`NOTE` for the round-3 arms, :data:`NOTE_ROOT_CAUSE` for v2.2."""
     if after <= 0:
         return tools
     state = state if state is not None else NudgeState()
@@ -70,7 +82,7 @@ def progress_nudge_tools(tools: dict[str, BlueTool], diag: V2Diagnostics, *, aft
                 state.nudges += 1
                 state.since_progress = 0
                 diag.progress_nudge["nudges"] += 1
-                return replace(out, text=f"{out.text}\n\n{NOTE}")
+                return replace(out, text=f"{out.text}\n\n{note}")
             return res
 
         return replace(tool, fn=run)

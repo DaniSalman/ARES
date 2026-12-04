@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from ares.blue.arms.base import ArmDeps
-from ares.blue.config import V2Config, V21Config
+from ares.blue.config import V2Config, V21Config, V22Config
 from ares.eval.blue.protocol import BlueSystem
 
 
@@ -24,6 +24,14 @@ def build_v2_arm(config: V2Config, deps: ArmDeps) -> BlueSystem:
         from ares.blue.arms.v21_sweep import V21SweepArm
 
         return V21SweepArm(deps, config)
+    if isinstance(config, V22Config):
+        if config.arm == "ares-blue-v22":
+            from ares.blue.arms.v22 import V22Arm
+
+            return V22Arm(deps, config)
+        from ares.blue.arms.v22_sweep import V22SweepArm
+
+        return V22SweepArm(deps, config)
     if config.arm == "ares-blue-v2":
         from ares.blue.arms.v2 import V2Arm
 

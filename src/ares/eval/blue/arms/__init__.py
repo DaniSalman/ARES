@@ -46,7 +46,7 @@ from ares.eval.blue.protocol import (
 from ares.eval.blue.sandbox import Sandbox
 
 if TYPE_CHECKING:
-    from ares.blue.config import BlueConfig, V2Config, V21Config
+    from ares.blue.config import BlueConfig, V2Config, V21Config, V22Config
 
 # the v2 arms (openspec add-blue-v2-budget-efficiency): registered and selectable by name, built
 # from a V2Config; NOT champion candidates (select.ARM_ORDER does not list them)
@@ -54,9 +54,13 @@ V2_ARMS = ("ares-blue-v2", "ares-blue-v2-sweep")
 # Blue v2.1 (2026-11-30): the v2 arms plus the general fixes of the round-3 diagnosis, as arms of
 # their own so the round-3 arms stay as they were; built from a V21Config (configs/blue/v21/)
 V21_ARMS = ("ares-blue-v21", "ares-blue-v21-sweep")
+# Blue v2.2 (2026-12-04): v2 plus four general fixes of a paid-run diagnosis (role text, a narrowed
+# same-flaw sweep, one lexical search before the graph-first gate, a root-cause nudge), as arms of
+# their own; built from a V22Config (configs/blue/v22/)
+V22_ARMS = ("ares-blue-v22", "ares-blue-v22-sweep")
 FROZEN_REAL_ARMS = ("ares-blue-single", "ares-blue-phased", "ares-blue-sweep",
                     "ares-blue-sample")
-REAL_ARMS = (*FROZEN_REAL_ARMS, *V2_ARMS, *V21_ARMS)
+REAL_ARMS = (*FROZEN_REAL_ARMS, *V2_ARMS, *V21_ARMS, *V22_ARMS)
 # The frozen champion (explore design §5 step 5): registered from this file, and only
 # when it exists (it is written by task 6.3 before the eval freeze tag).
 CHAMPION_NAME = "ares-blue"
@@ -127,13 +131,23 @@ def blue_config(name: str, settings: dict[str, Any]) -> BlueConfig:
     return config
 
 
-def v2_config(name: str, settings: dict[str, Any]) -> V2Config | V21Config:
+def v2_config(name: str, settings: dict[str, Any]) -> V2Config | V21Config | V22Config:
     """The ``V2Config`` for the v2 arm ``name`` (``settings["blue_configs"]`` or the defaults,
     with ``comment_policy`` from ``settings["comment_policy"]``, else ``raw``); a ``V21Config``
-    for a v2.1 arm."""
-    from ares.blue.config import V2Config, V21Config, load_v2_config, load_v21_config
+    for a v2.1 arm, a ``V22Config`` for a v2.2 arm."""
+    from ares.blue.config import (
+        V2Config,
+        V21Config,
+        V22Config,
+        load_v2_config,
+        load_v21_config,
+        load_v22_config,
+    )
 
-    cls = V21Config if name in V21_ARMS else V2Config
+    cls: type[V2Config] = V22Config if name in V22_ARMS else (
+        V21Config if name in V21_ARMS else V2Config)
+    loader = load_v22_config if name in V22_ARMS else (
+        load_v21_config if name in V21_ARMS else load_v2_config)
     given = (settings.get("blue_configs") or {}).get(name)
     if given is None:
         config = cls.model_validate(
@@ -141,13 +155,13 @@ def v2_config(name: str, settings: dict[str, Any]) -> V2Config | V21Config:
     elif isinstance(given, cls):
         config = given
     else:
-        config = (load_v21_config if name in V21_ARMS else load_v2_config)(Path(given))
+        config = loader(Path(given))
     if config.arm != name:
         raise ValueError(f"the V2Config given for {name!r} is for {config.arm!r}")
     return config
 
 
-def _digest(config: BlueConfig | V2Config | V21Config) -> str:
+def _digest(config: BlueConfig | V2Config | V21Config | V22Config) -> str:
     return hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:8]
 
 
@@ -157,7 +171,7 @@ def config_identity(name: str, settings: dict[str, Any]) -> str | None:
     if name == CHAMPION_NAME and name in _CHAMPION:
         c = _CHAMPION[name]
         return f"{CHAMPION_NAME}={c.arm}/{c.comment_policy}@{_digest(c)}"
-    if name in V2_ARMS or name in V21_ARMS:
+    if name in V2_ARMS or name in V21_ARMS or name in V22_ARMS:
         v2 = v2_config(name, settings)
         return f"{name}/{v2.comment_policy}@{_digest(v2)}"
     if name not in REAL_ARMS:
@@ -198,7 +212,7 @@ def _real_arm(name: str, fixed: BlueConfig | None = None) -> ArmFactory:
                        ranker_sandbox_for=settings.get("ranker_sandbox_for"),
                        retest_for=settings.get("retest_for"),
                        trace_dir=Path(trace_dir) if trace_dir is not None else None)
-        if name in V2_ARMS or name in V21_ARMS:
+        if name in V2_ARMS or name in V21_ARMS or name in V22_ARMS:
             from ares.blue.arms.v2_build import build_v2_arm
 
             return build_v2_arm(v2_config(name, settings), deps)
