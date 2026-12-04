@@ -24,6 +24,7 @@ import asyncio
 import os
 from contextlib import suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -35,6 +36,11 @@ from ares.app.architecture import ArchitectureBrief
 from ares.app.orchestrator import LLM_ENV_FLAG, Orchestrator
 from ares.app.review import ReviewQueue
 from ares.app.scenario import ENGAGEMENT, MODEL, TARGET
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ares.app.campaign_session import CampaignSession
 
 # ui/ lives at the repo root: src/ares/app/server.py -> parents[3] == repo root.
 _DEFAULT_UI_DIR = Path(__file__).resolve().parents[3] / "ui"
@@ -54,8 +60,21 @@ class RunIn(BaseModel):
     speed: float | None = None
 
 
-def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
-    """Build the FastAPI app. An ``Orchestrator`` can be injected for tests."""
+def create_app(
+    orchestrator: Orchestrator | None = None,
+    *,
+    campaign_session: CampaignSession | None = None,
+    campaign_run_fn: Callable[[], None] | None = None,
+) -> FastAPI:
+    """Build the FastAPI app. An ``Orchestrator`` can be injected for tests.
+
+    When ``campaign_session`` is given (R09, §15.3), ``/ws`` and ``/api/run`` drive
+    the REAL review-first campaign instead of the descriptive scenario: the socket
+    streams the session's journal-derived events, and start/pause/resume/stop
+    address the actual controller through the session's cooperative control.
+    ``campaign_run_fn`` runs the assembled driver and is started on the first
+    ``start``. The scenario path is unchanged when no session is supplied.
+    """
     # Keep request telemetry off for the local console, even with global providers.
     app = FastAPI(
         title="ARES operator console",
@@ -66,13 +85,20 @@ def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     orch = orchestrator or Orchestrator()
     app.state.orchestrator = orch
+    app.state.campaign_session = campaign_session
+    # The console socket and controls use the campaign broadcaster when live.
+    stream = campaign_session.broadcaster if campaign_session is not None else orch.broadcaster
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
+        running = (
+            campaign_session.running if campaign_session is not None else orch.runner.running
+        )
         return JSONResponse({
             "status": "ok",
-            "clients": orch.broadcaster.client_count,
-            "running": orch.runner.running,
+            "clients": stream.client_count,
+            "running": running,
+            "mode": campaign_session.mode if campaign_session is not None else "simulated",
             "llm_chat": os.environ.get(LLM_ENV_FLAG) == "1",
         })
 
@@ -92,6 +118,8 @@ def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
     @app.post("/api/run")
     async def run(body: RunIn) -> JSONResponse:
         action = (body.action or "").strip().lower()
+        if campaign_session is not None:
+            return await _campaign_run(action)
         if action in ("start", "run", "resume"):
             await orch.start_run()
         elif action in ("pause", "stop"):
@@ -111,6 +139,29 @@ def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
             )
         return JSONResponse({"ok": True, "action": action, "running": orch.runner.running})
 
+    async def _campaign_run(action: str) -> JSONResponse:
+        if campaign_session is None:  # pragma: no cover - guarded by the caller
+            return JSONResponse({"error": "no campaign session"}, status_code=500)
+        if action in ("start", "run", "resume"):
+            if campaign_run_fn is None and not campaign_session.started:
+                return JSONResponse(
+                    {"error": "no campaign is wired to run"}, status_code=409,
+                )
+            await campaign_session.start(campaign_run_fn or (lambda: None))
+        elif action == "pause":
+            await campaign_session.pause()
+        elif action in ("stop", "restart", "reset"):
+            await campaign_session.stop()
+        else:
+            return JSONResponse(
+                {"error": f"unknown action: {action!r} (use start|pause|resume|stop)"},
+                status_code=400,
+            )
+        return JSONResponse({
+            "ok": True, "action": action,
+            "running": campaign_session.running, "state": campaign_session.run_state_value(),
+        })
+
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:
         origin = websocket.headers.get("origin")
@@ -120,14 +171,18 @@ def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
             return
         await websocket.accept()
         # Subscribe and take the snapshot before handing control back to the runner.
-        queue = orch.broadcaster.subscribe()
-        snapshot = [
-            events.log("info", "Connected to ARES backend (simulated replay).", t=0),
-            events.run_state("idle", engagement=ENGAGEMENT, target=TARGET, model=MODEL, t=0),
-            *orch.runner.emitted_events(),
-        ]
-        if paused := orch.replay_pause_event():
-            snapshot.append(paused)
+        queue = stream.subscribe()
+        if campaign_session is not None:
+            # Live campaign: replay the journal-derived history (reconnect-safe).
+            snapshot = campaign_session.emitted_events()
+        else:
+            snapshot = [
+                events.log("info", "Connected to ARES backend (simulated replay).", t=0),
+                events.run_state("idle", engagement=ENGAGEMENT, target=TARGET, model=MODEL, t=0),
+                *orch.runner.emitted_events(),
+            ]
+            if paused := orch.replay_pause_event():
+                snapshot.append(paused)
 
         async def send_events() -> None:
             for event in snapshot:
@@ -146,7 +201,7 @@ def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
             with suppress(asyncio.CancelledError):
                 await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            orch.broadcaster.unsubscribe(queue)
+            stream.unsubscribe(queue)
             for task in tasks:
                 task.cancel()
             with suppress(asyncio.CancelledError):

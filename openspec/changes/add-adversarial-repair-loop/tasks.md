@@ -206,10 +206,41 @@ Check a box only when its code + tests are green.
       (6 campaign / 6 publication / 7 console); 27 existing publisher tests still
       pass; 125 game tests; ruff clean; mypy clean for the new modules.
 
-## R09 — first-version demonstration and failure tests
-- [ ] Real report → review → Blue → diff review → ARTEX challenge →
-      review-driven decision; failure-mode tests (handoff §18: contradictions,
-      bogus claims, stale IDs, budget/recovery, false verified labels). Depends R04–R08.
+## R09 — first-version demonstration and failure tests  ← DONE (local)
+- [x] **End-to-end driver** — `driver.py` (`CampaignDriver`): the §17.4 review-first
+      loop wired across R03–R08. For each finding: review (+clarify) → on
+      `accept_for_blue`, Blue repairs on the **current accepted source** → candidate
+      build + candidate-bound ARTEX challenge + post-challenge review → fold into the
+      campaign (R08); a selection advances the accepted commit so the next finding's
+      Blue workspace is cumulative. `prepare_package` assembles the qualified review
+      package from committed state. Proves orchestration/review behaviour (milestone
+      #2, §19.1), never verified repair. 2 E2E tests (select / declined-never-reaches-Blue).
+- [x] **§18 failure-mode tests** — the review-first required cases + execution-safety
+      boundaries: coherent complex report reaches Blue without a typed validator;
+      contradiction → a concrete ARTEX question; Blue prose checked against the actual
+      diff (empty diff not accepted); clarification not compulsory when adequate;
+      unsupported confidence never becomes `confirmed` (and `confirmed` structurally
+      requires executed evidence); review-selected can never be recorded as
+      `verified_accepted`; fabricated evidence id fails closed (held); out-of-scope
+      target refused at the execution boundary. 8 tests.
+- [x] **Live demo UI wiring (§15.3)** — `app/campaign_session.py` (`CampaignSession` +
+      `ThreadingControl`): runs the real driver in a worker thread and bridges the
+      committed journal to Ibrahim's event contract via `console.project_events`
+      (prefix-stable delta broadcast; reconnect replays journal-backed history).
+      start/pause/resume/stop address the **actual** controller through a cooperative
+      checkpoint seam on the driver; pause is *acknowledged* only once the driver
+      blocks (requested-vs-acknowledged shown honestly). A live/recorded/simulated
+      mode indicator travels on every `run_state`. `console.project_events` gained
+      ARTEX native-task links. `server.create_app` takes an optional
+      `campaign_session` + `campaign_run_fn` so `/ws` and `/api/run` drive the real
+      campaign (the descriptive scenario stays the default). 6 session tests + 3
+      fastapi-guarded server tests (skip without the `app` extra; the existing 27
+      publisher + server tests still pass). Runbook: `docs/DEMO-adversarial-loop.md`.
+- [ ] **Operator / out-of-env (not code this change can run here):** the
+      browser-visible live run needs a running ARTEX + Blue + authorized target and a
+      git checkout — assembled per the runbook; the real `ArtexHttpTransport` / Blue
+      `SandboxBackend` behind the same seams the offline fakes stand in for. 141 game
+      tests; ruff clean; mypy clean for the new modules.
 
 ---
 Deferred (NOT this change): the T-series executed-verification extension

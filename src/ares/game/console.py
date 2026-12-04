@@ -50,11 +50,18 @@ def _finding_id(entry: object, default: str = "campaign") -> str:
     return default
 
 
-def project_events(journal: Journal) -> list[Event]:
+def project_events(journal: Journal, *, artex_base_url: str | None = None) -> list[Event]:
     """Project the committed journal into operator-console events (§15.1).
 
-    Deterministic and side-effect free: the same journal always yields the same
-    event list, so a reconnecting client is restored to journal-backed state.
+    Deterministic and *prefix-stable*: each journal entry maps to a fixed set of
+    events (a RESULT's action is resolved from an intent that always precedes it),
+    so projecting a longer journal only appends. That lets the live bridge
+    broadcast new events as a delta, and a reconnecting client is restored to
+    journal-backed state by replaying the whole projection.
+
+    ``artex_base_url`` turns a created assessment into a link to ARTEX's own task
+    view (graph/workers/detailed investigation), which the demo keeps alongside
+    the ARES console rather than rebuilding (§15.3).
     """
     out: list[Event] = []
     # A RESULT entry carries no action of its own — it names the intent it settles.
@@ -67,7 +74,20 @@ def project_events(journal: Journal) -> list[Event]:
         payload = entry.payload or {}
         fid = _finding_id(entry)
 
-        if action == "artex_runtime_config":
+        if action == "artex_create_task" and entry.kind.value == "result":
+            task_id = payload.get("task_id")
+            if task_id:
+                where = (
+                    f"{artex_base_url.rstrip('/')}/tasks/{task_id}"
+                    if artex_base_url else f"task {task_id}"
+                )
+                out.append(events.log(
+                    "info",
+                    f"ARTEX assessment created: {where} "
+                    "(open ARTEX's native view for the graph, workers and traffic).",
+                    agent="red",
+                ))
+        elif action == "artex_runtime_config":
             out.append(events.log(
                 "info",
                 f"ARTEX runtime config observed (capture_ready={payload.get('capture_ready')}, "
