@@ -191,7 +191,9 @@ class Orchestrator:
         if intent == "review_status":
             queue = self.review.snapshot()
             if queue.next_review_id is None:
-                return "Defensive review complete." if queue.reviews else "No reports submitted."
+                if not queue.reviews:
+                    return "No reports submitted."
+                return "Defensive review complete. Select the tested commits for the pull request."
             next_review = next(r for r in queue.reviews if r.finding.id == queue.next_review_id)
             phase = next_review.phase.value.replace("_", " ")
             return f"Review {next_review.finding.id} is {phase}. {next_review.reason}"

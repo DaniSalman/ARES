@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from ares import __version__
 from ares.scope import ScopeError, ScopeGuard
@@ -49,6 +50,35 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_open_pr(args: argparse.Namespace) -> int:
+    from ares.app.pull_requests import (
+        PullRequestError,
+        PullRequestPublisher,
+        ReviewSelection,
+    )
+
+    selection = ReviewSelection(args.base, args.base_commit, args.head, args.head_commit)
+    publisher = PullRequestPublisher(Path.cwd(), selection)
+    try:
+        if not args.publish:
+            repo, _, exists = publisher.prepare()
+            action = "reuse" if exists else "create"
+            print(f"{repo}: {action} {args.head} at {args.head_commit}, base {args.base}")
+            return 0
+        body = args.body_file.read_text(encoding="utf-8") if args.body_file else ""
+        result = publisher.publish(args.title or "", body)
+    except (PullRequestError, OSError, UnicodeError) as exc:
+        print(f"Reviewed pull request failed: {exc}", file=sys.stderr)
+        return 2
+    state = {
+        True: "no merge conflicts",
+        False: "merge conflicts",
+        None: "GitHub is still calculating mergeability",
+    }[result.mergeable]
+    print(f"{result.url} — {state} (GitHub state: {result.github_state})")
+    return 0 if result.mergeable is True else 3
+
+
 def _not_yet(name: str, iteration: str):
     def _run(_args: argparse.Namespace) -> int:
         print(
@@ -75,6 +105,16 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--log-level", default="info",
                     help="uvicorn log level (default info).")
     sv.set_defaults(func=_cmd_serve)
+
+    pr = sub.add_parser("open-pr", help="Plan or publish a PR for an operator-reviewed fix set.")
+    pr.add_argument("--base", required=True, help="Existing base branch on origin.")
+    pr.add_argument("--base-commit", required=True, help="Exact base commit used during review.")
+    pr.add_argument("--head", required=True, help="New GitHub branch for the reviewed fixes.")
+    pr.add_argument("--head-commit", required=True, help="Exact tested commit to publish.")
+    pr.add_argument("--publish", action="store_true", help="Push the head and open the PR.")
+    pr.add_argument("--title", help="Pull request title (required with --publish).")
+    pr.add_argument("--body-file", type=Path, help="Optional Markdown pull request description.")
+    pr.set_defaults(func=_cmd_open_pr)
 
     rr = sub.add_parser("run-red", help="Run the Red agent (Iteration 1).")
     rr.set_defaults(func=_not_yet("run-red", "Iteration 1"))
