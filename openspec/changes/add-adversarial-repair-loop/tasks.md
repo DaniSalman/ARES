@@ -24,8 +24,8 @@ Check a box only when its code + tests are green.
       `deployments.py` (deployment identity bound to source commit + tree hash).
       Depends on R01. 37 tests (`tests/game/`), ruff + mypy clean.
 
-## R03 — ARTEX adapter and report importer
-- [ ] `artex_adapter.py`: connect the real pinned upstream ARTEX
+## R03 — ARTEX adapter and report importer  ← DONE (local)
+- [x] `artex_adapter.py`: connect the real pinned upstream ARTEX
       (`BaaRai/ARTEX @ e38f58d4…`, ADR 0022), preserving its native planner/
       workers/graph/memory/reports/chat — talk to it as a separate service over
       its HTTP API, never embedding or vendoring it. Launch/poll/close
@@ -35,7 +35,10 @@ Check a box only when its code + tests are green.
       and **which worker-prompt variant is active** — stock vs Tier-1
       page-source-inspection, ADR 0022; the default is selected later after the
       blind comparison, so the adapter records the variant, never hard-wires it).
-      No universal verifier. Depends on R02.
+      No universal verifier. Depends on R02. Built over an `ArtexTransport`
+      Protocol seam (ARTEX stays a separate service) + `evidence.py` immutable
+      content-addressed store; native labels imported as axis-1 `NativeClaim`
+      only; scope-fenced + journaled. 20 tests. ruff + mypy clean.
 
 ## R04 — real planner report review
 - [ ] `planner.py`: planner reads original material, emits `accept_for_blue` /
