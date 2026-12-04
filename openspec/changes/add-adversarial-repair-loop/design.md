@@ -40,6 +40,17 @@ every call is still fronted by the scope guard. Recorded in
 runtime configuration are recorded there. This adds no `cai-framework` and does
 not alter the scope guard.
 
+**Variant — still open (owner, 2026-12-04):** two prompt builds of the same
+pinned ARTEX are in play, differing only in the editable worker system prompt:
+**stock** (the BENCH-006-tested baseline) and the owner's **Tier-1
+page-source-inspection** prompt-only fork (ADR 0022 "ARTEX variants";
+`HANDOFF-artex-page-source-inspection.md`). Both preserve the whole product;
+switching is a DB pointer, not a rebuild. The operational default is **not
+decided** — it is selected after the blind stock-vs-Tier-1 comparison plus a
+no-regression check. The adapter therefore records the active variant as a run
+parameter and hard-wires neither; this is a run-config choice, not a DP that
+blocks R02/R03.
+
 ## DP-3 — Status model: one flag vs. four axes
 
 The handoff is emphatic (§6.3, §2.4, §9.6): native agent verdict, planner review,

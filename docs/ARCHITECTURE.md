@@ -86,6 +86,12 @@ and does not reimplement ARTEX; the AGPL/MIT boundary is kept by talking to ARTE
 as a separate process (no vendored source). The SDK engine above remains the
 standalone single-loop Red for v1 component work.
 
+Two prompt **variants** of that same pinned ARTEX are recorded (ADR 0022): the
+BENCH-006-tested **stock** build and an owner **Tier-1 page-source-inspection**
+prompt-only fork. They differ only in the editable worker system prompt; the
+adapter records which variant the instance runs, and the operational default is
+chosen after a blind comparison (not hard-wired).
+
 ## 4. Confirmation & verdicts
 
 A finding's `verdict` is one of:

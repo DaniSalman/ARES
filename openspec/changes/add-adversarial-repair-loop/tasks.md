@@ -30,7 +30,10 @@ Check a box only when its code + tests are green.
       its HTTP API, never embedding or vendoring it. Launch/poll/close
       version-bound tasks; preserve reports/PoCs/available evidence + native
       status with cursors & hashes; record the instance's effective runtime
-      config (prompts, tools, `traffic_capture`/`agent_traffic_binding`, scope).
+      config (prompts, tools, `traffic_capture`/`agent_traffic_binding`, scope,
+      and **which worker-prompt variant is active** — stock vs Tier-1
+      page-source-inspection, ADR 0022; the default is selected later after the
+      blind comparison, so the adapter records the variant, never hard-wires it).
       No universal verifier. Depends on R02.
 
 ## R04 — real planner report review

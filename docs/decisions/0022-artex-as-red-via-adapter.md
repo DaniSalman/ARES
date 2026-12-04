@@ -49,13 +49,46 @@ ARTEX through an adapter.
   ARTEX call is still fronted by `src/ares/scope` before any socket opens.
 - **Runtime configuration to record and verify before any loop run** (source
   defaults do NOT establish the running instance — handoff §8.1): the effective
-  planner/worker prompts and tool bindings; `traffic_capture` and
+  planner/worker prompts and tool bindings — **including which worker-prompt
+  variant is active** (stock prompt id 6 vs the Tier-1 page-source-inspection
+  prompt id 9; see "ARTEX variants" below); `traffic_capture` and
   `agent_traffic_binding` (these were OFF in BENCH-006, so those findings were
   native-unverified — the loop's dedicated authorized instance must enable them
   for bound proof); LLM mode on (not rule-mode); and the per-task target, goals,
   credentials, timeout and structural scope, preconfigured at task creation. The
   adapter records the observed effective config of the instance it talks to; it
   does not change another operator's running instance.
+
+## ARTEX variants (which prompt build the instance runs)
+
+The adapter talks to one running ARTEX instance; which *build* that instance
+runs is a recorded runtime fact, not a code difference in ARES. Two variants are
+in play, differing **only** in the editable worker system prompt (DB table
+`agent_prompts`, `agents.current_prompt_id` for agent_id 4 = `worker`); the
+pinned revision `e38f58d4`, the binaries, the gate code and the API are identical
+across both. The adapter must **record which variant it is talking to** as part
+of the effective runtime config (worker-prompt version + whether the body carries
+the "Page-source inspection" paragraph).
+
+| Variant | Worker prompt | Role | Evidence |
+|---|---|---|---|
+| **Stock** *(tested baseline)* | built-in `workerDefaultTmpl` (DB prompt id 6, version 1) | The as-downloaded, BENCH-006-validated build; the reference every delta is measured against. **Do not retro-edit its results.** | BENCH-006 (crAPI): 19 findings. etta task 5: missed the page-source secret, 1 finding. |
+| **Tier-1 page-source-inspection** *(explicit fork variant)* | built-in body **+** a generic prompt-only "Page-source inspection" paragraph (DB prompt id 9, version 2); fork branch `ares/page-source-inspection` @ `d9ae251` on the Kali `~/ARTEX` host | A measured prompt-only delta that nudges the worker to scan already-fetched bodies for embedded/encoded secrets. **No code/enforcement change** (the enforced Tier-2 gate criterion is explicitly **held**). | etta task 7 ("Tier1 retest v2"): blind re-run in progress. |
+
+- **Reversibility / switching:** the variant is a DB pointer, not a rebuild —
+  `UPDATE agents SET current_prompt_id=6 WHERE id=4` restores stock; `=9` selects
+  Tier-1. The server reads the prompt live per worker dispatch
+  (`server/server.go:262`), so the switch takes effect on the next dispatch with
+  no restart.
+- **Operational default is NOT yet decided.** Per the owner, stock stays the
+  tested baseline and Tier-1 is preserved as an explicit alternative; the default
+  the loop runs under will be **selected after comparing the two** (the blind
+  stock-vs-Tier-1 etta delta, plus a regression check that Tier-1 does not hurt
+  targets stock already handles well, e.g. crAPI). Until then the adapter treats
+  the variant as a recorded run parameter and neither variant is hard-wired.
+- Full operational detail (go-live recipe, rollback, blind-validation protocol,
+  the "never hint etta's answer" rule) lives in
+  [`../HANDOFF-artex-page-source-inspection.md`](../HANDOFF-artex-page-source-inspection.md).
 
 ## Consequences
 
