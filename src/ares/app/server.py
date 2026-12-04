@@ -56,7 +56,13 @@ class RunIn(BaseModel):
 
 def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
     """Build the FastAPI app. An ``Orchestrator`` can be injected for tests."""
-    app = FastAPI(title="ARES operator console", docs_url=None, redoc_url=None)
+    # Keep request telemetry off for the local console, even with global providers.
+    app = FastAPI(
+        title="ARES operator console",
+        docs_url=None,
+        redoc_url=None,
+        telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
+    )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     orch = orchestrator or Orchestrator()
     app.state.orchestrator = orch

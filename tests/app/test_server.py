@@ -10,6 +10,8 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from opentelemetry import _logs
+from opentelemetry.sdk._logs import LoggerProvider
 
 pytest.importorskip("fastapi")
 from starlette.testclient import TestClient  # noqa: E402
@@ -38,6 +40,21 @@ def test_health_ok() -> None:
         body = res.json()
         assert body["status"] == "ok"
         assert body["llm_chat"] is False  # LLM path off by default
+
+
+def test_console_does_not_initialize_framework_telemetry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    logger = Mock(side_effect=AssertionError("unexpected FastAPI telemetry logger"))
+    provider = LoggerProvider(shutdown_on_exit=False)
+    monkeypatch.setattr(_logs, "get_logger_provider", lambda: provider)
+    monkeypatch.setattr(_logs, "get_logger", logger)
+
+    with _client() as client:
+        assert client.get("/api/health").status_code == 200
+        with client.websocket_connect("ws://localhost/ws") as ws:
+            assert ws.receive_json()["type"] == "log"
+    logger.assert_not_called()
 
 
 def test_index_serves_the_console_page() -> None:
