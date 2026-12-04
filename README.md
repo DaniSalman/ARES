@@ -83,6 +83,8 @@ Then read **[`AGENTS.md`](AGENTS.md)** and
 **[`docs/RULES_OF_ENGAGEMENT.md`](docs/RULES_OF_ENGAGEMENT.md)** before writing
 any code.
 
+The [operator console](ui/README.md) runs locally with the app extra.
+
 ## How we work (very short)
 
 - Everything is tracked on **GitHub** (issues + one org Project). No Jira.

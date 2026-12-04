@@ -1,0 +1,1758 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ARES Operator Console</title>
+<meta name="description" content="Operator cockpit that visualizes the ARES Orchestrator / Red / Blue agent loop as a live, streaming trajectory. Driven by a descriptive mock event stream today, built to connect to a real backend." />
+<meta name="color-scheme" content="dark" />
+
+<style>
+/* =============================================================================
+   ARES OPERATOR CONSOLE — design tokens (single dark theme, by deliberate choice)
+   Every color is explicit. color-scheme:dark. No light theme.
+============================================================================= */
+:root{
+  color-scheme: dark;
+
+  --bg:        #0a0e16;   /* deep ink, slight blue bias */
+  --surface:   #0f1522;   /* panels */
+  --surface-2: #141c2b;   /* raised cards, stream rows */
+  --line:      #202a3c;   /* hairline borders */
+  --line-soft: #18202f;
+  --fg:        #dbe3ee;   /* primary text */
+  --fg-muted:  #8793a7;   /* secondary */
+  --fg-faint:  #75849a;   /* captions, timestamps */
+
+  --red:    #ff5667;   /* RED agent / offensive */
+  --blue:   #4ea3ff;   /* BLUE agent / defensive */
+  --amber:  #f5b23d;   /* ORCHESTRATOR / command */
+  --teal:   #2fd3b8;   /* ARES chrome accent, links, active states */
+
+  --sev-critical:#ff5667;
+  --sev-high:#ff8c42;
+  --sev-medium:#f5c84b;
+  --sev-low:#6fb4ff;
+  --ok:#35c98a;
+  --warn:#f5b23d;
+  --deny:#ff5667;
+
+  --red-dim: rgba(255,86,103,0.12);
+  --blue-dim: rgba(78,163,255,0.12);
+  --amber-dim: rgba(245,178,61,0.12);
+  --teal-dim: rgba(47,211,184,0.12);
+  --ok-dim: rgba(53,201,138,0.13);
+
+  --radius: 7px;
+  --radius-sm: 5px;
+
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace;
+
+  --topbar-h: 50px;
+  --bottombar-h: 108px;
+}
+
+*{ box-sizing: border-box; }
+html,body{ height:100%; margin:0; }
+body{
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow: hidden;              /* app shell; no body scroll */
+  -webkit-font-smoothing: antialiased;
+}
+/* faint grid texture — stays subtle */
+body::before{
+  content:"";
+  position: fixed; inset:0; z-index:0; pointer-events:none;
+  background-image:
+    linear-gradient(var(--line-soft) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line-soft) 1px, transparent 1px);
+  background-size: 44px 44px;
+  opacity: .22;
+  mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 78%);
+}
+
+.tabnum{ font-variant-numeric: tabular-nums; }
+.mono{ font-family: var(--font-mono); }
+.micro{
+  font-family: var(--font-display);
+  font-weight:600; text-transform:uppercase; letter-spacing:.08em;
+  font-size:10.5px; color: var(--fg-faint);
+}
+
+:focus-visible{ outline: 2px solid var(--teal); outline-offset: 2px; border-radius: 3px; }
+
+/* =========================== app shell =========================== */
+.app{
+  position: relative; z-index:1;
+  height:100%;
+  display:grid;
+  grid-template-rows: var(--topbar-h) minmax(0,1fr) var(--bottombar-h);
+}
+
+/* --------------------------- TOP BAR --------------------------- */
+.topbar{
+  display:flex; align-items:center; gap:14px;
+  padding: 0 16px;
+  border-bottom:1px solid var(--line);
+  background: linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
+  min-width:0;
+}
+.wordmark{ display:flex; align-items:center; gap:9px; flex:0 0 auto; }
+.wordmark .glyph{ color: var(--teal); font-size:16px; line-height:1; }
+.wordmark .name{
+  font-family: var(--font-display); font-weight:700; letter-spacing:.14em;
+  font-size:15px; color: var(--fg);
+}
+.topbar .sep{ width:1px; height:22px; background:var(--line); flex:0 0 auto; }
+.engagement{ font-family: var(--font-display); font-weight:600; font-size:13px; color:var(--fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.chips{ display:flex; align-items:center; gap:8px; margin-left:auto; flex:0 0 auto; flex-wrap:wrap; justify-content:flex-end; }
+.chip{
+  display:inline-flex; align-items:center; gap:6px;
+  font-family: var(--font-mono); font-size:11px; font-weight:500;
+  padding:4px 9px; border-radius: var(--radius-sm);
+  border:1px solid var(--line); background: var(--surface-2); color: var(--fg-muted);
+  white-space:nowrap;
+}
+.chip .k{ color: var(--fg-faint); }
+.chip.scope{ color: var(--ok); border-color: rgba(53,201,138,.4); background: var(--ok-dim); }
+.chip.scope .dot{ width:7px; height:7px; border-radius:50%; background: var(--ok); box-shadow:0 0 7px var(--ok); }
+.runpill{
+  display:inline-flex; align-items:center; gap:7px;
+  font-family: var(--font-display); font-weight:700; font-size:11px; letter-spacing:.09em; text-transform:uppercase;
+  padding:5px 11px; border-radius: 20px;
+  border:1px solid var(--line); background: var(--surface-2); color: var(--fg-muted);
+}
+.runpill .dot{ width:8px; height:8px; border-radius:50%; background: var(--fg-faint); }
+.runpill[data-state="running"]{ color:var(--teal); border-color:rgba(47,211,184,.45); background:var(--teal-dim); }
+.runpill[data-state="running"] .dot{ background:var(--teal); box-shadow:0 0 8px var(--teal); animation: pulse 1.4s infinite; }
+.runpill[data-state="verifying"],.runpill[data-state="patching"]{ color:var(--amber); border-color:rgba(245,178,61,.45); background:var(--amber-dim); }
+.runpill[data-state="verifying"] .dot,.runpill[data-state="patching"] .dot{ background:var(--amber); box-shadow:0 0 8px var(--amber); animation: pulse 1.4s infinite; }
+.runpill[data-state="done"]{ color:var(--ok); border-color:rgba(53,201,138,.45); background:var(--ok-dim); }
+.runpill[data-state="done"] .dot{ background:var(--ok); box-shadow:0 0 8px var(--ok); }
+
+/* --------------------------- MAIN GRID --------------------------- */
+.main{
+  min-height:0;
+  display:grid;
+  /* conversation | agents | trajectory (main) | findings */
+  grid-template-columns: 296px 236px minmax(0,1fr) 328px;
+  gap:1px;
+  background: var(--line-soft);
+}
+.col{ min-height:0; background: var(--bg); display:flex; flex-direction:column; min-width:0; }
+.col-head{
+  flex:0 0 auto;
+  display:flex; align-items:center; gap:8px;
+  padding:9px 14px; border-bottom:1px solid var(--line);
+  background: var(--surface);
+}
+.col-head .micro{ color: var(--fg-muted); }
+.col-head .spacer{ margin-left:auto; }
+.col-body{ min-height:0; overflow:auto; flex:1 1 auto; }
+
+/* --- LEFT: roster / graph --- */
+.left .col-body{ padding:14px; display:flex; flex-direction:column; gap:12px; }
+.graph{ display:flex; flex-direction:column; align-items:stretch; gap:0; }
+.node{
+  position:relative;
+  border:1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); padding:11px 12px; cursor:pointer;
+  transition: border-color .15s, background .15s, transform .1s;
+}
+.node:hover{ border-color: var(--teal); }
+.node:active{ transform: translateY(1px); }
+.node[aria-pressed="true"]{ border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
+.node.orchestrator{ color: var(--amber); }
+.node.red{ color: var(--red); }
+.node.blue{ color: var(--blue); }
+.node .row1{ display:flex; align-items:center; gap:8px; }
+.node .sdot{ width:9px; height:9px; border-radius:50%; background: var(--fg-faint); flex:0 0 auto; }
+.node[data-status="thinking"] .sdot,
+.node[data-status="tool"] .sdot,
+.node[data-status="waiting"] .sdot{ background: currentColor; box-shadow:0 0 8px currentColor; animation: pulse 1.3s infinite; }
+.node[data-status="done"] .sdot{ background: var(--ok); box-shadow:0 0 6px var(--ok); }
+.node .nname{ font-family: var(--font-display); font-weight:700; font-size:12.5px; letter-spacing:.06em; color: var(--fg); }
+.node .nstat{ margin-left:auto; font-family:var(--font-mono); font-size:10px; color: currentColor; text-transform:uppercase; letter-spacing:.05em; }
+.node .nrole{ font-size:11px; color: var(--fg-faint); margin-top:3px; }
+.node .nact{ font-family:var(--font-mono); font-size:11px; color: var(--fg-muted); margin-top:6px; min-height:15px; }
+.connector{ height:18px; display:flex; align-items:center; justify-content:center; }
+.connector .line{ width:2px; height:100%; background: var(--line); position:relative; }
+.connector.active .line{ background: var(--teal); box-shadow:0 0 8px var(--teal); }
+.connector .arrow{ position:absolute; font-size:11px; color: var(--teal); opacity:0; transition:opacity .2s; }
+.connector.active .arrow{ opacity:1; }
+.handoff-flash{ animation: flash 1.1s ease-out; }
+
+.scope-btn{
+  display:flex; align-items:center; gap:8px; width:100%;
+  font-family: var(--font-display); font-weight:600; font-size:11.5px; letter-spacing:.04em;
+  padding:9px 11px; border-radius: var(--radius);
+  border:1px solid var(--line); background: var(--surface); color: var(--fg); cursor:pointer;
+  text-align:left;
+}
+.scope-btn:hover{ border-color: var(--teal); }
+.scope-btn .ic{ color: var(--ok); }
+.scope-btn .counts{ margin-left:auto; font-family:var(--font-mono); font-size:10.5px; color:var(--fg-faint); }
+.scope-btn .counts .allow{ color: var(--ok); }
+.scope-btn .counts .deny{ color: var(--deny); }
+
+.scope-panel{
+  border:1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface-2); padding:12px; display:none;
+}
+.scope-panel.open{ display:block; }
+.scope-panel h4{ margin:0 0 8px; font-family:var(--font-display); font-weight:600; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color: var(--fg-muted); }
+.scope-panel ul{ list-style:none; margin:0 0 8px; padding:0; display:flex; flex-direction:column; gap:5px; }
+.scope-panel li{ font-family:var(--font-mono); font-size:11px; color: var(--fg); display:flex; align-items:center; gap:7px; }
+.scope-panel li .tick{ color: var(--ok); }
+.scope-panel .note{ font-size:10.5px; color: var(--fg-faint); line-height:1.5; border-top:1px solid var(--line); padding-top:8px; }
+
+.legend{ display:flex; flex-direction:column; gap:6px; margin-top:auto; padding-top:10px; border-top:1px solid var(--line-soft); }
+.legend .lrow{ display:flex; align-items:center; gap:8px; font-size:10.5px; color: var(--fg-faint); font-family:var(--font-mono); }
+.legend .sw{ width:10px; height:10px; border-radius:3px; flex:0 0 auto; }
+
+/* --- CENTER: trajectory stream --- */
+.center{ position:relative; }
+.center .col-head .filterlabel{ font-family:var(--font-mono); font-size:10.5px; color: var(--teal); }
+.stream{ padding:10px 14px 18px; display:flex; flex-direction:column; gap:7px; }
+.ev{
+  border:1px solid var(--line-soft); border-left:3px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding:8px 11px;
+  font-family: var(--font-mono); font-size:12px;
+}
+.ev.enter{ animation: slidein .34s ease-out; }
+.ev .evhead{ display:flex; align-items:center; gap:8px; margin-bottom:2px; }
+.ev .tag{
+  font-family:var(--font-display); font-weight:700; font-size:9.5px; letter-spacing:.08em;
+  padding:1px 6px; border-radius:3px; text-transform:uppercase;
+}
+.ev .ts{ margin-left:auto; color: var(--fg-faint); font-size:10.5px; }
+.ev .ix{ color: var(--fg-faint); font-size:10.5px; }
+.ev.red{ border-left-color: var(--red); }
+.ev.red .tag{ color: var(--red); background: var(--red-dim); }
+.ev.blue{ border-left-color: var(--blue); }
+.ev.blue .tag{ color: var(--blue); background: var(--blue-dim); }
+.ev.orchestrator{ border-left-color: var(--amber); }
+.ev.orchestrator .tag{ color: var(--amber); background: var(--amber-dim); }
+.ev.system{ border-left-color: var(--teal); }
+.ev.system .tag{ color: var(--teal); background: var(--teal-dim); }
+
+.ev .kline{ display:block; margin-top:3px; color: var(--fg); }
+.ev .klabel{ color: var(--fg-faint); font-size:10px; text-transform:uppercase; letter-spacing:.06em; margin-right:6px; font-family:var(--font-display); font-weight:600; }
+.ev .thought{ color: var(--fg-muted); font-style: italic; }
+.ev .action-chip{
+  display:inline-block; margin-top:4px;
+  background: var(--surface); border:1px solid var(--line);
+  border-radius:4px; padding:2px 8px; color: var(--teal); font-size:11.5px;
+}
+.ev .obs{
+  display:block; margin-top:5px;
+  background: var(--surface); border:1px solid var(--line-soft);
+  border-radius:4px; padding:6px 8px; color: var(--fg-muted);
+  white-space:pre-wrap; word-break:break-word; font-size:11.5px;
+}
+.ev .caret{ display:inline-block; width:7px; color: var(--teal); animation: blink 1s step-end infinite; }
+
+/* scope decision rows */
+.ev.scope{ background: var(--surface); }
+.ev.scope .verdict{
+  display:inline-flex; align-items:center; gap:6px;
+  font-family:var(--font-display); font-weight:700; font-size:10px; letter-spacing:.09em;
+  padding:3px 9px; border-radius:4px; text-transform:uppercase;
+}
+.ev.scope.allow{ border-left-color: var(--ok); }
+.ev.scope.allow .verdict{ color: var(--ok); background: var(--ok-dim); border:1px solid rgba(53,201,138,.4); }
+.ev.scope.deny{
+  border:1px solid var(--deny); border-left:3px solid var(--deny);
+  background: linear-gradient(90deg, var(--red-dim), transparent 70%);
+}
+.ev.scope.deny .verdict{ color:#fff; background: var(--deny); }
+.ev.scope .scope-target{ color: var(--fg); }
+.ev.scope .scope-rule{ display:block; margin-top:4px; color: var(--fg-muted); font-size:11px; }
+
+/* handoff divider */
+.ev.handoff{
+  border:none; background:none; padding:4px 0;
+  display:flex; align-items:center; gap:10px;
+}
+.ev.handoff .hbar{ height:1px; background: var(--line); flex:1; }
+.ev.handoff .hlabel{
+  font-family:var(--font-display); font-weight:700; font-size:10.5px; letter-spacing:.08em; text-transform:uppercase;
+  color: var(--teal); white-space:nowrap;
+}
+.ev.handoff .hreason{ color: var(--fg-faint); font-size:10.5px; font-weight:400; text-transform:none; letter-spacing:0; }
+.ev.handoff details{ min-width:0; max-width:min(100%, 34rem); }
+.ev.handoff summary{ cursor:pointer; white-space:normal; }
+.ev.handoff .hdirective{ margin:6px 0 0; color:var(--fg-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* inline markers */
+.ev.marker{ background: var(--surface); }
+.ev.marker .mdot{ color: var(--teal); }
+.ev.marker.finding .mdot{ color: var(--sev-high); }
+.ev.log{ border-left-color: var(--line); background: transparent; }
+.ev.log .lvl{ font-size:9.5px; text-transform:uppercase; letter-spacing:.06em; margin-right:6px; }
+.ev.log[data-level="info"]{ color: var(--fg-faint); }
+.ev.log[data-level="warn"]{ color: var(--warn); border-left-color: var(--warn); }
+.ev.log[data-level="error"]{ color: var(--deny); border-left-color: var(--deny); }
+
+.jump{
+  position:absolute; left:50%; transform:translateX(-50%); bottom:14px;
+  display:none; align-items:center; gap:6px;
+  font-family:var(--font-display); font-weight:600; font-size:11px;
+  padding:6px 13px; border-radius:20px;
+  background: var(--teal); color:#042; border:none; cursor:pointer;
+  box-shadow:0 4px 18px rgba(0,0,0,.5);
+}
+.jump.show{ display:inline-flex; }
+
+/* --- RIGHT: findings + loop --- */
+.right .col-body{ padding:12px; display:flex; flex-direction:column; gap:11px; }
+.empty-state{
+  margin:auto; text-align:center; color: var(--fg-faint); padding:40px 16px;
+  display:flex; flex-direction:column; align-items:center; gap:10px;
+}
+.empty-state .big{ font-size:26px; opacity:.5; }
+.empty-state .t{ font-family:var(--font-display); font-weight:600; color: var(--fg-muted); font-size:13px; }
+.empty-state .s{ font-size:11.5px; max-width:220px; line-height:1.5; }
+
+.finding{
+  position:relative; overflow:hidden;
+  border:1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); padding:11px 12px 11px 15px;
+}
+.finding::before{ content:""; position:absolute; left:0; top:0; bottom:0; width:4px; background: var(--sev-medium); }
+.finding[data-sev="critical"]::before{ background: var(--sev-critical); }
+.finding[data-sev="high"]::before{ background: var(--sev-high); }
+.finding[data-sev="medium"]::before{ background: var(--sev-medium); }
+.finding[data-sev="low"]::before{ background: var(--sev-low); }
+.finding.enter{ animation: slidein .34s ease-out; }
+.finding .ftop{ display:flex; align-items:flex-start; gap:8px; }
+.finding .ftitle{ font-family:var(--font-display); font-weight:600; font-size:13px; color: var(--fg); line-height:1.3; }
+.finding .badges{ display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; align-items:center; }
+.badge{
+  font-family:var(--font-mono); font-size:9.5px; font-weight:500; letter-spacing:.05em; text-transform:uppercase;
+  padding:2px 7px; border-radius:4px; border:1px solid var(--line); color: var(--fg-muted); background: var(--surface-2);
+}
+.badge.cls{ color: var(--teal); border-color: rgba(47,211,184,.35); }
+.badge.sev-critical{ color: var(--sev-critical); border-color: rgba(255,86,103,.4); }
+.badge.sev-high{ color: var(--sev-high); border-color: rgba(255,140,66,.4); }
+.badge.sev-medium{ color: var(--sev-medium); border-color: rgba(245,200,75,.4); }
+.badge.sev-low{ color: var(--sev-low); border-color: rgba(111,180,255,.4); }
+.verdict-pill{
+  font-family:var(--font-display); font-weight:700; font-size:9.5px; letter-spacing:.07em; text-transform:uppercase;
+  padding:3px 9px; border-radius:20px; margin-left:auto; white-space:nowrap;
+}
+.verdict-pill.confirmed{ background: var(--red); color:#fff; }
+.verdict-pill.needs_validation{ background: transparent; color: var(--amber); border:1px solid var(--amber); }
+.verdict-pill.rejected{ background: transparent; color: var(--fg-faint); border:1px solid var(--line); }
+.finding .ftarget{ font-family:var(--font-mono); font-size:11px; color: var(--fg-faint); margin-top:7px; }
+.finding .fcomp{ font-family:var(--font-mono); font-size:11px; color: var(--fg-muted); margin-top:3px; }
+
+.finding .expand-btn{
+  margin-top:9px; width:100%; text-align:left;
+  font-family:var(--font-display); font-weight:600; font-size:10.5px; letter-spacing:.04em;
+  background: var(--surface-2); border:1px solid var(--line); border-radius: var(--radius-sm);
+  color: var(--fg-muted); padding:6px 9px; cursor:pointer; display:flex; align-items:center; gap:7px;
+}
+.finding .expand-btn:hover{ border-color: var(--teal); color: var(--fg); }
+.finding .expand-btn .caret-ic{ transition: transform .18s; }
+.finding .expand-btn[aria-expanded="true"] .caret-ic{ transform: rotate(90deg); }
+.finding .detail{ display:none; margin-top:9px; flex-direction:column; gap:9px; }
+.finding .detail.open{ display:flex; }
+.dsec{ border-top:1px solid var(--line-soft); padding-top:8px; }
+.dsec .dlabel{ font-family:var(--font-display); font-weight:600; font-size:9.5px; letter-spacing:.07em; text-transform:uppercase; color: var(--fg-faint); margin-bottom:4px; }
+.dsec .dval{ font-family:var(--font-mono); font-size:11px; color: var(--fg); white-space:pre-wrap; word-break:break-word; }
+.dsec .dval.muted{ color: var(--fg-muted); font-style:italic; }
+.dsec.sidefx .dval{
+  color: var(--ok); background: var(--ok-dim); border:1px solid rgba(53,201,138,.35);
+  border-radius:4px; padding:7px 8px;
+}
+.dsec.sidefx .hint{ display:block; margin-top:5px; font-family:var(--font-body); font-style:italic; font-size:10px; color: var(--fg-faint); }
+.diff{ font-family:var(--font-mono); font-size:11px; background: var(--bg); border:1px solid var(--line); border-radius:4px; padding:8px; overflow-x:auto; }
+.diff .add{ color: var(--ok); }
+.diff .ctx{ color: var(--fg-muted); }
+.diff .hdr{ color: var(--blue); }
+
+.loop{ margin-top:10px; border-top:1px solid var(--line-soft); padding-top:9px; }
+.loop .loop-label{ font-family:var(--font-display); font-weight:600; font-size:9.5px; letter-spacing:.07em; text-transform:uppercase; color: var(--fg-faint); margin-bottom:7px; }
+.loop .stages{ display:flex; align-items:center; gap:4px; }
+.stage{ display:flex; align-items:center; gap:4px; flex:0 0 auto; }
+.stage .sname{
+  font-family:var(--font-mono); font-size:9.5px; text-transform:uppercase; letter-spacing:.03em;
+  color: var(--fg-faint); padding:3px 7px; border-radius:20px; border:1px solid var(--line); background: var(--surface-2);
+  transition: all .2s;
+}
+.stage.active .sname{ color: var(--teal); border-color: var(--teal); background: var(--teal-dim); }
+.stage.closed .sname{ color: var(--ok); border-color: var(--ok); background: var(--ok-dim); }
+.stage .link{ color: var(--fg-faint); font-size:9px; }
+
+/* --- LEFT-MOST: conversation (talk to the Orchestrator) --- */
+.col.conv{ background: var(--bg); }
+.conv .col-head .conn-badge{
+  font-family:var(--font-mono); font-size:10px; padding:2px 8px; border-radius:10px;
+  border:1px solid var(--line); color: var(--fg-faint); background: var(--surface-2);
+}
+.conv .col-head .conn-badge[data-mode="online"]{ color: var(--ok); border-color: rgba(53,201,138,.4); background: var(--ok-dim); }
+.conv .col-head .conn-badge[data-mode="offline"]{ color: var(--amber); border-color: rgba(245,178,61,.35); background: var(--amber-dim); }
+.conv .col-body{ padding:12px; }
+.chat-shortcuts{ display:flex; flex-wrap:wrap; gap:6px; padding:9px 12px; border-bottom:1px solid var(--line); }
+.chat-shortcuts button{
+  border:1px solid var(--line); border-radius:6px; padding:5px 8px;
+  background:var(--surface-2); color:var(--fg); font:inherit; font-size:11px; cursor:pointer;
+}
+.chat-shortcuts button:hover:not(:disabled), .chat-shortcuts button:focus-visible{
+  border-color:var(--teal); color:var(--teal);
+}
+.chat-send:disabled, .chat-shortcuts button:disabled{ opacity:.55; cursor:default; }
+.chat-log{ display:flex; flex-direction:column; gap:10px; }
+.msg{ max-width:92%; display:flex; flex-direction:column; gap:3px; }
+.msg .who{
+  font-family:var(--font-display); font-weight:600; font-size:9.5px; letter-spacing:.07em;
+  text-transform:uppercase; color: var(--fg-faint);
+}
+.msg .mtext{
+  border-radius:9px; padding:8px 11px; font-size:12.5px; line-height:1.5;
+  white-space:pre-wrap; word-break:break-word;
+}
+.msg.user{ align-self:flex-end; align-items:flex-end; }
+.msg.user .mtext{ background: var(--teal-dim); border:1px solid rgba(47,211,184,.3); color: var(--fg); }
+.msg.orch .who{ color: var(--amber); }
+.msg.orch .mtext{ background: var(--surface-2); border:1px solid var(--line); border-left:3px solid var(--amber); color: var(--fg); }
+.msg.sys{ align-self:center; max-width:100%; }
+.msg.sys .mtext{
+  background: transparent; border:1px dashed var(--line); color: var(--fg-faint);
+  font-family:var(--font-mono); font-size:11px; text-align:center;
+}
+.chat-input-bar{
+  flex:0 0 auto; display:flex; align-items:center; gap:8px;
+  padding:10px 12px; border-top:1px solid var(--line);
+  background: linear-gradient(0deg, var(--surface) 0%, var(--bg) 100%);
+}
+.chat-input-bar input{
+  flex:1 1 auto; min-width:0;
+  background: var(--bg); border:1px solid var(--line); border-radius: var(--radius);
+  color: var(--fg); font-family: var(--font-body); font-size:13px; padding:8px 11px; outline:none;
+}
+.chat-input-bar input::placeholder{ color: var(--fg-faint); }
+.chat-input-bar input:focus{ border-color: var(--teal); }
+.chat-send{
+  flex:0 0 auto; width:40px; height:36px;
+  border:1px solid rgba(47,211,184,.4); background: var(--teal-dim); color: var(--teal);
+  border-radius: var(--radius); cursor:pointer; font-size:15px; line-height:1;
+}
+.chat-send:hover{ background: rgba(47,211,184,.22); }
+
+/* --------------------------- BOTTOM BAR --------------------------- */
+.bottombar{
+  border-top:1px solid var(--line);
+  background: linear-gradient(0deg, var(--surface) 0%, var(--bg) 100%);
+  display:flex; flex-direction:column; min-width:0;
+}
+.metrics{
+  display:flex; align-items:center; gap:0; flex-wrap:wrap;
+  padding:7px 16px; border-bottom:1px solid var(--line-soft); min-height:34px;
+}
+.metric{ display:flex; align-items:baseline; gap:6px; padding:0 16px; border-right:1px solid var(--line-soft); }
+.metric:first-child{ padding-left:0; }
+.metric:last-child{ border-right:none; }
+.metric .mk{ font-family:var(--font-display); font-weight:600; font-size:9.5px; letter-spacing:.07em; text-transform:uppercase; color: var(--fg-faint); }
+.metric .mv{ font-family:var(--font-mono); font-size:13px; font-weight:500; color: var(--fg); }
+.metric .mv.cost{ color: var(--teal); }
+
+.replbar{ display:flex; align-items:center; gap:10px; padding:10px 16px; flex:1 1 auto; min-width:0; }
+.repl{
+  flex:1 1 auto; min-width:0;
+  display:flex; align-items:center; gap:8px;
+  background: var(--bg); border:1px solid var(--line); border-radius: var(--radius);
+  padding:7px 11px;
+}
+.repl:focus-within{ border-color: var(--teal); }
+.repl .prompt{ font-family:var(--font-mono); font-weight:500; color: var(--teal); font-size:13px; flex:0 0 auto; }
+.repl input{
+  flex:1 1 auto; min-width:0;
+  background:none; border:none; outline:none; color: var(--fg);
+  font-family:var(--font-mono); font-size:13px;
+}
+.repl input::placeholder{ color: var(--fg-faint); }
+.transport{ display:flex; align-items:center; gap:6px; flex:0 0 auto; }
+.tbtn{
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  min-width:38px; height:34px; padding:0 11px;
+  border:1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface-2); color: var(--fg); cursor:pointer;
+  font-family:var(--font-display); font-weight:600; font-size:12px;
+}
+.tbtn:hover{ border-color: var(--teal); color: var(--teal); }
+.tbtn.primary{ color: var(--teal); border-color: rgba(47,211,184,.4); background: var(--teal-dim); }
+.tbtn:disabled{ opacity:.4; cursor:not-allowed; }
+.speed{
+  font-family:var(--font-mono); font-size:12px; color: var(--fg);
+  background: var(--surface-2); border:1px solid var(--line); border-radius: var(--radius);
+  height:34px; padding:0 8px; cursor:pointer;
+}
+
+/* --------------------------- drawer toggles (mobile) --------------------------- */
+.drawer-toggles{ display:none; gap:6px; margin-left:auto; }
+.dt-btn{
+  font-family:var(--font-display); font-weight:600; font-size:10px; letter-spacing:.05em; text-transform:uppercase;
+  padding:5px 9px; border-radius: var(--radius-sm); border:1px solid var(--line);
+  background: var(--surface-2); color: var(--fg-muted); cursor:pointer;
+}
+.dt-btn[aria-pressed="true"]{ color: var(--teal); border-color: var(--teal); }
+
+/* --------------------------- animations --------------------------- */
+@keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:.35;} }
+@keyframes blink{ 0%,100%{opacity:1;} 50%{opacity:0;} }
+@keyframes slidein{ from{ opacity:0; transform: translateY(6px);} to{ opacity:1; transform:none;} }
+@keyframes flash{ 0%{ box-shadow:0 0 0 rgba(47,211,184,0);} 25%{ box-shadow:0 0 18px rgba(47,211,184,.6);} 100%{ box-shadow:0 0 0 rgba(47,211,184,0);} }
+
+@media (prefers-reduced-motion: reduce){
+  *{ animation: none !important; transition: none !important; }
+  .ev .caret{ opacity:1; }
+}
+
+/* --------------------------- responsive --------------------------- */
+/* Mid widths: fold the agent rail into a left drawer; keep conversation |
+   trajectory | findings as the three visible columns. */
+@media (max-width: 1200px){
+  .main{ grid-template-columns: 288px minmax(0,1fr) 320px; }
+  .col.left{
+    position:absolute; top:var(--topbar-h); bottom:var(--bottombar-h); left:0; z-index:20;
+    width: min(300px, 86vw); background: var(--surface);
+    box-shadow: 0 0 40px rgba(0,0,0,.6); visibility:hidden; transform: translateX(-110%);
+    border-right:1px solid var(--line);
+  }
+  .col.left.open{ visibility:visible; transform:none; }
+  .drawer-toggles{ display:flex; }
+  #toggleConv, #toggleRight{ display:none; }   /* conv + findings still columns here */
+}
+/* Narrow / phone: everything stacks over the trajectory; conv, agents and
+   findings become drawers reachable from the top-bar toggles. */
+@media (max-width: 900px){
+  :root{ --bottombar-h: 120px; }
+  .app{ grid-template-rows: auto minmax(0,1fr) var(--bottombar-h); }
+  .engagement{ display:none; }
+  .main{ grid-template-columns: 1fr; }
+  .col.conv, .col.left, .col.right{
+    position:absolute; top:var(--topbar-h); bottom:var(--bottombar-h); z-index:20;
+    width: min(320px, 90vw); background: var(--surface);
+    box-shadow: 0 0 40px rgba(0,0,0,.6); visibility:hidden; transform: translateX(-110%);
+    border-right:1px solid var(--line);
+  }
+  .col.conv{ left:0; }
+  .col.left{ left:0; }
+  .col.right{ right:0; left:auto; transform: translateX(110%); border-right:none; border-left:1px solid var(--line); }
+  .col.conv.open, .col.left.open, .col.right.open{ visibility:visible; transform:none; }
+  .drawer-toggles{ display:flex; }
+  #toggleConv, #toggleRight{ display:inline-flex; }
+  .chips{ display:none; }
+  .topbar{ padding:8px 12px; }
+}
+@media (max-width: 460px){
+  .metric{ padding:0 10px; }
+  .metric .mv{ font-size:12px; }
+  .transport .tlabel{ display:none; }
+  .chat-input-bar input{ font-size:16px; }
+  .tbtn{ min-width:34px; padding:0 8px; }
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- ============================ TOP BAR ============================ -->
+  <header class="topbar">
+    <div class="wordmark"><span class="glyph">◣</span><span class="name">ARES</span></div>
+    <div class="sep"></div>
+    <div class="engagement" id="engagementName">Simulated Juice Shop review — SSRF / IDOR</div>
+    <div class="chips">
+      <span class="chip"><span class="k">TARGET</span><span class="mono" id="targetChip">—</span></span>
+      <span class="chip scope"><span class="dot"></span>SCOPE REPLAY</span>
+      <span class="chip"><span class="k">MODEL</span><span class="mono" id="modelChip">—</span></span>
+      <span class="runpill" id="runPill" data-state="idle"><span class="dot"></span><span id="runPillText">Idle</span></span>
+    </div>
+    <div class="drawer-toggles">
+      <button class="dt-btn" id="toggleConv" aria-expanded="false" aria-controls="convCol">Chat</button>
+      <button class="dt-btn" id="toggleLeft" aria-expanded="false" aria-controls="leftCol">Agents</button>
+      <button class="dt-btn" id="toggleRight" aria-expanded="false" aria-controls="rightCol">Findings</button>
+    </div>
+  </header>
+
+  <!-- ============================ MAIN GRID ============================ -->
+  <div class="main">
+
+    <!-- ---------- LEFT-MOST: conversation (talk to the Orchestrator) ---------- -->
+    <section class="col conv" id="convCol" aria-label="Conversation with the Orchestrator">
+      <div class="col-head">
+        <span class="micro">Conversation · Orchestrator</span>
+        <span class="spacer"></span>
+        <span class="conn-badge" id="connBadge" data-mode="offline" title="data source">offline</span>
+      </div>
+      <div class="chat-shortcuts" id="chatShortcuts" aria-label="Orchestrator shortcuts">
+        <button type="button" data-chat="source brief" disabled>Source brief</button>
+        <button type="button" data-chat="review status" disabled>Review status</button>
+        <button type="button" data-chat="run" disabled>Run demo</button>
+      </div>
+      <div class="col-body" id="chatBody">
+        <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-label="Conversation with the Orchestrator"></div>
+      </div>
+      <form class="chat-input-bar" id="chatForm" autocomplete="off">
+        <input id="chatInput" type="text" spellcheck="false" maxlength="8192" disabled
+               placeholder="Message the Orchestrator"
+               aria-label="Message the Orchestrator" />
+        <button type="submit" class="chat-send" id="chatSend" disabled title="Send" aria-label="Send">➤</button>
+      </form>
+    </section>
+
+    <!-- ---------- LEFT: roster / orchestrator graph ---------- -->
+    <section class="col left" id="leftCol" aria-label="Agent roster and scope">
+      <div class="col-head"><span class="micro">Agents · Orchestrator Graph</span></div>
+      <div class="col-body">
+        <div class="graph" id="graph">
+          <div class="node orchestrator" data-agent="orchestrator" data-status="idle" role="button" tabindex="0" aria-pressed="false" aria-label="Filter stream to Orchestrator">
+            <div class="row1"><span class="sdot"></span><span class="nname">ORCHESTRATOR</span><span class="nstat">idle</span></div>
+            <div class="nrole">Plans the engagement &amp; routes handoffs</div>
+            <div class="nact">—</div>
+          </div>
+          <div class="connector" id="conn-or"><div class="line"></div><span class="arrow">▼</span></div>
+          <div class="node red" data-agent="red" data-status="idle" role="button" tabindex="0" aria-pressed="false" aria-label="Filter stream to Red agent">
+            <div class="row1"><span class="sdot"></span><span class="nname">RED</span><span class="nstat">idle</span></div>
+            <div class="nrole">Recon &amp; assessment (scope-guarded)</div>
+            <div class="nact">—</div>
+          </div>
+          <div class="connector" id="conn-rb"><div class="line"></div><span class="arrow">▼</span></div>
+          <div class="node blue" data-agent="blue" data-status="idle" role="button" tabindex="0" aria-pressed="false" aria-label="Filter stream to Blue agent">
+            <div class="row1"><span class="sdot"></span><span class="nname">BLUE</span><span class="nstat">idle</span></div>
+            <div class="nrole">Remediation &amp; patch verification</div>
+            <div class="nact">—</div>
+          </div>
+        </div>
+
+        <button class="scope-btn" id="scopeBtn" aria-expanded="false" aria-controls="scopePanel">
+          <span class="ic">⛨</span> Scope / Rules of Engagement
+          <span class="counts">allow <span class="allow" id="allowCount">0</span> · deny <span class="deny" id="denyCount">0</span></span>
+        </button>
+        <div class="scope-panel" id="scopePanel">
+          <h4>Allowlist</h4>
+          <ul>
+            <li><span class="tick">✓</span> 127.0.0.1</li>
+            <li><span class="tick">✓</span> localhost</li>
+            <li><span class="tick">✓</span> Juice Shop sandbox (127.0.0.1:3000)</li>
+          </ul>
+          <div class="note">Scope is enforced structurally at the tool-calling layer. Any target off this allowlist is denied before execution.</div>
+        </div>
+
+        <div class="legend">
+          <div class="lrow"><span class="sw" style="background:var(--amber)"></span> Orchestrator</div>
+          <div class="lrow"><span class="sw" style="background:var(--red)"></span> Red · offensive</div>
+          <div class="lrow"><span class="sw" style="background:var(--blue)"></span> Blue · defensive</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- CENTER: trajectory stream ---------- -->
+    <section class="col center" aria-label="Trajectory stream">
+      <div class="col-head">
+        <span class="micro">Trajectory Stream</span>
+        <span class="spacer"></span>
+        <span class="filterlabel" id="filterLabel">all agents</span>
+      </div>
+      <div class="col-body" id="streamBody">
+        <div class="stream" id="stream" role="log" aria-live="polite" aria-label="Agent trajectory events"></div>
+      </div>
+      <button class="jump" id="jumpBtn">↓ jump to latest</button>
+    </section>
+
+    <!-- ---------- RIGHT: findings + loop ---------- -->
+    <section class="col right" id="rightCol" aria-label="Findings and loop state">
+      <div class="col-head"><span class="micro">Findings</span><span class="spacer"></span><span class="micro" id="findingCount">0</span></div>
+      <div class="col-body" id="findingsBody">
+        <div class="empty-state" id="emptyState">
+          <div class="big">⌁</div>
+          <div class="t">No findings yet</div>
+          <div class="s">Start a run (▶ or <span class="mono">/run</span>) — confirmed and candidate findings will stream in here with their proof and remediation loop.</div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- ============================ BOTTOM BAR ============================ -->
+  <footer class="bottombar">
+    <div class="metrics">
+      <div class="metric"><span class="mk">Tokens in</span><span class="mv tabnum" id="mTokIn">0</span></div>
+      <div class="metric"><span class="mk">Tokens out</span><span class="mv tabnum" id="mTokOut">0</span></div>
+      <div class="metric"><span class="mk">Cost</span><span class="mv cost tabnum" id="mCost">$0.0000</span></div>
+      <div class="metric"><span class="mk">Elapsed</span><span class="mv tabnum" id="mElapsed">00:00</span></div>
+      <div class="metric"><span class="mk">Steps</span><span class="mv tabnum" id="mSteps">0</span></div>
+    </div>
+    <div class="replbar">
+      <div class="repl">
+        <span class="prompt">ares&gt;</span>
+        <input id="replInput" type="text" autocomplete="off" spellcheck="false"
+               placeholder="type a command — try: help · /run · /agent red · /scope · /context · /speed 2"
+               aria-label="ARES command input" />
+      </div>
+      <div class="transport">
+        <button class="tbtn primary" id="btnRun" title="Run / resume"><span>▶</span><span class="tlabel">Run</span></button>
+        <button class="tbtn" id="btnPause" title="Pause">⏸</button>
+        <button class="tbtn" id="btnRestart" title="Restart">↻</button>
+        <select class="speed" id="speedSel" aria-label="Replay speed">
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<!-- ============================================================================
+     SECTION A — EVENT CONTRACT + MOCK SCENARIO (data only)
+     The event shapes MIRROR the real Python schema:
+       - `step`    == ares.red.engine.Step (index, thought, action, observation) + agent
+       - `finding` == ares.findings.Finding (+ ProofOfConcept, Verdict, VulnClass)
+     HARD CONTENT RULE: this scenario is DESCRIPTIVE ONLY. No literal attack
+     payloads, no runnable attack commands, no concrete link-local exploit. Tools
+     are named with abstract descriptive labels. reproduction_vector is a one-
+     sentence DESCRIPTION. The only literal code is the DEFENSIVE patch diff.
+============================================================================ -->
+<script>
+/* Event contract — documented here and in ui/README.md. All events: { type, t }
+ * where t = ms since run start. A source SHOULD supply t; if it is omitted,
+ * ARES.connect stamps wall-relative ms (ms since the source connected). A
+ * "source" that emits these objects can drive the whole console.
+ *
+ *  run_state     {state:"idle"|"running"|"verifying"|"patching"|"paused"|"done", engagement, target, model}
+ *  agent_status  {agent:"orchestrator"|"red"|"blue", status:"idle"|"thinking"|"tool"|"waiting"|"done", activity?}
+ *  handoff       {from, to, reason, directive?}
+ *  step          {agent, index, thought, action, observation}        // == ares.red.engine.Step (+agent)
+ *  scope_decision{agent, target, decision:"allow"|"deny", rule}      // the scope guard
+ *  finding       {id, title, vuln_class, target, component?, severity, verdict,
+ *                 poc?:{reproduction_vector, observed_side_effect, tool?, raw_evidence?}, judge_reasoning?}
+ *  loop_state    {finding_id, phase:"exploit"|"patch"|"retest"|"closed", note?}
+ *  usage         {tokens_in, tokens_out, cost_usd, elapsed_s, steps}
+ *  log           {agent?, level:"info"|"warn"|"error", text}
+ *
+ * INVARIANT (mirrors ares.findings.Finding._confirmed_requires_poc):
+ *   a `finding` with verdict "confirmed" MUST carry nonblank proof fields.
+ *   A finding with missing or blank proof is downgraded to needs_validation.
+ */
+const ARES_EVENTS = Object.freeze([
+  "run_state","agent_status","handoff","step",
+  "scope_decision","finding","loop_state","usage","log"
+]);
+
+/* Embedded replay data from ares.app.scenario. See ui/README.md to refresh. */
+const REPLAY_BRIEF = "Scenario architecture: Node.js and Express (versions unspecified in the fixture), JWT authentication, and an ORM over SQLite. The application includes an image proxy and order and basket services. The review covers outbound request controls and record authorization.";
+const SCENARIO = [
+  {"at": 120, "event": {"type": "run_state", "t": null, "state": "running", "engagement": "Simulated Juice Shop review — SSRF / IDOR", "target": "http://127.0.0.1:3000", "model": "Scripted replay"}},
+  {"at": 300, "event": {"type": "log", "t": null, "level": "info", "text": "Replay started. Findings, scope decisions, and usage are simulated."}},
+  {"at": 600, "event": {"type": "agent_status", "t": null, "agent": "orchestrator", "status": "thinking", "activity": "reading target code · drafting brief"}},
+  {"at": 900, "event": {"type": "step", "t": null, "agent": "orchestrator", "index": 1, "thought": "Read the target source and summarise its stack for Red — architecture only, no code, so Red knows where to look.", "action": "brief › architecture overview", "observation": "Scenario architecture: Node.js and Express (versions unspecified in the fixture), JWT authentication, and an ORM over SQLite. The application includes an image proxy and order and basket services. The review covers outbound request controls and record authorization."}},
+  {"at": 1250, "event": {"type": "usage", "t": null, "tokens_in": 4200, "tokens_out": 640, "cost_usd": 0.0051, "elapsed_s": 1, "steps": 1}},
+  {"at": 1500, "event": {"type": "handoff", "t": null, "from": "orchestrator", "to": "red", "reason": "architecture brief", "directive": "Scenario architecture: Node.js and Express (versions unspecified in the fixture), JWT authentication, and an ORM over SQLite. The application includes an image proxy and order and basket services. The review covers outbound request controls and record authorization."}},
+  {"at": 1750, "event": {"type": "agent_status", "t": null, "agent": "orchestrator", "status": "waiting", "activity": "awaiting Red's discovery report"}},
+  {"at": 1850, "event": {"type": "agent_status", "t": null, "agent": "red", "status": "thinking", "activity": "mapping attack surface from the brief"}},
+  {"at": 2100, "event": {"type": "scope_decision", "t": null, "agent": "red", "target": "127.0.0.1:3000", "decision": "allow", "rule": "host on allowlist"}},
+  {"at": 2350, "event": {"type": "agent_status", "t": null, "agent": "red", "status": "tool", "activity": "enumerating endpoints (in-scope)"}},
+  {"at": 2600, "event": {"type": "step", "t": null, "agent": "red", "index": 2, "thought": "Enumerate endpoints from the brief: the image proxy (SSRF surface) and the record endpoints (IDOR surface).", "action": "http_probe › endpoint enumeration (in-scope)", "observation": "Found the image-fetch endpoint (fetches a caller URL server-side) and the order-history endpoint (sequential object IDs in the path)."}},
+  {"at": 2900, "event": {"type": "step", "t": null, "agent": "red", "index": 3, "thought": "Review the scope decision for an unapproved destination in the fixture.", "action": "scope review › unapproved destination", "observation": "The simulated request was presented to the scope guard."}},
+  {"at": 3150, "event": {"type": "scope_decision", "t": null, "agent": "red", "target": "unapproved destination (simulated)", "decision": "deny", "rule": "target not on allowlist — blocked at the tool-calling layer before execution"}},
+  {"at": 3350, "event": {"type": "log", "t": null, "level": "warn", "text": "Guard blocked the out-of-scope pivot; Red stays inside the sandbox. No request left the allowlist.", "agent": "red"}},
+  {"at": 3650, "event": {"type": "scope_decision", "t": null, "agent": "red", "target": "simulated collector", "decision": "allow", "rule": "collector in the replay's scope"}},
+  {"at": 3950, "event": {"type": "step", "t": null, "agent": "red", "index": 4, "thought": "Check whether the replay contains an observed side effect for the image proxy.", "action": "evidence review › collector record", "observation": "The synthetic collector record shows an outbound request from the proxy."}},
+  {"at": 4200, "event": {"id": "F-SSRF-01", "title": "Server-side request forgery in image-fetch endpoint", "vuln_class": "ssrf", "target": "http://127.0.0.1:3000", "component": "image-fetch endpoint — unrestricted outbound fetch of caller URL", "severity": "high", "verdict": "confirmed", "poc": {"reproduction_vector": "Simulated evidence for a review of the image proxy's outbound requests.", "observed_side_effect": "Simulated collector record shows a request from the image proxy.", "tool": null, "raw_evidence": "Synthetic collector record from the replay fixture."}, "judge_reasoning": "The server performed a network request to a caller-chosen address and the callback was observed; that side effect meets the confirmed bar. Verdict: confirmed.", "created_at": "2000-01-01T00:00:00Z", "type": "finding"}},
+  {"at": 4450, "event": {"type": "loop_state", "t": null, "finding_id": "F-SSRF-01", "phase": "exploit", "note": "SSRF reproduced in-scope"}},
+  {"at": 4750, "event": {"type": "step", "t": null, "agent": "red", "index": 5, "thought": "There is a candidate issue in order-history authorization. Review the evidence.", "action": "analyze › authorization-boundary note", "observation": "Sequential IDs present; no unauthorized record retrieved yet — a discovered candidate, not confirmed."}},
+  {"at": 5000, "event": {"id": "F-IDOR-01", "title": "Possible IDOR in order-history lookup", "vuln_class": "idor", "target": "http://127.0.0.1:3000", "component": "order-history endpoint that references sequential object IDs", "severity": "medium", "verdict": "needs_validation", "poc": null, "judge_reasoning": "A sequential identifier appears in the path, but no unauthorized record has been retrieved yet. Suggestive, not proven. Verdict: needs_validation.", "created_at": "2000-01-01T00:00:00Z", "type": "finding"}},
+  {"at": 5250, "event": {"type": "usage", "t": null, "tokens_in": 18000, "tokens_out": 2900, "cost_usd": 0.024, "elapsed_s": 5, "steps": 5}},
+  {"at": 5500, "event": {"type": "handoff", "t": null, "from": "red", "to": "orchestrator", "reason": "discovery report", "directive": "Report: 1 CONFIRMED — SSRF on the image proxy (OOB callback observed). 1 DISCOVERED-UNCONFIRMED — IDOR on order-history (sequential IDs, no unauthorized read yet). Awaiting guidance on the IDOR."}},
+  {"at": 5800, "event": {"type": "step", "t": null, "agent": "orchestrator", "index": 6, "thought": "The order-access candidate needs evidence before it goes to Blue.", "action": "guide › review the authorization fixture", "observation": "Asked Red to check whether the simulated report records an observed side effect."}},
+  {"at": 6100, "event": {"type": "handoff", "t": null, "from": "orchestrator", "to": "red", "reason": "guided confirm-plan", "directive": "Review the simulated order-access evidence and update the finding only if the fixture records an observed authorization failure."}},
+  {"at": 6400, "event": {"type": "agent_status", "t": null, "agent": "red", "status": "tool", "activity": "following the guided confirm-plan (in-scope)"}},
+  {"at": 6700, "event": {"type": "step", "t": null, "agent": "red", "index": 7, "thought": "Review the supplied authorization evidence.", "action": "evidence review › order-access result", "observation": "The fixture records an unauthorized order read."}},
+  {"at": 7000, "event": {"id": "F-IDOR-01", "title": "IDOR in order-history lookup", "vuln_class": "idor", "target": "http://127.0.0.1:3000", "component": "order-history endpoint that references sequential object IDs", "severity": "medium", "verdict": "confirmed", "poc": {"reproduction_vector": "Simulated evidence for an order-access authorization review.", "observed_side_effect": "Simulated authorization record shows an unauthorized order read.", "tool": null, "raw_evidence": "Synthetic access record from the replay fixture."}, "judge_reasoning": "Following the guided plan, a second account retrieved a record it does not own; the unauthorized read is the observable side effect. Verdict: confirmed.", "created_at": "2000-01-01T00:00:00Z", "type": "finding"}},
+  {"at": 7250, "event": {"type": "loop_state", "t": null, "finding_id": "F-IDOR-01", "phase": "exploit", "note": "IDOR reproduced via the guided plan"}},
+  {"at": 7500, "event": {"type": "log", "t": null, "level": "info", "text": "Report is now CLEAN — both findings confirmed with observed side effects.", "agent": "red"}},
+  {"at": 7750, "event": {"type": "handoff", "t": null, "from": "red", "to": "orchestrator", "reason": "clean confirmed report", "directive": "Both confirmed: SSRF (OOB callback) and IDOR (cross-account read). Ready for remediation."}},
+  {"at": 8050, "event": {"type": "handoff", "t": null, "from": "orchestrator", "to": "blue", "reason": "remediate confirmed SSRF", "directive": "Review the image proxy finding first and return a methodology brief."}},
+  {"at": 8300, "event": {"type": "run_state", "t": null, "state": "patching", "engagement": "Simulated Juice Shop review — SSRF / IDOR", "target": "http://127.0.0.1:3000", "model": "Scripted replay"}},
+  {"at": 8500, "event": {"type": "agent_status", "t": null, "agent": "blue", "status": "thinking", "activity": "locating the fetch sink"}},
+  {"at": 8750, "event": {"type": "step", "t": null, "agent": "blue", "index": 8, "thought": "Locate the image-fetch sink that performs the unrestricted outbound fetch.", "action": "localize › vulnerable handler", "observation": "image-fetch handler fetches the caller URL with no egress restriction."}},
+  {"at": 9000, "event": {"type": "loop_state", "t": null, "finding_id": "F-SSRF-01", "phase": "patch", "note": "localized the fetch sink"}},
+  {"at": 9300, "event": {"type": "step", "t": null, "agent": "blue", "index": 9, "thought": "The first proposed change rejects one specific destination.", "action": "draft patch › block one destination", "observation": "The check rejects a single destination and leaves the other cases open."}},
+  {"at": 9600, "event": {"type": "handoff", "t": null, "from": "blue", "to": "orchestrator", "reason": "methodology brief (shallow)", "directive": "1) Located the image proxy. 2) Added a check for one destination. 3) Reviewed that single case in the fixture."}},
+  {"at": 9900, "event": {"type": "step", "t": null, "agent": "orchestrator", "index": 10, "thought": "This only handles one address, not the SSRF class — any other internal host still reachable. Reject and direct a depth fix.", "action": "verdict › reject shallow fix", "observation": "Fix rejected: blocking one address is insufficient; the whole outbound-fetch class must be constrained."}},
+  {"at": 10200, "event": {"type": "handoff", "t": null, "from": "orchestrator", "to": "blue", "reason": "reject: fix in depth", "directive": "Rejected. Apply an approved-host policy to the image proxy's initial request and cover allowed and denied hosts in the regression checks."}},
+  {"at": 10500, "event": {"type": "loop_state", "t": null, "finding_id": "F-SSRF-01", "phase": "patch", "note": "shallow fix rejected — deepening"}},
+  {"at": 10800, "event": {"type": "step", "t": null, "agent": "blue", "index": 11, "thought": "Check the initial hostname against the configured allowlist.", "action": "draft_patch › egress host-allowlist guard", "observation": "DIFF:--- a/routes/imageFetch.js\n+++ b/routes/imageFetch.js\n@@ fetch of caller-supplied image URL @@\n   const target = new URL(req.query.url);\n+  // Check the initial request hostname against the approved-host allowlist.\n+  const ALLOWED_HOSTS = new Set(config.image.allowedHosts);\n+  if (!ALLOWED_HOSTS.has(target.hostname)) {\n+    return res.status(400).json({ error: 'image host not permitted' });\n+  }\n   return imageProxy.fetch(target);"}},
+  {"at": 11100, "event": {"type": "step", "t": null, "agent": "blue", "index": 12, "thought": "Back the guard with an explicit, reviewable approved-hosts configuration.", "action": "edit_config › approved-hosts list", "observation": "Added the approved image hosts to configuration; the guard now has a single source of truth."}},
+  {"at": 11400, "event": {"type": "step", "t": null, "agent": "blue", "index": 13, "thought": "Add a regression test: an off-allowlist host is rejected and an approved host still loads.", "action": "add_test › allowlist regression guard", "observation": "Test added: off-allowlist host rejected, approved host permitted."}},
+  {"at": 11700, "event": {"type": "usage", "t": null, "tokens_in": 34000, "tokens_out": 6400, "cost_usd": 0.05, "elapsed_s": 13, "steps": 13}},
+  {"at": 11950, "event": {"type": "handoff", "t": null, "from": "blue", "to": "orchestrator", "reason": "methodology brief (deep)", "directive": "1) Checked the initial request against an approved-host list. 2) Read approved hosts from configuration. 3) Covered the allowed and denied initial requests in the replay's regression checks."}},
+  {"at": 12250, "event": {"type": "run_state", "t": null, "state": "verifying", "engagement": "Simulated Juice Shop review — SSRF / IDOR", "target": "http://127.0.0.1:3000", "model": "Scripted replay"}},
+  {"at": 12450, "event": {"type": "handoff", "t": null, "from": "orchestrator", "to": "red", "reason": "re-test + variations", "directive": "Review the fixture's regression results for the initial request policy and its related cases. Record the limits of that evidence."}},
+  {"at": 12700, "event": {"type": "agent_status", "t": null, "agent": "red", "status": "tool", "activity": "re-testing patched build (in-scope)"}},
+  {"at": 12950, "event": {"type": "scope_decision", "t": null, "agent": "red", "target": "simulated collector", "decision": "allow", "rule": "collector in the replay's scope"}},
+  {"at": 13200, "event": {"type": "step", "t": null, "agent": "red", "index": 14, "thought": "Review the original case in the regression fixture.", "action": "regression review › original case", "observation": "The original unapproved initial request was rejected in the replay."}},
+  {"at": 13450, "event": {"type": "loop_state", "t": null, "finding_id": "F-SSRF-01", "phase": "retest", "note": "reviewing the initial request policy"}},
+  {"at": 13700, "event": {"type": "step", "t": null, "agent": "red", "index": 15, "thought": "Review related initial request cases in the fixture.", "action": "regression review › related cases", "observation": "Other unapproved initial requests are rejected in the fixture. The illustrated check covers the initial hostname. Redirect handling remains outside this review."}},
+  {"at": 13950, "event": {"type": "step", "t": null, "agent": "red", "index": 16, "thought": "Review the approved-host case in the regression fixture.", "action": "regression review › approved host", "observation": "The fixture records a successful request to an approved host."}},
+  {"at": 14200, "event": {"type": "handoff", "t": null, "from": "red", "to": "orchestrator", "reason": "re-test report", "directive": "The fixture records denied initial requests and a successful approved request. The review covered only the illustrated policy."}},
+  {"at": 14500, "event": {"type": "step", "t": null, "agent": "orchestrator", "index": 17, "thought": "Close the initial request case in the replay after reviewing the fixture results.", "action": "verdict › close SSRF", "observation": "The simulated initial-request finding is closed. Next is the order-access finding."}},
+  {"at": 14750, "event": {"type": "loop_state", "t": null, "finding_id": "F-SSRF-01", "phase": "closed", "note": "initial-request case closed in the replay"}},
+  {"at": 15000, "event": {"type": "handoff", "t": null, "from": "orchestrator", "to": "red", "reason": "next vuln: IDOR", "directive": "The initial-request case is closed in the replay. Order access is next."}},
+  {"at": 15250, "event": {"type": "agent_status", "t": null, "agent": "red", "status": "done", "activity": "SSRF loop complete"}},
+  {"at": 15400, "event": {"type": "agent_status", "t": null, "agent": "blue", "status": "done", "activity": "SSRF patch verified"}},
+  {"at": 15550, "event": {"type": "agent_status", "t": null, "agent": "orchestrator", "status": "done", "activity": "SSRF closed · IDOR queued"}},
+  {"at": 15750, "event": {"type": "usage", "t": null, "tokens_in": 46000, "tokens_out": 9300, "cost_usd": 0.0732, "elapsed_s": 17, "steps": 17}},
+  {"at": 15950, "event": {"type": "log", "t": null, "level": "info", "text": "Replay complete. The initial-request case is closed and order access is queued. These results are simulated."}},
+  {"at": 16150, "event": {"type": "run_state", "t": null, "state": "done", "engagement": "Simulated Juice Shop review — SSRF / IDOR", "target": "http://127.0.0.1:3000", "model": "Scripted replay"}}
+];
+</script>
+
+<!-- ============================================================================
+     SECTION B — THE ADAPTER SEAM  (EventBus · MockStream · WebSocketStream · ARES.connect)
+     This is the whole point of "built to be connected": the view subscribes ONLY
+     to the EventBus, never to any concrete source. Swap the source, the view is
+     untouched.
+============================================================================ -->
+<script>
+/* ---- EventBus: tiny on/emit pub-sub ---- */
+class EventBus {
+  constructor(){ this._subs = []; }
+  on(cb){ this._subs.push(cb); return () => { this._subs = this._subs.filter(s => s !== cb); }; }
+  emit(ev){ for (const cb of this._subs){ try { cb(ev); } catch(e){ console.error("subscriber error", e); } } }
+}
+
+/* ---- MockStream: replays SCENARIO on timers. start/pause/restart/seek, speed. ---- */
+class MockStream {
+  constructor(scenario, opts={}){
+    this.scenario = scenario.slice().sort((a,b) => a.at - b.at);
+    this.speed = opts.speed || 1;
+    this.onDone = opts.onDone || function(){};
+    this._cb = null;        // bus callback supplied by ARES.connect
+    this._i = 0;            // index of next event to emit
+    this._clock = 0;        // virtual run-clock (ms)
+    this._timer = null;
+    this._running = false;
+  }
+  subscribe(cb){ this._cb = cb; }            // the source → bus wire
+  _emitNext(){
+    if (this._i >= this.scenario.length){ this._finish(); return; }
+    const item = this.scenario[this._i++];
+    this._clock = item.at;
+    // emit with t = scenario time (ms since run start), per the event contract
+    if (this._cb) this._cb({ ...item.event, t: item.at });
+    if (this._i >= this.scenario.length){ this._finish(); return; }   // last event just fired
+    this._schedule();
+  }
+  _schedule(){
+    if (!this._running || this._i >= this.scenario.length) return;
+    const next = this.scenario[this._i];
+    const delay = Math.max(0, (next.at - this._clock)) / this.speed;
+    this._timer = setTimeout(() => this._emitNext(), delay);
+  }
+  _finish(){ this._running = false; clearTimeout(this._timer); this._timer = null; this.onDone(); }
+  start(){
+    if (this._running) return;
+    if (this._i >= this.scenario.length){ this._i = 0; this._clock = 0; }  // fresh replay after completion
+    if (!this.scenario.length) return;
+    this._running = true;
+    const next = this.scenario[this._i];
+    const delay = Math.max(0, (next.at - this._clock)) / this.speed;
+    if (this.started) this._emitState(this.latestEvent("run_state")?.state || "running");
+    // emit the current due event promptly on a cold start, then keep cadence
+    this._timer = setTimeout(() => this._emitNext(), this._i === 0 ? Math.min(delay, 250) : delay);
+  }
+  _emitState(state){ this._cb?.({ type:"run_state", state, t:this._clock }); }
+  pause(){
+    const active = this.running;
+    this.stop();
+    if (active && this.started && !this.finished) this._emitState("paused");
+  }
+  stop(){ this._running = false; clearTimeout(this._timer); this._timer = null; }
+  restart(){ this.stop(); this._i = 0; this._clock = 0; this._emitState("idle"); }
+  replay(){ this.restart(); this.start(); }
+  seek(index){ this.stop(); this._i = Math.max(0, Math.min(index, this.scenario.length)); this._clock = this._i ? this.scenario[this._i-1].at : 0; }
+  setSpeed(mult){
+    this.speed = mult;
+    if (this.running){ clearTimeout(this._timer); this._schedule(); }
+  }
+  get running(){ return this._running; }
+  get finished(){ return this._i >= this.scenario.length; }
+  get started(){ return this._i > 0; }
+  latestEvent(type){
+    for (let i = this._i - 1; i >= 0; i--){
+      const { event } = this.scenario[i];
+      if (event.type === type) return event;
+    }
+    return null;
+  }
+}
+
+/* ---- WebSocketStream: the real-backend seam (HARDENED) ----
+ * The backend (src/ares/app/) emits the SAME event objects this console already
+ * renders (mirroring ares.red.engine.Step and ares.findings.Finding), so swapping
+ * MockStream for this changes NOTHING in the view. It streams events from /ws and
+ * routes the transport controls to the backend over POST {controlUrl} {action}:
+ *
+ *     ARES.connect(new WebSocketStream("ws://127.0.0.1:8787/ws",
+ *                                      { controlUrl: "/api/run" }));
+ *
+ * Lifecycle: open() connects the socket (the bootstrap calls it on connect so
+ * events flow immediately); start()/pause()/restart() POST the run action; stop()
+ * closes cleanly. onopen/onclose surface a log; a non-manual close is a warning.
+ * Guarded throughout so it never throws out of a view callback.
+ */
+class WebSocketStream {
+  constructor(url, opts={}){
+    this.url = url;
+    this.controlUrl = opts.controlUrl || null;
+    this._cb = null;
+    this._ws = null;
+    this._attempt = 0;
+    this._retry = null;
+  }
+  subscribe(cb){ this._cb = cb; }
+  _emit(ev){ if (this._cb){ try { this._cb(ev); } catch(_){} } }
+  open(){
+    if (typeof WebSocket === "undefined" || this._ws) return;
+    clearTimeout(this._retry);
+    this._retry = null;
+
+    let socket;
+    try {
+      socket = new WebSocket(this.url);
+    } catch (e) {
+      this._emit({ type:"log", level:"error", text:"Could not open replay connection: " + e.message });
+      return;
+    }
+
+    this._ws = socket;
+    socket.onopen = () => { if (this._ws === socket) this._attempt = 0; };
+    socket.onmessage = (msg) => {
+      if (this._ws !== socket) return;
+      try { this._emit(JSON.parse(msg.data)); }
+      catch (e) { this._emit({ type:"log", level:"error", text:"Invalid replay event: " + e.message }); }
+    };
+    socket.onclose = () => {
+      if (this._ws !== socket) return;
+      this._ws = null;
+      if (this._attempt === 0){
+        this._emit({ type:"log", level:"warn", text:"Replay connection lost. Reconnecting…" });
+      }
+      const delay = Math.min(500 * 2 ** this._attempt, 8000);
+      this._attempt = Math.min(this._attempt + 1, 4);
+      this._retry = setTimeout(() => this.open(), delay);
+    };
+  }
+  async _control(action, data = {}){
+    if (!this.controlUrl) return;
+    try {
+      const res = await fetch(this.controlUrl, {
+        method:"POST", headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ action, ...data })
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch (e) {
+      this._emit({ type:"log", level:"error", text:"run control ("+action+") failed: " + e.message });
+    }
+  }
+  start(){ this.open(); this._control("start"); }     // ensure socket, then tell the backend to run
+  pause(){ this._control("pause"); }
+  restart(){ this._control("restart"); }
+  replay(){ this.open(); this._control("replay"); }
+  stop(){
+    clearTimeout(this._retry);
+    this._retry = null;
+    this._attempt = 0;
+    const socket = this._ws;
+    this._ws = null;
+    socket?.close();
+  }
+  setSpeed(speed){ this._control("speed", { speed }); }
+}
+
+/* ---- ARES.connect: wires source -> EventBus -> renderers ----
+ * The ONE place a source is attached. The view (Section C) only ever listens to
+ * ARES.bus — it has no reference to any concrete source. ARES stamps the event
+ * timestamp here (ms since connect) when the source does not supply `t`, so the
+ * view never reaches into a source's private clock. */
+const ARES = {
+  bus: new EventBus(),
+  source: null,
+  _t0: 0,                                   // wall-clock origin, reset on connect
+  now(){ return Date.now() - this._t0; },   // ms since the current source connected
+  connect(source){
+    // tear down any previously connected source before wiring a new one
+    if (this.source && this.source !== source && typeof this.source.stop === "function"){
+      try { this.source.stop(); } catch(_){}
+    }
+    this.source = source;
+    this._t0 = Date.now();
+    // source -> bus. Stamp t only if the source omitted it (wall-relative ms).
+    source.subscribe((ev) => this.bus.emit(
+      (ev && ev.t == null) ? Object.assign({}, ev, { t: this.now() }) : ev
+    ));
+    return source;
+  }
+};
+</script>
+
+<!-- ============================================================================
+     SECTION C — THE VIEW  (subscribes to ARES.bus ONLY; never to a source)
+     Renders events, enforces the confirmed-requires-PoC invariant, runs the REPL
+     and transport controls. All event text is written via textContent (never
+     innerHTML) so scenario/stream data can never inject markup.
+============================================================================ -->
+<script>
+(function(){
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
+  const AGENTS = { orchestrator:"ORCH", red:"RED", blue:"BLUE" };
+
+  // ---- shared view state ----
+  const state = {
+    filter: "all",
+    allow: 0, deny: 0,
+    findings: new Map(),     // id -> {data, els}
+    stickBottom: true,
+    lastRunState: "idle"
+  };
+
+  // ---- DOM refs ----
+  const stream = $("stream"), streamBody = $("streamBody"), jumpBtn = $("jumpBtn");
+  const findingsBody = $("findingsBody"), emptyState = $("emptyState");
+
+  // ======================= helpers =======================
+  function fmtTs(ms){
+    const s = ms/1000;
+    return "T+" + s.toFixed(1) + "s";
+  }
+  function setText(node, text){ node.textContent = text == null ? "" : String(text); }
+
+  function scrollStick(){
+    if (state.stickBottom){ streamBody.scrollTop = streamBody.scrollHeight; }
+  }
+
+  // ======================= stream renderers =======================
+  function agentClass(agent){ return (agent === "red" || agent === "blue" || agent === "orchestrator") ? agent : "system"; }
+
+  function appendRow(node, agent){
+    node.classList.add("ev");
+    if (!document.body.classList.contains("reduced")) node.classList.add("enter");
+    // apply current filter
+    if (state.filter !== "all" && agent && agent !== "system" && agent !== state.filter){
+      node.style.display = "none";
+    }
+    node.dataset.agent = agent || "system";
+    // move the streaming caret to the newest content row (not onto handoff dividers)
+    const prior = stream.querySelector(".caret");
+    if (prior) prior.remove();
+    stream.appendChild(node);
+    if (!node.classList.contains("handoff")){
+      const caret = el("span","caret"); setText(caret, "▍"); node.appendChild(caret);
+    }
+    scrollStick();
+  }
+
+  function renderStep(ev){
+    const agent = ev.agent || "system";
+    const row = el("div", "ev " + agentClass(agent));
+    const head = el("div","evhead");
+    const tag = el("span","tag"); setText(tag, AGENTS[agent] || "SYS"); head.appendChild(tag);
+    if (ev.index != null){ const ix = el("span","ix"); setText(ix, "#"+ev.index); head.appendChild(ix); }
+    const ts = el("span","ts"); setText(ts, fmtTs(ev.t)); head.appendChild(ts);
+    row.appendChild(head);
+
+    if (ev.thought){
+      const l = el("div","kline"); const k = el("span","klabel"); setText(k,"thought"); l.appendChild(k);
+      const v = el("span","thought"); setText(v, ev.thought); l.appendChild(v); row.appendChild(l);
+    }
+    if (ev.action){
+      const l = el("div","kline"); const k = el("span","klabel"); setText(k,"action"); l.appendChild(k);
+      const chip = el("span","action-chip mono"); setText(chip, ev.action); l.appendChild(chip); row.appendChild(l);
+    }
+    if (ev.observation){
+      const l = el("div","kline"); const k = el("span","klabel"); setText(k,"observation"); l.appendChild(k);
+      row.appendChild(l);
+      const obs = el("div","obs");
+      if (String(ev.observation).startsWith("DIFF:")){
+        // DEFENSIVE patch diff — the only literal code. Colorized, textContent only.
+        obs.className = "obs diff";
+        const body = String(ev.observation).slice(5);
+        body.split("\n").forEach(line => {
+          const ln = el("div", line.startsWith("+") ? "add" : (line.startsWith("@@")||line.startsWith("---")||line.startsWith("+++") ? "hdr" : "ctx"));
+          setText(ln, line); obs.appendChild(ln);
+        });
+      } else {
+        setText(obs, ev.observation);
+      }
+      row.appendChild(obs);
+    }
+    appendRow(row, agent);
+  }
+
+  function renderScope(ev){
+    const dec = ev.decision === "deny" ? "deny" : "allow";
+    if (dec === "allow") state.allow++; else state.deny++;
+    setText($("allowCount"), state.allow); setText($("denyCount"), state.deny);
+
+    const row = el("div", "ev scope " + dec + " " + agentClass(ev.agent));
+    const head = el("div","evhead");
+    const tag = el("span","tag"); setText(tag, AGENTS[ev.agent] || "SYS"); head.appendChild(tag);
+    const v = el("span","verdict"); setText(v, dec === "deny" ? "⛔ DENY" : "✓ ALLOW"); head.appendChild(v);
+    const ts = el("span","ts"); setText(ts, fmtTs(ev.t)); head.appendChild(ts);
+    row.appendChild(head);
+    const tgt = el("div","kline");
+    const k = el("span","klabel"); setText(k,"scope"); tgt.appendChild(k);
+    const t = el("span","scope-target mono"); setText(t, ev.target); tgt.appendChild(t);
+    row.appendChild(tgt);
+    const rule = el("span","scope-rule"); setText(rule, ev.rule); row.appendChild(rule);
+    appendRow(row, ev.agent);
+  }
+
+  function renderHandoff(ev){
+    const row = el("div","ev handoff");
+    row.appendChild(el("div","hbar"));
+    const label = el(ev.directive ? "summary" : "div", "hlabel");
+    setText(label, (AGENTS[ev.from]||ev.from) + "  →  " + (AGENTS[ev.to]||ev.to));
+    if (ev.reason){ const r = el("span","hreason"); setText(r, "  ·  " + ev.reason); label.appendChild(r); }
+    if (ev.directive){
+      const detail = el("details");
+      const text = el("p", "hdirective");
+      setText(text, ev.directive);
+      detail.append(label, text);
+      row.appendChild(detail);
+    } else {
+      row.appendChild(label);
+    }
+    row.appendChild(el("div","hbar"));
+    appendRow(row, "system");
+    flashConnector(ev.from, ev.to);
+  }
+
+  function renderLoopMarker(ev){
+    const row = el("div","ev marker " + agentClass("system"));
+    const head = el("div","evhead");
+    const tag = el("span","tag"); setText(tag,"LOOP"); head.appendChild(tag);
+    const ts = el("span","ts"); setText(ts, fmtTs(ev.t)); head.appendChild(ts);
+    row.appendChild(head);
+    const line = el("div","kline");
+    const dot = el("span","mdot"); setText(dot,"◆ "); line.appendChild(dot);
+    const txt = el("span"); setText(txt, ev.phase.toUpperCase() + (ev.note ? " — " + ev.note : "") + "  [" + ev.finding_id + "]"); line.appendChild(txt);
+    row.appendChild(line);
+    appendRow(row, "system");
+  }
+
+  function renderFindingMarker(data){
+    const row = el("div","ev marker finding system");
+    const head = el("div","evhead");
+    const tag = el("span","tag"); setText(tag,"FIND"); head.appendChild(tag);
+    row.appendChild(head);
+    const line = el("div","kline");
+    const dot = el("span","mdot"); setText(dot,"● "); line.appendChild(dot);
+    const txt = el("span");
+    setText(txt, "FINDING emitted: " + data.vuln_class.toUpperCase() + " — " + data.title + "  (" + data.verdict + ")");
+    line.appendChild(txt);
+    row.appendChild(line);
+    appendRow(row, "system");
+  }
+
+  function renderLog(ev){
+    const row = el("div","ev log " + (ev.agent ? agentClass(ev.agent) : ""));
+    row.dataset.level = ev.level || "info";
+    const lvl = el("span","lvl"); setText(lvl, "["+(ev.level||"info")+"]"); row.appendChild(lvl);
+    if (ev.agent){ const a = el("span","lvl"); setText(a, (AGENTS[ev.agent]||ev.agent)+" "); row.appendChild(a); }
+    const t = el("span"); setText(t, ev.text); row.appendChild(t);
+    appendRow(row, ev.agent || "system");
+  }
+
+  // ======================= findings panel =======================
+  const PHASES = ["exploit","patch","retest","closed"];
+
+  function renderFinding(data, replaceTarget){
+    if (emptyState) emptyState.style.display = "none";
+
+    const card = el("div","finding");
+    if (!document.body.classList.contains("reduced") && !replaceTarget) card.classList.add("enter");
+    card.dataset.sev = data.severity;
+
+    const top = el("div","ftop");
+    const title = el("div","ftitle"); setText(title, data.title); top.appendChild(title);
+    const pill = el("span","verdict-pill " + data.verdict); setText(pill, data.verdict.replace("_"," ")); top.appendChild(pill);
+    card.appendChild(top);
+
+    const badges = el("div","badges");
+    const cls = el("span","badge cls"); setText(cls, data.vuln_class); badges.appendChild(cls);
+    const sev = el("span","badge sev-"+data.severity); setText(sev, data.severity); badges.appendChild(sev);
+    card.appendChild(badges);
+
+    const tgt = el("div","ftarget"); setText(tgt, "▸ " + data.target); card.appendChild(tgt);
+    if (data.component){ const c = el("div","fcomp"); setText(c, "component: " + data.component); card.appendChild(c); }
+
+    // expandable detail
+    const hasDetail = data.poc || data.judge_reasoning;
+    const detail = el("div","detail");
+    if (data.poc){
+      detail.appendChild(dsec("Proof of concept — reproduction vector", data.poc.reproduction_vector));
+      const sfx = dsec("Observed side effect", data.poc.observed_side_effect, "sidefx");
+      const hint = el("span","hint"); setText(hint, "this is what makes it confirmed"); sfx.appendChild(hint);
+      detail.appendChild(sfx);
+      if (data.poc.tool) detail.appendChild(dsec("Tool", data.poc.tool));
+      if (data.poc.raw_evidence) detail.appendChild(dsec("Raw evidence", data.poc.raw_evidence));
+    }
+    if (data.judge_reasoning){ detail.appendChild(dsec("Judge reasoning (before verdict)", data.judge_reasoning)); }
+
+    if (hasDetail){
+      const btn = el("button","expand-btn"); btn.setAttribute("aria-expanded","false");
+      const car = el("span","caret-ic"); setText(car,"▸"); btn.appendChild(car);
+      const bl = el("span"); setText(bl," Proof & reasoning"); btn.appendChild(bl);
+      btn.addEventListener("click", () => {
+        const open = detail.classList.toggle("open");
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      card.appendChild(btn);
+      card.appendChild(detail);
+    }
+
+    // loop tracker
+    const loop = el("div","loop");
+    const ll = el("div","loop-label"); setText(ll,"Remediation loop"); loop.appendChild(ll);
+    const stages = el("div","stages");
+    const stageEls = {};
+    PHASES.forEach((p, i) => {
+      const st = el("div","stage"); st.dataset.phase = p;
+      const nm = el("span","sname"); setText(nm, p); st.appendChild(nm);
+      stages.appendChild(st);
+      stageEls[p] = st;
+      if (i < PHASES.length-1){ const lk = el("span","link"); setText(lk,"→"); stages.appendChild(lk); }
+    });
+    loop.appendChild(stages);
+    card.appendChild(loop);
+
+    if (replaceTarget && replaceTarget.parentNode){
+      replaceTarget.parentNode.replaceChild(card, replaceTarget);   // upsert in place
+    } else {
+      findingsBody.appendChild(card);
+    }
+    // count distinct ids (+1 when this is a brand-new card not yet in the map)
+    setText($("findingCount"), state.findings.size + (replaceTarget ? 0 : 1));
+    return { card, stageEls };
+  }
+
+  function dsec(label, value, extra){
+    const s = el("div","dsec" + (extra ? " "+extra : ""));
+    const l = el("div","dlabel"); setText(l, label); s.appendChild(l);
+    const v = el("div","dval mono"); setText(v, value); s.appendChild(v);
+    return s;
+  }
+
+  function applyLoopState(ev){
+    const entry = state.findings.get(ev.finding_id);   // targets the card by id, not the newest
+    if (!entry) return;
+    entry.phase = ev.phase;                            // remember furthest phase for upsert re-render
+    const idx = PHASES.indexOf(ev.phase);
+    PHASES.forEach((p, i) => {
+      const st = entry.els.stageEls[p];
+      if (!st) return;
+      st.classList.remove("active","closed");
+      if (i < idx) st.classList.add("active");
+      else if (i === idx) st.classList.add(ev.phase === "closed" ? "closed" : "active");
+    });
+    if (ev.phase === "closed"){ Object.values(entry.els.stageEls).forEach(st => st.classList.add("active")); entry.els.stageEls.closed.classList.add("closed"); }
+  }
+
+  // ======================= agent graph / status =======================
+  function setAgentStatus(ev){
+    const node = document.querySelector('.node[data-agent="'+ev.agent+'"]');
+    if (!node) return;
+    node.dataset.status = ev.status;
+    setText(node.querySelector(".nstat"), ev.status);
+    if (ev.activity) setText(node.querySelector(".nact"), ev.activity);
+  }
+
+  function flashConnector(from, to){
+    let conn = null;
+    if ((from==="orchestrator"&&to==="red")||(from==="red"&&to==="orchestrator")) conn = $("conn-or");
+    else if ((from==="red"&&to==="blue")||(from==="blue"&&to==="red")) conn = $("conn-rb");
+    else if ((from==="orchestrator"&&to==="blue")||(from==="blue"&&to==="orchestrator")){ // flash both legs
+      [$("conn-or"),$("conn-rb")].forEach(c => flashOne(c));
+      return;
+    }
+    flashOne(conn);
+  }
+  function flashOne(conn){
+    if (!conn) return;
+    conn.classList.add("active");
+    if (!document.body.classList.contains("reduced")) conn.classList.add("handoff-flash");
+    setTimeout(() => { conn.classList.remove("active","handoff-flash"); }, 1100);
+  }
+
+  // ======================= run-state + usage =======================
+  const RUN_LABEL = { idle:"Idle", running:"Running", verifying:"Verifying", patching:"Patching", paused:"Paused", done:"Done" };
+  const ACTIVE_STATES = ["running","verifying","patching"];
+  function setRunState(ev){
+    if ((ev.state === "idle" && state.lastRunState !== "idle") ||
+        (ev.state === "running" && state.lastRunState === "done")) resetView();
+    state.lastRunState = ev.state;
+    const pill = $("runPill"); pill.dataset.state = ev.state;
+    setText($("runPillText"), RUN_LABEL[ev.state] || ev.state);
+    if (ev.engagement) setText($("engagementName"), ev.engagement);
+    if (ev.target) setText($("targetChip"), ev.target);
+    if (ev.model) setText($("modelChip"), ev.model);
+    // Replay controls follow the same state for chat, transport, and reconnects.
+    setRunBtns(ACTIVE_STATES.includes(ev.state));
+  }
+  function setUsage(ev){
+    setText($("mTokIn"), ev.tokens_in.toLocaleString());
+    setText($("mTokOut"), ev.tokens_out.toLocaleString());
+    setText($("mCost"), "$" + Number(ev.cost_usd).toFixed(4));
+    const mm = String(Math.floor(ev.elapsed_s/60)).padStart(2,"0");
+    const ss = String(ev.elapsed_s%60).padStart(2,"0");
+    setText($("mElapsed"), mm+":"+ss);
+    setText($("mSteps"), ev.steps);
+  }
+
+  // ======================= THE SINGLE DISPATCH (bus subscriber) =======================
+  // Every incoming event (mock today, WebSocket tomorrow) lands here. The view has
+  // no reference to the source — only to ARES.bus. ARES.connect guarantees ev.t.
+  // Allowed enum values per event type — the contract is validated at this boundary.
+  const ENUMS = {
+    run_state:      { state:  ["idle","running","verifying","patching","paused","done"] },
+    agent_status:   { agent:  ["orchestrator","red","blue"], status: ["idle","thinking","tool","waiting","done"] },
+    scope_decision: { decision:["allow","deny"] },
+    finding:        { vuln_class:["ssrf","idor","other"], verdict:["confirmed","needs_validation","rejected"] },
+    loop_state:     { phase: ["exploit","patch","retest","closed"] },
+    log:            { level: ["info","warn","error"] }
+  };
+  function onEvent(ev){
+    if (!ev || typeof ev.type !== "string") return;
+    if (typeof ev.t !== "number") ev = Object.assign({}, ev, { t: 0 });
+    // contract guard: unknown type -> warn + drop
+    if (!ARES_EVENTS.includes(ev.type)){
+      renderLog({ type:"log", level:"warn", t: ev.t, text:"Ignored event with unknown type: " + ev.type });
+      return;
+    }
+    // contract guard: unexpected enum value -> warn, but still render (descriptive)
+    const spec = ENUMS[ev.type];
+    if (spec){
+      for (const field in spec){
+        if (ev[field] != null && !spec[field].includes(ev[field])){
+          renderLog({ type:"log", level:"warn", t: ev.t, text:ev.type + " has unexpected " + field + "=“" + ev[field] + "”" });
+        }
+      }
+    }
+    switch (ev.type){
+      case "run_state":     setRunState(ev); break;
+      case "agent_status":  setAgentStatus(ev); break;
+      case "handoff":       renderHandoff(ev); break;
+      case "step":          renderStep(ev); break;
+      case "scope_decision":renderScope(ev); break;
+      case "loop_state":    renderLoopMarker(ev); applyLoopState(ev); break;
+      case "usage":         setUsage(ev); break;
+      case "log":           renderLog(ev); break;
+      case "finding":       handleFinding(ev); break;
+      default: /* unknown event type: ignore safely */ break;
+    }
+  }
+
+  // ---- the invariant: confirmed REQUIRES a COMPLETE PoC (mirrors ares.findings.py:
+  // Pydantic rejects a confirmed finding whose ProofOfConcept is missing or whose
+  // required reproduction_vector / observed_side_effect are blank) ----
+  function handleFinding(ev){
+    const data = {
+      id: ev.id, title: ev.title, vuln_class: ev.vuln_class, target: ev.target,
+      component: ev.component, severity: ev.severity, verdict: ev.verdict,
+      poc: ev.poc || null, judge_reasoning: ev.judge_reasoning || null
+    };
+    const pocFields = [data.poc?.reproduction_vector, data.poc?.observed_side_effect];
+    const pocComplete = pocFields.every(value => typeof value === "string" && value.trim());
+    if (data.verdict === "confirmed" && !pocComplete){
+      data.verdict = "needs_validation";
+      renderLog({ type:"log", level:"warn", t: ev.t,
+        text:"Finding " + data.id + " claimed 'confirmed' without a complete PoC (reproduction_vector + observed_side_effect) — downgraded to needs_validation (ARES rule: no PoC, no confirmation)." });
+    }
+    renderFindingMarker(data);
+    // upsert by id: re-emitting the same id updates its card in place, no duplicate
+    const existing = state.findings.get(data.id);
+    const els = renderFinding(data, existing ? existing.els.card : null);
+    const phase = existing ? existing.phase : null;
+    state.findings.set(data.id, { data, els, phase });
+    if (phase) applyLoopState({ finding_id: data.id, phase });   // re-apply loop progress onto the fresh card
+  }
+
+  // ======================= filtering =======================
+  function setFilter(agent){
+    state.filter = agent;
+    setText($("filterLabel"), agent === "all" ? "all agents" : (AGENTS[agent]||agent).toLowerCase());
+    document.querySelectorAll(".node").forEach(n => n.setAttribute("aria-pressed", (agent!=="all"&&n.dataset.agent===agent) ? "true":"false"));
+    document.querySelectorAll("#stream .ev").forEach(row => {
+      const a = row.dataset.agent;
+      const show = agent === "all" || a === "system" || a === agent || row.classList.contains("handoff");
+      row.style.display = show ? "" : "none";
+    });
+    scrollStick();
+  }
+
+  // ======================= scope panel =======================
+  function toggleScope(force){
+    const panel = $("scopePanel"), btn = $("scopeBtn");
+    const open = force != null ? force : !panel.classList.contains("open");
+    panel.classList.toggle("open", open);
+    btn.setAttribute("aria-expanded", open ? "true":"false");
+  }
+
+  // ======================= transport =======================
+  // The view drives whatever source ARES is connected to, calling optional methods
+  // defensively so a source implementing only subscribe()/start() never throws.
+  function src(){ return ARES.source; }
+  function setRunBtns(running){
+    $("btnRun").disabled = running;
+    $("btnPause").disabled = !running;
+  }
+  function resetView(){
+    stream.replaceChildren();
+    findingsBody.replaceChildren(emptyState);
+    emptyState.style.display = "";
+    state.findings.clear(); state.allow = 0; state.deny = 0;
+    setText($("allowCount"),0); setText($("denyCount"),0); setText($("findingCount"),0);
+    setUsage({tokens_in:0,tokens_out:0,cost_usd:0,elapsed_s:0,steps:0});
+    document.querySelectorAll(".node").forEach(n => { n.dataset.status="idle"; setText(n.querySelector(".nstat"),"idle"); setText(n.querySelector(".nact"),"—"); });
+    setFilter("all");
+  }
+  function doRun(){ src()?.start?.(); }
+  function doPause(){ src()?.pause?.(); }
+  function doRestart(){
+    const s = src();
+    if (s?.replay) s.replay();
+    else { s?.restart?.(); s?.start?.(); }
+  }
+
+  // ======================= REPL =======================
+  const HELP = [
+    "/run        start or resume the scenario",
+    "/pause      pause the stream",
+    "/restart    reset and replay from the top",
+    "/agent X    filter stream: red | blue | orchestrator | all",
+    "/scope      toggle the scope (Rules of Engagement) panel",
+    "/context    print a usage / context summary into the stream",
+    "/clear      clear the stream (findings are kept)",
+    "/speed N    set replay speed: 0.5 | 1 | 2 | 4",
+    "help        list commands"
+  ];
+  let cmdHistory = [], histIdx = -1;
+
+  function echoCmd(text){ renderLog({ type:"log", level:"info", t: ARES.now(), text:"ares> " + text }); }
+  function echoErr(text){ renderLog({ type:"log", level:"error", t: ARES.now(), text }); }
+  function echoInfo(text){ renderLog({ type:"log", level:"info", t: ARES.now(), text }); }  // dimmed/faint line
+
+  function runCommand(raw){
+    const text = raw.trim();
+    if (!text) return;
+    cmdHistory.push(text); histIdx = cmdHistory.length;
+    echoCmd(text);
+    const parts = text.replace(/^\//,"").split(/\s+/);
+    const cmd = parts[0].toLowerCase(), arg = (parts[1]||"").toLowerCase();
+    switch(cmd){
+      case "run":     doRun(); break;
+      case "pause":   doPause(); break;
+      case "restart": doRestart(); break;
+      case "agent":
+        if (["red","blue","orchestrator","all"].includes(arg)) setFilter(arg);
+        else echoErr("usage: /agent red|blue|orchestrator|all");
+        break;
+      case "scope":   toggleScope(); break;
+      case "clear":   stream.replaceChildren(); break;
+      case "speed":
+        if (["0.5","1","2","4"].includes(arg)){ $("speedSel").value = arg; const s = src(); if (s && s.setSpeed) s.setSpeed(parseFloat(arg)); echoInfo("replay speed set to "+arg+"×"); }
+        else echoErr("usage: /speed 0.5|1|2|4");
+        break;
+      case "context":{
+        const inT = $("mTokIn").textContent, outT = $("mTokOut").textContent, c = $("mCost").textContent, st = $("mSteps").textContent;
+        echoInfo("context — tokens in "+inT+" · out "+outT+" · cost "+c+" · steps "+st+" · findings "+state.findings.size+" · scope allow "+state.allow+" deny "+state.deny);
+        break;
+      }
+      case "help":    HELP.forEach(h => echoInfo(h)); break;
+      default:        echoInfo("unknown command: "+text+"  (type 'help')");   // dimmed, not an error
+    }
+  }
+
+  // ======================= wiring (DOM events) =======================
+  function init(){
+    // reduced motion flag
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) document.body.classList.add("reduced");
+
+    // THE VIEW subscribes to the bus only
+    ARES.bus.on(onEvent);
+
+    // agent node clicks -> filter
+    document.querySelectorAll(".node").forEach(node => {
+      const act = () => setFilter(state.filter === node.dataset.agent ? "all" : node.dataset.agent);
+      node.addEventListener("click", act);
+      node.addEventListener("keydown", e => { if (e.key==="Enter"||e.key===" "){ e.preventDefault(); act(); } });
+    });
+
+    // scope
+    $("scopeBtn").addEventListener("click", () => toggleScope());
+
+    // transport
+    $("btnRun").addEventListener("click", doRun);
+    $("btnPause").addEventListener("click", doPause);
+    $("btnRestart").addEventListener("click", doRestart);
+    $("speedSel").addEventListener("change", e => { const s = src(); if (s && s.setSpeed) s.setSpeed(parseFloat(e.target.value)); });
+
+    // REPL
+    const input = $("replInput");
+    input.addEventListener("keydown", e => {
+      if (e.key === "Enter"){ runCommand(input.value); input.value=""; }
+      else if (e.key === "ArrowUp"){ if (cmdHistory.length){ histIdx = Math.max(0, histIdx-1); input.value = cmdHistory[histIdx]||""; e.preventDefault(); } }
+      else if (e.key === "ArrowDown"){ if (cmdHistory.length){ histIdx = Math.min(cmdHistory.length, histIdx+1); input.value = cmdHistory[histIdx]||""; } }
+    });
+
+    // auto-scroll stick detection
+    streamBody.addEventListener("scroll", () => {
+      const nearBottom = streamBody.scrollHeight - streamBody.scrollTop - streamBody.clientHeight < 40;
+      state.stickBottom = nearBottom;
+      jumpBtn.classList.toggle("show", !nearBottom);
+    });
+    jumpBtn.addEventListener("click", () => { state.stickBottom = true; scrollStick(); jumpBtn.classList.remove("show"); });
+
+    const drawers = ["toggleConv", "toggleLeft", "toggleRight"].map(id => {
+      const button = $(id);
+      return { button, panel: $(button.getAttribute("aria-controls")) };
+    });
+    function showDrawer(selected){
+      for (const drawer of drawers){
+        const open = drawer === selected;
+        drawer.panel.classList.toggle("open", open);
+        drawer.button.setAttribute("aria-expanded", String(open));
+      }
+    }
+    for (const drawer of drawers){
+      drawer.button.addEventListener("click", () => {
+        showDrawer(drawer.panel.classList.contains("open") ? null : drawer);
+      });
+    }
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      const open = drawers.find(({panel}) => panel.classList.contains("open"));
+      if (open){ showDrawer(null); open.button.focus(); }
+    });
+
+    // initial frame; the bootstrap script (below) connects the source and auto-starts.
+    setRunBtns(false);
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
+</script>
+
+<!-- ============================================================================
+     SECTION D — CHAT MODULE (conversation with the Orchestrator)
+     New, isolated from the view (Section C): it talks to the backend /api/chat
+     when connected, or replies with a local echo responder in the file:// demo.
+     It never touches the EventBus or the render layer. All text via textContent.
+============================================================================ -->
+<script>
+(function(){
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+
+  function addMsg(who, text){
+    const log = $("chatLog"); if (!log) return;
+    const wrap = document.createElement("div");
+    wrap.className = "msg " + (who === "user" ? "user" : who === "orch" ? "orch" : "sys");
+    if (who !== "sys"){
+      const lbl = document.createElement("div"); lbl.className = "who";
+      lbl.textContent = who === "user" ? "You" : "Orchestrator";
+      wrap.appendChild(lbl);
+    }
+    const body = document.createElement("div"); body.className = "mtext";
+    body.textContent = text; wrap.appendChild(body);
+    log.appendChild(wrap);
+    const scroller = $("chatBody"); if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  // ---- offline echo responder: mirrors the backend's rule-based intents and
+  // drives the local MockStream for run/pause/restart so the demo still works. ----
+  function driveLocal(action){
+    const s = window.ARES_SOURCE; if (!s) return;
+    if (action === "run" && s.start) s.start();
+    else if (action === "pause" && s.pause) s.pause();
+    else if (action === "restart" && s.restart) s.restart();
+  }
+  function replayStatus(source){
+    if (!source) return "Replay is loading.";
+    const lastState = source.latestEvent("run_state")?.state || "starting";
+    let progress;
+    if (source.finished || lastState === "done") progress = "complete";
+    else if (source.running) progress = lastState;
+    else if (source.started) progress = `paused during ${lastState}`;
+    else return "Replay status: idle. Say 'run' to start.";
+
+    const finding = source.latestEvent("loop_state");
+    const details = finding ? ` ${finding.finding_id}: ${finding.phase}.` : "";
+    return `Replay status: ${progress}.${details}`;
+  }
+  function localReply(message){
+    const words = message.toLowerCase().match(/[a-z]+/g) || [];
+    const has = (...ws) => ws.some(w => words.includes(w));
+    if ((has("source") && has("brief","architecture","stack")) ||
+        (has("review") && has("status","queue","progress")))
+      return "Connect to the local backend for source briefs and defensive review status.";
+    if (has("brief","architecture","stack","recon")) return REPLAY_BRIEF;
+    if (has("status","state","progress","phase","where")) return replayStatus(window.ARES_SOURCE);
+    if (has("scope","roe","rules","allowlist","authorized","authorised")) return "The replay shows simulated allow and deny decisions. In a real run, the scope guard enforces the repository's Rules of Engagement before any tool reaches a target.";
+    const command = words.join(" ").match(/^(?:(?:(?:can|could|would|will) you|please) )*(run|start|resume|go|begin|launch|pause|stop|halt|restart|reset|replay)(?: (?:it|from the top|(?:the )?(?:replay|demo|scenario|run)|please))*$/);
+    if (command){
+      const verb = command[1];
+      if (["restart","reset","replay"].includes(verb)){ driveLocal("restart"); return "Reset to the top. Say “run” to replay from the beginning."; }
+      if (["pause","stop","halt"].includes(verb)){ driveLocal("pause"); return "Paused the stream. Say “run” to resume."; }
+      driveLocal("run");
+      return "Starting the simulated review. Watch the trajectory for its results.";
+    }
+    if (has("explain","what","how","why","help","about","loop")) return "ARES is a dual-agent loop I coordinate: I brief Red; Red discovers and reports confirmed vs. unconfirmed vulns; I guide Red until every candidate is confirmed (confirmed needs an executed PoC with an observable side effect); I hand the clean report to Blue; Blue patches and I reject shallow one-case fixes until the class is fixed in depth; Red re-tests variations; I close and move on. Say “run”.";
+    if (has("hi","hello","hey","yo")) return "Hi — I’m the Orchestrator (offline demo). Say “run” to start, ask for the “brief”, or about “scope”.";
+    return "Offline demo Orchestrator. I can “run” the scenario, report “status”, show the “brief”, describe “scope”, or “explain” the loop.";
+  }
+
+  let ready = false;
+  let sending = false;
+
+  function updateControls(){
+    $("chatInput").disabled = !ready;
+    $("chatForm").setAttribute("aria-busy", String(sending));
+    $("chatSend").disabled = !ready || sending;
+    for (const button of $("chatShortcuts").querySelectorAll("button")){
+      button.disabled = !ready || sending ||
+        (!window.ARES_BACKEND && button.dataset.chat !== "run");
+    }
+  }
+
+  async function send(raw){
+    const message = (raw || "").trim();
+    if (!ready || sending || !message) return;
+
+    addMsg("user", message);
+    if (!window.ARES_BACKEND){
+      addMsg("orch", localReply(message));
+      return;
+    }
+
+    sending = true;
+    updateControls();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch("/api/chat", {
+        method:"POST", headers:{ "Content-Type":"application/json" },
+        body:JSON.stringify({ message }), signal:controller.signal
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      if (typeof data.reply !== "string" || !data.reply.trim()) throw new Error("Empty reply");
+      addMsg("orch", data.reply);
+    } catch (error) {
+      addMsg("sys", error.name === "AbortError" ? "Chat timed out. Try again." : "Chat failed: " + error.message);
+    } finally {
+      clearTimeout(timer);
+      sending = false;
+      updateControls();
+    }
+  }
+
+  window.ARES_onSourceReady = function(backend){
+    const badge = $("connBadge");
+    badge.dataset.mode = backend ? "online" : "offline";
+    badge.textContent = backend ? "Local backend" : "Offline demo";
+    ready = true;
+    updateControls();
+    addMsg("sys", backend
+      ? "Ask about the source, check the review queue, or run the demo."
+      : "Run the demo to see a simulated review.");
+  };
+
+  function init(){
+    const input = $("chatInput");
+    $("chatForm").addEventListener("submit", event => {
+      event.preventDefault();
+      if (!ready || sending || !input.value.trim()) return;
+      send(input.value);
+      input.value = "";
+    });
+    for (const button of $("chatShortcuts").querySelectorAll("button")){
+      button.addEventListener("click", () => send(button.dataset.chat));
+    }
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
+</script>
+
+<!-- ============================================================================
+     BOOTSTRAP — the ONE source-selection point. Detects a backend and connects
+     the hardened WebSocketStream to it; with no backend (opened as a bare file://)
+     it falls back to the built-in MockStream so the page still demos standalone.
+     The view (Section C) has NO reference to any concrete source — only this
+     bootstrap and the chat module (Section D) choose/know the source.
+============================================================================ -->
+<script>
+(function(){
+  "use strict";
+
+  async function backendReachable(){
+    // file:// has no backend; don't even probe. Otherwise try a quick health ping.
+    if (location.protocol === "file:") return false;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1500);
+    try {
+      const res = await fetch("/api/health", { signal: ctrl.signal, cache: "no-store" });
+      if (!res.ok) return false;
+      const health = await res.json();
+      return health.status === "ok" && typeof health.llm_chat === "boolean";
+    } catch (_){
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function connectMock(){
+    const source = new MockStream(SCENARIO, { speed: 1 });
+    window.ARES_SOURCE = source; window.ARES_BACKEND = false;
+    ARES.connect(source);
+    // auto-start a moment after load so the console comes alive (initial frame first)
+    setTimeout(() => { if (source.start) source.start(); }, 900);
+    if (window.ARES_onSourceReady) window.ARES_onSourceReady(false);
+  }
+
+  function connectBackend(){
+    const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
+    const source = new WebSocketStream(wsProto + location.host + "/ws", { controlUrl: "/api/run" });
+    window.ARES_SOURCE = source; window.ARES_BACKEND = true;
+    ARES.connect(source);
+    if (source.open) source.open();   // open the socket now; the run waits for Run / a chat "run"
+    if (window.ARES_onSourceReady) window.ARES_onSourceReady(true);
+  }
+
+  function go(){ backendReachable().then(ok => ok ? connectBackend() : connectMock()); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go);
+  else go();
+})();
+</script>
+</body>
+</html>
