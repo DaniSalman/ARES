@@ -11,6 +11,7 @@ from typing import Any
 from ares.game.artex_adapter import FindingDetail, FindingSummary
 from ares.game.contracts import (
     ArtexReviewDecision,
+    BlueReviewDecision,
     ClaimStatus,
     EvidenceRef,
     Provenance,
@@ -19,6 +20,8 @@ from ares.game.contracts import (
 from ares.game.evidence import EvidenceStore
 from ares.game.journal import Journal
 from ares.game.planner import (
+    CandidateReviewInputs,
+    CandidateReviewProposal,
     FindingReviewInputs,
     FindingReviewProposal,
     LiteLLMReviewModel,
@@ -27,6 +30,8 @@ from ares.game.planner import (
     ReviewModelError,
     fingerprint,
 )
+
+_DIFF_REF = EvidenceRef(record_id="blue-diff-C1", kind="diff")
 
 _PROV = Provenance(recorded_by="artex", recorded_at=datetime(2026, 12, 4, tzinfo=UTC))
 _REPORT = EvidenceRef(record_id="artex-report-F1", kind="report")
@@ -258,3 +263,94 @@ def test_unresolvable_evidence_raises_before_calling_the_model(tmp_path: Path) -
     else:  # pragma: no cover
         raise AssertionError("expected ReviewModelError")
     assert called["n"] == 0  # evidence unavailable -> no model call, no invented acceptance
+
+
+# ---------------------------------------------------------------------------
+# Blue-candidate review (§9.6) — acceptance is for the challenge, not a fix
+# ---------------------------------------------------------------------------
+def _cand_inputs(*, diff_empty: bool = False, verdict: str = "fixed",
+                 budget_exhausted: bool = False, evidence: bool = True,
+                 allowance: int = 0) -> CandidateReviewInputs:
+    return CandidateReviewInputs(
+        finding_id="F1",
+        candidate_id="C1",
+        parent_commit="abcdef12",
+        finding_verdict=verdict,
+        diff_empty=diff_empty,
+        budget_exhausted=budget_exhausted,
+        evidence_refs=(_DIFF_REF,) if evidence else (),
+        clarification_allowance=allowance,
+    )
+
+
+def test_candidate_accept_is_for_challenge_not_verified() -> None:
+    review = _planner().review_candidate(_cand_inputs())
+    assert review.decision is BlueReviewDecision.ACCEPT_FOR_RED_CHALLENGE
+    assert review.accepted is True
+    assert review.subject == "blue_candidate"
+    assert ClaimStatus(review=review).verification_status is VerificationStatus.NOT_EVALUATED
+
+
+def test_candidate_empty_diff_asks_blue_with_allowance() -> None:
+    review = _planner().review_candidate(_cand_inputs(diff_empty=True, allowance=1))
+    assert review.decision is BlueReviewDecision.ASK_BLUE
+    assert review.questions
+
+
+def test_candidate_empty_diff_without_allowance_holds() -> None:
+    review = _planner().review_candidate(_cand_inputs(diff_empty=True, allowance=0))
+    assert review.decision is BlueReviewDecision.HOLD
+
+
+def test_candidate_unable_to_fix_requests_revision() -> None:
+    review = _planner().review_candidate(_cand_inputs(verdict="unable_to_fix"))
+    assert review.decision is BlueReviewDecision.REVISE_BLUE
+    assert review.accepted is False
+
+
+def test_candidate_budget_exhausted_holds() -> None:
+    review = _planner().review_candidate(_cand_inputs(budget_exhausted=True))
+    assert review.decision is BlueReviewDecision.HOLD
+
+
+class _CandCitesUnknown:
+    def review_finding(self, inputs: FindingReviewInputs) -> FindingReviewProposal:
+        raise AssertionError("unused")
+
+    def review_candidate(self, inputs: CandidateReviewInputs) -> CandidateReviewProposal:
+        return CandidateReviewProposal(
+            decision=BlueReviewDecision.ACCEPT_FOR_RED_CHALLENGE,
+            rationale="great patch",
+            confidence="high",
+            cited_evidence=("ghost",),
+        )
+
+
+def test_candidate_accept_citing_unknown_evidence_is_held() -> None:
+    review = Planner(_CandCitesUnknown()).review_candidate(_cand_inputs())
+    assert review.decision is BlueReviewDecision.HOLD
+    assert "not in review inputs" in review.rationale
+
+
+def test_litellm_candidate_review_sees_the_actual_diff(tmp_path: Path) -> None:
+    store = EvidenceStore(tmp_path / "ev")
+    diff_ref = store.put(
+        "diff --git a/app.py b/app.py\n+ownership", kind="diff", record_id="blue-diff-C1"
+    )
+    captured: dict[str, Any] = {}
+
+    def completion(**kwargs: Any) -> SimpleNamespace:
+        captured.update(kwargs)
+        return _resp(json.dumps({
+            "decision": "accept_for_red_challenge", "rationale": "addresses root cause",
+            "confidence": "medium", "references": ["blue-diff-C1"],
+        }))
+
+    model = LiteLLMReviewModel("m", store, completion=completion)
+    proposal = model.review_candidate(CandidateReviewInputs(
+        finding_id="F1", candidate_id="C1", parent_commit="abcdef12",
+        finding_verdict="fixed", evidence_refs=(diff_ref,),
+    ))
+    assert proposal.decision is BlueReviewDecision.ACCEPT_FOR_RED_CHALLENGE
+    # Actual diff content reaches the model, not just the record id.
+    assert "+ownership" in captured["messages"][1]["content"]

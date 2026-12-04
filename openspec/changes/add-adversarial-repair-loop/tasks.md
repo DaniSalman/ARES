@@ -75,8 +75,7 @@ Check a box only when its code + tests are green.
       metering. Invalid output / provider failure / unresolvable evidence →
       explicit `ReviewModelError` → planner HOLD; never an invented acceptance or
       a silent fake-model fallback. Backend is selectable; `OfflineReviewModel`
-      kept only for deterministic tests. 14 planner tests. Depends R01–R03.
-      (Blue-candidate review decisions land with R06/R07.)
+      kept only for deterministic tests. Depends R01–R03.
 
 ## R05 — targeted ARTEX clarification  ← DONE (local)
 - [x] `controller.py` (`ReviewController`): **the model proposes, the controller
@@ -92,11 +91,32 @@ Check a box only when its code + tests are green.
       and task lifecycle (no steering a paused/complete task). An ask that cannot
       continue settles as an explicit HOLD, never an accept. 7 tests. Depends R03–R04.
 
-## R06 — real Blue handoff and review
-- [ ] `blue_adapter.py`: lossless adapter over `BlueSystem.remediate` with
-      current-parent workspace; full qualified brief; review the actual diff/
-      result; clarification/revision seam with explicit candidate identity.
-      Depends R02, R04.
+## R06 — real Blue handoff and review  ← DONE (local)
+- [x] `blue_adapter.py`: a **lossless** adapter over `BlueSystem.remediate`
+      (`src/ares/eval/blue/protocol.py`) — the whole `RemediationResult` is kept
+      on a `BlueCandidate` (diff, final_report, finding_verdict, emitted_tests,
+      flagged_instructions, trace_path, usage, budget_exhausted, edit/key
+      refusals, retest errors, stopped_by/stop_reason/error_kind, diff_skipped,
+      harness_notes — harness notes kept distinct from Blue claims). The
+      controller hands in a **current-accepted-parent** workspace; the adapter
+      renders the **full qualified brief** (§9.4: policy, violation, required
+      behaviour, planner brief, immutable ARTEX report/PoC refs, and the explicit
+      *review_accepted; not verified* status). **Explicit candidate identity**
+      (id from parent+diff hash); diff/report stored immutably so review sees the
+      actual material. **Clarification/revision seam**: a bounded follow-up task
+      (no assumed resumable chat) — a clarification asks for explanation and any
+      returned patch is a NEW recorded candidate, never a silent replacement;
+      `revise` bumps the attempt. Budget reserve/settle with conservative
+      overshoot recording (§10.3). 7 tests.
+- [x] `planner.review_candidate` (§9.6): the planner reviews the ACTUAL diff/
+      result and emits a Blue-review `PlannerReview`
+      (`accept_for_red_challenge` / `ask_blue` / `revise_blue` / `hold`) — same
+      grounding + selective-clarification guards. `accept_for_red_challenge`
+      means "build and challenge", **never** `verified_fixed` (verification stays
+      `not_evaluated`). Added to the `ReviewModel` seam (offline + LiteLLM, the
+      latter resolving the diff to real content). Depends R02, R04.
+      (Controller build/deploy/challenge orchestration of accepted candidates is
+      R07.)
 
 ## R07 — candidate challenge and working continuation
 - [ ] Safe build/deploy; ARTEX challenge grounded in Blue report/diff; planner
