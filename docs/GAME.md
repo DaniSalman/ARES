@@ -1,0 +1,118 @@
+# Running the Red/Blue game
+
+> **Authorization and scope.** The game acts only on the targets allowed by
+> [RULES_OF_ENGAGEMENT.md](RULES_OF_ENGAGEMENT.md). The verifier checks the
+> target address against the allowlist before every action. Everything below
+> runs on 127.0.0.1.
+
+Why it is built this way: [ADR-0020](decisions/0020-game-orchestration-and-git-layer.md)
+(structure) and [ADR-0021](decisions/0021-game-loop-rules.md) (the rules of the
+loop). Latest result: [BENCH-007](benchmarks/BENCH-007-game-loop-on-owasp-labs.md).
+
+## The parts
+
+| Part | File | Job |
+|---|---|---|
+| Loop | `src/ares/game/orchestrator.py` | Decides whose turn it is and when the game ends. Plain code. |
+| Verifier | `src/ares/game/verifier.py` | Starts the app, runs the developers' tests and the exploits, gives every verdict. No model. |
+| Git layer | `src/ares/game/gitlayer.py` | Game branch, one commit per verified fix, regression tests at the end. |
+| Adapters | `src/ares/game/adapters.py` | The only two doors to the Red and Blue agents. |
+| Scripted agents | `src/ares/game/fakes.py` | Stand-ins for Red and Blue, used by tests and the demo. |
+
+This is not `src/ares/app/orchestrator.py`, which is the operator console.
+
+## 1. Run the tests
+
+```bash
+source .venv/bin/activate
+pytest tests/game -q
+```
+
+## 2. Play the demo games locally
+
+The lab apps need Node 22 or newer.
+
+```bash
+nvm use 22
+python -m ares.game.labs_demo
+```
+
+It plays one game on each of three OWASP labs and prints two tables: whether
+the verifier judged known-good and known-bad fixes correctly, and how each game
+ended. The agents are scripted, so this shows that the loop, the verifier and
+the git layer work. It says nothing about a real agent.
+
+## 3. Read the results
+
+Everything a game writes goes under `runs/game/<run-id>/`, which git ignores.
+
+- `game.json`: the whole game. `outcome` is one of `hardened`, `incomplete`,
+  `capped`, `baseline_failed`, `nothing_found`. `findings` lists each finding
+  with its status, number of attempts and the commit that fixed it. `turns` is
+  every step in order, with the verifier's verdict.
+- `exploits/`: the exploits, kept out of the game branch while the game runs.
+- `targets/<lab>/`: the target repository of a demo game. Look at what the game
+  committed with the `git -C ... log` command the demo prints.
+
+The game branch is named `ares/game/<run-id>`. It holds one commit per kept fix
+and a last commit that adds `tests/security/`. To replay the regression tests
+against a running application:
+
+```bash
+TARGET=http://127.0.0.1:4001 tests/security/run.sh
+```
+
+## 4. Run it in GitHub Actions
+
+A GitHub Actions *workflow* is a file under `.github/workflows/` that says:
+when this event happens, start a clean Linux machine and run these steps. The
+event that starts `ares-game.yml` is `workflow_dispatch`, which means "a person
+started it by hand". It never starts on a push or a pull request, because a game
+with real agents costs money and uses secrets.
+
+To start it: open the repository on GitHub, go to **Actions**, choose
+**ares-game**, press **Run workflow**. Or from a terminal:
+
+```bash
+gh workflow run ares-game.yml
+```
+
+GitHub only offers a hand-started workflow once its file is on the default
+branch (`main`). Until this change is merged, use `act` (next section).
+
+When the run finishes, its page has an **ares-game-logs** download holding the
+`game.json` and `summary.json` files.
+
+The workflow has read-only permission. It pushes nothing and opens no pull
+request.
+
+## 5. Try the workflow on your own machine with `act`
+
+Testing a workflow normally means: push, wait for GitHub, read the log, fix,
+push again. [`act`](https://github.com/nektos/act) removes the wait. It reads
+the same workflow file and runs its steps on your machine inside a Docker
+container that imitates GitHub's machine.
+
+```bash
+gh act -l                                   # list the workflows and jobs act can see
+gh act workflow_dispatch -W .github/workflows/ares-game.yml
+```
+
+The first run asks which container image to use and downloads it (choose
+"Medium"; it is large, so allow a few minutes). Docker must be running.
+
+What a pass in `act` does and does not tell you:
+
+- It does tell you the file is valid and the steps work in a clean machine.
+- It does not prove the run on GitHub will be identical. The container image is
+  not exactly GitHub's, secrets are not available unless you pass them, and
+  `upload-artifact` may be skipped or fail locally. Do one real run on GitHub
+  before relying on it.
+
+## 6. What is not built yet
+
+- Publishing a game as a draft pull request (it will reuse
+  `src/ares/app/pull_requests.py`).
+- Adapters for the real Red and Blue agents. Until then every game uses the
+  scripted agents.
+- A bypass move in Red, a planner that proposes actions, grouping of findings.

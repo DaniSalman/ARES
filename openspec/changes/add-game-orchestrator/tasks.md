@@ -56,8 +56,8 @@
       `RemediationResult` (needs the Blue branch); one real fix through the loop.
 
 ## 8. Workflow and runbook
-- [ ] 8.1 `.github/workflows/ares-game.yml`: `workflow_dispatch` only, minimal
+- [x] 8.1 `.github/workflows/ares-game.yml`: `workflow_dispatch` only, minimal
       permissions, steps call the same command as a local run.
-- [ ] 8.2 `docs/GAME.md`: how to run a game locally, how to run the workflow
+- [x] 8.2 `docs/GAME.md`: how to run a game locally, how to run the workflow
       locally with `act` and what `act` is, how to trigger it on GitHub, how to
       read `game.json`.
