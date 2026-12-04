@@ -24,26 +24,51 @@ Check a box only when its code + tests are green.
       `deployments.py` (deployment identity bound to source commit + tree hash).
       Depends on R01. 37 tests (`tests/game/`), ruff + mypy clean.
 
-## R03 — ARTEX adapter and report importer  ← DONE (local)
-- [x] `artex_adapter.py`: connect the real pinned upstream ARTEX
-      (`BaaRai/ARTEX @ e38f58d4…`, ADR 0022), preserving its native planner/
-      workers/graph/memory/reports/chat — talk to it as a separate service over
-      its HTTP API, never embedding or vendoring it. Launch/poll/close
-      version-bound tasks; preserve reports/PoCs/available evidence + native
-      status with cursors & hashes; record the instance's effective runtime
-      config (prompts, tools, `traffic_capture`/`agent_traffic_binding`, scope,
-      and **which worker-prompt variant is active** — stock vs Tier-1
-      page-source-inspection, ADR 0022; the default is selected later after the
-      blind comparison, so the adapter records the variant, never hard-wires it).
-      No universal verifier. Depends on R02. Built over an `ArtexTransport`
-      Protocol seam (ARTEX stays a separate service) + `evidence.py` immutable
-      content-addressed store; native labels imported as axis-1 `NativeClaim`
-      only; scope-fenced + journaled. 20 tests. ruff + mypy clean.
+## R03 — ARTEX adapter and report importer  ← IN PROGRESS (not a verified live link)
+- [x] `artex_adapter.py`: adapter logic — translate authorized actions into ARTEX
+      API ops and import results — over an `ArtexTransport` Protocol seam (ARTEX
+      stays a separate service; never embedded or vendored). Launch/poll/close
+      version-bound tasks; import reports/PoCs/available evidence + native status
+      with cursors & hashes; `observe_runtime_config()` records prompts/tools/
+      `traffic_capture`/`agent_traffic_binding`/scope and **which worker-prompt
+      variant is active** (stock vs Tier-1 page-source, ADR 0022 — default
+      selected later, never hard-wired). No universal verifier; native labels →
+      axis-1 `NativeClaim` only; scope-fenced + journaled. Depends on R02.
+- [x] `artex_http.py`: the **concrete pinned-API transport** (httpx) mapping each
+      method to the §8.1 verified routes. **Unverified against a live ARTEX** — no
+      server reachable from this environment — so it is exercised only by the
+      fake-transport tests, not an end-to-end live connection. Effective
+      runtime-config is operator-supplied at construction (no single documented
+      config endpoint; some config is DB-level per the ARTEX host).
+- [x] `import_activity` persists the imported entries to the immutable evidence
+      store **before** the advanced-cursor journal event is written, so a crash
+      mid-import re-reads from the old cursor rather than skipping (§8.1).
+- [ ] **Closure (partial):** `stop_retest_conversation` added (a task pause does
+      NOT stop an independent retest conversation, §8.1). Still explicit: full
+      phase-closure sequencing (charge/close resulting work before replacement)
+      lives with the controller (R07).
+- [ ] **Restart reconciliation (explicit, deferred to controller):** the generic
+      journal replay exists (R02 `unsettled_intents`), but matching an unsettled
+      ARTEX create/steer/retest intent to the live task/conversation state — and
+      deciding resume vs. abandon — is controller work (R07), not done here.
+- [ ] Live end-to-end connection against the dedicated authorized ARTEX instance
+      (auth, real capture/binding on) — needs the running service; out of this
+      environment. 25 tests (fake transport). ruff + mypy clean.
 
-## R04 — real planner report review
-- [ ] `planner.py`: planner reads original material, emits `accept_for_blue` /
-      `ask_artex` / `hold` / `decline_for_repair` with evidence refs,
-      assumptions, concrete questions. No category-only substitute. Depends R01–R03.
+## R04 — real planner report review  ← DONE (local)
+- [x] `planner.py`: the planner reads the original imported report + evidence
+      (`FindingDetail`, not a category/signal pair) and emits one grounded
+      `PlannerReview`: `accept_for_blue` / `ask_artex` / `hold` /
+      `decline_for_repair`, with cited evidence refs, assumptions and concrete
+      questions. **Review acceptance ≠ confirmation** — the module emits only the
+      axis-2 review; it never builds `ExecutionEvidence`/`Confirmation`, so an
+      accepted finding's verification stays `not_evaluated`. Two honesty guards:
+      grounding (a decision may only cite supplied evidence; ungrounded accept →
+      held) and selective clarification (`ask_artex` bounded by a per-finding
+      allowance + question fingerprints, so the same question is not re-asked).
+      Judgement via an injected `ReviewModel` seam (LLM in prod) with a
+      deterministic `OfflineReviewModel`. 8 tests. Depends R01–R03.
+      (Blue-candidate review decisions land with R06/R07.)
 
 ## R05 — targeted ARTEX clarification
 - [ ] Task-main-agent follow-up through the controller; observe the answer and

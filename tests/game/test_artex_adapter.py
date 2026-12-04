@@ -51,6 +51,7 @@ class FakeTransport:
         self.retest = PostAck(status=202, body={"retest_id": "RT1"})
         self.retests: dict[str, object] = {"retests": []}
         self.created: list[Mapping[str, object]] = []
+        self.stopped: list[str] = []
 
     def get_config(self) -> Mapping[str, object]:
         return self.config
@@ -92,6 +93,10 @@ class FakeTransport:
 
     def list_retests(self, finding_id: str) -> Mapping[str, object]:
         return self.retests
+
+    def stop_conversation(self, conversation_id: str) -> Mapping[str, object]:
+        self.stopped.append(conversation_id)
+        return {}
 
 
 def _guard() -> ScopeGuard:
@@ -206,6 +211,30 @@ def test_import_activity_drops_replays_and_advances_cursor(tmp_path: Path) -> No
     page = _adapter(tmp_path, t).import_activity(_mkref(tmp_path, t), since=2)
     assert [e.seq for e in page.entries] == [3, 5]
     assert page.next_cursor == 5
+    # Entries are persisted to the immutable store BEFORE the cursor advances.
+    assert page.persisted is not None
+    assert EvidenceStore(tmp_path / "ev").get(page.persisted)  # the blob is retrievable
+
+
+def test_empty_activity_persists_nothing_and_holds_the_cursor(tmp_path: Path) -> None:
+    t = FakeTransport()
+    t.activity = {"entries": [], "next_cursor": 0}
+    page = _adapter(tmp_path, t).import_activity(_mkref(tmp_path, t), since=7)
+    assert page.entries == ()
+    assert page.persisted is None
+    assert page.next_cursor == 7  # unchanged
+
+
+def test_stop_retest_conversation_is_journaled(tmp_path: Path) -> None:
+    t = FakeTransport()
+    j = Journal(tmp_path / "game.jsonl", "run1")
+    adapter = ArtexAdapter(
+        t, _guard(), j, EvidenceStore(tmp_path / "ev"),
+        base_url=_BASE, artex_revision="e38f58d4",
+    )
+    adapter.stop_retest_conversation("C1")
+    assert t.stopped == ["C1"]
+    assert j.unsettled_intents() == ()  # intent was settled
 
 
 def test_import_findings_paginates(tmp_path: Path) -> None:

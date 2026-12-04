@@ -29,6 +29,7 @@ before a socket opens.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
@@ -100,6 +101,7 @@ class ArtexTransport(Protocol):
     def get_chat_status(self, task_id: str) -> Mapping[str, object]: ...
     def create_retest(self, finding_id: str, notes: str) -> PostAck: ...
     def list_retests(self, finding_id: str) -> Mapping[str, object]: ...
+    def stop_conversation(self, conversation_id: str) -> Mapping[str, object]: ...
 
 
 # --------------------------------------------------------------------------- #
@@ -183,10 +185,15 @@ class ActivityEntry(_Record):
 
 
 class ActivityPage(_Record):
-    """One durable import of activity, with the cursor to resume from (§8.1)."""
+    """One durable import of activity, with the cursor to resume from (§8.1).
+
+    ``persisted`` is the immutable evidence blob the entries were written to
+    *before* the advanced cursor was recorded; None only when the page was empty.
+    """
 
     entries: tuple[ActivityEntry, ...]
     next_cursor: int = Field(ge=0)
+    persisted: EvidenceRef | None = None
 
 
 class FindingSummary(_Record):
@@ -426,11 +433,24 @@ class ArtexAdapter:
         next_cursor = max((e.seq for e in entries), default=since)
         if raw.get("next_cursor") is not None:
             next_cursor = max(next_cursor, _as_int(raw.get("next_cursor"), since))
+        page_entries = tuple(entries)
+        # Persist the entries durably FIRST; only then record the advanced cursor.
+        # A crash before the blob is written leaves the cursor untouched, so the
+        # next run re-reads from `since` rather than skipping imported work (§8.1).
+        persisted: EvidenceRef | None = None
+        if page_entries:
+            blob = json.dumps(
+                [e.model_dump(mode="json") for e in page_entries], sort_keys=True
+            )
+            persisted = self._evidence.put(
+                blob, kind="trace", record_id=f"artex-activity-{ref.task_id}-{next_cursor}"
+            )
         self._journal.record_event(
-            "artex_activity_imported",
-            payload={"task_id": ref.task_id, "count": len(entries), "cursor": next_cursor},
+            "artex_activity_cursor",
+            payload={"task_id": ref.task_id, "count": len(page_entries), "cursor": next_cursor},
+            refs=(persisted,) if persisted is not None else (),
         )
-        return ActivityPage(entries=tuple(entries), next_cursor=next_cursor)
+        return ActivityPage(entries=page_entries, next_cursor=next_cursor, persisted=persisted)
 
     def import_findings(self, ref: ArtexTaskRef, *, limit: int = 200) -> tuple[FindingSummary, ...]:
         """Import every task-owned finding, paginating until a short page (§8.2)."""
@@ -559,6 +579,18 @@ class ArtexAdapter:
             payload={"http_status": ack.status, "reused": reused},
         )
         return obs
+
+    def stop_retest_conversation(self, conversation_id: str) -> None:
+        """Explicitly stop an independent retest conversation (§8.1 closure).
+
+        A task pause is **not** assumed to stop a separate retest conversation, so
+        closure must stop each live conversation by id. Journaled intent→result.
+        """
+        intent = self._journal.record_intent(
+            "artex_stop_conversation", payload={"conversation_id": conversation_id}
+        )
+        self._t.stop_conversation(conversation_id)
+        self._journal.record_result(intent.entry_id, "ok")
 
     def import_retests(self, finding_id: str) -> tuple[RetestObservation, ...]:
         """Import native retest records for a finding (§8.5). Native verdict preserved."""
