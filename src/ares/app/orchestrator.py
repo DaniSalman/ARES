@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, cast
 from ares.app.architecture import ArchitectureBrief, inspect_architecture
 from ares.app.engines import OfflineBlueEngine, OfflineRedEngine
 from ares.app.events import Event, EventBroadcaster, RunStateValue, run_state
-from ares.app.review import DefensiveReview
+from ares.app.review import DefensiveReview, ReviewPhase
 from ares.app.scenario import ARCHITECTURE_BRIEF, ScenarioRunner
 
 if TYPE_CHECKING:
@@ -54,6 +54,21 @@ _CONTROL = re.compile(
     r"(?P<verb>run|start|resume|go|begin|launch|pause|stop|halt|restart|reset|replay)"
     r"(?: (?:it|from the top|(?:the )?(?:replay|demo|scenario|run)|please))*"
 )
+
+
+_REVIEW_GUIDANCE = re.compile(
+    r"review guidance(?:\s+(?P<finding_id>[A-Za-z0-9][A-Za-z0-9._-]{0,127}))?",
+    re.IGNORECASE,
+)
+_MAX_GUIDANCE_CANDIDATES = 10
+_GUIDANCE_CHOICE = re.compile(r"([1-9][0-9]?):(source|records)")
+_SOURCE_CHECKS = {
+    "sql_injection": "Review query construction for parameter binding and fixed query structure.",
+    "ssrf": "Review the application's controls for approved outbound destinations and redirects.",
+    "idor": "Review where the application checks whether the caller may access the record.",
+    "other": "Review the source and configuration for the control relevant to the report.",
+}
+_RECORD_CHECK = "Review existing test records and logs for evidence of the reported effect."
 
 
 class Orchestrator:
@@ -131,6 +146,9 @@ class Orchestrator:
         if not text:
             return "Say something and I'll help — try 'run', 'status', 'scope', or 'explain'."
 
+        if guidance := _REVIEW_GUIDANCE.fullmatch(text):
+            return await self.review_guidance(guidance["finding_id"])
+
         intent = self._classify(text)
         if intent == "source_brief":
             brief = await asyncio.to_thread(self.source_brief)
@@ -149,6 +167,55 @@ class Orchestrator:
             if reply:
                 return reply
         return self._rule_based_reply(intent, text)
+
+    async def review_guidance(self, finding_id: str | None = None) -> str:
+        """Prioritize prewritten defensive review checks without changing the review."""
+        reviews = self.review.snapshot().reviews
+        pending = [
+            r.finding for r in reviews
+            if r.phase is ReviewPhase.NEEDS_EVIDENCE
+            and (finding_id is None or r.finding.id == finding_id)
+        ]
+        if not pending:
+            if finding_id is None:
+                return "No findings are awaiting evidence."
+            if any(r.finding.id == finding_id for r in reviews):
+                return f"Review {finding_id} is no longer awaiting evidence."
+            return f"No review exists for finding {finding_id}."
+
+        finding = pending[0]
+        first = "records" if finding.signal in {"application_error", "existing_test"} else "source"
+        if self._llm_enabled():
+            candidates = pending[:_MAX_GUIDANCE_CANDIDATES]
+            summary = "\n".join(
+                f"{index}. Category: {candidate.category}. Signal type: {candidate.signal}."
+                for index, candidate in enumerate(candidates, start=1)
+            )
+            reply = await self._llm_reply(
+                "Pick one pending report for a human reviewer and choose the first review check. "
+                "source means review the application control. records means review existing "
+                "logs and test records. Reply with the report number, a colon, and the check "
+                f"name, for example 1:records.\n{summary}"
+            )
+            choice = _GUIDANCE_CHOICE.fullmatch((reply or "").strip().lower())
+            if choice and (index := int(choice[1])) <= len(candidates):
+                finding = candidates[index - 1]
+                first = choice[2]
+            if not any(
+                r.finding.id == finding.id and r.phase is ReviewPhase.NEEDS_EVIDENCE
+                for r in self.review.snapshot().reviews
+            ):
+                return f"Review {finding.id} is no longer awaiting evidence."
+
+        checks = {"source": _SOURCE_CHECKS[finding.category], "records": _RECORD_CHECK}
+        second = "records" if first == "source" else "source"
+        return (
+            f"Follow-up for {finding.id} ({finding.component})\n"
+            f"1. {checks[first]}\n"
+            f"2. {checks[second]}\n"
+            "Attach a trusted record of the observed effect. Keep the finding pending if "
+            "the available evidence is inconclusive."
+        )
 
     # --------------------------- intent logic ----------------------------- #
     @staticmethod
@@ -196,7 +263,10 @@ class Orchestrator:
                 return "Defensive review complete. Select the tested commits for the pull request."
             next_review = next(r for r in queue.reviews if r.finding.id == queue.next_review_id)
             phase = next_review.phase.value.replace("_", " ")
-            return f"Review {next_review.finding.id} is {phase}. {next_review.reason}"
+            status = f"Review {next_review.finding.id} is {phase}. {next_review.reason}"
+            if next_review.phase is ReviewPhase.NEEDS_EVIDENCE:
+                status += f" Ask for 'review guidance {next_review.finding.id}'."
+            return status
         if intent == "brief":
             return (
                 "Step 1 of the loop — the architecture brief I hand Red (stack only, no "

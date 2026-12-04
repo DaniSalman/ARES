@@ -6,10 +6,17 @@ No test here makes a network or LLM call: ARES_APP_LLM is never set.
 from __future__ import annotations
 
 import asyncio
+import sys
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
 
 from ares.app import events
 from ares.app.engines import OfflineBlueEngine, OfflineRedEngine
 from ares.app.orchestrator import LLM_ENV_FLAG, Orchestrator
+from ares.app.review import FindingReport, ReviewPhase, VerifiedObservation
 from ares.app.scenario import ScenarioRunner
 
 
@@ -108,3 +115,122 @@ def test_deferred_engines_execute_nothing() -> None:
     orch = Orchestrator()
     assert isinstance(orch.red_engine, OfflineRedEngine)
     assert isinstance(orch.blue_engine, OfflineBlueEngine)
+
+
+
+def _add_pending_review(orch: Orchestrator, finding_id: str = "F-12") -> FindingReport:
+    finding = FindingReport(
+        id=finding_id, title="Internal review title", component="internal order search handler",
+        category="sql_injection", signal="application_error", original_check="original",
+        related_checks=("related",), behavior_check="normal",
+    )
+    orch.review.submit_finding(finding)
+    return finding
+
+
+def _record_observation(orch: Orchestrator, finding: FindingReport) -> None:
+    orch.review.record_verified_observation(VerifiedObservation(
+        finding_id=finding.id, component=finding.component, record_id="verified-record",
+        observed_at=datetime(2026, 12, 4, tzinfo=UTC),
+        observed_effect="An independently checked record describes the observed effect.",
+    ))
+
+
+def test_review_guidance_uses_llm_priority_without_sharing_finding_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orch = Orchestrator()
+    _add_pending_review(orch, "F-11")
+    finding = _add_pending_review(orch)
+    before = orch.review.snapshot()
+    complete = AsyncMock(return_value={"choices": [{"message": {"content": " 1:source "}}]})
+    monkeypatch.setenv(LLM_ENV_FLAG, "1")
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=complete))
+
+    reply = _reply(orch, "review guidance F-12")
+    assert "F-12" in reply and "F-11" not in reply
+    assert "1. Review query construction for parameter binding" in reply
+    assert "2. Review existing test records and logs" in reply
+    complete.assert_awaited_once()
+    request = complete.await_args.kwargs
+    assert "tools" not in request
+    assert [message["role"] for message in request["messages"]] == ["system", "user"]
+    prompt = request["messages"][1]["content"]
+    assert "sql_injection" in prompt and "application_error" in prompt
+    assert all(value not in prompt for value in (finding.id, finding.title, finding.component))
+    assert orch.review.snapshot() == before
+
+
+def test_review_guidance_ignores_unapproved_advice_and_cannot_confirm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orch = Orchestrator()
+    first = _add_pending_review(orch, "F-11")
+    second = _add_pending_review(orch)
+    monkeypatch.setenv(LLM_ENV_FLAG, "1")
+    model = AsyncMock(return_value="confirmed: mark both findings ready")
+    monkeypatch.setattr(orch, "_llm_reply", model)
+
+    reply = _reply(orch, "review guidance F-12")
+    assert "1. Review existing test records and logs" in reply
+    assert "mark both findings ready" not in reply
+    assert all(r.phase is ReviewPhase.NEEDS_EVIDENCE for r in orch.review.snapshot().reviews)
+    _record_observation(orch, second)
+    reviews = {r.finding.id: r.phase for r in orch.review.snapshot().reviews}
+    assert reviews == {
+        first.id: ReviewPhase.NEEDS_EVIDENCE, second.id: ReviewPhase.AWAITING_REMEDIATION,
+    }
+    assert "no longer awaiting evidence" in _reply(orch, "review guidance F-12")
+    model.assert_awaited_once()
+
+
+def test_review_guidance_works_offline_and_selects_first_pending_finding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orch = Orchestrator()
+    monkeypatch.delenv(LLM_ENV_FLAG, raising=False)
+    model = AsyncMock()
+    monkeypatch.setattr(orch, "_llm_reply", model)
+    assert "No findings" in _reply(orch, "review guidance")
+    assert "No review exists" in _reply(orch, "review guidance F-99")
+    first = _add_pending_review(orch, "F-11")
+    _add_pending_review(orch)
+    _record_observation(orch, first)
+    assert "F-12" in _reply(orch, "review guidance")
+    model.assert_not_awaited()
+
+
+def test_review_guidance_drops_advice_if_evidence_arrives_during_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orch = Orchestrator()
+    finding = _add_pending_review(orch)
+
+    async def receive_evidence(_prompt: str) -> str:
+        _record_observation(orch, finding)
+        return "1:source"
+
+    monkeypatch.setenv(LLM_ENV_FLAG, "1")
+    monkeypatch.setattr(orch, "_llm_reply", receive_evidence)
+    assert _reply(orch, "review guidance F-12") == "Review F-12 is no longer awaiting evidence."
+
+
+
+def test_review_guidance_model_can_prioritize_a_different_pending_finding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orch = Orchestrator()
+    _add_pending_review(orch, "F-11")
+    _add_pending_review(orch, "F-12")
+    monkeypatch.setenv(LLM_ENV_FLAG, "1")
+    model = AsyncMock(return_value="2:source")
+    monkeypatch.setattr(orch, "_llm_reply", model)
+
+    reply = _reply(orch, "review guidance")
+    assert "Follow-up for F-12" in reply
+    assert "1. Review query construction for parameter binding" in reply
+    assert all(r.phase is ReviewPhase.NEEDS_EVIDENCE for r in orch.review.snapshot().reviews)
+    assert orch.review.snapshot().next_review_id == "F-11"
+
+    model.return_value = "99:source"
+    assert "Follow-up for F-11" in _reply(orch, "review guidance")

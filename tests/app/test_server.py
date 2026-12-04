@@ -76,6 +76,8 @@ def test_orchestrator_brief_and_review_are_available_without_agent_calls(tmp_pat
         assert brief.json()["manifests"][0]["project"] == "service"
         status = client.post("/api/chat", json={"message": "review status"}).json()["reply"]
         assert "F-1" in status and "independently verified" in status
+        reply = client.post("/api/chat", json={"message": "review guidance F-1"}).json()["reply"]
+        assert "Follow-up for F-1" in reply and "trusted record" in reply
         actual = client.post("/api/chat", json={"message": "source brief"}).json()["reply"]
         assert "fastapi >=0.110" in actual
         demo = client.post("/api/chat", json={"message": "brief"}).json()["reply"]
