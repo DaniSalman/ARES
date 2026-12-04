@@ -5,14 +5,18 @@ on:
   push:
     branches: [main]
 
+env:
+  ARES_APP_LLM: "0"
+  ARES_BLUE_LIVE: "0"
+  ARES_LIVE_COMPOSE: "0"
+  ARES_RUN_LAB_E2E: "0"
+  ARES_RUN_SANDBOX_E2E: "0"
+
 jobs:
   ci:
     name: ci
     runs-on: ubuntu-latest
-    # Hard cap on the whole job.
     timeout-minutes: 20
-    env:
-      ARES_APP_LLM: "0"
     steps:
       - uses: actions/checkout@v4
 
@@ -40,13 +44,6 @@ jobs:
         timeout-minutes: 6
         run: pytest -q -o faulthandler_timeout=120 --ignore=tests/eval --ignore=tests/blue --ignore=tests/store
 
-      # Blue agent + eval harness suites: ADVISORY. Capped; a timeout or failure here does not
-      # fail CI (continue-on-error). Run them locally for the full signal.
-      - name: Tests - blue/eval (advisory, capped)
-        continue-on-error: true
-        timeout-minutes: 8
-        run: pytest -q -o faulthandler_timeout=120 tests/blue tests/eval tests/store
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -54,3 +51,33 @@ jobs:
 
       - name: Test console behavior
         run: node --test tests/app/console.test.cjs
+
+  blue-eval:
+    name: Blue/eval advisory
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install project (dev, app and test extras)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,app,baseline,observability,graph,store]"
+
+      # The process deadline completes independently of runner-side cancellation.
+      # Capture output in a file so a leftover child cannot hold the step log pipe open.
+      - name: Tests - blue/eval (advisory, capped)
+        timeout-minutes: 8
+        run: |
+          output=$(mktemp)
+          result=0
+          timeout --kill-after=10s 7m pytest -q -o faulthandler_timeout=120 \
+            tests/blue tests/eval tests/store > "$output" 2>&1 || result=$?
+          tail -c 1048576 "$output"
+          exit "$result"
