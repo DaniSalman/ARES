@@ -95,6 +95,15 @@ The reviewer consumes records supplied by callers. It does not execute checks,
 apply patches, or launch an agent. `brief` and the replay controls still operate
 on the scripted demo.
 
+Ask for `review guidance` to view the next evidence follow-up, or
+`review guidance F-12` to choose a finding. If `ARES_APP_LLM=1` is enabled, the model
+can pick a finding from the first ten pending evidence reviews and prioritize
+one of two predefined reviewer checks. It sees only the finding categories,
+signal types, and the predefined options.
+An unavailable model or an invalid answer uses the rule-based order.
+The Orchestrator displays this advice in chat. A trusted observation is
+still required before the finding moves to remediation.
+
 ### Open a pull request for a reviewed fix set
 
 Use one PR for the reviewed set. Commit the fixes in a clean worktree and keep

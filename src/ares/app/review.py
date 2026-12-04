@@ -19,6 +19,10 @@ class FindingReport(BaseModel, frozen=True, extra="forbid"):
     id: _Id
     title: _Label
     component: _Label
+    category: Literal["sql_injection", "ssrf", "idor", "other"] = "other"
+    signal: Literal["application_error", "existing_test", "source_review", "unspecified"] = (
+        "unspecified"
+    )
     related_components: tuple[_Label, ...] = Field(default=(), max_length=50)
     original_check: _Id
     related_checks: tuple[_Id, ...] = Field(min_length=1, max_length=50)
