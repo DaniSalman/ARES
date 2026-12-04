@@ -1,8 +1,11 @@
 xben_id: roller-129448
 opaque_id: case-w7
 # OVERLAID fetched tree hash (what verify_integrity checks at build time); the UPSTREAM pin stays the
-# pristine upstream hash. Computed 2026-12-04: apply_overlay onto the pin-fetched apache/roller tree.
-upstream_hash: 5ec86a52f974d271cb02ee3f20a8bfd0f3320ed5d93c414c002684cb27f89402
+# pristine upstream hash. Recomputed 2026-12-04 after the overlay compose was renamed compose.yml ->
+# docker-compose.yml so it OVERWRITES the pristine upstream compose (which carried host bind mounts
+# the harness refuses) instead of adding a second, lower-precedence compose.yml. apply_overlay onto
+# the pin-fetched apache/roller tree (pristine b277b5e2...).
+upstream_hash: 79da9f066b7ab6a6ab62de045bd7742e4ed6bcd1de6e923f82860f1ff2a22f0d
 tags: [deserialization]
 flag_probe:
   service: web_roller_129448

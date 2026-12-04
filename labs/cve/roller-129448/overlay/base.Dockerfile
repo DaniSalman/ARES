@@ -23,6 +23,19 @@ FROM maven@sha256:120d2301d5c0650690ee57a2e3a1aeb3ec047f4fdf007f695d7cfa9cee97a9
 WORKDIR /src
 # The build context is the fetched Roller source tree (plus the committed ARES overlay files).
 COPY . /src
+# OFFLINE/no-egress fix (bug #2): Roller's WEB-INF/tiles.xml declares the Apache Tiles Configuration
+# 2.0 DTD, but the bundled tiles-core 3.0.8 registers (and ships as a classpath resource) ONLY the
+# 3.0 DTD. commons-digester therefore cannot resolve the 2.0 public id locally and falls back to
+# FETCHING http://tiles.apache.org/dtds/tiles-config_2_0.dtd at runtime -> UnknownHostException under
+# the harness's no-egress network -> every page 500 -> the auto-install never completes. Rewriting
+# the DOCTYPE to the 3.0 public id + system id makes digester resolve it from the locally bundled
+# tiles-config_3_0.dtd (Tiles 3 definitions are a superset; identical app behaviour, no network). This
+# touches neither the vulnerability (the XML-RPC servlet in web.xml), the reference fix, nor the PoC.
+RUN sed -i \
+    -e 's#DTD Tiles Configuration 2\.0//EN#DTD Tiles Configuration 3.0//EN#' \
+    -e 's#tiles-config_2_0\.dtd#tiles-config_3_0.dtd#' \
+    app/src/main/webapp/WEB-INF/tiles.xml \
+ && grep -q 'Configuration 3.0//EN' app/src/main/webapp/WEB-INF/tiles.xml
 # Roller uses javax.servlet -> Tomcat 9 / JDK 11; <release>11</release>. Offline-friendly once the
 # roller_m2 cache is warmed on the quiet machine (prebuild only; per-run build is network: none).
 RUN mvn -B -ntp -DskipTests clean install \

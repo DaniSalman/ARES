@@ -3,7 +3,12 @@
 # pin still validates against pristine upstream 395cfa30...). Every regular file under
 # overlay/files/ is written into fetched/ at the same relative path:
 #   files/Dockerfile          -> fetched/Dockerfile     (per-run, network: none, FROM the base)
-#   files/compose.yml         -> fetched/compose.yml    (roller + postgres, loopback, healthcheck)
+#   files/docker-compose.yml  -> fetched/docker-compose.yml  (OVERWRITES the pristine upstream
+#                                                         compose at the same path; roller + postgres,
+#                                                         loopback, healthcheck. Named docker-compose.yml
+#                                                         so it replaces the pristine file instead of
+#                                                         adding a second, lower-precedence compose.yml
+#                                                         that compose_file_of would never select.)
 #   files/ares/*              -> fetched/ares/*          (setenv.sh, entry-point.sh, wait-for-it.sh,
 #                                                         roller-custom.properties; copied in by base.Dockerfile)
 # The committed case.yaml upstream_hash is the OVERLAID tree hash (what verify_integrity checks at
