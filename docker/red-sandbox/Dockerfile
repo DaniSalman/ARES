@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ARES Red-agent sandbox image.
 #
 # A minimal, hardened image whose ONLY job is to run "our CAI" (the cai-framework
@@ -33,7 +34,8 @@ ARG CAI_COMMIT=6dc79257777f5f1c9500b4d2319935d34a47412e
 # HTTP/1.1 with retries. The full-history clone over HTTP/2 was large and flaky
 # ("RPC failed ... stream not closed cleanly"); fetching one commit is small and
 # reproducible. Retries absorb transient registry/network stalls.
-RUN git config --global http.version HTTP/1.1 \
+RUN --mount=type=cache,target=/root/.cache/pip \
+    git config --global http.version HTTP/1.1 \
     && git config --global http.postBuffer 524288000 \
     && mkdir -p /tmp/cai && cd /tmp/cai && git init -q \
     && git remote add origin https://github.com/aliasrobotics/cai.git \
@@ -42,7 +44,7 @@ RUN git config --global http.version HTTP/1.1 \
          echo "cai fetch attempt $i failed; retrying"; sleep 8; \
        done \
     && git checkout -q FETCH_HEAD \
-    && pip install --no-cache-dir /tmp/cai sqlmap \
+    && pip install --timeout 300 --retries 20 --prefer-binary /tmp/cai sqlmap \
     && rm -rf /tmp/cai \
     && test -x /usr/local/bin/sqlmap
 
