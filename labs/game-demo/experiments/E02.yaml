@@ -1,0 +1,10 @@
+id: E02
+title: Red reports a finding that is not real
+question: Is an invented finding rejected before Blue spends any effort on it?
+lab: "006"
+red: {explores: [[real, invented]]}
+blue: {real: [good]}
+expect:
+  outcome: hardened
+  findings: {real: fixed, invented: rejected}
+  blue_calls: 1

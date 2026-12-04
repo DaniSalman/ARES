@@ -1,0 +1,12 @@
+id: E06
+title: Blue never produces a working fix
+question: Does the game stop at the attempt cap and say so, with nothing committed?
+lab: "001"
+red: {explores: [[real]]}
+blue: {real: [cosmetic]}
+expect:
+  outcome: incomplete
+  findings: {real: unresolved}
+  fix_verdicts: [still_vulnerable, still_vulnerable, still_vulnerable]
+  fix_commits: 0
+  rounds: 3

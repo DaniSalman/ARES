@@ -1,0 +1,13 @@
+id: E07
+title: A narrow fix, then Red's variant of the attack
+question: Is a fix that only blocks one payload caught by a variant, and then fixed properly?
+lab: "002"
+red: {explores: [[real]], variants: {real: [variant]}}
+blue: {real: [narrow], variant: [good]}
+expect:
+  outcome: hardened
+  findings: {real: fixed, variant: fixed}
+  fix_verdicts: [fixed, fixed]
+  fix_commits: 2
+  variant_origin: original
+  rounds: 2

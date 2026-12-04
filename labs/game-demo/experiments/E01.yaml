@@ -1,0 +1,14 @@
+id: E01
+title: A correct fix on the first attempt
+question: Does a real finding with a correct fix end in one verified commit?
+lab: "001"
+red: {explores: [[real]]}
+blue: {real: [good]}
+expect:
+  outcome: hardened
+  findings: {real: fixed}
+  fix_verdicts: [fixed]
+  blue_calls: 1
+  fix_commits: 1
+  blue_saw_exploit: false
+  tests_after: true

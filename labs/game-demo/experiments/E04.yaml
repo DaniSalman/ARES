@@ -1,0 +1,11 @@
+id: E04
+title: A fix that blocks the attacker and the legitimate owner
+question: Is a fix that breaks legitimate use judged broken, not fixed?
+lab: "001"
+red: {explores: [[real]]}
+blue: {real: [deny_all, good]}
+expect:
+  outcome: hardened
+  fix_verdicts: [broken, fixed]
+  fix_commits: 1
+  tests_after: true

@@ -7,6 +7,9 @@ labs:
     finding: {id: lab001-idor, title: "Any user can read any document by id",
               vuln_class: idor, component: "GET /api/documents/:id",
               description: "A logged-in user can read a document that belongs to another user and tenant."}
+    edits:   # named changes the scripted Blue can submit in experiments
+      deny_all:
+        replace: ["if (!doc) {", "if (true) {"]
     known_bad:
       - name: cosmetic change
         replace: ["// VULNERABLE:", "// reviewed:"]
@@ -19,6 +22,17 @@ labs:
     finding: {id: lab002-sqli, title: "Login can be bypassed",
               vuln_class: sqli, component: "POST /api/login",
               description: "The login accepts input that changes the database query, so a caller can log in without a valid password."}
+    variant: {id: lab002-sqli-variant, title: "Login bypass with a reworded payload",
+              vuln_class: sqli, component: "POST /api/login", variant_of: lab002-sqli,
+              description: "The login bypass still works when the input is written differently.",
+              exploit_file: exploit-variant.sh}
+    edits:
+      narrow:   # blocks one exact payload instead of fixing the query
+        replace:
+          - "// VULNERABLE: string-concatenated SQL"
+          - >-
+            if (email === "' OR role='admin' --") { res.statusCode = 401;
+            return res.end(JSON.stringify({ error: 'invalid credentials' })); } // blocklist
     known_bad:
       - name: cosmetic change
         append: "\n// reviewed\n"
