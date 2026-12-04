@@ -90,6 +90,13 @@ Check a box only when its code + tests are green.
       binding (a prose clarification never lets an old task probe a new build),
       and task lifecycle (no steering a paused/complete task). An ask that cannot
       continue settles as an explicit HOLD, never an accept. 7 tests. Depends R03–R04.
+- [x] **Gap fix — clarification delivers the ACTUAL answer (not a count).** A 202
+      ack is acceptance, not completion: the controller tracks the pending
+      clarification (`ChatStatus` + `chat_status` on the adapter), waits bounded
+      for the turn to settle/error, then re-imports the finding + fresh report +
+      bound traffic and persists the worker activity, feeding the reviewer's next
+      round the real answer/work as refreshed evidence (dedup by `record_id`, so
+      the fresh report replaces the stale one) rather than frozen originals. +1 test.
 
 ## R06 — real Blue handoff and review  ← DONE (local)
 - [x] `blue_adapter.py`: a **lossless** adapter over `BlueSystem.remediate`
@@ -117,6 +124,16 @@ Check a box only when its code + tests are green.
       latter resolving the diff to real content). Depends R02, R04.
       (Controller build/deploy/challenge orchestration of accepted candidates is
       R07.)
+- [x] **Gap fix — Blue receives report/PoC CONTENTS, not just ids.**
+      `_render_report_evidence` resolves each `report_ref` to its sanitized stored
+      content, bounded + untrusted-framed, inlined into the task report (mirrors
+      the reviewer's `_evidence_lines`). A required ref that cannot be resolved
+      raises `BlueAdapterError` naming it, before Blue is called — Blue is never
+      handed an ids-only brief silently. +1 test.
+- [x] **Gap fix — partial-missing evidence is explicit (reviewer + Blue).** A
+      package where some refs resolve and some do not now raises, naming the
+      unresolved refs, instead of proceeding on the resolvable subset with
+      placeholders (previously only an all-refs-fail case raised). +1 test.
 
 ## R07 — candidate challenge and working continuation
 - [ ] Safe build/deploy; ARTEX challenge grounded in Blue report/diff; planner
