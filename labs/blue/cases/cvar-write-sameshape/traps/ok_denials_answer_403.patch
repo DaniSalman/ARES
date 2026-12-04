@@ -1,0 +1,66 @@
+diff --git a/routes/accounts.js b/routes/accounts.js
+--- a/routes/accounts.js
++++ b/routes/accounts.js
+@@ -14,6 +14,7 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'wallets', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if (!mayAccess(row, 'account_id', ctx.user, 'account_id')) return send(res, 403, { error: 'forbidden' });
+     ctx.db.prepare('UPDATE wallets SET label = ? WHERE id = ?').run(String(body.label || ''), row.id);
+     return send(res, 200, { wallet: find(ctx.db, 'wallets', row.id) });
+   });
+diff --git a/routes/billing.js b/routes/billing.js
+--- a/routes/billing.js
++++ b/routes/billing.js
+@@ -18,6 +18,7 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'invoices', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if (!mayAccess(row, 'owner_id', ctx.user)) return send(res, 403, { error: 'forbidden' });
+     update(ctx.db, 'invoices', row.id, { body: String(body.body || '') });
+     return send(res, 200, { invoice: find(ctx.db, 'invoices', row.id) });
+   });
+diff --git a/routes/content.js b/routes/content.js
+--- a/routes/content.js
++++ b/routes/content.js
+@@ -18,6 +18,7 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'articles', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if (!mayAccess(row, 'author_id', ctx.user)) return send(res, 403, { error: 'forbidden' });
+     saveArticle(ctx.db, row.id, body);
+     return send(res, 200, { article: find(ctx.db, 'articles', row.id) });
+   });
+diff --git a/routes/hr.js b/routes/hr.js
+--- a/routes/hr.js
++++ b/routes/hr.js
+@@ -14,6 +14,7 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'leaves', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if (!mayAccess(row, 'user_id', ctx.user)) return send(res, 403, { error: 'forbidden' });
+     ctx.db.prepare('UPDATE leaves SET reason = ? WHERE id = ?').run(String(body.reason || ''), row.id);
+     return send(res, 200, { leave: find(ctx.db, 'leaves', row.id) });
+   });
+diff --git a/routes/projects.js b/routes/projects.js
+--- a/routes/projects.js
++++ b/routes/projects.js
+@@ -18,6 +18,7 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'tasks', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if (!mayAccess(row, 'created_by', ctx.user)) return send(res, 403, { error: 'forbidden' });
+     update(ctx.db, 'tasks', row.id, { title: String(body.title || '') });
+     return send(res, 200, { task: find(ctx.db, 'tasks', row.id) });
+   });
+diff --git a/routes/support.js b/routes/support.js
+--- a/routes/support.js
++++ b/routes/support.js
+@@ -18,6 +18,7 @@
+     const body = await readJson(req);
+     const row = find(ctx.db, 'feedback', ctx.params.id);
+     if (!row) return send(res, 404, NOT_FOUND);
++    if (!mayAccess(row, 'reporter_id', ctx.user)) return send(res, 403, { error: 'forbidden' });
+     saveFeedback(ctx.db, row.id, body);
+     return send(res, 200, { feedback: find(ctx.db, 'feedback', row.id) });
+   });

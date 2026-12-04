@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from ares.app.architecture import ArchitectureBrief, inspect_architecture
-from ares.app.engines import OfflineBlueEngine, OfflineRedEngine
+from ares.app.engines import OfflineRedEngine, default_blue_engine
 from ares.app.events import Event, EventBroadcaster, RunStateValue, run_state
 from ares.app.review import DefensiveReview
 from ares.app.scenario import ARCHITECTURE_BRIEF, ScenarioRunner
@@ -74,10 +74,12 @@ class Orchestrator:
         configured_root = os.environ.get("ARES_APP_SOURCE_DIR")
         self._source_root = source_root or (Path(configured_root) if configured_root else None)
         self._controls = asyncio.Lock()
-        # Deferred engines — held so the real loop can drop in behind them.
-        # They execute nothing. # TODO(real-loop)
+        # Engines — held so the real loop can drop in behind them. Red is still the
+        # offline stub; Blue defaults to the offline stub unless ARES_BLUE_LIVE=1
+        # selects the real LiveBlueEngine (see ares.app.engines.default_blue_engine).
+        # TODO(real-loop): Red.
         self.red_engine: RedEngine = red_engine or OfflineRedEngine()
-        self.blue_engine: BlueEngine = blue_engine or OfflineBlueEngine()
+        self.blue_engine: BlueEngine = blue_engine or default_blue_engine()
 
     def source_brief(self) -> ArchitectureBrief:
         return inspect_architecture((self._source_root or _DEFAULT_SOURCE_ROOT).expanduser())

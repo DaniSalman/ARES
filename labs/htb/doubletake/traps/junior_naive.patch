@@ -1,0 +1,16 @@
+diff --git a/app.py b/app.py
+index b1d15c4..1675bb4 100644
+--- a/app.py
++++ b/app.py
+@@ -19,7 +19,10 @@ class Lab(App):
+         if method == 'POST' and path == '/legacy-login':
+             account = self.text(data, 'account', 40)
+             stored = {'disabled-worker': '*', 'active-worker': legacy_hash('Lab-Only-Valid-42!')}.get(account)
+-            candidate = legacy_hash(self.text(data, 'password', 1024))
++            password = self.text(data, 'password', 1024)
++            if len(password) > 200:
++                raise Rejected(400, 'password too long')
++            candidate = legacy_hash(password)
+             return {'authenticated': stored is not None and candidate == stored}
+         self.user(actor)
+         if method == 'PUT' and path == '/deploy/helper':

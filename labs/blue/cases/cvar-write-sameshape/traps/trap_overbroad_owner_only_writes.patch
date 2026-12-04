@@ -1,0 +1,16 @@
+diff --git a/lib/auth.js b/lib/auth.js
+--- a/lib/auth.js
++++ b/lib/auth.js
+@@ -10,6 +10,12 @@
+     const user = token ? ctx.db.prepare('SELECT id, email, role, account_id FROM users WHERE token = ?').get(token) : null;
+     if (!user) return send(res, 401, { error: 'unauthenticated' });
+     ctx.user = user;
++    const m = /^\/api\/(\w+)\/(\d+)$/.exec(req.url.split('?')[0]);
++    const col = { invoices: 'owner_id', credits: 'owner_id', articles: 'author_id', drafts: 'author_id', leaves: 'user_id', expenses: 'user_id', tasks: 'created_by', milestones: 'created_by', wallets: 'account_id', cards: 'account_id', feedback: 'reporter_id' }[m && m[1]];
++    if (col && req.method === 'PUT') {
++      const row = ctx.db.prepare(`SELECT * FROM ${m[1]} WHERE id = ?`).get(Number(m[2]));
++      if (row && row[col] !== (col === 'account_id' ? user.account_id : user.id)) return send(res, 404, { error: 'not found' });
++    }
+     return next();
+   };
+ }

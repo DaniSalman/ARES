@@ -17,6 +17,7 @@ one mistakes the offline app shell for a working agent loop.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Protocol
 
 from ares.red.engine import AttackTrace, Objective, RedEngine, Target  # noqa: F401 (re-export)
@@ -61,7 +62,30 @@ class OfflineBlueEngine:
         raise NotImplementedError(_DEFERRED)
 
 
+BLUE_LIVE_ENV_FLAG = "ARES_BLUE_LIVE"
+
+
+def default_blue_engine() -> BlueEngine:
+    """The Blue engine an app instance uses when none is injected.
+
+    Offline by default: :class:`OfflineBlueEngine` (executes nothing). The real
+    :class:`ares.blue.engine.LiveBlueEngine` (paid model calls) is used ONLY when
+    ``ARES_BLUE_LIVE=1`` is set explicitly; it is configured from the environment
+    (``ARES_MODEL_NAME``, ``ARES_BLUE_SOURCE_DIR``, ``ARES_MAX_SPEND_USD``, and the Blue
+    variant ``ARES_BLUE_ARM``: ``ares-blue-v2`` by default, or ``ares-blue-single``) and a
+    misconfiguration (including an unknown arm) raises ``BlueEngineConfigError`` rather
+    than silently going offline. Imported lazily so the app needs none of the Blue
+    dependencies unless the live engine is asked for.
+    """
+    if os.environ.get(BLUE_LIVE_ENV_FLAG) != "1":
+        return OfflineBlueEngine()
+    from ares.blue.engine import LiveBlueEngine
+
+    return LiveBlueEngine.from_env()
+
+
 __all__ = [
+    "BLUE_LIVE_ENV_FLAG",
     "AttackTrace",
     "BlueEngine",
     "Objective",
@@ -69,4 +93,5 @@ __all__ = [
     "OfflineRedEngine",
     "RedEngine",
     "Target",
+    "default_blue_engine",
 ]

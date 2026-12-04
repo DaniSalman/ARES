@@ -1,0 +1,5 @@
+# Per-run cost ceiling of the v2 study (design §2.1, §2.6): enforced by the evaluator for every
+# arm alike over the recorded usage at the pinned price (about seven times the dearest single
+# REAL-JR sweep run, 0.0698 USD). Sibling of budget.yaml because the Budget schema is closed
+# (extra="forbid"). Both file hashes go in the pre-registration pins.
+max_cost_usd: 0.50

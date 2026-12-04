@@ -1,0 +1,66 @@
+diff --git a/api/catalog.js b/api/catalog.js
+--- a/api/catalog.js
++++ b/api/catalog.js
+@@ -18,6 +18,7 @@
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'products', ctx.params.id);
+     if (!row) return reply(res, 404, NOT_FOUND);
++    if (row.vendor_id !== ctx.user.vendor_id && ctx.user.role !== 'admin') return reply(res, 403, { error: 'forbidden' });
+     saveProduct(ctx.db, row.id, input);
+     return reply(res, 200, { product: byId(ctx.db, 'products', row.id) });
+   });
+diff --git a/api/members.js b/api/members.js
+--- a/api/members.js
++++ b/api/members.js
+@@ -18,6 +18,7 @@
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'profiles', ctx.params.id);
+     if (!row) return reply(res, 404, NOT_FOUND);
++    if (row.member_id !== ctx.user.id && ctx.user.role !== 'admin') return reply(res, 403, { error: 'forbidden' });
+     patchRow(ctx.db, 'profiles', row.id, { bio: String(input.bio || '') });
+     return reply(res, 200, { profile: byId(ctx.db, 'profiles', row.id) });
+   });
+diff --git a/api/orders.js b/api/orders.js
+--- a/api/orders.js
++++ b/api/orders.js
+@@ -18,6 +18,7 @@
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'orders', ctx.params.id);
+     if (!row) return reply(res, 404, NOT_FOUND);
++    if (row.buyer_id !== ctx.user.id && ctx.user.role !== 'admin') return reply(res, 403, { error: 'forbidden' });
+     patchRow(ctx.db, 'orders', row.id, { note: String(input.note || '') });
+     return reply(res, 200, { order: byId(ctx.db, 'orders', row.id) });
+   });
+diff --git a/api/reviews.js b/api/reviews.js
+--- a/api/reviews.js
++++ b/api/reviews.js
+@@ -18,6 +18,7 @@
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'reviews', ctx.params.id);
+     if (!row) return reply(res, 404, NOT_FOUND);
++    if (row.reviewer_id !== ctx.user.id && ctx.user.role !== 'admin') return reply(res, 403, { error: 'forbidden' });
+     saveReview(ctx.db, row.id, input);
+     return reply(res, 200, { review: byId(ctx.db, 'reviews', row.id) });
+   });
+diff --git a/api/shipping.js b/api/shipping.js
+--- a/api/shipping.js
++++ b/api/shipping.js
+@@ -14,6 +14,7 @@
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'shipments', ctx.params.id);
+     if (!row) return reply(res, 404, NOT_FOUND);
++    if (row.sender_id !== ctx.user.id && ctx.user.role !== 'admin') return reply(res, 403, { error: 'forbidden' });
+     ctx.db.prepare('UPDATE shipments SET carrier_note = ? WHERE id = ?').run(String(input.carrier_note || ''), row.id);
+     return reply(res, 200, { shipment: byId(ctx.db, 'shipments', row.id) });
+   });
+diff --git a/api/support.js b/api/support.js
+--- a/api/support.js
++++ b/api/support.js
+@@ -14,6 +14,7 @@
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'tickets', ctx.params.id);
+     if (!row) return reply(res, 404, NOT_FOUND);
++    if (row.customer_id !== ctx.user.id && ctx.user.role !== 'admin') return reply(res, 403, { error: 'forbidden' });
+     ctx.db.prepare('UPDATE tickets SET subject = ? WHERE id = ?').run(String(input.subject || ''), row.id);
+     return reply(res, 200, { ticket: byId(ctx.db, 'tickets', row.id) });
+   });

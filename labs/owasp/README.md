@@ -28,8 +28,39 @@ bash poc.sh
 ```
 **Requirements:** Node.js ≥ 22 (built-in `node:sqlite`, global `fetch`), `curl`,
 and `sqlite3` (lab 007 only). Labs 009 and 011 are *component fixtures* around
-real npm libraries and install a pinned version on first run (the only steps
-that touch the network; `node_modules/` is gitignored).
+real npm libraries pinned in their `package.json` (`node_modules/` is
+gitignored).
+
+**npm install is a manual human step.** The npm registry is outside the ARES
+allowlist, so the eval runner (`src/ares/eval/labs.py`) never installs packages.
+It runs PoCs with `npm_config_offline=true` and no proxies, and it records a lab
+whose `node_modules/` is missing as `skipped: needs npm install (awaiting human
+OK)`. To enable labs 009 and 011, a human runs once, from a trusted shell:
+
+```bash
+(cd labs/owasp/tier-2-real-library-fixtures/009-express-open-redirect && npm ci)
+(cd labs/owasp/tier-2-real-library-fixtures/011-path-to-regexp-redos/src && npm ci)
+(cd labs/owasp/tier-2-real-library-fixtures/011-path-to-regexp-redos/fixed && npm ci)
+```
+
+## Single-target PoC (`poc_target.sh`)
+
+Each lab also ships `poc_target.sh`, the single-target three-state entry point
+used by the Blue evaluator (OpenSpec `add-blue-eval-protocol`). `poc.sh` is
+unchanged. `poc_target.sh` does not start anything: it attacks ONE build that
+is already running (or, for lab 011, a build directory) once, and prints exactly
+one line:
+
+| stdout | exit | meaning |
+|--------|------|---------|
+| `reproduced` | 0 | the observable side effect happened |
+| `not_reproduced` | 1 | no side effect, and the service is still reachable |
+| `inconclusive` | 2 | unreachable, crashed or timed out, or bad arguments |
+
+Arguments: `BASE_URL` (a bare loopback URL such as `http://127.0.0.1:4001`;
+anything else is refused before any request). Lab 007 also takes the build's
+sqlite file, lab 008 optionally the internal metadata URL, and lab 011 takes
+the build directory instead of a URL.
 
 ## Realism tiers
 

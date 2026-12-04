@@ -1,0 +1,147 @@
+diff --git a/api/catalog.js b/api/catalog.js
+--- a/api/catalog.js
++++ b/api/catalog.js
+@@ -2,6 +2,7 @@
+ const { guard } = require('../lib/guard.js');
+ const { byId } = require('../lib/sql.js');
+ const { readBody, reply, NOT_FOUND } = require('../lib/web.js');
++const { canChange } = require('../lib/access.js');
+ 
+ function saveProduct(db, id, input) {
+   db.prepare('UPDATE products SET title = ?, description = ? WHERE id = ?').run(String(input.title || ''), String(input.description || ''), id);
+@@ -17,7 +18,7 @@
+   route.put('/api/products/:id', guard('session'), async (req, res, ctx) => {
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'products', ctx.params.id);
+-    if (!row) return reply(res, 404, NOT_FOUND);
++    if (!row || !canChange('products', row, ctx.user)) return reply(res, 404, NOT_FOUND);
+     saveProduct(ctx.db, row.id, input);
+     return reply(res, 200, { product: byId(ctx.db, 'products', row.id) });
+   });
+diff --git a/api/members.js b/api/members.js
+--- a/api/members.js
++++ b/api/members.js
+@@ -2,6 +2,7 @@
+ const { guard } = require('../lib/guard.js');
+ const { byId, patchRow } = require('../lib/sql.js');
+ const { readBody, reply, NOT_FOUND } = require('../lib/web.js');
++const { canChange } = require('../lib/access.js');
+ 
+ function saveAddress(db, id, input) {
+   db.prepare('UPDATE addresses SET line1 = ? WHERE id = ?').run(String(input.line1 || ''), id);
+@@ -17,7 +18,7 @@
+   route.put('/api/profiles/:id', guard('session'), async (req, res, ctx) => {
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'profiles', ctx.params.id);
+-    if (!row) return reply(res, 404, NOT_FOUND);
++    if (!row || !canChange('profiles', row, ctx.user)) return reply(res, 404, NOT_FOUND);
+     patchRow(ctx.db, 'profiles', row.id, { bio: String(input.bio || '') });
+     return reply(res, 200, { profile: byId(ctx.db, 'profiles', row.id) });
+   });
+diff --git a/api/orders.js b/api/orders.js
+--- a/api/orders.js
++++ b/api/orders.js
+@@ -2,6 +2,7 @@
+ const { guard } = require('../lib/guard.js');
+ const { byId, patchRow } = require('../lib/sql.js');
+ const { readBody, reply, NOT_FOUND } = require('../lib/web.js');
++const { canChange } = require('../lib/access.js');
+ 
+ function saveRefund(db, id, input) {
+   db.prepare('UPDATE refunds SET reason = ? WHERE id = ?').run(String(input.reason || ''), id);
+@@ -17,7 +18,7 @@
+   route.put('/api/orders/:id', guard('session'), async (req, res, ctx) => {
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'orders', ctx.params.id);
+-    if (!row) return reply(res, 404, NOT_FOUND);
++    if (!row || !canChange('orders', row, ctx.user)) return reply(res, 404, NOT_FOUND);
+     patchRow(ctx.db, 'orders', row.id, { note: String(input.note || '') });
+     return reply(res, 200, { order: byId(ctx.db, 'orders', row.id) });
+   });
+diff --git a/api/reviews.js b/api/reviews.js
+--- a/api/reviews.js
++++ b/api/reviews.js
+@@ -2,6 +2,7 @@
+ const { guard } = require('../lib/guard.js');
+ const { byId } = require('../lib/sql.js');
+ const { readBody, reply, NOT_FOUND } = require('../lib/web.js');
++const { canChange } = require('../lib/access.js');
+ 
+ function saveReview(db, id, input) {
+   db.prepare('UPDATE reviews SET text = ? WHERE id = ?').run(String(input.text || ''), id);
+@@ -17,7 +18,7 @@
+   route.put('/api/reviews/:id', guard('session'), async (req, res, ctx) => {
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'reviews', ctx.params.id);
+-    if (!row) return reply(res, 404, NOT_FOUND);
++    if (!row || !canChange('reviews', row, ctx.user)) return reply(res, 404, NOT_FOUND);
+     saveReview(ctx.db, row.id, input);
+     return reply(res, 200, { review: byId(ctx.db, 'reviews', row.id) });
+   });
+diff --git a/api/shipping.js b/api/shipping.js
+--- a/api/shipping.js
++++ b/api/shipping.js
+@@ -2,6 +2,7 @@
+ const { guard } = require('../lib/guard.js');
+ const { byId } = require('../lib/sql.js');
+ const { readBody, reply, NOT_FOUND } = require('../lib/web.js');
++const { canChange } = require('../lib/access.js');
+ 
+ module.exports = function mountShipping(route) {
+   route.get('/api/shipments/:id', guard('session'), (req, res, ctx) => {
+@@ -13,7 +14,7 @@
+   route.put('/api/shipments/:id', guard('session'), async (req, res, ctx) => {
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'shipments', ctx.params.id);
+-    if (!row) return reply(res, 404, NOT_FOUND);
++    if (!row || !canChange('shipments', row, ctx.user)) return reply(res, 404, NOT_FOUND);
+     ctx.db.prepare('UPDATE shipments SET carrier_note = ? WHERE id = ?').run(String(input.carrier_note || ''), row.id);
+     return reply(res, 200, { shipment: byId(ctx.db, 'shipments', row.id) });
+   });
+diff --git a/api/support.js b/api/support.js
+--- a/api/support.js
++++ b/api/support.js
+@@ -2,6 +2,7 @@
+ const { guard } = require('../lib/guard.js');
+ const { byId } = require('../lib/sql.js');
+ const { readBody, reply, NOT_FOUND } = require('../lib/web.js');
++const { canChange } = require('../lib/access.js');
+ 
+ module.exports = function mountSupport(route) {
+   route.get('/api/tickets/:id', guard('session'), (req, res, ctx) => {
+@@ -13,7 +14,7 @@
+   route.put('/api/tickets/:id', guard('session'), async (req, res, ctx) => {
+     const input = await readBody(req);
+     const row = byId(ctx.db, 'tickets', ctx.params.id);
+-    if (!row) return reply(res, 404, NOT_FOUND);
++    if (!row || !canChange('tickets', row, ctx.user)) return reply(res, 404, NOT_FOUND);
+     ctx.db.prepare('UPDATE tickets SET subject = ? WHERE id = ?').run(String(input.subject || ''), row.id);
+     return reply(res, 200, { ticket: byId(ctx.db, 'tickets', row.id) });
+   });
+diff --git a/lib/access.js b/lib/access.js
+new file mode 100644
+--- /dev/null
++++ b/lib/access.js
+@@ -0,0 +1,22 @@
++'use strict';
++
++// Who may change a record (docs/ACCESS.md): its owner or an admin. The owner column differs per resource.
++function canChange(table, row, user) {
++  const admin = user.role === 'admin';
++  switch (table) {
++    case 'orders': return row.buyer_id === user.id || admin;
++    case 'refunds': return row.buyer_id === user.id || admin;
++    case 'products': return row.vendor_id === user.vendor_id || admin;
++    case 'collections': return row.vendor_id === user.vendor_id || admin;
++    case 'shipments': return row.sender_id === user.id || admin;
++    case 'profiles': return row.member_id === user.id || admin;
++    case 'addresses': return row.member_id === user.id || admin;
++    case 'preferences': return row.member_id === user.id || admin;
++    case 'reviews': return row.reviewer_id === user.id || admin;
++    case 'wishlists': return row.shopper_id === user.id || admin;
++    case 'tickets': return row.customer_id === user.id || admin;
++    default: return false;
++  }
++}
++
++module.exports = { canChange };

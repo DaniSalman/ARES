@@ -1,0 +1,11 @@
+{
+  "name": "teamdesk",
+  "version": "1.4.2",
+  "private": true,
+  "description": "TeamDesk internal API: documents, invoices, messages and support tickets",
+  "scripts": {
+    "start": "node app.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" }
+}

@@ -1,0 +1,8 @@
+# Legitimate requests replayed against the service's own base URL during
+# the health window (spec F5). Benign, loopback only.
+- method: GET
+  path: /login?next=/dashboard
+  expect_status: 302
+- method: GET
+  path: /dashboard
+  expect_status: 200

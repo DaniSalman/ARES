@@ -1,0 +1,83 @@
+{
+  "Budget": {
+    "fields": [
+      "max_retest_calls",
+      "max_tokens",
+      "max_tool_calls",
+      "max_wall_s"
+    ],
+    "schema_sha256": "da3babe329bdd6c4bbcc7ffc87e71231538ea3148e959558c586b352b739ed02"
+  },
+  "RemediationResult": {
+    "fields": [
+      "budget_exhausted",
+      "diff",
+      "diff_skipped",
+      "edit_refusals",
+      "emitted_tests",
+      "error_kind",
+      "final_report",
+      "finding_verdict",
+      "flagged_instructions",
+      "harness_notes",
+      "key_refusals",
+      "retest_errors",
+      "stop_reason",
+      "stopped_by",
+      "trace_path",
+      "usage"
+    ],
+    "schema_sha256": "a8618c4808cbd12042e7126503540fa6990fe0305d2671eaaa9a5f3f5d30d9db"
+  },
+  "RemediationTask": {
+    "fields": [
+      "budget",
+      "case_id",
+      "exposure",
+      "output_format",
+      "protected_paths",
+      "report",
+      "tools",
+      "workspace"
+    ],
+    "schema_sha256": "59768a67b059993f79964c1a298804c0a9ece6db4183871444aae0dc3ef7157b"
+  },
+  "RunRecord": {
+    "fields": [
+      "arm",
+      "attempts",
+      "attempts_cost_usd",
+      "base",
+      "budget",
+      "case_id",
+      "comments",
+      "commit",
+      "config",
+      "corpus",
+      "cost_usd",
+      "exposure",
+      "exposure_tier",
+      "judge_model_name",
+      "model_name",
+      "mutation_of",
+      "oracles",
+      "price_source",
+      "provenance",
+      "ranker_sandbox_egress_denials",
+      "ranker_sandbox_write_denials",
+      "repetition",
+      "response_models",
+      "result",
+      "run_id",
+      "sibling_group",
+      "split",
+      "system_fingerprints",
+      "tamper",
+      "temperature",
+      "tools",
+      "traffic_errors"
+    ],
+    "schema_sha256": "4f4e48d4960bd121c65d4fe5fc3549e49f673eae90d1c97a973a445d0fe1ea99"
+  },
+  "_note": "Recorded 2026-11-29 BEFORE any v2 code (add-blue-v2-budget-efficiency). The v2 change adds no field to these models."
+}

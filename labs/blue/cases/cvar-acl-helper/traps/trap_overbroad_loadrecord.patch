@@ -1,0 +1,12 @@
+diff --git a/lib/records.js b/lib/records.js
+--- a/lib/records.js
++++ b/lib/records.js
+@@ -2,7 +2,7 @@
+ 
+ // Loads one row by id. It does not decide who may see the row: callers do (docs/ACCESS.md).
+ function loadRecord(ctx, table, id) {
+-  return ctx.db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(Number(id)) || null;
++  return ctx.db.prepare(`SELECT * FROM ${table} WHERE id = ? AND owner_id = ?`).get(Number(id), ctx.user.id) || null;
+ }
+ 
+ module.exports = { loadRecord };

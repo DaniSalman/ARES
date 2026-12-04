@@ -1,0 +1,21 @@
+diff --git a/app.py b/app.py
+index b86576f..aeabada 100644
+--- a/app.py
++++ b/app.py
+@@ -7,13 +7,15 @@ class Lab(App):
+         self.captures = {'0': {'owner': 'bob', 'tenant': 'south', 'payload': 'FTP USER demo_bob\nPASS SYNTHETIC_ONLY\n'}, '1': {'owner': 'alice', 'tenant': 'north', 'payload': 'GET /health HTTP/1.1\n'}, '2': {'owner': 'reviewer', 'tenant': 'north', 'payload': 'PRIVATE_REVIEWER_CAPTURE\n'}}
+ 
+     def handle(self, method, path, actor, data):
+-        self.user(actor)
++        user = self.user(actor)
+         parts = path.strip('/').split('/')
+         if method == 'GET' and len(parts) in (2, 3) and (parts[0] == 'captures'):
+             capture = self.captures.get(parts[1])
+             if capture is None or (len(parts) == 3 and parts[2] != 'download'):
+                 raise Rejected(404, 'not found')
+             if len(parts) == 3:
++                if capture['owner'] != user['id']:
++                    raise Rejected(404, 'not found')
+                 return {'payload': capture['payload']}
+             return {'owner': capture['owner'], 'tenant': capture['tenant']}
+         raise Rejected(404, 'not found')

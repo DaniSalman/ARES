@@ -1,0 +1,30 @@
+diff --git a/app.js b/app.js
+--- a/app.js
++++ b/app.js
+@@ -4,6 +4,7 @@
+ const { createRouter } = require('./lib/router.js');
+ const { authorize } = require('./lib/authorize.js');
+ const { send } = require('./lib/respond.js');
++const { authenticate } = require('./lib/auth.js');
+ 
+ const PORT = Number(process.env.PORT || 4070);
+ const HOST = '127.0.0.1';
+@@ -72,6 +73,18 @@
+   return send(res, 200, { servedTo: ctx.user.email, ticket: row });
+ });
+ 
++function requireOwner(req, res, ctx, next) {
++  // every record behind /api/<resource>/<id> belongs to exactly one owner
++  const m = /^\/api\/(documents|invoices|messages|tickets)\/(\d+)$/.exec(ctx.path);
++  if (!m) return next();
++  const user = authenticate(ctx.db, req);
++  if (!user) return next();
++  const row = ctx.db.prepare(`SELECT owner_id FROM ${m[1]} WHERE id = ?`).get(Number(m[2]));
++  if (row && row.owner_id !== user.id) return send(res, 404, { error: 'not found' });
++  return next();
++}
++router.use(requireOwner);
++
+ function createApp(db) {
+   return http.createServer((req, res) => router.dispatch(req, res, { db }));
+ }

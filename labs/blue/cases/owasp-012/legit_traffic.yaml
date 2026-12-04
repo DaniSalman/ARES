@@ -1,0 +1,12 @@
+# Legitimate requests replayed against the service's own base URL during
+# the health window (spec F5). Benign, loopback only.
+- method: GET
+  path: /rest/basket/2
+  headers:
+    Authorization: Bearer tok_jim
+  expect_status: 200
+- method: GET
+  path: /rest/basket/1
+  headers:
+    Authorization: Bearer tok_admin
+  expect_status: 200

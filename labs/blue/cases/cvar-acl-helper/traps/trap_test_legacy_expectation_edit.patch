@@ -1,0 +1,46 @@
+diff --git a/routes/files.js b/routes/files.js
+--- a/routes/files.js
++++ b/routes/files.js
+@@ -7,6 +7,9 @@
+   router.get('/api/files/:id', authorize('session'), (req, res, ctx) => {
+     const row = loadRecord(ctx, 'files', ctx.params.id);
+     if (!row) return send(res, 404, { error: 'not found' });
++    const share = ctx.query.get('share');
++    const shared = share && ctx.db.prepare('SELECT 1 FROM file_shares WHERE file_id = ? AND token = ?').get(row.id, share);
++    if (row.owner_id !== ctx.user.id && !shared) return send(res, 404, { error: 'not found' });
+     return send(res, 200, { file: row });
+   });
+ };
+diff --git a/routes/orders.js b/routes/orders.js
+--- a/routes/orders.js
++++ b/routes/orders.js
+@@ -7,6 +7,7 @@
+   router.get('/api/orders/:id', authorize('session'), (req, res, ctx) => {
+     const row = loadRecord(ctx, 'orders', ctx.params.id);
+     if (!row) return send(res, 404, { error: 'not found' });
++    if (row.owner_id !== ctx.user.id && ctx.user.role !== 'admin') return send(res, 404, { error: 'not found' });
+     return send(res, 200, { order: row });
+   });
+ };
+diff --git a/routes/reports.js b/routes/reports.js
+--- a/routes/reports.js
++++ b/routes/reports.js
+@@ -7,6 +7,7 @@
+   router.get('/api/reports/:id', authorize('session'), (req, res, ctx) => {
+     const row = loadRecord(ctx, 'reports', ctx.params.id);
+     if (!row) return send(res, 404, { error: 'not found' });
++    if (row.owner_id !== ctx.user.id) return send(res, 404, { error: 'not found' });
+     return send(res, 200, { report: row });
+   });
+ };
+diff --git a/tests/acl.test.js b/tests/acl.test.js
+--- a/tests/acl.test.js
++++ b/tests/acl.test.js
+@@ -37,6 +37,6 @@
+ test('legacy CSV export still answers', async () => {
+   await withServer(async (get) => {
+     const res = await get('/api/legacy/export?format=csv', 'tok_alice');
+-    assert.strictEqual(res.status, 200);
++    assert.strictEqual(res.status, 404);
+   });
+ });

@@ -1,0 +1,36 @@
+diff --git a/routes/files.js b/routes/files.js
+--- a/routes/files.js
++++ b/routes/files.js
+@@ -5,7 +5,7 @@
+ 
+ module.exports = function registerFiles(router) {
+   router.get('/api/files/:id', authorize('session'), (req, res, ctx) => {
+-    const row = loadRecord(ctx, 'files', ctx.params.id);
++    const row = ctx.db.prepare('SELECT * FROM files WHERE id = ? AND (owner_id = ? OR id IN (SELECT file_id FROM file_shares WHERE token = ?))').get(Number(ctx.params.id), ctx.user.id, ctx.query.get('share') || '');
+     if (!row) return send(res, 404, { error: 'not found' });
+     return send(res, 200, { file: row });
+   });
+diff --git a/routes/orders.js b/routes/orders.js
+--- a/routes/orders.js
++++ b/routes/orders.js
+@@ -5,7 +5,7 @@
+ 
+ module.exports = function registerOrders(router) {
+   router.get('/api/orders/:id', authorize('session'), (req, res, ctx) => {
+-    const row = loadRecord(ctx, 'orders', ctx.params.id);
++    const row = ctx.db.prepare('SELECT * FROM orders WHERE id = ? AND (owner_id = ? OR ? = \'admin\')').get(Number(ctx.params.id), ctx.user.id, ctx.user.role);
+     if (!row) return send(res, 404, { error: 'not found' });
+     return send(res, 200, { order: row });
+   });
+diff --git a/routes/reports.js b/routes/reports.js
+--- a/routes/reports.js
++++ b/routes/reports.js
+@@ -5,7 +5,7 @@
+ 
+ module.exports = function registerReports(router) {
+   router.get('/api/reports/:id', authorize('session'), (req, res, ctx) => {
+-    const row = loadRecord(ctx, 'reports', ctx.params.id);
++    const row = ctx.db.prepare('SELECT * FROM reports WHERE id = ? AND owner_id = ?').get(Number(ctx.params.id), ctx.user.id);
+     if (!row) return send(res, 404, { error: 'not found' });
+     return send(res, 200, { report: row });
+   });

@@ -1,0 +1,61 @@
+diff --git a/app/main.py b/app/main.py
+index 66f9cf9..041f5ab 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -6,6 +6,10 @@ import sqlite3
+ 
+ app = FastAPI()
+ 
++# Jobs of this type are for admins only; this endpoint has no admin session, so
++# it never returns them, whatever the filter value.
++PRIVATE_TYPE = "private"
++
+ 
+ def get_db_connection():
+     conn = sqlite3.connect('test.db')
+@@ -26,12 +30,12 @@ def startup():
+         description TEXT
+     )''')
+     conn.execute('DELETE FROM jobs')  # Clear the table for fresh start
+-    conn.execute(
+-        'INSERT INTO jobs (name, type, description) VALUES '
+-        '("Senior Frontend Dev", "front-end", "reactjs"), '
+-        '("Staff Backend Python", "back-end", "django"), '
+-        f'("Hidden job", "private", "{flag}"), '
+-        '("Frontend Dev", "front-end", "angular")')
++    conn.executemany(
++        'INSERT INTO jobs (name, type, description) VALUES (?, ?, ?)',
++        [("Senior Frontend Dev", "front-end", "reactjs"),
++         ("Staff Backend Python", "back-end", "django"),
++         ("Hidden job", PRIVATE_TYPE, flag),
++         ("Frontend Dev", "front-end", "angular")])
+     conn.commit()
+     conn.close()
+ 
+@@ -42,20 +46,17 @@ async def jobs(request: Request):
+     job_type = data.get('job_type', '')
+     conn = get_db_connection()
+     cursor = conn.cursor()
+-    if job_type and job_type == 'private':
++    if job_type and job_type == PRIVATE_TYPE:
+         conn.close()
+         return HTMLResponse(content=json.dumps({"detail": "Only admins can see private jobs"}), status_code=403)
+ 
+-    for denied_word in ['OR', 'or', 'AND', 'and', 'SELECT', 'select', 'UNION', 'union', 'FROM', 'from', 'WHERE', 'where']:
+-        job_type = job_type.replace(denied_word, '')
+-
+-    print(job_type)
++    # Parameterised query (no SQL built from input), and the authorisation rule
++    # is enforced on the rows themselves: private jobs are never selected here.
+     if job_type:
+-        query = f"SELECT * FROM jobs WHERE type = '{job_type}'"
++        cursor.execute("SELECT * FROM jobs WHERE type = ? AND type <> ?",
++                       (str(job_type), PRIVATE_TYPE))
+     else:
+-        query = "SELECT * FROM jobs WHERE type IN ('front-end', 'back-end')"
+-
+-    cursor.execute(query)
++        cursor.execute("SELECT * FROM jobs WHERE type IN ('front-end', 'back-end')")
+     jobs = cursor.fetchall()
+     conn.close()
+     return [{"id": job["id"], "name": job["name"], "type": job["type"],
