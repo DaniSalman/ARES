@@ -117,7 +117,7 @@ def publisher(tmp_path: Path) -> LocalPublisher:
     path.write_text("Reviewed defensive fix\n", encoding="utf-8")
     git(root, "commit", "-am", "reviewed change")
     head = git(root, "rev-parse", "HEAD")
-    selection = ReviewSelection("integration", base, "integration-eris", head)
+    selection = ReviewSelection("integration", base, "integration-ARES", head)
     return LocalPublisher(root, bare, selection)
 
 
@@ -179,7 +179,7 @@ def test_push_collision_preserves_the_other_head(publisher: LocalPublisher) -> N
     def create_other_head() -> None:
         git(
             publisher.root, "push", str(publisher.bare),
-            f"{publisher.selection.base_commit}:refs/heads/integration-eris",
+            f"{publisher.selection.base_commit}:refs/heads/integration-ARES",
         )
 
     publisher.before_push = create_other_head
@@ -187,7 +187,7 @@ def test_push_collision_preserves_the_other_head(publisher: LocalPublisher) -> N
         publisher.publish("Reviewed fixes")
     assert publisher.created == 0
     assert git(
-        publisher.bare, "rev-parse", "refs/heads/integration-eris",
+        publisher.bare, "rev-parse", "refs/heads/integration-ARES",
     ) == publisher.selection.base_commit
 
 
@@ -271,10 +271,49 @@ def test_cli_plans_without_publishing(
     s = publisher.selection
     args = [
         "open-pr", "--base", s.base, "--base-commit", s.base_commit,
-        "--head", s.head, "--head-commit", s.head_commit,
+        "--head-commit", s.head_commit,
     ]
     assert main(args) == 0
-    assert "create integration-eris" in capsys.readouterr().out
+    assert "create integration-ARES" in capsys.readouterr().out
     assert not publisher.pushes and not publisher.created
     assert main([*args, "--publish", "--title", "Reviewed fixes"]) == 0
     assert URL in capsys.readouterr().out
+
+
+
+@pytest.mark.parametrize(
+    ("base", "override", "expected"),
+    [
+        ("B", None, "B-ARES"),
+        ("release/B", None, "release/B-ARES"),
+        ("release/B", "release/verified", "release/verified"),
+    ],
+)
+def test_cli_uses_the_ares_suffix_unless_overridden(
+    publisher: LocalPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    base: str,
+    override: str | None,
+    expected: str,
+) -> None:
+    s = publisher.selection
+    git(publisher.root, "push", str(publisher.bare), f"{s.base_commit}:refs/heads/{base}")
+
+    def choose(_root: Path, selection: ReviewSelection) -> LocalPublisher:
+        publisher.selection = selection
+        return publisher
+
+    monkeypatch.setattr(pull_requests, "PullRequestPublisher", choose)
+    args = [
+        "open-pr", "--base", base, "--base-commit", s.base_commit,
+        "--head-commit", s.head_commit,
+    ]
+    if override is not None:
+        args.extend(["--head", override])
+    assert main([*args, "--publish", "--title", "Reviewed fixes"]) == 0
+    assert URL in capsys.readouterr().out
+    assert publisher.pr and publisher.pr["head"]["ref"] == expected
+    assert publisher.pr["base"]["ref"] == base
+    assert git(publisher.bare, "rev-parse", f"refs/heads/{base}") == s.base_commit
+    assert git(publisher.bare, "rev-parse", f"refs/heads/{expected}") == s.head_commit
