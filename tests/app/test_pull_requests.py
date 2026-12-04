@@ -52,8 +52,10 @@ class LocalPublisher(PullRequestPublisher):
             if argv[1] == "push":
                 self.pushes += 1
                 self.before_push()
-            local_args = tuple(str(self.bare) if arg == GITHUB else arg for arg in argv)
-            return super()._run(*local_args, accepted=accepted, stdin=stdin)
+            if argv[1] in ("ls-remote", "push"):
+                assert "origin" in argv and GITHUB not in argv
+                argv = tuple("fixture-origin" if arg == "origin" else arg for arg in argv)
+            return super()._run(*argv, accepted=accepted, stdin=stdin)
 
         assert argv[:4] == ("gh", "api", "--hostname", "github.com")
         method = argv[argv.index("--method") + 1]
@@ -114,6 +116,7 @@ def publisher(tmp_path: Path) -> LocalPublisher:
     base = git(root, "rev-parse", "HEAD")
     git(root, "push", str(bare), "HEAD:refs/heads/integration")
     git(root, "remote", "add", "origin", GITHUB)
+    git(root, "remote", "add", "fixture-origin", str(bare))
     path.write_text("Reviewed defensive fix\n", encoding="utf-8")
     git(root, "commit", "-am", "reviewed change")
     head = git(root, "rev-parse", "HEAD")
@@ -123,7 +126,7 @@ def publisher(tmp_path: Path) -> LocalPublisher:
 
 def test_one_reviewed_set_opens_a_pr_to_the_tested_branch(publisher: LocalPublisher) -> None:
     s = publisher.selection
-    assert publisher.prepare() == (REPO, GITHUB, False)
+    assert publisher.prepare() == (REPO, "origin", False)
     assert publisher.pushes == 0 and publisher.created == 0
 
     result = publisher.publish("Reviewed fixes", "Verification completed.\n\nAll checks passed.")
@@ -191,12 +194,85 @@ def test_push_collision_preserves_the_other_head(publisher: LocalPublisher) -> N
     ) == publisher.selection.base_commit
 
 
-def test_does_not_run_existing_pre_push_hook(publisher: LocalPublisher) -> None:
-    hook = publisher.root.parent / "hooks/pre-push"
+@pytest.mark.parametrize("name", ["pre-push", "reference-transaction"])
+def test_does_not_run_existing_push_hooks(publisher: LocalPublisher, name: str) -> None:
+    hook = publisher.root.parent / "hooks" / name
     hook.write_text("Intentionally unexecuted fixture", encoding="utf-8")
-    with pytest.raises(PullRequestError, match="pre-push hook is configured"):
+    with pytest.raises(PullRequestError, match=f"{name} hook is configured"):
         publisher.publish("Reviewed fixes")
     assert not publisher.pushes and not publisher.created
+
+
+def test_checks_and_uses_the_named_origin_when_urls_can_be_rewritten(
+    publisher: LocalPublisher,
+) -> None:
+    local = publisher.root
+    alias = "https://alias.invalid/defensive.git"
+    other = "https://github.com/example/other.git"
+    git(local, "config", f"url.{GITHUB}.insteadOf", alias)
+    git(local, "config", f"url.{other}.insteadOf", GITHUB)
+    git(local, "remote", "set-url", "origin", alias)
+    assert git(local, "remote", "get-url", "--push", "origin") == GITHUB
+    assert git(local, "ls-remote", "--get-url", GITHUB) == other
+    assert git(local, "ls-remote", "--get-url", "origin") == GITHUB
+    assert publisher.publish("Reviewed fixes").url == URL
+
+
+def test_origin_changes_after_preflight_stop_publication(
+    publisher: LocalPublisher, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def change_origin(_repo: str) -> None:
+        git(
+            publisher.root, "remote", "set-url", "origin",
+            "https://github.com/example/other.git",
+        )
+
+    monkeypatch.setattr(publisher, "_existing", change_origin)
+    with pytest.raises(PullRequestError, match="Origin changed after preparation"):
+        publisher.publish("Reviewed fixes")
+    assert not publisher.pushes and not publisher.created
+
+
+def test_base_advancement_between_lookup_and_push_leaves_no_head(
+    publisher: LocalPublisher, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def move_base(_repo: str) -> None:
+        git(publisher.root, "push", str(publisher.bare), "HEAD:refs/heads/integration")
+
+    monkeypatch.setattr(publisher, "_existing", move_base)
+    with pytest.raises(PullRequestError, match="Base branch integration moved"):
+        publisher.publish("Reviewed fixes")
+    assert publisher.pushes == 0 and publisher.created == 0
+    assert git(publisher.bare, "branch", "--list", "integration-ARES") == ""
+
+
+def test_remote_change_after_creation_is_reported_even_with_stale_github_metadata(
+    publisher: LocalPublisher,
+) -> None:
+    def move_base(_record: dict[str, Any]) -> None:
+        git(publisher.root, "push", str(publisher.bare), "HEAD:refs/heads/integration")
+
+    publisher.after_create = move_base
+    with pytest.raises(PullRequestError, match=r"Could not verify .*/pull/7: Base branch .* moved"):
+        publisher.publish("Reviewed fixes")
+    assert publisher.created == 1
+    assert publisher.pr and publisher.pr["base"]["sha"] == publisher.selection.base_commit
+
+
+def test_remote_mirror_config_is_rejected_before_pushing(publisher: LocalPublisher) -> None:
+    git(publisher.root, "config", "remote.origin.mirror", "true")
+    with pytest.raises(PullRequestError, match="mirror pushes enabled"):
+        publisher.publish("Reviewed fixes")
+    assert publisher.pushes == 0 and publisher.created == 0
+    assert git(publisher.bare, "rev-parse", "integration") == publisher.selection.base_commit
+
+
+def test_follow_tags_config_does_not_push_other_refs(publisher: LocalPublisher) -> None:
+    git(publisher.root, "config", "push.followTags", "true")
+    git(publisher.root, "tag", "-a", "local-only", "-m", "Local fixture tag")
+    assert publisher.publish("Reviewed fixes").url == URL
+    assert git(publisher.bare, "rev-parse", "integration") == publisher.selection.base_commit
+    assert git(publisher.bare, "tag", "--list") == ""
 
 
 def test_recovers_when_the_exact_head_was_already_pushed(publisher: LocalPublisher) -> None:
