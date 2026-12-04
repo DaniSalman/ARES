@@ -15,12 +15,18 @@ authors = [
 # Ratification addendum): the Red agent is "our CAI" — the cai-framework redteam_agent
 # plus ARES's own first-class `exploit_sqli` tool and targeting directives (src/ares/red/
 # cai_engine.py). `cai-framework` is pinned below.
-#   SUPPLY-CHAIN NOTE (honest): CAI's upstream repo is archived; the command-injection
-#   advisory (CVE-2026-25130 / GHSA-jfpc-wj3m-qw2m) is reported against the `cai-framework`
-#   tool layer at versions <= 0.5.10 — our pin (1.1.5) is ABOVE that range, so the specific
-#   CVE likely does not apply, but this MUST be re-verified against primary sources (per the
-#   ADR caveat). CAI runs loopback-only (ARES Rules of Engagement) inside a GuardedRunner;
-#   pip-audit may still flag the archived line — see the justified ignore entry in that ADR.
+#   SUPPLY-CHAIN NOTE (honest, no workarounds):
+#   - cai-framework 1.1.5 is the UPSTREAM REPO'S FINAL ARCHIVAL SNAPSHOT
+#     (aliasrobotics/cai @ 6dc7925, "CAI v1.1.5 — final archival snapshot"). It was NOT
+#     published to PyPI, so we pin the exact git commit — reproducible and honest, rather
+#     than an uninstallable `==1.1.5` or an older CVE-affected PyPI release.
+#   - The command-injection advisory (CVE-2026-25130 / GHSA-jfpc-wj3m-qw2m) is reported
+#     against the tool layer at versions <= 0.5.10; our 1.1.5 snapshot is above that range
+#     (re-verify vs primary sources per the ADR). Upstream is archived (no future fixes).
+#   - CAI runs loopback-only (ARES Rules of Engagement) inside a GuardedRunner.
+#   - CI: pip-audit cannot resolve a git dependency on PyPI, so `pip-audit --strict` will
+#     report it as "could not be audited" — handle with a documented, scoped exclusion
+#     citing this ADR, never a global silence. See ADR-0001 Ratification addendum.
 dependencies = [
     "litellm>=1.50",          # provider-agnostic, 300+ backends incl. local (Ollama/vLLM)
     "pydantic>=2.7",          # schema-validated findings
@@ -28,7 +34,8 @@ dependencies = [
     "httpx>=0.27",            # target interaction
     "rich>=13.7",             # readable CLI trace output
     "opentelemetry-sdk>=1.27",# trajectory tracing
-    "cai-framework==1.1.5",   # Red-agent substrate (redteam_agent); see ADR-0001 ratification
+    # Red-agent substrate (redteam_agent) — archived upstream snapshot, git-pinned (see note).
+    "cai-framework @ git+https://github.com/aliasrobotics/cai.git@6dc79257777f5f1c9500b4d2319935d34a47412e",
 ]
 
 [project.optional-dependencies]

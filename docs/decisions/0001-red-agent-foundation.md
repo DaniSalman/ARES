@@ -64,7 +64,8 @@ rest of the system.
 
 - ~~`cai-framework` is **not** added to install requirements until/unless the team
   explicitly ratifies Option C.~~ **Superseded by the Ratification addendum (2026-12-04):
-  Option C ratified; `cai-framework==1.1.5` is now an install requirement.**
+  Option C ratified; `cai-framework` (git-pinned to the archived 1.1.5 snapshot) is now
+  an install requirement.**
 - ~~Iteration 1 implements `CustomReActEngine` (Option A).~~ The Red agent is
   `ares.red.cai_engine.CaiRedEngine` (CAI `redteam_agent` + ARES `exploit_sqli`).
 - The eval plan keeps "raw foundation vs. ARES" as a baseline comparison.
@@ -101,17 +102,28 @@ documented alternative and is **not** deleted. **Flagged for Dani** (equal co-ma
 review, since this reverses their accepted decisions.
 
 **Supply-chain handling (no workarounds).**
-- **Pin:** `cai-framework==1.1.5` (the version used in the evaluation).
+- **Pin (git, not PyPI):** the evaluated version, **1.1.5**, is the upstream repo's *final
+  archival snapshot* (`aliasrobotics/cai` @ `6dc79257777f5f1c9500b4d2319935d34a47412e`,
+  commit message "CAI v1.1.5 — final archival snapshot") and was **never published to
+  PyPI**. So we depend on it by exact git commit:
+  `cai-framework @ git+https://github.com/aliasrobotics/cai.git@6dc7925…`. This is
+  reproducible and honest — not a non-existent `==1.1.5` PyPI pin, and not an older
+  CVE-affected PyPI release we never validated.
 - **CVE:** the command-injection advisory (CVE-2026-25130 / GHSA-jfpc-wj3m-qw2m) is reported
-  against the tool layer at **versions ≤ 0.5.10**. Our pin (1.1.5) is **above** that range,
-  so the specific CVE likely does not apply — **this must be re-verified against primary
-  sources** before being relied on (per the caveat above). Independently, CAI's upstream
-  being archived means no future upstream fixes.
+  against the tool layer at **versions ≤ 0.5.10**. Our snapshot (1.1.5) is **above** that
+  range, so the specific CVE likely does not apply — **re-verify against primary sources**
+  before relying on that (per the caveat above). Independently, upstream is archived (no
+  future fixes).
 - **Containment:** CAI only ever runs loopback-only (ARES RoE allowlist), inside ARES's
   `GuardedRunner`; the `exploit_sqli` wrapper additionally refuses non-loopback hosts and
   never emits dangerous sqlmap switches.
-- **CI:** if `pip-audit`/`trivy` flag the archived line, add a justified ignore entry citing
-  this addendum and the version/range reasoning — do not silence the scanner globally.
+- **CI reality (flagged, needs a team call):** `pip-audit` resolves advisories by PyPI
+  name+version; it **cannot audit a git dependency** and under `--strict` reports it as
+  "could not be audited" → the `pip-audit` job will fail. The legitimate fix is a
+  **documented, scoped exclusion** of just `cai-framework` from the audited requirements
+  (with an inline comment citing this ADR), leaving every other dependency strictly
+  audited — never `--strict` off or a global ignore. Not applied yet, pending review.
+  `trivy fs` scans source, not Python deps, so it is unaffected by this.
 
 **License.** We depend on `cai-framework` via pip (we do **not** vendor its proprietary
 `tools/`/`prompts/` sources into this repo). Use is confined to this course project (EECE
