@@ -42,6 +42,17 @@ the verifier judged known-good and known-bad fixes correctly, and how each game
 ended. The agents are scripted, so this shows that the loop, the verifier and
 the git layer work. It says nothing about a real agent.
 
+## 2b. Run the experiments and record them
+
+```bash
+python -m ares.game.experiments list
+python -m ares.game.experiments run all --record
+```
+
+Each experiment states its expected result before it runs. `--record` appends
+one row per experiment to [EXPERIMENTS.md](EXPERIMENTS.md), the committed
+ledger of what was run, on which commit, and whether it matched.
+
 ## 3. Read the results
 
 Everything a game writes goes under `runs/game/<run-id>/`, which git ignores.
