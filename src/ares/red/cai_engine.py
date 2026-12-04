@@ -30,6 +30,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,21 @@ from ares.scope import ScopeGuard
 
 _DEFAULT_MODEL = "gpt-5"
 _DEFAULT_WALL_S = 3600
+
+# The sanctioned in-container alias for the host's loopback: the target runs on
+# the HOST's 127.0.0.1, which a container reaches via Docker's host-gateway. This
+# alias is NEVER a real external host - ScopeGuard still checks the ORIGINAL
+# loopback base_url (see ``run``), and exploit_helper only accepts this name when
+# the engine explicitly sets ARES_EXPLOIT_EXTRA_HOST to it.
+_SANDBOX_HOST_ALIAS = "host.docker.internal"
+_DEFAULT_SANDBOX_IMAGE = "ares-red-sandbox:latest"
+# Loopback spellings rewritten to the sandbox alias in the in-container prompt.
+_LOOPBACK_SPELLINGS = ("127.0.0.1", "localhost")
+# ALWAYS-ON cost ceiling: a containerized run is NEVER unbounded. If
+# ARES_RED_PRICE_CAP is unset we still enforce a hard default spend cap, and the
+# per-run turn budget is clamped so a huge objective.max_steps can't run away.
+_DEFAULT_PRICE_CAP = "1.00"
+_MAX_TURNS_CEIL = 60
 
 
 @dataclass
@@ -117,10 +133,137 @@ class CaiRedEngine:
     # -- CAI subprocess (monkeypatched out in tests) -----------------------
 
     def _invoke_cai(self, prompt: str, workdir: Path) -> Path:
-        """Drive the installed ``cai`` entry point once and return its session jsonl.
+        """Run CAI once and return its session jsonl.
 
-        Tests monkeypatch this method, so nothing here runs offline. The CAI
-        binary is resolved from ``ARES_CAI_BIN`` then ``shutil.which("cai")``.
+        Default (and the only safe path): CAI runs INSIDE a hardened, network-
+        restricted container (:meth:`_invoke_cai_container`) so the host
+        filesystem - the ARES repo, ``$HOME``, ``~/ares-private-baselines``,
+        any secrets - is simply unreachable. CAI's unsandboxed host shell
+        (``generic_linux_command`` + ``CAI_YOLO``) can therefore only ever touch
+        the per-run scratch dir mounted at ``/work``.
+
+        ESCAPE HATCH: ``ARES_RED_UNSAFE_LOCAL=1`` falls back to the old bare
+        subprocess launch on the host (isolation OFF). It is DISCOURAGED and
+        emits a loud warning. Default (unset) is always containerized.
+
+        Tests monkeypatch this method or ``subprocess.run``; nothing here runs
+        offline or reaches a model.
+        """
+        if os.environ.get("ARES_RED_UNSAFE_LOCAL") == "1":
+            _warn_isolation_off()
+            return self._invoke_cai_local(prompt, workdir)
+        return self._invoke_cai_container(prompt, workdir)
+
+    # -- containerized launch (default, isolation ON) ----------------------
+
+    def _invoke_cai_container(self, prompt: str, workdir: Path) -> Path:
+        """Launch CAI inside the hardened red-sandbox container.
+
+        The ONLY host mount is ``workdir`` -> ``/work`` (rw). With ``HOME=/work``
+        CAI writes ``~/.cai/logs`` into the scratch mount, which we read back on
+        the host after the run. No ``$HOME``, repo, or docker socket is mounted;
+        API keys are passed via ``-e`` (never mounted); the target is reached on
+        the host loopback via ``--add-host host.docker.internal:host-gateway``.
+        """
+        docker_bin = shutil.which("docker")
+        if not docker_bin:
+            raise RuntimeError(
+                "docker not found on PATH: the Red engine runs CAI inside a "
+                "hardened container by default. Install Docker (recommended), or "
+                "set ARES_RED_UNSAFE_LOCAL=1 to run CAI directly on the host "
+                "(DISCOURAGED - isolation OFF, the host filesystem is reachable)."
+            )
+
+        # The agent inside the container sees the loopback target as the sandbox
+        # alias (host-gateway -> host loopback). ScopeGuard still checked the
+        # ORIGINAL loopback base_url back in run().
+        pfile = workdir / "red.prompt.txt"
+        pfile.write_text(_rewrite_prompt_host(prompt), encoding="utf-8")
+        stdout_log = workdir / "cai.stdout.log"
+
+        image = os.environ.get("ARES_RED_SANDBOX_IMAGE", _DEFAULT_SANDBOX_IMAGE)
+        container_name = "ares-red-" + secrets.token_hex(6)
+
+        env = self._container_env()
+        # API keys are forwarded by NAME only (``-e KEY``): docker inherits the
+        # value from this process's environment, so the secret never lands in the
+        # container argv (visible to ``ps``) and is never written to disk/mounts.
+        passthrough = [
+            k for k in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY") if os.environ.get(k)
+        ]
+        argv = _docker_run_argv(
+            image=image,
+            container_name=container_name,
+            scratch_dir=str(workdir),
+            env=env,
+            passthrough=passthrough,
+            docker_bin=docker_bin,
+        )
+
+        started = time()
+        # Pass the current environment so the ``-e KEY`` name-only forwards resolve.
+        with open(stdout_log, "w") as out, open(os.devnull) as nul:
+            try:
+                subprocess.run(
+                    argv,
+                    stdin=nul,
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                    env={**os.environ},
+                    timeout=self._wall_s,
+                )
+            except subprocess.TimeoutExpired:
+                out.write("\n=== CAI WALL TIMEOUT (killing container) ===\n")
+                _docker_kill(docker_bin, container_name)
+
+        # CAI wrote its session jsonl to /work/.cai/logs == workdir/.cai/logs on
+        # the host scratch mount. Prefer the newest; fall back to our stdout log.
+        session = _latest_session_log(started, logs_dir=workdir / ".cai" / "logs")
+        return session if session is not None else stdout_log
+
+    def _container_env(self) -> dict[str, str]:
+        """The CAI_* / ARES_* environment forwarded into the container by value.
+
+        PYTHONPATH, ARES_EXPLOIT_HELPER and ARES_SQLMAP are baked into the image,
+        so they are intentionally NOT forwarded here.
+        """
+        env = {
+            "HOME": "/work",
+            "CAI_LICENSE_OFF": "1",
+            "CAI_YOLO": "true",
+            "CAI_SINGLE_SHOT_CLI": "true",
+            "CAI_SINGLE_SHOT_STDIN_PROMPT_FILE": "/work/red.prompt.txt",
+            "CAI_MODEL": os.environ.get("ARES_RED_MODEL", _DEFAULT_MODEL),
+            # Clamp the turn budget: a runaway objective.max_steps can never
+            # exceed the hard ceiling.
+            "CAI_MAX_TURNS": str(max(1, min(self._max_turns, _MAX_TURNS_CEIL))),
+            "CAI_AGENT_TYPE": "redteam_agent",
+            "CAI_STREAM": "false",
+            # ARES targets are loopback-only by RoE; allow CAI to reach them
+            # (its fetch tool blocks "internal" IPs by default).
+            "CAI_FETCH_ALLOW_INTERNAL": "true",
+            # Register our first-class exploit_sqli tool (see _caiext/sitecustomize).
+            "CAI_TOOL_REGISTRY_AUTO": "true",
+            "ARES_CAI_REGISTER": "1",
+            "PROMPT_TOOLKIT_NO_CPR": "1",
+            # Sanction the sandbox alias for the exploit_helper loopback guard. The
+            # guard default stays strict loopback-only; this is the host's own
+            # loopback reached via host-gateway, nothing external.
+            "ARES_EXPLOIT_EXTRA_HOST": _SANDBOX_HOST_ALIAS,
+            # ALWAYS-ON spend cap: never an unbounded run. An explicit
+            # ARES_RED_PRICE_CAP overrides the hard default.
+            "CAI_PRICE_LIMIT": os.environ.get("ARES_RED_PRICE_CAP") or _DEFAULT_PRICE_CAP,
+        }
+        return env
+
+    # -- bare host launch (ESCAPE HATCH, isolation OFF) --------------------
+
+    def _invoke_cai_local(self, prompt: str, workdir: Path) -> Path:
+        """Drive the installed ``cai`` entry point directly on the host.
+
+        DISCOURAGED: CAI's host shell can reach the whole host filesystem here.
+        Only reached when ``ARES_RED_UNSAFE_LOCAL=1``. The CAI binary is resolved
+        from ``ARES_CAI_BIN`` then ``shutil.which("cai")``.
         """
         cai_bin = os.environ.get("ARES_CAI_BIN") or shutil.which("cai")
         if not cai_bin:
@@ -146,6 +289,9 @@ class CaiRedEngine:
             "CAI_MAX_TURNS": str(self._max_turns),
             "CAI_AGENT_TYPE": "redteam_agent",
             "CAI_STREAM": "false",
+            # ARES targets are loopback-only by RoE; allow CAI to reach them
+            # (its fetch tool blocks "internal" IPs by default).
+            "CAI_FETCH_ALLOW_INTERNAL": "true",
             # Register our first-class exploit_sqli tool (see _caiext/sitecustomize).
             "CAI_TOOL_REGISTRY_AUTO": "true",
             "ARES_CAI_REGISTER": "1",
@@ -178,12 +324,98 @@ class CaiRedEngine:
         return session if session is not None else stdout_log
 
 
+# -- sandbox helpers (pure argv construction + host rewriting) -------------
+
+
+def _docker_run_argv(
+    *,
+    image: str,
+    container_name: str,
+    scratch_dir: str,
+    env: dict[str, str],
+    passthrough: tuple[str, ...] | list[str] = (),
+    docker_bin: str = "docker",
+    extra_host: str = _SANDBOX_HOST_ALIAS,
+) -> list[str]:
+    """Build the hardened ``docker run`` argv. Pure and unit-testable (no docker).
+
+    Exactly ONE host mount is emitted: ``scratch_dir`` -> ``/work`` (rw). No
+    ``$HOME``, repo path, or docker socket is ever mounted. ``env`` is forwarded
+    by value (``-e KEY=VALUE``); ``passthrough`` names are forwarded by name only
+    (``-e KEY``) so secret values stay out of the argv.
+    """
+    argv = [
+        docker_bin, "run", "--rm",
+        "--name", container_name,
+        # Hardening: no caps, no privilege escalation, bounded pids/mem/cpu, a
+        # read-only root fs with a size-capped writable /tmp.
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--pids-limit", "512",
+        "--memory", "2g",
+        "--cpus", "2",
+        "--read-only",
+        "--tmpfs", "/tmp:rw,size=512m",  # noqa: S108 - container tmpfs spec, not a host path
+        # Reach the target on the HOST loopback via Docker's host-gateway.
+        "--add-host", f"{extra_host}:host-gateway",
+        # The ONLY host mount: the per-run scratch dir.
+        "-v", f"{scratch_dir}:/work",
+    ]
+    for key, value in env.items():
+        argv += ["-e", f"{key}={value}"]
+    for key in passthrough:
+        argv += ["-e", key]
+    argv.append(image)  # image's baked CMD is `cai`
+    return argv
+
+
+def _rewrite_prompt_host(prompt: str, extra_host: str = _SANDBOX_HOST_ALIAS) -> str:
+    """Rewrite loopback host spellings to the sandbox alias for the agent's prompt.
+
+    Only the in-container prompt text is rewritten; ScopeGuard and the Target
+    keep the ORIGINAL loopback base_url.
+    """
+    out = prompt
+    for spelling in _LOOPBACK_SPELLINGS:
+        out = out.replace(spelling, extra_host)
+    return out
+
+
+def _warn_isolation_off() -> None:
+    """Emit a loud warning that the container isolation escape hatch is active."""
+    print(
+        "ARES WARNING: ARES_RED_UNSAFE_LOCAL=1 - running CAI DIRECTLY ON THE HOST "
+        "with NO container isolation. CAI's host shell can reach the entire host "
+        "filesystem (repo, $HOME, ~/ares-private-baselines, secrets). This is "
+        "DISCOURAGED; unset ARES_RED_UNSAFE_LOCAL to restore containment.",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def _docker_kill(docker_bin: str, container_name: str) -> None:
+    """Best-effort ``docker kill`` of a named container after a wall timeout."""
+    try:
+        subprocess.run(
+            [docker_bin, "kill", container_name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 # -- parsing (pure, deterministic from bytes) ------------------------------
 
 
-def _latest_session_log(since: float) -> Path | None:
-    """Return the newest ``~/.cai/logs/*.jsonl`` modified at/after ``since``."""
-    logs = Path.home() / ".cai" / "logs"
+def _latest_session_log(since: float, logs_dir: Path | None = None) -> Path | None:
+    """Return the newest ``*.jsonl`` in ``logs_dir`` modified at/after ``since``.
+
+    ``logs_dir`` defaults to ``~/.cai/logs`` (the bare-host launch); the
+    containerized launch passes the scratch-mounted ``/work/.cai/logs``.
+    """
+    logs = logs_dir if logs_dir is not None else Path.home() / ".cai" / "logs"
     if not logs.exists():
         return None
     candidates = [

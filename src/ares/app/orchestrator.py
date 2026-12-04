@@ -21,17 +21,33 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from ares.app.architecture import ArchitectureBrief, inspect_architecture
 from ares.app.engines import OfflineBlueEngine, OfflineRedEngine
-from ares.app.events import Event, EventBroadcaster, RunStateValue, run_state
+from ares.app.events import (
+    Event,
+    EventBroadcaster,
+    RunStateValue,
+    agent_status,
+    finding_from_model,
+    log,
+    loop_state,
+    run_state,
+    scope_decision,
+    step_from_model,
+    usage,
+)
 from ares.app.review import DefensiveReview
 from ares.app.scenario import ARCHITECTURE_BRIEF, ScenarioRunner
+from ares.findings import Verdict
+from ares.scope import ScopeError, ScopeGuard
 
 if TYPE_CHECKING:
     from ares.app.engines import BlueEngine, RedEngine
+    from ares.red.engine import AttackTrace, Objective, Target
 
 LLM_ENV_FLAG = "ARES_APP_LLM"
 LLM_MODEL_ENV = "ARES_APP_LLM_MODEL"
@@ -117,6 +133,78 @@ class Orchestrator:
 
     def set_speed(self, mult: float) -> None:
         self.runner.set_speed(mult)
+
+    # --------------------------- real red loop ---------------------------- #
+    async def run_red_live(self, target: Target, objective: Objective) -> AttackTrace:
+        """Drive the REAL Red engine against ``target`` and stream its trajectory.
+
+        This is the orchestrator↔Red wiring. Unlike :meth:`start_run` (the
+        descriptive replay), this actually invokes ``self.red_engine.run(...)``
+        and broadcasts each :class:`~ares.red.engine.Step` as a ``step`` event and
+        each :class:`~ares.findings.Finding` as a ``finding`` event, so the console
+        shows a real run. The engine is blocking (it drives CAI as a subprocess),
+        so it runs in a worker thread and the event loop stays responsive.
+
+        The scope guard is checked here (emitting the ``scope_decision`` the
+        console renders) and again inside the engine — default-deny, independent of
+        model reasoning. With the offline default engine this raises
+        ``NotImplementedError``; inject a real engine (``build_red_engine()`` under
+        ``ARES_RED_LIVE=1``) to use it.
+        """
+        start = time.monotonic()
+
+        def _t() -> int:
+            return int((time.monotonic() - start) * 1000)
+
+        # Scope gate first — emit the decision, then let the engine re-check.
+        try:
+            ScopeGuard().check(target.base_url)
+        except ScopeError as exc:
+            await self.broadcaster.broadcast(
+                scope_decision("red", target.base_url, "deny", str(exc), t=_t()))
+            await self.broadcaster.broadcast(
+                log("error", f"Red run refused (out of scope): {exc}",
+                    agent="orchestrator", t=_t()))
+            await self.broadcaster.broadcast(run_state("idle", t=_t()))
+            raise
+
+        model = os.environ.get("ARES_RED_MODEL", "gpt-5")
+        await self.broadcaster.broadcast(
+            scope_decision("red", target.base_url, "allow", "RoE allowlist", t=_t()))
+        await self.broadcaster.broadcast(
+            run_state("running", target=target.base_url, model=model, t=_t()))
+        await self.broadcaster.broadcast(
+            agent_status("red", "thinking", activity="running redteam agent", t=_t()))
+
+        try:
+            trace = await asyncio.to_thread(self.red_engine.run, target, objective)
+        except Exception as exc:  # noqa: BLE001 - surface any engine failure to the console
+            await self.broadcaster.broadcast(
+                log("error", f"Red engine error: {exc}", agent="red", t=_t()))
+            await self.broadcaster.broadcast(run_state("idle", t=_t()))
+            raise
+
+        for s in trace.steps:
+            await self.broadcaster.broadcast(step_from_model("red", s, t=_t()))
+
+        confirmed = 0
+        for f in trace.findings:
+            await self.broadcaster.broadcast(finding_from_model(f, t=_t()))
+            if f.verdict is Verdict.CONFIRMED:
+                confirmed += 1
+                await self.broadcaster.broadcast(
+                    loop_state(f.id, "exploit", note="confirmed by executed PoC", t=_t()))
+
+        await self.broadcaster.broadcast(
+            usage(0, 0, 0.0, int(time.monotonic() - start), len(trace.steps), t=_t()))
+        await self.broadcaster.broadcast(agent_status("red", "done", t=_t()))
+        await self.broadcaster.broadcast(run_state("done", t=_t()))
+        await self.broadcaster.broadcast(
+            log("info",
+                f"Red run complete: {len(trace.steps)} steps, "
+                f"{len(trace.findings)} findings ({confirmed} confirmed).",
+                agent="orchestrator", t=_t()))
+        return trace
 
     # ------------------------------- chat --------------------------------- #
     async def handle_chat(self, message: str) -> str:
