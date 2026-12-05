@@ -177,8 +177,8 @@ class GateStatus(StrEnum):
 
 
 Confidence = Literal["low", "medium", "high"]
-RecordedBy = Literal["operator", "controller", "trusted_runner", "artex", "blue", "planner"]
-ClaimSource = Literal["artex", "blue", "retest"]
+RecordedBy = Literal["operator", "controller", "trusted_runner", "artex", "cai", "blue", "planner"]
+ClaimSource = Literal["artex", "cai", "blue", "retest"]
 ReviewSubject = Literal["finding", "blue_candidate"]
 EvidenceKind = Literal[
     "request_response", "effect", "diff", "report", "trace", "retest", "control"

@@ -71,6 +71,7 @@ class LiveConfig:
     reviewer_model: str
     blue_arm: str
     structural_scope: tuple[str, ...]
+    red_backend: str = "artex"  # "artex" (ADR 0022) or "cai" (sandboxed, ADR 0023)
     # PR destination — a SEPARATE private ClassMate demo repo (never Ibrahim's by
     # assumption). Empty until the operator confirms it; publication stays off.
     github_repo: str = ""
@@ -95,8 +96,9 @@ class LiveConfig:
                 missing.append(key)
             return value
 
+        red_backend = e.get("RED_BACKEND", "artex").strip().lower() or "artex"
         password = e.get("ARTEX_PASSWORD", "").strip()
-        if not password:
+        if not password and red_backend == "artex":  # CAI needs no ARTEX credentials
             missing.append("ARTEX_PASSWORD")
         zip_path = need("CLASSMATE_ZIP")
         reviewer_model = e.get("ARES_REVIEWER_MODEL", "").strip()
@@ -122,6 +124,7 @@ class LiveConfig:
             reviewer_model=reviewer_model,
             blue_arm=e.get("ARES_BLUE_ARM", "ares-blue").strip(),
             structural_scope=tuple(h.strip() for h in scope_raw.split(",") if h.strip()),
+            red_backend=red_backend,
             github_repo=e.get("CLASSMATE_DEMO_REPO", "").strip(),
             github_base=e.get("CLASSMATE_DEMO_BASE", "main").strip(),
         )
@@ -301,13 +304,15 @@ def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
 
     layout = prepare_classmate(config.classmate_zip, config.prep_root)
 
-    token = login(config.artex_base_url, config.artex_password)
-    info = verify_instance(config.artex_base_url, token)
-    if info.revision is not None and not info.revision_matches_pin:
-        raise LiveConfigError(
-            f"ARTEX revision {info.revision} does not match the pin e38f58d4; "
-            "verify the running instance before a graded run."
-        )
+    token = ""
+    if config.red_backend == "artex":
+        token = login(config.artex_base_url, config.artex_password)
+        info = verify_instance(config.artex_base_url, token)
+        if info.revision is not None and not info.revision_matches_pin:
+            raise LiveConfigError(
+                f"ARTEX revision {info.revision} does not match the pin e38f58d4; "
+                "verify the running instance before a graded run."
+            )
 
     # A unique run id per launch: a fresh journal + git worktree + branch each time,
     # so relaunching the console never collides with a prior run's worktree/branch.
@@ -318,14 +323,26 @@ def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
     evidence = EvidenceStore(run_dir / "evidence")
     budget = Budget(dict(config.caps), run_id=run_id)
 
-    allowlist = _allowlist(config.structural_scope)
-    guard = ScopeGuard(allowlist)
-    transport = ArtexHttpTransport(config.artex_base_url, auth_token=token,
-                                   client=httpx.Client(
-                                       base_url=config.artex_base_url.rstrip("/"),
-                                       headers={"Authorization": f"Bearer {token}"}, timeout=60.0))
-    artex = ArtexAdapter(transport, guard, journal, evidence,
-                         base_url=config.artex_base_url, artex_revision="e38f58d4")
+    guard = ScopeGuard(_allowlist(config.structural_scope))
+    if config.red_backend == "cai":
+        # Sandboxed CAI Red (ADR 0023): no ARTEX; DeepSeek drives CAI in a container.
+        from ares.live.cai_red import CaiRedAdapter  # noqa: PLC0415
+
+        deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not deepseek_key:
+            raise LiveConfigError("DEEPSEEK_API_KEY is required for the CAI Red backend")
+        artex = CaiRedAdapter(  # type: ignore[assignment]  # duck-types the ARTEX surface
+            guard, journal, evidence, deepseek_key=deepseek_key,
+            model=config.reviewer_model.rsplit("/", 1)[-1] or "deepseek-chat",
+        )
+    else:
+        transport = ArtexHttpTransport(config.artex_base_url, auth_token=token,
+                                       client=httpx.Client(
+                                           base_url=config.artex_base_url.rstrip("/"),
+                                           headers={"Authorization": f"Bearer {token}"},
+                                           timeout=60.0))
+        artex = ArtexAdapter(transport, guard, journal, evidence,
+                             base_url=config.artex_base_url, artex_revision="e38f58d4")
 
     def completion(**kwargs: object) -> object:
         import litellm  # noqa: PLC0415 - optional, only on the real path
