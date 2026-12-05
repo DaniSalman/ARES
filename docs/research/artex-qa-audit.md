@@ -1,5 +1,12 @@
 # ARTEX fidelity QA audit — red-knowledge-graph
 
+> **Provenance note (2026-12-02).** This audit read a clone of `jiwoochris/artex-global` with
+> no recorded SHA. The files it cites (`db/schema.sql`, `db/exploration.go`, `db/assets.go`)
+> are compared against pinned revisions in
+> [artex-reference-selection.md](artex-reference-selection.md). `db/exploration.go` is
+> unchanged in jiwoo since the common-ancestor fork point ([both-pins]) but differs substantially in `BaaRai/ARTEX`, so
+> re-check its `file:line` references at the reference the human selects (roadmap T1.5).
+
 **What this is.** A measured, code-level audit of the `red-knowledge-graph` implementation
 against ARTEX's *actual code logic* (not the catalog's prose). For each implemented idea it
 records: (a) how well our code follows the idea's core, and (b) how close our logic is to

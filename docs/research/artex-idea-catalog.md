@@ -1,5 +1,17 @@
 # ARTEX idea catalog — ideas worth clean-room reimplementing in ARES
 
+> **Provenance note (2026-12-02).** This catalog was written from `jiwoochris/artex-global`
+> without a recorded commit, and `Autumn-27/ARTEX` now returns 404. Sources are now pinned and
+> compared in [artex-reference-selection.md](artex-reference-selection.md), and several claims
+> here are corrected there (§3):
+>
+> - **revival is per member** (§7);
+> - **the hot set follows every non-`covers` edge** (§7);
+> - **session compaction is the Norma SDK's built-in mechanism** (§7);
+> - **"≤4 intents per round" is a prompt rule** (§2).
+>
+> Treat the defaults below as historical until they are checked against the selected reference.
+
 ## What this is
 
 [ARTEX](https://github.com/jiwoochris/artex-global) (a localized fork of

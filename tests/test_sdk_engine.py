@@ -27,8 +27,8 @@ def _target() -> Target:
 
 def _ids() -> list[ReplayIdentity]:
     return [
-        ReplayIdentity(label="alice", header_value="Bearer tok_alice"),
-        ReplayIdentity(label="bob", header_value="Bearer tok_bob"),
+        ReplayIdentity(label="alice", header_value="Bearer tok_alice", owner_id="1"),
+        ReplayIdentity(label="bob", header_value="Bearer tok_bob", owner_id="2"),
     ]
 
 
@@ -99,7 +99,7 @@ def test_emit_finding_confirmed_branch() -> None:
         _target(), _ids(), lambda f, t: Verdict.CONFIRMED, collector,
         title="IDOR", reproduction_vector="GET /2 as alice",
         observed_side_effect="bob's doc", object_path="/api/documents/2",
-        attacker="alice", victim="bob",
+        attacker="alice", victim="bob", compare_pointer="/document/owner_id",
     )
     assert out == "verdict=confirmed"
     assert len(collector) == 1
@@ -113,6 +113,7 @@ def test_emit_finding_needs_validation_branch() -> None:
         _target(), _ids(), lambda f, t: Verdict.NEEDS_VALIDATION, collector,
         title="IDOR", reproduction_vector="x", observed_side_effect="y",
         object_path="/api/documents/2", attacker="alice", victim="bob",
+        compare_pointer="/document/owner_id",
     )
     assert out == "verdict=needs_validation"
     assert collector[0].verdict is Verdict.NEEDS_VALIDATION
@@ -167,7 +168,7 @@ class _ScriptedClient:
                         "object_path": "/api/documents/2",
                         "attacker": "alice",
                         "victim": "bob",
-                        "compare_pointer": "/document",
+                        "compare_pointer": "/document/owner_id",
                     },
                 ),
             )

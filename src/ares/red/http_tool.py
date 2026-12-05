@@ -31,6 +31,10 @@ class Exchange:
     reason: str
     body: str
     ok: bool
+    # The FULL parsed response body (JSON when parseable, else the full text), run-local only
+    # and NEVER shown to the model — the display ``body`` above is bounded/truncated, so this is
+    # what the evidence store resolves a submission's ``compare_pointer`` against (ADR-0020 DP6).
+    parsed: Any = None
 
     def summary(self) -> str:
         """A compact, model-facing view of the exchange (no raw credential)."""
@@ -76,6 +80,10 @@ def http_exchange(
     with httpx.Client(**client_kwargs) as client:
         resp = client.request(verb, url, headers=headers)
 
+    try:
+        parsed: Any = resp.json()
+    except ValueError:
+        parsed = resp.text
     body = resp.text
     if len(body) > body_cap:
         body = body[:body_cap] + " …(truncated)"
@@ -86,4 +94,5 @@ def http_exchange(
         reason=resp.reason_phrase or "",
         body=body,
         ok=resp.is_success,
+        parsed=parsed,
     )

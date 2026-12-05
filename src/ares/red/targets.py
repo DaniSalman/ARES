@@ -114,9 +114,12 @@ def start_lab001(port: int = 4001, timeout: float = 20.0) -> RunningLab:
     )
     base = f"http://127.0.0.1:{port}"
     target = Target(base_url=base, host="127.0.0.1")
+    # owner_id is trusted run-config metadata (safe, NOT a credential): DocVault user ids 1/2,
+    # which the confirmer ties to the resource's own owner value so a shared body is not mistaken
+    # for an IDOR (ADR-0020 DP7). Seeded from the lab's fixtures (users 1=alice, 2=bob).
     identities = [
-        ReplayIdentity(label="alice", header_value="Bearer tok_alice"),
-        ReplayIdentity(label="bob", header_value="Bearer tok_bob"),
+        ReplayIdentity(label="alice", header_value="Bearer tok_alice", owner_id="1"),
+        ReplayIdentity(label="bob", header_value="Bearer tok_bob", owner_id="2"),
     ]
     deadline = time.time() + timeout
     while time.time() < deadline:

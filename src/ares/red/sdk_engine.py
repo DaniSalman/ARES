@@ -50,8 +50,9 @@ from ares.findings import (
     Verdict,
     VulnClass,
 )
-from ares.red.confirm import confirm
+from ares.red.confirm import confirm, preflight, resolve_identity
 from ares.red.engine import AttackTrace, Objective, Step, Target, build_prompt
+from ares.red.evidence import EvidenceStore, request_path
 from ares.red.graph import Store, UngroundedIntent, build_digest, extract_assets, extract_from_url
 from ares.red.graph.redaction import redact_graph_text
 from ares.red.graph.types import AssetType, Confidence, EdgeRelation, NodeKind
@@ -296,9 +297,17 @@ def _emit_finding_body(
     attacker: str,
     victim: str,
     vuln_class: str = "idor",
-    compare_pointer: str | None = "/document",
+    compare_pointer: str | None = None,
+    evidence: EvidenceStore | None = None,
 ) -> str:
-    """Build the structured, replayable PoC and code-confirm it (rule #2)."""
+    """Preflight the submission, then (only if well-formed) build the replayable PoC and
+    code-confirm it (rule #2).
+
+    Preflight (ADR-0020 DP1) is the precise-feedback gate: a malformed submission returns a
+    ``held=<reason>`` string the model can act on and creates NO finding — the confirmer is never
+    reached and nothing is promoted. A well-formed submission goes to the confirmer UNCHANGED; the
+    confirmer keeps sole authority over the ``confirmed`` verdict.
+    """
     plan = ReplayPlan(
         base_url=red_target.base_url,
         identities=identities,
@@ -309,6 +318,10 @@ def _emit_finding_body(
             compare_pointer=compare_pointer,
         ),
     )
+    pre = preflight(plan, evidence=evidence)
+    if not pre.ok:
+        # Precise, credential-free feedback; no finding is created and the confirmer is not run.
+        return f"held={pre.reason.value}: {pre.detail}"
     poc = ProofOfConcept(
         reproduction_vector=reproduction_vector,
         observed_side_effect=observed_side_effect,
@@ -481,22 +494,6 @@ class _GraphRecorder:
             return None
 
 
-def _identity_by_label(label: str, identities: list[ReplayIdentity]) -> ReplayIdentity | None:
-    """Resolve a label like 'alice' to a provisioned identity (exact, then tolerant contains).
-
-    Mirrors the confirmer's tolerant lookup so the model can name an identity loosely; the raw
-    credential is attached from the matched identity, never typed by the model.
-    """
-    for ident in identities:
-        if ident.label == label:
-            return ident
-    low = (label or "").lower()
-    for ident in identities:
-        if low and ident.label.lower() in low:
-            return ident
-    return None
-
-
 def _build_tools(
     red_target: Target,
     identities: list[ReplayIdentity],
@@ -505,6 +502,7 @@ def _build_tools(
     collector: list[Finding],
     recorder: list[Step] | None = None,
     graph: _GraphRecorder | None = None,
+    evidence: EvidenceStore | None = None,
 ) -> list[Any]:
     def _obs(text: str) -> str:
         if recorder:
@@ -531,16 +529,29 @@ def _build_tools(
         """Probe an endpoint with a REAL, scope-checked HTTP request as a known identity.
 
         Use THIS (not curl) to actually reach an endpoint: the request/response exchange is
-        recorded as evidence that the endpoint was reached. ``identity`` is a label such as
-        'alice' or 'bob' — its credential is attached for you, so never type a token. Returns
-        the response status and a bounded body.
+        recorded as evidence that the endpoint was reached. ``identity`` is an EXACT provisioned
+        label such as 'alice' or 'bob' — its credential is attached for you, so never type a
+        token; leave it empty for an anonymous request. An unknown label is refused before any
+        request is sent (never silently sent anonymous). Returns the status and a bounded body.
         """
-        label = f"{method.upper()} {url} as {identity or 'anon'}"
+        # Resolve identity BEFORE dispatch (ADR-0020 DP3). Empty = anonymous; a non-empty label
+        # must match an exact provisioned identity, else the probe is refused with the known set
+        # rather than quietly falling through to an anonymous request.
+        ident: ReplayIdentity | None = None
+        if identity:
+            ident = resolve_identity(identity, identities, strict=True)
+            if ident is None:
+                known = ", ".join(i.label for i in identities) or "(none provisioned)"
+                return _obs(
+                    f"REFUSED (unknown identity {identity!r}): use an exact provisioned label, "
+                    f"or leave it empty for an anonymous request. Provisioned: {known}."
+                )
+        who = ident.label if ident is not None else "anon"
+        label = f"{method.upper()} {url} as {who}"
         if graph is not None and not graph.authorize_probe(label):
             return _obs(
                 "[graph] this probe is not grounded in a verified fact; it was NOT executed."
             )
-        ident = _identity_by_label(identity, identities) if identity else None
         try:
             exchange = http_exchange(method, url, ident)
         except ScopeError as exc:
@@ -555,6 +566,15 @@ def _build_tools(
             return _obs(out)
         if graph is not None:
             graph.conclude_exchange(exchange)
+        # Keep the FULL parsed body (run-local) keyed by (path, identity) so a later submission's
+        # selector resolves against the real response, not the model's truncated view (DP6).
+        if evidence is not None:
+            evidence.record(
+                request_path(url),
+                ident.label if ident is not None else None,
+                exchange.status,
+                exchange.parsed,
+            )
         # Redact before the model/trace see it: a server may echo an Authorization header.
         return _obs(redact_graph_text(exchange.summary()))
 
@@ -562,14 +582,21 @@ def _build_tools(
     def emit_finding(
         title: str,
         reproduction_vector: str,
-        observed_side_effect: str,
         object_path: str,
         attacker: str,
         victim: str,
+        compare_pointer: str,
+        observed_side_effect: str,
         vuln_class: str = "idor",
-        compare_pointer: str = "/document",
     ) -> str:
-        """Emit a structured, replayable proof once you can prove it; the system re-runs it."""
+        """Emit a structured, replayable proof once you can prove it; the system re-runs it.
+
+        ``object_path`` is the target-relative REQUEST path (e.g. '/api/documents/2').
+        ``attacker``/``victim`` are EXACT provisioned labels. ``compare_pointer`` is a SELECTOR
+        into the response body that picks the victim's owner value (e.g. '/document/owner_id') —
+        NOT a request path. A malformed submission is returned with a precise reason to fix and
+        retry; it is not counted as a finding.
+        """
         result = _emit_finding_body(
             red_target,
             identities,
@@ -583,8 +610,10 @@ def _build_tools(
             victim=victim,
             vuln_class=vuln_class,
             compare_pointer=compare_pointer,
+            evidence=evidence,
         )
-        if graph is not None and collector:
+        # Only record a finding in the graph when preflight passed (a held submission makes none).
+        if graph is not None and collector and not result.startswith("held="):
             graph.record_finding(collector[-1], red_target)
         return _obs(result)
 
@@ -670,6 +699,7 @@ class SdkReActEngine:
                 label=_one_line(origin_label),
             )
             graph_rec = _GraphRecorder(store, task_id, origin_fact, target.base_url)
+            evidence = EvidenceStore()  # run-local; full parsed bodies for preflight/audit
 
             tools = _build_tools(
                 target,
@@ -679,6 +709,7 @@ class SdkReActEngine:
                 collector,
                 recorder,
                 graph=graph_rec,
+                evidence=evidence,
             )
             our_model = LiteLlmSdkModel(
                 self.client, recorder=recorder, store=store, task_id=task_id

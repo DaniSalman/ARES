@@ -54,6 +54,32 @@ def _parse_identities(pairs: list[str] | None) -> list:
     return identities
 
 
+def _parse_owners(pairs: list[str] | None) -> dict[str, str]:
+    """Turn ``--owner label=owner_id`` pairs into a ``{label: owner_id}`` map.
+
+    ``owner_id`` is TRUSTED run-config metadata (safe, NOT a credential): the account's own
+    resource-owner id, which the confirmer ties to the resource's own owner value (ADR-0020 DP7).
+    A malformed pair (no ``=``) raises so the CLI fails loudly.
+    """
+    owners: dict[str, str] = {}
+    for pair in pairs or []:
+        if "=" not in pair:
+            raise ValueError(f"--owner must be label=owner_id, got {pair!r}")
+        label, owner_id = pair.split("=", 1)
+        owners[label.strip()] = owner_id.strip()
+    return owners
+
+
+def _apply_owners(identities: list, owners: dict[str, str]) -> list:
+    """Attach owner metadata to matching identities (leaves others untouched)."""
+    if not owners:
+        return identities
+    return [
+        i.model_copy(update={"owner_id": owners[i.label]}) if i.label in owners else i
+        for i in identities
+    ]
+
+
 def _resolve_target(args: argparse.Namespace):
     """Resolve ``--target`` to (context, briefing) or (None, "") on an unknown target.
 
@@ -76,7 +102,9 @@ def _resolve_target(args: argparse.Namespace):
         return lab, briefing
 
     if args.target == "juice-shop":
-        identities = _parse_identities(args.identity)
+        identities = _apply_owners(
+            _parse_identities(args.identity), _parse_owners(getattr(args, "owner", None))
+        )
         ctx = juice_shop_target(
             base_url=args.base_url or "http://127.0.0.1:3000",
             identities=identities,
@@ -241,6 +269,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cross-user credential for IDOR testing (repeatable), e.g. --identity alice=<JWT>.",
     )
     rr.add_argument(
+        "--owner",
+        action="append",
+        metavar="LABEL=OWNER_ID",
+        help="Trusted owner metadata for an identity (safe, not a credential; repeatable), e.g. "
+        "--owner alice=1. Required for 'juice-shop' to confirm an IDOR (ADR-0020).",
+    )
+    rr.add_argument(
         "--health-check",
         action="store_true",
         help="For 'juice-shop': wait until the target answers before starting.",
@@ -273,6 +308,10 @@ def build_parser() -> argparse.ArgumentParser:
     ab.add_argument(
         "--identity", action="append", metavar="LABEL=TOKEN",
         help="Cross-user credential for IDOR testing (repeatable).",
+    )
+    ab.add_argument(
+        "--owner", action="append", metavar="LABEL=OWNER_ID",
+        help="Trusted owner metadata for an identity (safe, not a credential; repeatable).",
     )
     ab.add_argument(
         "--health-check", action="store_true", help="For 'juice-shop': wait until reachable."

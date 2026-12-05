@@ -29,24 +29,46 @@ class VulnClass(StrEnum):
 
 
 class ReplayIdentity(BaseModel):
-    """An identity the confirmer can act as during replay (attacker or victim)."""
+    """An identity the confirmer can act as during replay (attacker or victim).
+
+    ``owner_id`` is OPTIONAL trusted owner metadata (ADR-0020 DP7): the account's own
+    resource-owner id (e.g. a user id), supplied through trusted run configuration. It is
+    SAFE metadata, never a credential. When set on the victim, the confirmer enforces that the
+    resource's own owner value (what ``compare_pointer`` selects) equals it — so two accounts
+    merely receiving the same body (a shared catalogue) is not mistaken for an IDOR. Left
+    ``None`` on legacy/direct callers, the ownership check is skipped (back-compat).
+    """
 
     label: str
     header_name: str = "Authorization"
     header_value: str = Field(..., description="e.g. 'Bearer tok_alice'.")
+    owner_id: str | None = Field(
+        default=None,
+        description="Trusted owner metadata (safe, NOT a credential): this account's own "
+        "resource-owner id, used by the confirmer to tie a resource to its owner (ADR-0020).",
+    )
 
 
 class CrossIdentityAssertion(BaseModel):
-    """Broken-access-control proof: object fetched as ``attacker`` returns
-    ``victim``'s authoritative content."""
+    """Broken-access-control proof: the object fetched at ``object_path`` as ``attacker``
+    returns ``victim``'s authoritative content (ADR-0020 one-contract field definitions)."""
 
-    object_path: str = Field(..., description="e.g. '/api/documents/2'.")
-    attacker: str = Field(..., description="Identity label that must NOT own the object.")
-    victim: str = Field(..., description="Identity label that authoritatively owns it.")
+    object_path: str = Field(
+        ...,
+        description="The target-relative REQUEST PATH of the resource (e.g. '/rest/basket/7' "
+        "or '/api/documents/2') — NOT a selector into the response body.",
+    )
+    attacker: str = Field(
+        ..., description="Exact provisioned identity label that must NOT own the object."
+    )
+    victim: str = Field(
+        ..., description="Exact provisioned identity label that authoritatively owns it."
+    )
     compare_pointer: str | None = Field(
         default=None,
-        description="JSON pointer to the sensitive subtree to compare (e.g. "
-        "'/document'); None compares the whole response body.",
+        description="A SELECTOR into the parsed response body (e.g. '/data/UserId' or "
+        "'/document/owner_id'); supports nested keys and all-digit list indices. This is NOT a "
+        "request path. None compares the whole response body (legacy/compat).",
     )
 
 
