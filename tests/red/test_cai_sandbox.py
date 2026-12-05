@@ -110,7 +110,7 @@ def test_argv_user_opt_in_for_native_linux() -> None:
     # the /work bind mount (ADR-0025).
     argv = _docker_run_argv(
         image="ares-red-sandbox:latest", container_name="c",
-        scratch_dir="/tmp/s", env={"HOME": "/work"}, user="1000:1000",
+        scratch_dir="/scratch/s", env={"HOME": "/work"}, user="1000:1000",
     )
     assert "--user" in argv and argv[argv.index("--user") + 1] == "1000:1000"
 

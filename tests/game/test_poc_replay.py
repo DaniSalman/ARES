@@ -72,9 +72,9 @@ def test_parse_curl_rejects_non_curl() -> None:
 
 _TRAFFIC = json.dumps({
     "reproduction_vector": 'curl -s http://s0:8080/professors -b "access_token=FORGED.e30.x"',
-    "observed_side_effect": "Dr. Ayman Kayssi",
+    "observed_side_effect": "Dr. Example",
     "tool": "cai",
-    "raw_evidence": "HTTP 200 [{\"name\":\"Dr. Ayman Kayssi\"}]",
+    "raw_evidence": "HTTP 200 [{\"name\":\"Dr. Example\"}]",
 }).encode()
 
 
@@ -97,7 +97,7 @@ def test_oracle_confirms_when_patched_blocks_with_403() -> None:
 
 def test_oracle_fails_when_attack_still_reproduces_side_effect() -> None:
     # Still 200 AND the original leaked value is back → the fix did not hold.
-    out = _run(lambda m, u, h, b: (200, '[{"name":"Dr. Ayman Kayssi"}]'))
+    out = _run(lambda m, u, h, b: (200, '[{"name":"Dr. Example"}]'))
     assert out.verdict == "failed" and out.attack_still_works
 
 

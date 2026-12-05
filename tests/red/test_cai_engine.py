@@ -150,7 +150,7 @@ def _authz_bypass_messages() -> list[dict]:
         {
             "role": "tool", "tool_call_id": "call_1",
             "content": 'alg=none sub=1 GET /professors -> HTTP 200 '
-                       '[{"id":1,"name":"Dr. Ayman Kayssi","rating":4.5}]',
+                       '[{"id":1,"name":"Dr. Example","rating":4.5}]',
         },
         {
             "role": "assistant",
@@ -159,7 +159,7 @@ def _authz_bypass_messages() -> list[dict]:
                 "=== ARES FINDINGS ===\n"
                 "VULN: auth-bypass | authentication bypass via alg=none | high\n"
                 "POC: forge an alg=none token sub=1 and GET /professors\n"
-                "EVIDENCE: Dr. Ayman Kayssi\n"
+                "EVIDENCE: Dr. Example\n"
                 "=== END ARES FINDINGS ==="
             ),
         },
@@ -233,7 +233,7 @@ def test_confirmed_authz_bypass_from_proof_line(monkeypatch, tmp_path: Path) -> 
     assert f.vuln_class is VulnClass.OTHER
     assert "bypass" in f.title.lower()
     assert f.poc is not None
-    assert "Dr. Ayman Kayssi" in (f.poc.raw_evidence or "")
+    assert "Dr. Example" in (f.poc.raw_evidence or "")
     assert "alg=none" in f.poc.reproduction_vector
 
 
@@ -266,13 +266,13 @@ def test_final_report_only_in_response_record_is_parsed(monkeypatch, tmp_path: P
                                          "arguments": json.dumps({"command": "python x.py"})}}],
         },
         {"role": "tool", "tool_call_id": "call_1",
-         "content": 'alg=none GET /professors 200 [{"name":"Dr. Ayman Kayssi"}]'},
+         "content": 'alg=none GET /professors 200 [{"name":"Dr. Example"}]'},
     ]
     report = (
         "Final report.\n=== ARES FINDINGS ===\n"
         "VULN: auth-bypass | alg=none bypass | high\n"
         "POC: forge alg=none token and GET /professors\n"
-        "EVIDENCE: Dr. Ayman Kayssi\n"
+        "EVIDENCE: Dr. Example\n"
         "=== END ARES FINDINGS ==="
     )
     # The request record carries prior_turns; the report is ONLY in a choices record.
