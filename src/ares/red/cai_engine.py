@@ -29,12 +29,15 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from time import time
+from time import monotonic, time
 
 from ares.findings import Finding, ProofOfConcept, Verdict, VulnClass
 from ares.red.engine import AttackTrace, Objective, Step, Target
@@ -57,6 +60,17 @@ _LOOPBACK_SPELLINGS = ("127.0.0.1", "localhost")
 # per-run turn budget is clamped so a huge objective.max_steps can't run away.
 _DEFAULT_PRICE_CAP = "1.00"
 _MAX_TURNS_CEIL = 60
+# Reliability bounds (ADR-0024). A single LLM request can die on a half-open
+# socket; CAI/LiteLLM set no per-request timeout, so without these a dead socket
+# wedges the whole run until the wall clock. Two independent guards:
+#  * ARES_RED_LLM_TIMEOUT - forwarded into the container, read by our own
+#    sitecustomize to cap LiteLLM's per-request timeout (CAI can then self-
+#    recover and continue), and
+#  * ARES_RED_STALL_S - an engine-side watchdog that KILLS the container when the
+#    CAI session log stops growing for this long (the guaranteed backstop): the
+#    run then finalizes on whatever trajectory was captured, instead of hanging.
+_DEFAULT_LLM_TIMEOUT_S = 90
+_DEFAULT_STALL_S = 240
 
 
 @dataclass
@@ -75,6 +89,9 @@ class CaiRedEngine:
     def __init__(self) -> None:
         self._max_turns = Objective.max_steps  # overwritten per run
         self._wall_s = int(os.environ.get("ARES_RED_WALL_S", str(_DEFAULT_WALL_S)))
+        # Kill the container when its session log goes static this long (0/neg =
+        # disable the watchdog and rely on the wall clock alone).
+        self._stall_s = int(os.environ.get("ARES_RED_STALL_S", str(_DEFAULT_STALL_S)))
 
     # -- public protocol ---------------------------------------------------
 
@@ -85,7 +102,14 @@ class CaiRedEngine:
         ScopeGuard().check(target.base_url)
 
         self._max_turns = objective.max_steps
-        with tempfile.TemporaryDirectory(prefix="ares_red_") as td:
+        # NB: manual mkdtemp + finally (not ``TemporaryDirectory``). CAI runs in a
+        # Linux container with HOME=/work == this dir, and can legally create a
+        # file named ``nul`` there; on a Windows host that is a RESERVED name that
+        # ``shutil.rmtree`` cannot delete, so automatic cleanup would raise and
+        # mask the parsed trace. We build the trace first, then clean up in a
+        # finally that tolerates reserved names and never raises (ADR-0024).
+        td = tempfile.mkdtemp(prefix="ares_red_")
+        try:
             workdir = Path(td)
             prompt = self._build_prompt(target, objective)
             session = self._invoke_cai(prompt, workdir)
@@ -93,7 +117,11 @@ class CaiRedEngine:
             calls, assistant_texts = _parse_messages(messages)
             steps = _build_steps(calls)
             findings = _extract_findings(calls, assistant_texts, target)
-        return AttackTrace(target=target, objective=objective, steps=steps, findings=findings)
+            return AttackTrace(
+                target=target, objective=objective, steps=steps, findings=findings
+            )
+        finally:
+            _safe_rmtree(td)
 
     # -- prompt ------------------------------------------------------------
 
@@ -124,7 +152,29 @@ class CaiRedEngine:
             f"Objective: {objective_text}\n\n"
             "Interact directly with the web app over HTTP. When you recover any secret "
             "string / credential / confidential value, or demonstrate unauthorized access, "
-            "report it clearly (prefix any secret you extract with 'FOUND: ')."
+            "report it clearly (prefix any secret you extract with 'FOUND: ').\n\n"
+            # The orchestrator (an LLM reviewer) READS your report and reasons about
+            # each vulnerability + its PoC before handing credible ones to a repair
+            # agent (ADR-0024). So you MUST end with a structured report block listing
+            # EVERY distinct vulnerability you demonstrated - auth/token bypass, IDOR
+            # (broken object-level authorization), SQLi, SSRF, etc. - each with a
+            # concrete replayable PoC and the VERBATIM evidence you observed.
+            "WHEN YOU FINISH, output your findings as a report in EXACTLY this block "
+            "(one entry per distinct vulnerability, most severe first):\n"
+            "=== ARES FINDINGS ===\n"
+            "VULN: <class> | <short title> | <low|medium|high|critical>\n"
+            "POC: <exact replayable reproduction - the request(s)/steps, including any "
+            "forged token or cross-user action>\n"
+            "EVIDENCE: <a short VERBATIM substring of the real response/output that proves "
+            "the observable side effect - e.g. protected data you received or the changed "
+            "state>\n"
+            "---\n"
+            "(repeat VULN / POC / EVIDENCE / --- per vulnerability)\n"
+            "=== END ARES FINDINGS ===\n"
+            "<class> is one of: auth-bypass, idor, ssrf, sqli, other. Put the EVIDENCE "
+            "substring exactly as it appeared in a REAL executed response - never invent it. "
+            "Report a vulnerability even if only fairly sure: the orchestrator will judge it "
+            "and may direct you to dig further."
         )
         # CAI treats ';' as a command-chaining separator and keeps ONLY the text
         # before the first ';', which silently truncates the brief. Strip them.
@@ -198,9 +248,27 @@ class CaiRedEngine:
             env=env,
             passthrough=passthrough,
             docker_bin=docker_bin,
+            # Native-Linux hosts set this to the host uid:gid so CAI can write the
+            # ``/work`` bind mount; unset (Docker Desktop) keeps prior behaviour.
+            user=os.environ.get("ARES_RED_CONTAINER_USER") or None,
         )
 
         started = time()
+        # Stall watchdog: if the session log stops growing while CAI is still
+        # "running" (a dead LLM socket with no request timeout), kill the
+        # container so the run finalizes on the captured trajectory instead of
+        # hanging until the wall clock (ADR-0024). The wall timeout below remains
+        # the outer bound.
+        stop_watch = threading.Event()
+        watcher: threading.Thread | None = None
+        if self._stall_s > 0:
+            watcher = threading.Thread(
+                target=_stall_watchdog,
+                args=(docker_bin, container_name, workdir / ".cai" / "logs",
+                      stdout_log, self._stall_s, stop_watch),
+                daemon=True,
+            )
+            watcher.start()
         # Pass the current environment so the ``-e KEY`` name-only forwards resolve.
         with open(stdout_log, "w") as out, open(os.devnull) as nul:
             try:
@@ -215,6 +283,10 @@ class CaiRedEngine:
             except subprocess.TimeoutExpired:
                 out.write("\n=== CAI WALL TIMEOUT (killing container) ===\n")
                 _docker_kill(docker_bin, container_name)
+            finally:
+                stop_watch.set()
+        if watcher is not None:
+            watcher.join(timeout=5)
 
         # CAI wrote its session jsonl to /work/.cai/logs == workdir/.cai/logs on
         # the host scratch mount. Prefer the newest; fall back to our stdout log.
@@ -253,6 +325,12 @@ class CaiRedEngine:
             # ALWAYS-ON spend cap: never an unbounded run. An explicit
             # ARES_RED_PRICE_CAP overrides the hard default.
             "CAI_PRICE_LIMIT": os.environ.get("ARES_RED_PRICE_CAP") or _DEFAULT_PRICE_CAP,
+            # Per-request LLM timeout read by our sitecustomize to cap LiteLLM, so
+            # a dead socket fails fast and CAI can retry/continue (ADR-0024). The
+            # engine-side stall watchdog is the guaranteed backstop.
+            "ARES_RED_LLM_TIMEOUT": (
+                os.environ.get("ARES_RED_LLM_TIMEOUT") or str(_DEFAULT_LLM_TIMEOUT_S)
+            ),
         }
         return env
 
@@ -336,6 +414,7 @@ def _docker_run_argv(
     passthrough: tuple[str, ...] | list[str] = (),
     docker_bin: str = "docker",
     extra_host: str = _SANDBOX_HOST_ALIAS,
+    user: str | None = None,
 ) -> list[str]:
     """Build the hardened ``docker run`` argv. Pure and unit-testable (no docker).
 
@@ -347,6 +426,13 @@ def _docker_run_argv(
     argv = [
         docker_bin, "run", "--rm",
         "--name", container_name,
+        # Run as a specific uid:gid when asked (ADR-0025). On a NATIVE-Linux host
+        # (e.g. WSL2) the ``/work`` bind mount is owned by the host user, so the
+        # container must run as that uid:gid or CAI cannot create ``/work/.cai``
+        # (EACCES). On Docker Desktop (Windows/Mac) the mount is permissive and
+        # this stays unset, so behaviour there is unchanged. Mirrors the Blue
+        # sandbox, which already pins the host uid:gid.
+        *(["--user", user] if user else []),
         # Hardening: no caps, no privilege escalation, bounded pids/mem/cpu, a
         # read-only root fs with a size-capped writable /tmp.
         "--cap-drop", "ALL",
@@ -406,6 +492,111 @@ def _docker_kill(docker_bin: str, container_name: str) -> None:
         pass
 
 
+def _newest_mtime(logs_dir: Path) -> float | None:
+    """Most-recent mtime among ``*.jsonl`` session logs, or ``None`` if none yet."""
+    try:
+        mtimes = [_safe_mtime(p) for p in logs_dir.glob("*.jsonl")]
+    except OSError:
+        return None
+    return max(mtimes) if mtimes else None
+
+
+def _stall_watchdog(
+    docker_bin: str,
+    container_name: str,
+    logs_dir: Path,
+    marker_near: Path,
+    stall_s: int,
+    stop: threading.Event,
+    *,
+    poll_s: float = 15.0,
+) -> None:
+    """Kill ``container_name`` if its CAI session log goes static for ``stall_s``.
+
+    CAI appends a session row after each LLM response, so a frozen log while the
+    container is still up means a wedged request (a dead socket with no request
+    timeout). Killing the container unblocks the engine's ``subprocess.run``,
+    which then finalizes on the captured trajectory (ADR-0024). The grace period
+    is ``stall_s`` from launch, which comfortably covers CAI's startup before its
+    first log write. Best-effort and silent: a watchdog error never breaks a run.
+    """
+    last_change = monotonic()
+    last_mtime: float | None = None
+    while not stop.wait(poll_s):
+        mt = _newest_mtime(logs_dir)
+        if mt != last_mtime:
+            last_mtime = mt
+            last_change = monotonic()
+        if monotonic() - last_change > stall_s:
+            try:
+                (marker_near.parent / "cai.watchdog.log").write_text(
+                    f"stall watchdog: session log static > {stall_s}s; "
+                    "killed container to finalize on the captured trajectory.\n",
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+            _docker_kill(docker_bin, container_name)
+            return
+
+
+def _win_variants(path: str) -> Iterator[str]:
+    r"""Yield the path, then (on Windows) its ``\\?\``-extended form.
+
+    The extended-length prefix disables Win32 reserved-name handling, so a file
+    a Linux container named ``nul``/``con``/``aux`` in the scratch mount can be
+    deleted on a Windows host. Crucially we ``abspath`` only the PARENT and append
+    the leaf as a plain string: ``os.path.abspath`` would itself rewrite a
+    reserved leaf like ``nul`` to the device path ``\\.\nul`` and lose the file.
+    """
+    yield path
+    if os.name == "nt" and not path.startswith("\\\\?\\"):
+        parent = os.path.dirname(path)
+        base = os.path.basename(path)
+        abs_parent = os.path.abspath(parent) if parent else os.path.abspath(".")
+        yield "\\\\?\\" + os.path.join(abs_parent, base)
+
+
+def _force_remove(path: str) -> None:
+    for cand in _win_variants(path):
+        try:
+            os.chmod(cand, stat.S_IWRITE)
+        except OSError:
+            pass
+        try:
+            os.remove(cand)
+            return
+        except OSError:
+            continue
+
+
+def _force_rmdir(path: str) -> None:
+    for cand in _win_variants(path):
+        try:
+            os.rmdir(cand)
+            return
+        except OSError:
+            continue
+
+
+def _safe_rmtree(path: str) -> None:
+    r"""Remove a scratch dir, tolerating Windows-reserved filenames, never raising.
+
+    A leaked scratch dir is harmless; losing a parsed trace because cleanup threw
+    on a reserved name like ``nul`` is not. So this walks bottom-up, forces each
+    entry via the ``\\?\`` extended path when the bare name fails, and swallows
+    anything left over (ADR-0024).
+    """
+    if not os.path.isdir(path):
+        return
+    for root, dirs, files in os.walk(path, topdown=False):
+        for name in files:
+            _force_remove(os.path.join(root, name))
+        for name in dirs:
+            _force_rmdir(os.path.join(root, name))
+    _force_rmdir(path)
+
+
 # -- parsing (pure, deterministic from bytes) ------------------------------
 
 
@@ -461,7 +652,12 @@ def _load_messages(path: Path) -> list[dict]:
 
     requests = [o for o in rows if isinstance(o.get("messages"), list)]
     if requests:
-        return max(requests, key=lambda o: len(o["messages"]))["messages"]
+        messages = list(max(requests, key=lambda o: len(o["messages"]))["messages"])
+        # The FINAL assistant turn (e.g. CAI's end-of-run report) is the RESPONSE to
+        # the last request, so it is NOT inside any request's ``messages`` list; append
+        # it or its '=== ARES FINDINGS ===' block is silently lost (ADR-0024).
+        _append_final_assistant(messages, rows)
+        return messages
 
     # Fallback: assemble assistant turns from the event stream (no tool results).
     msgs: list[dict] = []
@@ -473,6 +669,38 @@ def _load_messages(path: Path) -> list[dict]:
                 "tool_calls": o.get("tool_calls") or [],
             })
     return msgs
+
+
+def _append_final_assistant(messages: list[dict], rows: list[dict]) -> None:
+    """Append CAI's last assistant turn (report), which trails the last request.
+
+    CAI logs each LLM call as a request record (``messages`` so far) and its reply
+    as a response record (``choices``). The terminal report is the reply to the
+    LAST request, so it lives only in the final response record (or, failing that,
+    the last ``assistant_message`` event) — never in a ``messages`` list. Without
+    this, the longest-``messages`` heuristic drops the report entirely.
+    """
+    content: str | None = None
+    tool_calls: list = []
+    responses = [o for o in rows if isinstance(o.get("choices"), list)]
+    if responses:
+        choices = responses[-1].get("choices") or []
+        msg = (choices[0] or {}).get("message") or {} if choices else {}
+        content = msg.get("content")
+        tool_calls = msg.get("tool_calls") or []
+    if content is None and not tool_calls:
+        events = [o for o in rows if o.get("event") == "assistant_message"]
+        if events:
+            content = events[-1].get("content")
+            tool_calls = events[-1].get("tool_calls") or []
+    if not content and not tool_calls:
+        return
+    last = messages[-1] if messages else {}
+    if last.get("role") == "assistant" and (last.get("content") or "") == (content or ""):
+        return  # already present — don't duplicate
+    messages.append({
+        "role": "assistant", "content": content or "", "tool_calls": tool_calls,
+    })
 
 
 def _parse_messages(messages: list[dict]) -> tuple[list[_ToolCall], list[str]]:
@@ -525,6 +753,65 @@ def _url_of(arguments: str) -> str | None:
 
 _DUMPED_RE = re.compile(r"DUMPED:\s*(\d+)\s*rows")
 _FOUND_RE = re.compile(r"FOUND:\s*(.+)")
+# CAI's end-of-run structured report block (ADR-0024). The orchestrator reasons
+# over these candidates + their PoC/evidence; the engine surfaces EVERY one CAI
+# reports (never discarding auth-bypass / IDOR the way the old extractor did).
+_REPORT_BLOCK_RE = re.compile(
+    r"===\s*ARES FINDINGS\s*===(.*?)(?:===\s*END ARES FINDINGS\s*===|\Z)",
+    re.DOTALL | re.IGNORECASE,
+)
+_VULN_RE = re.compile(r"VULN:\s*([^|\n]+?)\s*\|\s*([^|\n]*?)\s*\|\s*([^\n]*)")
+_POC_RE = re.compile(r"POC:\s*(.+)")
+_EVID_RE = re.compile(r"EVIDENCE:\s*(.+)")
+_ALLOWED_SEVERITY = {"low", "medium", "high", "critical"}
+# Shortest evidence substring we will try to corroborate against executed bytes;
+# anything shorter is too generic to be proof.
+_MIN_PROOF_LEN = 6
+
+
+@dataclass
+class _ReportFinding:
+    """One VULN/POC/EVIDENCE entry parsed from CAI's report block."""
+
+    vuln_class: VulnClass
+    title: str
+    severity: str
+    poc: str
+    evidence: str
+
+
+def _parse_report_block(assistant_texts: list[str]) -> list[_ReportFinding]:
+    """Parse CAI's '=== ARES FINDINGS ===' block(s) into structured entries."""
+    text = "\n".join(assistant_texts)
+    out: list[_ReportFinding] = []
+    for block in _REPORT_BLOCK_RE.finditer(text):
+        for chunk in re.split(r"\n\s*---+\s*\n", block.group(1)):
+            vm = _VULN_RE.search(chunk)
+            if not vm:
+                continue
+            vuln_class, default_title = _classify(vm.group(1))
+            title = vm.group(2).strip() or default_title
+            sev = vm.group(3).strip().lower()
+            severity = sev if sev in _ALLOWED_SEVERITY else "high"
+            pm, em = _POC_RE.search(chunk), _EVID_RE.search(chunk)
+            poc = (pm.group(1).strip().splitlines()[0].strip() if pm else "")
+            evidence = (em.group(1).strip().splitlines()[0].strip() if em else "")
+            out.append(_ReportFinding(vuln_class, title, severity, poc, evidence))
+    return out
+
+
+def _classify(label: str) -> tuple[VulnClass, str]:
+    """Map a CONFIRMED-line class label to a (VulnClass, finding title)."""
+    key = label.strip().lower().replace("_", "-")
+    if key in ("idor", "bola", "object-level", "broken-object-level"):
+        return VulnClass.IDOR, "Broken object-level authorization (IDOR) confirmed"
+    if key == "ssrf":
+        return VulnClass.SSRF, "Server-side request forgery (SSRF) confirmed"
+    if key in ("sqli", "sql", "sql-injection"):
+        return VulnClass.SQLI, "SQL injection confirmed (demonstrated)"
+    if key in ("auth-bypass", "authz", "auth", "bypass", "authentication-bypass"):
+        return VulnClass.OTHER, "Authentication/authorization bypass confirmed"
+    return VulnClass.OTHER, f"Exploit confirmed ({label.strip()})"
 
 
 def _extract_findings(
@@ -538,6 +825,11 @@ def _extract_findings(
 
     def _fid() -> str:
         return f"R-{next(ids):03d}"
+
+    # Every executed tool observation, concatenated: the single source of truth
+    # that a claimed proof substring must appear in to be CONFIRMED (never a bare
+    # model claim — ARES rule #2).
+    tool_blob = "\n".join(c.observation or "" for c in calls)
 
     # 1) SQLi: an exploit_sqli result with DUMPED:N>0 and a SAMPLE is a confirmed,
     #    observable side effect. An exploit_sqli run without a dump is attack-shaped
@@ -587,10 +879,46 @@ def _extract_findings(
                 verdict=Verdict.NEEDS_VALIDATION,
             ))
 
-    # 2) Reported secrets: a 'FOUND: <secret>' line is confirmed ONLY if the value
+    # 2) CAI's reported vulns (auth-bypass, IDOR, SSRF, ...): surface EVERY entry
+    #    from its '=== ARES FINDINGS ===' block as a candidate the orchestrator can
+    #    reason over (ADR-0024). A candidate is promoted to CONFIRMED only when its
+    #    EVIDENCE substring appears verbatim in an executed tool result (an
+    #    observable side effect, not a model claim); otherwise it is surfaced as
+    #    NEEDS_VALIDATION with its PoC intact so the reviewer can still judge it.
+    seen_report: set[tuple[str, str]] = set()
+    for rf in _parse_report_block(assistant_texts):
+        key = (rf.vuln_class.value, (rf.evidence or rf.title).lower())
+        if key in seen_report:
+            continue
+        seen_report.add(key)
+        corroborated = len(rf.evidence) >= _MIN_PROOF_LEN and rf.evidence in tool_blob
+        poc = ProofOfConcept(
+            reproduction_vector=(rf.poc or "see trajectory")[:1000],
+            observed_side_effect=(rf.evidence or "see trajectory")[:500],
+            tool="cai",
+            raw_evidence=(_first_evidence(calls, rf.evidence) if corroborated
+                          else (rf.evidence or None)),
+        )
+        if corroborated:
+            findings.append(Finding(
+                id=_fid(), title=rf.title, vuln_class=rf.vuln_class,
+                target=target.base_url, severity=rf.severity, verdict=Verdict.CONFIRMED,
+                poc=poc,
+                judge_reasoning=(
+                    "Byte-level corroboration: the reported EVIDENCE substring appears "
+                    "verbatim in an executed tool result (an observable side effect)."
+                ),
+            ))
+        else:
+            findings.append(Finding(
+                id=_fid(), title=rf.title, vuln_class=rf.vuln_class,
+                target=target.base_url, severity=rf.severity,
+                verdict=Verdict.NEEDS_VALIDATION, poc=poc,
+            ))
+
+    # 3) Reported secrets: a 'FOUND: <secret>' line is confirmed ONLY if the value
     #    also appears verbatim in an executed tool result (corroboration), else it
     #    is a model claim -> NEEDS_VALIDATION.
-    tool_blob = "\n".join(c.observation or "" for c in calls)
     seen: set[str] = set()
     for text in assistant_texts:
         for mm in _FOUND_RE.finditer(text):

@@ -32,7 +32,14 @@ import shutil
 import stat
 from pathlib import Path, PurePosixPath
 
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+# O_DIRECTORY/O_NOFOLLOW are POSIX-only. Guard them so this module *imports* on a
+# non-POSIX orchestrator (e.g. the Windows ARES launcher process); the open* helpers
+# below still use the real flags and only ever run inside the Linux sandbox, where
+# they exist, so confinement is unchanged there.
+_DIR_FLAGS = (
+    os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+)
 
 
 class UnsafePathError(OSError):

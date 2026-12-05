@@ -87,3 +87,27 @@ if os.environ.get("ARES_CAI_TRIM") == "1":
     except Exception:
         # Never break startup; a failed patch simply leaves CAI's tools as-is.
         pass
+
+
+# Cap LiteLLM's per-request timeout so a dead/half-open socket fails fast and the
+# agent can retry/continue, instead of wedging the whole run (ADR-0024). CAI/
+# LiteLLM set no request timeout by default; the engine forwards ARES_RED_LLM_
+# TIMEOUT (seconds) into the container for us to apply here. The engine-side
+# stall watchdog remains the guaranteed backstop if a provider ignores this.
+_llm_timeout = os.environ.get("ARES_RED_LLM_TIMEOUT")
+if _llm_timeout:
+    try:
+        _t = float(_llm_timeout)
+        if _t > 0:
+            import litellm
+
+            # Global default applied to completion() calls that pass no timeout.
+            litellm.request_timeout = _t
+            # Belt-and-braces: some LiteLLM paths read these module globals.
+            for _attr in ("timeout", "api_request_timeout"):
+                if hasattr(litellm, _attr):
+                    setattr(litellm, _attr, _t)
+    except Exception:
+        # A missing/odd litellm must never break CAI startup; the watchdog covers
+        # the hang either way.
+        pass
