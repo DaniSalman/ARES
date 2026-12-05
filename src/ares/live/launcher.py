@@ -327,11 +327,19 @@ def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
     # The loop drives Red through the ArtexAdapter surface; CaiRedAdapter duck-types it.
     artex: ArtexAdapter
     if config.red_backend == "cai":
-        # Sandboxed CAI Red (ADR 0023): no ARTEX; DeepSeek drives CAI in a container.
+        # Ratified "our CAI" Red (ADR-0001): DeepSeek drives CaiRedEngine in a
+        # hardened container; the loop talks to it through the CaiRedAdapter seam.
         from ares.live.cai_red import CaiRedAdapter  # noqa: PLC0415
 
-        if not os.environ.get("DEEPSEEK_API_KEY", "").strip():
+        deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not deepseek_key:
             raise LiveConfigError("DEEPSEEK_API_KEY is required for the CAI Red backend")
+        # CAI builds ALL prebuilt agents at import, and one constructs an AsyncOpenAI
+        # client that REQUIRES OPENAI_API_KEY to merely exist — even though our
+        # redteam_agent routes every call through LiteLLM to DeepSeek. Satisfy that
+        # startup check with the DeepSeek key (the OpenAI client is never actually
+        # used for a call), or CAI crashes on launch with "Missing credentials".
+        os.environ.setdefault("OPENAI_API_KEY", deepseek_key)
         # CaiRedEngine reads its model from ARES_RED_MODEL. Default it to the reviewer's
         # LiteLLM provider-qualified model: a bare name (e.g. "deepseek-chat") makes
         # LiteLLM raise "LLM Provider NOT provided" and spin 100% CPU in its failure
