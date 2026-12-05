@@ -87,6 +87,44 @@ def project_events(journal: Journal, *, artex_base_url: str | None = None) -> li
                     "(open ARTEX's native view for the graph, workers and traffic).",
                     agent="red",
                 ))
+        elif action == "cai_run":
+            # The sandboxed CaiRedEngine runs one-shot: the intent commits before the
+            # (long) run, so the Red card shows "thinking" live; the result settles it.
+            if entry.kind.value == "intent":
+                out.append(events.agent_status(
+                    "red", "thinking",
+                    activity="CAI redteam discovery running "
+                             f"({payload.get('target_host', 'target')}, sandboxed/DeepSeek)",
+                ))
+                out.append(events.log(
+                    "info",
+                    "CAI Red assessment started in the hardened sandbox; this phase runs to "
+                    "completion before findings import (no intermediate native stream).",
+                    agent="red",
+                ))
+            else:
+                err = payload.get("error")
+                if err:
+                    out.append(events.agent_status("red", "done", activity="CAI run failed"))
+                    out.append(events.log("error", f"CAI Red run failed: {err}", agent="red"))
+                else:
+                    n = payload.get("findings", 0)
+                    out.append(events.agent_status(
+                        "red", "done",
+                        activity=f"CAI discovery complete: {n} native finding(s)"))
+                    out.append(events.log(
+                        "info",
+                        f"CAI Red discovery complete: {n} native finding(s) over "
+                        f"{payload.get('steps', 0)} step(s) — native claim only, not ARES proof.",
+                        agent="red",
+                    ))
+        elif action == "cai_activity":
+            out.append(events.log(
+                "info",
+                f"CAI trajectory captured ({payload.get('steps', 0)} step(s)) and persisted "
+                "as evidence.",
+                agent="red",
+            ))
         elif action == "artex_runtime_config":
             out.append(events.log(
                 "info",

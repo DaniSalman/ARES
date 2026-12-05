@@ -29,6 +29,21 @@ def test_review_accepted_is_projected_but_never_as_verified(tmp_path: Path) -> N
     assert "verified" not in note.replace("NOT independently verified", "")
 
 
+def test_cai_run_lights_the_red_agent_and_settles_it(tmp_path: Path) -> None:
+    # The sandboxed CAI Red adapter journals cai_run; the console must show the Red
+    # agent as active during the (long, one-shot) phase and settle it on the result.
+    j = _journal(tmp_path)
+    it = j.record_intent("cai_run", payload={"target_host": "127.0.0.1"}, detail="discovery")
+    j.record_result(it.entry_id, "ok", payload={"findings": 2, "steps": 41})
+    events = project_events(j)
+    statuses = _by_type(events, "agent_status")
+    assert any(e["agent"] == "red" and e["status"] == "thinking" for e in statuses)
+    assert any(e["agent"] == "red" and e["status"] == "done" for e in statuses)
+    # Native claim only — the projection must not call CAI's findings a confirmation.
+    assert all("confirmed" not in (e.get("text") or "").lower()
+               for e in _by_type(events, "log"))
+
+
 def test_review_selected_is_labelled_working_source_not_a_verified_fix(tmp_path: Path) -> None:
     j = _journal(tmp_path)
     j.record_event("review_selected", payload={"candidate_id": "cand-1", "finding_id": "F1",
