@@ -168,7 +168,12 @@ def build_live_session(
     mode: str = "live",
     artex_base_url: str | None = None,
     discovery_goal: str = "Assess ClassMate for access-control and injection flaws.",
-    challenge_goal: str = "Recheck the reported flaw on the patched candidate; probe alternates.",
+    challenge_goal: str = (
+        "Recheck the reported flaw on the PATCHED candidate: re-send the forged/unsigned "
+        "access_token and the cross-user action that worked before, and confirm whether "
+        "they are now rejected. Probe close alternates (other token tamperings, other "
+        "object ids) so a narrow patch that misses a variant is caught."
+    ),
 ) -> tuple[CampaignSession, Callable[[], None]]:
     """Assemble the driver + console session from prepared components (§16.1).
 
@@ -234,17 +239,22 @@ def _run_campaign(
     #    naming the target + success criteria, so build it from the live URL.
     goal = (
         f"Assess the ClassMate web application reachable at {build.base_url} for "
-        "access-control flaws (IDOR / broken object-level authorization on review, "
-        "trade-request and payment endpoints) and injection. Success = a worker "
-        "demonstrates an unauthorized cross-user action or an injection, with recorded "
-        "request/response evidence. Stay within the registered task scope. "
-        # Legitimate API scoping (the app's public surface, not the flaw location):
-        "The JSON API is served at the ROOT with no /api prefix. Register a user with "
-        "POST /auth/signup then authenticate with POST /auth/login to obtain a bearer "
-        "token. Professor reviews live under /professors/{professorId}/reviews (create "
-        "with POST, delete with DELETE /professors/{professorId}/reviews/{reviewId}); "
-        "trade-requests under /trade-requests. Register TWO separate users and test "
-        "whether one can read or delete the other user's review or object."
+        "authentication/authorization flaws: JWT/session-token handling (is the "
+        "access_token cookie's signature actually verified? try an unsigned / alg=none "
+        "or otherwise forged token), broken object-level authorization (IDOR on review, "
+        "trade-request and payment endpoints), and injection. Success = a worker "
+        "demonstrates authenticating as an arbitrary user, an unauthorized cross-user "
+        "action, or an injection, with recorded request/response evidence. Stay within "
+        "the registered task scope. "
+        # Legitimate API scoping (the app's public surface + vuln classes, not root causes):
+        "The JSON API is served at the ROOT with no /api prefix. Auth issues an "
+        "'access_token' JWT cookie; protected endpoints such as GET /professors return "
+        "403 without a valid token. Register a user with POST /auth/signup then POST "
+        "/auth/login (body needs rememberMe:false). Professor reviews live under "
+        "/professors/{professorId}/reviews (POST to create, DELETE "
+        "/professors/{professorId}/reviews/{reviewId}); trade-requests under "
+        "/trade-requests. Probe whether a forged/unsigned access_token grants access as "
+        "any user id, and whether one user can delete another user's review."
     )
     ref = components.artex.create_task(
         TaskSpec(target=build.base_url, goal=goal,
