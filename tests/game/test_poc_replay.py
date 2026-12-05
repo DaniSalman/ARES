@@ -101,9 +101,50 @@ def test_oracle_fails_when_attack_still_reproduces_side_effect() -> None:
     assert out.verdict == "failed" and out.attack_still_works
 
 
-def test_oracle_confirms_when_200_but_side_effect_gone() -> None:
+def test_oracle_inconclusive_when_200_but_side_effect_gone() -> None:
+    # A 2xx without the exact leaked token is NOT proof of a block — honestly inconclusive.
     out = _run(lambda m, u, h, b: (200, "[]"))
-    assert out.verdict == "confirmed"
+    assert out.verdict == "inconclusive"
+
+
+def test_replay_strips_stale_host_header() -> None:
+    ref = _Ref("t")
+    ev = _Evidence({ref: json.dumps({
+        "reproduction_vector": 'curl -H "Host: s0.old" -H "Cookie: access_token=F" '
+                               "http://s0:8080/professors"}).encode()})
+    seen = {}
+
+    def sender(method, url, headers, body):
+        seen["headers"] = headers
+        return 403, ""
+
+    confirm_repair(evidence_refs=(ref,), patched_base_url="http://127.0.0.1:9000",
+                   evidence=ev, journal=_Journal(), finding_id="R", candidate_id="c",
+                   sender=sender)
+    assert "Host" not in seen["headers"] and "host" not in seen["headers"]
+    assert seen["headers"]["Cookie"] == "access_token=F"
+
+
+def test_recover_prefers_structured_poc_over_report_prose() -> None:
+    # The report blob (non-JSON) carries a benign curl; the traffic JSON carries the
+    # exploit. The exploit must win.
+    report = _Ref("report")
+    traffic = _Ref("traffic")
+    ev = _Evidence({
+        report: b"curl http://s0:8080/health   # benign probe from the report",
+        traffic: json.dumps({"reproduction_vector":
+                             'curl -X DELETE http://s0:8080/professors/1/reviews/9 '
+                             '-b "access_token=F"'}).encode()})
+    seen = {}
+
+    def sender(method, url, headers, body):
+        seen["url"] = url
+        return 403, ""
+
+    confirm_repair(evidence_refs=(report, traffic), patched_base_url="http://127.0.0.1:9000",
+                   evidence=ev, journal=_Journal(), finding_id="R", candidate_id="c",
+                   sender=sender)
+    assert seen["url"] == "http://127.0.0.1:9000/professors/1/reviews/9"
 
 
 def test_oracle_targets_the_patched_origin() -> None:

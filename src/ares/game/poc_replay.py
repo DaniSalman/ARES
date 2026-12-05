@@ -13,10 +13,13 @@ replayable request can be extracted (a prose-only PoC, or a tool-driven exploit 
 existing review path — it never fakes a check. Those harder cases are deferred.
 
 Oracle (against the patched build, replaying the attacker's own request):
-* ``confirmed``   — the attack is now blocked: an auth/deny status (401/403/400/405/
-  409/422), or a 2xx whose original observable side-effect token is gone.
-* ``failed``      — the attack still works: a 2xx that still carries the side-effect token.
-* ``inconclusive``— ambiguous (2xx with no checkable token, 404, 5xx).
+* ``confirmed``   — the attack is unambiguously blocked: an auth/deny status
+  (401/403/400/405/409/422). This is the only positive signal we trust.
+* ``failed``      — the attack still works: a 2xx that still returns the original
+  observable side-effect token (the exact value the successful attack leaked).
+* ``inconclusive``— anything else (a 2xx that is not clearly a reproduced attack, 404,
+  5xx). We deliberately do NOT call "2xx with the token merely absent" a confirmed fix,
+  because the recorded side-effect may be prose that would not appear in the body anyway.
 * ``unverifiable``— no replayable request could be recovered from the evidence.
 
 Everything is INJECTED (the HTTP sender, the evidence loader) so it is unit-tested fully
@@ -151,7 +154,9 @@ def _recover_poc(blobs: Iterable[str]) -> ReplayablePoC | None:
     side-effect token through as the success marker when it is specific enough.
     """
     marker: str | None = None
-    candidates: list[str] = []
+    structured: list[str] = []  # the explicit PoC fields — the attacker's own request
+    secondary: list[str] = []   # raw response evidence (may embed the request)
+    freetext: list[str] = []    # non-JSON blobs (e.g. the rendered report)
     for blob in blobs:
         text = blob.strip()
         if not text:
@@ -159,19 +164,23 @@ def _recover_poc(blobs: Iterable[str]) -> ReplayablePoC | None:
         try:
             data = json.loads(text)
         except (ValueError, TypeError):
-            candidates.append(text)
+            freetext.append(text)
             continue
         if isinstance(data, dict):
-            for k in ("reproduction_vector", "raw_evidence", "poc", "request"):
+            for k in ("reproduction_vector", "poc", "request"):
                 v = data.get(k)
                 if isinstance(v, str) and v.strip():
-                    candidates.append(v)
+                    structured.append(v)
+            rv = data.get("raw_evidence")
+            if isinstance(rv, str) and rv.strip():
+                secondary.append(rv)
             side = data.get("observed_side_effect")
             if isinstance(side, str) and len(side.strip()) >= _MIN_MARKER_LEN:
                 marker = side.strip()[:200]
         else:
-            candidates.append(text)
-    for text in candidates:
+            freetext.append(text)
+    # Prefer the attacker's recorded request over anything scraped from prose/reports.
+    for text in (*structured, *secondary, *freetext):
         poc = parse_curl(text)
         if poc is not None:
             return ReplayablePoC(method=poc.method, path=poc.path, headers=poc.headers,
@@ -198,11 +207,12 @@ def _oracle(status: int, body: str, marker: str | None) -> tuple[str, str]:
     if status in _BLOCKED_STATUSES:
         return "confirmed", f"attack request rejected with HTTP {status} (blocked)"
     if 200 <= status < 300:
-        if marker:
-            if marker in body:
-                return "failed", f"HTTP {status} still returns the original side-effect token"
-            return "confirmed", f"HTTP {status} but the original side-effect token is gone"
-        return "inconclusive", f"HTTP {status} with no checkable side-effect token"
+        if marker and marker in body:
+            return "failed", f"HTTP {status} still returns the original side-effect token"
+        # A 2xx without the exact leaked token is NOT proof the attack was blocked.
+        return "inconclusive", (
+            f"HTTP {status} with no deny status and no reproduced side-effect token "
+            "(not a clear block — left for review)")
     if status == 404:
         return "inconclusive", "HTTP 404 (endpoint absent/moved — ambiguous)"
     return "inconclusive", f"HTTP {status} (ambiguous)"
@@ -250,15 +260,18 @@ def confirm_repair(
                 "(prose-only or tool-driven exploit — deferred)")
         else:
             url = _swap_origin(patched_base_url, poc.path)
+            # Drop any stale Host header: replay must target the PATCHED origin, and the
+            # client sets Host from the URL. Keeping the original would mis-route vhosting.
+            headers = {k: v for k, v in poc.headers.items() if k.lower() != "host"}
             send = sender or default_sender()
-            status, body = send(poc.method, url, dict(poc.headers), poc.body)
+            status, body = send(poc.method, url, headers, poc.body)
             verdict, reason = _oracle(status, body, poc.success_marker)
             summary = f"{poc.method} {poc.path}"
             result = RepairConfirmation(verdict, reason, status=status, request_summary=summary)
             try:
                 evidence.put(
                     json.dumps({"request": {"method": poc.method, "url": url,
-                                            "headers": poc.headers, "body": poc.body},
+                                            "headers": headers, "body": poc.body},
                                 "response": {"status": status, "body": body[:4000]},
                                 "verdict": verdict, "reason": reason}, indent=2),
                     kind="request_response", record_id=f"poc-replay-{candidate_id}")
