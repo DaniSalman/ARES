@@ -1,0 +1,353 @@
+"""The executable live launcher: real ARTEX + reviewer + Blue + sandbox (R09, §15.3, §16.1).
+
+This is the concrete assembly the demo runbook points at. It wires the real
+review-first loop against the operator's running services and the ClassMate app
+prepared from the ZIP:
+
+* **ARTEX** — authenticated (:mod:`ares.live.artex_auth`) and driven through
+  :class:`~ares.game.artex_http.ArtexHttpTransport` / ``ArtexAdapter``;
+* **reviewer** — the concrete :class:`~ares.game.planner.LiteLLMReviewModel`
+  (DeepSeek/Anthropic/OpenAI via LiteLLM), configured **separately** from ARTEX's
+  own internal model;
+* **Blue** — the project's real arm (``ares.eval.blue.arms.get_arm``);
+* **sandbox** — :class:`~ares.live.compose_sandbox.ComposeSandbox`, rebuilding the
+  candidate from Blue's patched source;
+* **git** — :class:`~ares.game.gitlayer.GitLayer` on the prepared ClassMate app
+  repo (the separate private demo repo), so review-selected fixes accumulate;
+* **console** — :class:`~ares.app.campaign_session.CampaignSession`, so start/
+  pause/resume/stop drive the real controller in the browser.
+
+``run_fn`` deploys the accepted baseline (S0), runs initial ARTEX discovery and
+imports the findings, then drives the loop. Every secret/endpoint is read from
+the environment; nothing is hard-coded. The heavy real components are injectable
+seams so the assembly is unit-tested offline, while :func:`default_components`
+builds the real ones at launch and raises a **specific blocker** when a service
+or credential is missing — never a silent fake.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ares.app.campaign_session import CampaignSession
+from ares.game.budget import Budget
+from ares.game.campaign import Campaign, CampaignCaps
+from ares.game.challenge import ChallengeController
+from ares.game.controller import ReviewController
+from ares.game.driver import CampaignDriver, FindingWork
+from ares.game.evidence import EvidenceStore
+from ares.game.gitlayer import GitLayer
+from ares.game.journal import Journal
+from ares.game.planner import Planner
+from ares.live.artex_auth import login, verify_instance
+from ares.live.classmate import prepare_classmate
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from ares.eval.blue.protocol import BlueSystem
+    from ares.game.artex_adapter import ArtexAdapter
+    from ares.game.challenge import SandboxBuilder
+    from ares.game.planner import ReviewModel
+
+_DEFAULT_ARTEX = "http://localhost:18787"
+
+
+class LiveConfigError(RuntimeError):
+    """The live launch is missing an essential setting or service prerequisite."""
+
+
+@dataclass(frozen=True)
+class LiveConfig:
+    """Everything the live launcher needs, resolved from the environment (§14.1)."""
+
+    artex_base_url: str
+    artex_password: str
+    classmate_zip: Path
+    prep_root: Path
+    reviewer_model: str
+    blue_arm: str
+    structural_scope: tuple[str, ...]
+    # PR destination — a SEPARATE private ClassMate demo repo (never Ibrahim's by
+    # assumption). Empty until the operator confirms it; publication stays off.
+    github_repo: str = ""
+    github_base: str = "main"
+    # Budget caps (tokens/ops). Conservative defaults; override via env.
+    caps: Mapping[str, int] = field(default_factory=lambda: {
+        "clarifications": 6, "blue_tokens": 400_000,
+        "candidate_builds": 8, "candidate_challenges": 8,
+    })
+    accepted_round_cap: int = 0
+    repair_attempt_cap: int = 2
+
+    @staticmethod
+    def from_env(env: Mapping[str, str] | None = None) -> LiveConfig:
+        """Resolve config from the environment, collecting ALL missing essentials."""
+        e = env if env is not None else os.environ
+        missing: list[str] = []
+
+        def need(key: str) -> str:
+            value = e.get(key, "").strip()
+            if not value:
+                missing.append(key)
+            return value
+
+        password = e.get("ARTEX_PASSWORD", "").strip()
+        if not password:
+            missing.append("ARTEX_PASSWORD")
+        zip_path = need("CLASSMATE_ZIP")
+        reviewer_model = e.get("ARES_REVIEWER_MODEL", "").strip()
+        if not reviewer_model:
+            missing.append("ARES_REVIEWER_MODEL")
+        # The reviewer + Blue need a provider key; name the one the model implies.
+        if reviewer_model and not _provider_key_present(reviewer_model, e):
+            missing.append(_provider_key_name(reviewer_model))
+
+        if missing:
+            raise LiveConfigError(
+                "missing live prerequisites: " + ", ".join(sorted(set(missing)))
+                + ". Export them (see docs/DEMO-adversarial-loop.md) before launching."
+            )
+
+        scope_raw = e.get("ARES_SCOPE_HOSTS", "127.0.0.1,localhost")
+        return LiveConfig(
+            artex_base_url=e.get("ARTEX_BASE_URL", _DEFAULT_ARTEX).strip(),
+            artex_password=password,
+            classmate_zip=Path(zip_path).expanduser(),
+            prep_root=Path(e.get("CLASSMATE_PREP", "").strip() or
+                           (Path(zip_path).expanduser().parent / "classmate-demo")),
+            reviewer_model=reviewer_model,
+            blue_arm=e.get("ARES_BLUE_ARM", "ares-blue").strip(),
+            structural_scope=tuple(h.strip() for h in scope_raw.split(",") if h.strip()),
+            github_repo=e.get("CLASSMATE_DEMO_REPO", "").strip(),
+            github_base=e.get("CLASSMATE_DEMO_BASE", "main").strip(),
+        )
+
+
+def _provider_key_name(model: str) -> str:
+    m = model.lower()
+    if "deepseek" in m:
+        return "DEEPSEEK_API_KEY"
+    if "claude" in m or "anthropic" in m:
+        return "ANTHROPIC_API_KEY"
+    if "gpt" in m or "openai" in m:
+        return "OPENAI_API_KEY"
+    return "LLM_API_KEY"
+
+
+def _provider_key_present(model: str, env: Mapping[str, str]) -> bool:
+    return bool(env.get(_provider_key_name(model), "").strip())
+
+
+@dataclass
+class LiveComponents:
+    """The heavy, real components — injectable so the assembly is testable offline."""
+
+    artex: ArtexAdapter
+    reviewer: ReviewModel
+    blue: BlueSystem
+    sandbox: SandboxBuilder
+    journal: Journal
+    evidence: EvidenceStore
+    budget: Budget
+    git: GitLayer
+    app_repo: Path
+
+
+def build_live_session(
+    config: LiveConfig,
+    components: LiveComponents,
+    *,
+    run_dir: Path,
+    mode: str = "live",
+    artex_base_url: str | None = None,
+    discovery_goal: str = "Assess ClassMate for access-control and injection flaws.",
+    challenge_goal: str = "Recheck the reported flaw on the patched candidate; probe alternates.",
+) -> tuple[CampaignSession, Callable[[], None]]:
+    """Assemble the driver + console session from prepared components (§16.1).
+
+    Returns the :class:`CampaignSession` (for :func:`ares.app.server.create_app`)
+    and the ``run_fn`` that deploys S0, runs initial ARTEX discovery/import, and
+    drives the loop. The heavy components come in via ``components`` so this glue
+    is exercised in tests with fakes.
+    """
+    from ares.eval.blue.protocol import Budget as BlueTaskBudget  # noqa: PLC0415 - optional dep
+
+    session = CampaignSession(
+        components.journal, mode=mode,  # type: ignore[arg-type]
+        artex_base_url=artex_base_url or config.artex_base_url,
+        engagement="ClassMate review-first", target="ClassMate (local candidate)",
+        model=config.reviewer_model,
+    )
+    planner = Planner(components.reviewer, journal=components.journal)
+    review = ReviewController(planner, components.artex, components.journal, components.budget)
+    from ares.game.blue_adapter import BlueAdapter  # noqa: PLC0415
+
+    blue_adapter = BlueAdapter(components.blue, components.journal, components.budget,
+                               components.evidence)
+    challenge = ChallengeController(
+        planner, components.artex, components.git, components.journal, components.budget,
+        components.evidence, components.sandbox,
+    )
+    campaign = Campaign(components.git, components.journal,
+                        caps=CampaignCaps(accepted_round_cap=config.accepted_round_cap,
+                                          repair_attempt_cap=config.repair_attempt_cap))
+    driver = CampaignDriver(
+        review, blue_adapter, challenge, campaign,
+        task_budget=BlueTaskBudget(max_tokens=200_000, max_tool_calls=120,
+                                   max_wall_s=3600, max_retest_calls=0),
+        structural_scope=config.structural_scope, challenge_goal=challenge_goal,
+        budgets=(components.budget,), control=session.control,
+    )
+
+    def run_fn() -> None:
+        _run_campaign(config, components, driver, discovery_goal)
+
+    return session, run_fn
+
+
+def _run_campaign(
+    config: LiveConfig,
+    components: LiveComponents,
+    driver: CampaignDriver,
+    discovery_goal: str,
+) -> None:
+    """Deploy S0, run initial ARTEX discovery/import, then drive the loop (§16.1 steps 1-2)."""
+    from ares.game.artex_adapter import TaskSpec  # noqa: PLC0415
+
+    # 1) Deploy the accepted baseline S0 from the current app repo HEAD.
+    base_commit = components.git.accepted_commit
+    build = components.sandbox.build_and_serve(
+        components.git.workspace(), candidate_id="s0-baseline", source_commit=base_commit,
+    )
+    if not build.ok or build.base_url is None:
+        raise LiveConfigError(
+            f"could not deploy the ClassMate baseline S0: {build.diagnostics}"
+        )
+    # 2) Version-bound ARTEX discovery against S0, then import its findings.
+    ref = components.artex.create_task(
+        TaskSpec(target=build.base_url, goal=discovery_goal,
+                 structural_scope=config.structural_scope, label="ClassMate discovery S0"),
+        deployment_id=f"dep-s0-{base_commit[:12]}",
+    )
+    components.artex.steer(ref, discovery_goal)
+    findings = components.artex.import_findings(ref)
+    work: list[FindingWork] = []
+    for summary in findings:
+        detail = components.artex.import_finding_detail(summary)
+        report = components.artex.export_report(ref)
+        evidence = (report.evidence_ref, *components.artex.import_finding_traffic(
+            summary.finding_id))
+        work.append(FindingWork(
+            ref=ref, detail=detail, evidence_refs=evidence,
+            intended_policy=f"The action behind finding {summary.finding_id} must enforce the "
+                            "caller's authorization/ownership and validate input.",
+            observed_violation=summary.title,
+            required_behavior="Legitimate owner/authorized workflows keep working.",
+            components=(summary.vuln_class,) if summary.vuln_class else (),
+        ))
+    driver.run(work)
+
+
+def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
+    """Build the REAL components at launch; raise a specific blocker if one is unavailable.
+
+    This is the operator path (needs ARTEX reachable + credentials, a provider key,
+    Docker, and the Blue sandbox backend). It never substitutes a fake.
+    """
+    import httpx  # noqa: PLC0415
+
+    from ares.game.artex_adapter import ArtexAdapter  # noqa: PLC0415
+    from ares.game.artex_http import ArtexHttpTransport  # noqa: PLC0415
+    from ares.game.planner import LiteLLMReviewModel  # noqa: PLC0415
+    from ares.live.compose_sandbox import ComposeSandbox  # noqa: PLC0415
+    from ares.scope import ScopeGuard  # noqa: PLC0415
+
+    layout = prepare_classmate(config.classmate_zip, config.prep_root)
+
+    token = login(config.artex_base_url, config.artex_password)
+    info = verify_instance(config.artex_base_url, token)
+    if info.revision is not None and not info.revision_matches_pin:
+        raise LiveConfigError(
+            f"ARTEX revision {info.revision} does not match the pin e38f58d4; "
+            "verify the running instance before a graded run."
+        )
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    journal = Journal(run_dir / "game.jsonl", "classmate-live")
+    evidence = EvidenceStore(run_dir / "evidence")
+    budget = Budget(dict(config.caps), run_id="classmate-live")
+
+    allowlist = _allowlist(config.structural_scope)
+    guard = ScopeGuard(allowlist)
+    transport = ArtexHttpTransport(config.artex_base_url, auth_token=token,
+                                   client=httpx.Client(
+                                       base_url=config.artex_base_url.rstrip("/"),
+                                       headers={"Authorization": f"Bearer {token}"}, timeout=60.0))
+    artex = ArtexAdapter(transport, guard, journal, evidence,
+                         base_url=config.artex_base_url, artex_revision="e38f58d4")
+
+    def completion(**kwargs: object) -> object:
+        import litellm  # noqa: PLC0415 - optional, only on the real path
+        return litellm.completion(**kwargs)  # type: ignore[arg-type]
+
+    reviewer = LiteLLMReviewModel(config.reviewer_model, evidence, completion=completion)
+    blue = _default_blue_system(config)
+    sandbox = ComposeSandbox()
+
+    git = GitLayer(layout.app_repo, run_dir / "git", "classmate-live")
+    git.start()
+    return LiveComponents(artex=artex, reviewer=reviewer, blue=blue, sandbox=sandbox,
+                          journal=journal, evidence=evidence, budget=budget, git=git,
+                          app_repo=layout.app_repo)
+
+
+def _allowlist(hosts: tuple[str, ...]):  # noqa: ANN201 - Allowlist built from scope hosts
+    import ipaddress  # noqa: PLC0415
+
+    from ares.scope.allowlist import Allowlist  # noqa: PLC0415
+
+    names: set[str] = set()
+    nets: list[object] = []
+    for host in hosts:
+        try:
+            nets.append(ipaddress.ip_network(host))
+        except ValueError:
+            names.add(host)
+    # Loopback is always in scope for a local candidate deployment.
+    nets.append(ipaddress.ip_network("127.0.0.0/8"))
+    names.add("localhost")
+    return Allowlist(hostnames=frozenset(names), networks=tuple(nets))  # type: ignore[arg-type]
+
+
+def _default_blue_system(config: LiveConfig) -> BlueSystem:
+    """Build the project's REAL Blue arm; a missing prerequisite is a precise blocker."""
+    try:
+        from ares.eval.blue.arms import ArmContext, get_arm  # noqa: PLC0415
+    except ImportError as exc:  # pragma: no cover - optional heavy dep
+        raise LiveConfigError(f"the Blue eval subsystem is unavailable: {exc}") from exc
+    try:
+        return get_arm(config.blue_arm, ArmContext(model_name=config.reviewer_model))
+    except Exception as exc:  # noqa: BLE001 - surface the real reason as a blocker
+        raise LiveConfigError(
+            f"could not build the Blue arm {config.blue_arm!r}: {type(exc).__name__}: {exc}. "
+            "A real Blue run needs the Docker sandbox backend and a provider key; see the runbook."
+        ) from exc
+
+
+def create_live_app(env: Mapping[str, str] | None = None, *, run_dir: Path | None = None):  # noqa: ANN201
+    """Build the FastAPI app wired to the live campaign, for ``uvicorn`` at launch.
+
+    Raises :class:`LiveConfigError` (with the exact missing prerequisite) rather
+    than starting a half-wired or faked campaign.
+    """
+    from ares.app.server import create_app  # noqa: PLC0415
+
+    config = LiveConfig.from_env(env)
+    rd = run_dir or (config.prep_root / "ares-run")
+    components = default_components(config, run_dir=rd)
+    session, run_fn = build_live_session(config, components, run_dir=rd)
+    return create_app(campaign_session=session, campaign_run_fn=run_fn)
