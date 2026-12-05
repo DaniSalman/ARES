@@ -115,6 +115,18 @@ def create_app(
     async def source_architecture() -> ArchitectureBrief:
         return await asyncio.to_thread(orch.source_brief)
 
+    @app.get("/api/candidates/{candidate_id}/diff")
+    async def candidate_diff(candidate_id: str) -> JSONResponse:
+        if campaign_session is None:
+            return JSONResponse({"error": "no live candidate"}, status_code=404)
+        try:
+            detail = await asyncio.to_thread(campaign_session.candidate_diff, candidate_id)
+        except ValueError:
+            return JSONResponse({"error": "diff unavailable for safe inspection"}, status_code=409)
+        if detail is None:
+            return JSONResponse({"error": "candidate not found"}, status_code=404)
+        return JSONResponse(detail, headers={"Cache-Control": "no-store"})
+
     @app.post("/api/run")
     async def run(body: RunIn) -> JSONResponse:
         action = (body.action or "").strip().lower()

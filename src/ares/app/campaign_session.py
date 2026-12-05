@@ -43,6 +43,7 @@ from ares.game.driver import CampaignStopped
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ares.game.evidence import EvidenceStore
     from ares.game.journal import Journal
 
 RunMode = Literal["live", "recorded", "simulated"]
@@ -110,6 +111,8 @@ class CampaignSession:
         engagement: str | None = None,
         target: str | None = None,
         model: str | None = None,
+        red_backend: str | None = None,
+        evidence: EvidenceStore | None = None,
         poll_s: float = 0.1,
     ) -> None:
         self.broadcaster = broadcaster or EventBroadcaster()
@@ -120,6 +123,8 @@ class CampaignSession:
         self._engagement = engagement
         self._target = target
         self._model = model
+        self._red_backend = red_backend
+        self._evidence = evidence
         self._poll_s = poll_s
         self._emitted: list[Event] = []
         self._proj_count = 0
@@ -157,7 +162,50 @@ class CampaignSession:
     def _run_state_event(self, state: RunStateValue) -> Event:
         # The mode travels on the model field so the console shows live/recorded/simulated.
         model = f"{self._model or 'review-first'} [{self.mode}]"
-        return run_state(state, engagement=self._engagement, target=self._target, model=model)
+        return run_state(
+            state, engagement=self._engagement, target=self._target, model=model,
+            mode=self.mode, red_backend=self._red_backend,
+        )
+
+    def candidate_diff(self, candidate_id: str) -> dict[str, object] | None:
+        """Resolve only a diff reference committed to this session's journal."""
+        if self._evidence is None or not candidate_id or len(candidate_id) > 100:
+            return None
+        entries = self._journal.entries
+        record = next((e for e in entries if e.action == "blue_candidate"
+                       and e.payload.get("candidate_id") == candidate_id), None)
+        if record is None:
+            return None
+        ref = next((r for r in record.refs if r.kind == "diff"
+                    and r.record_id == f"blue-diff-{candidate_id}"), None)
+        if ref is None:
+            return None
+        from ares.game.publication import scan_for_secrets  # noqa: PLC0415
+
+        try:
+            raw = self._evidence.get(ref)
+        except (KeyError, ValueError):
+            return None
+        if len(raw) > 512_000:
+            raise ValueError("diff exceeds the console inspection limit")
+        diff = raw.decode("utf-8", errors="replace")
+        if scan_for_secrets(diff):
+            raise ValueError("diff contains a potential secret")
+        transitions = [event for event in project_events(self._journal)
+                       if event.get("type") == "candidate" and event.get("id") == candidate_id]
+        current = transitions[-1] if transitions else {}
+        stage = str(current.get("stage", "generated"))
+        source_commit = str(record.payload.get("parent_commit", ""))
+        selected_commit = str(current.get("selected_commit", ""))
+        lines = diff.splitlines()
+        limited = "\n".join(lines[:500])
+        if len(limited) > 64_000:
+            limited = limited[:64_000]
+        return {"id": candidate_id, "finding_id": str(record.payload.get("finding_id", "")),
+                "source_commit": source_commit, "selected_commit": selected_commit,
+                "stage": stage, "diff": limited,
+                "truncated": len(lines) > 500 or len(limited) < len(diff.rstrip("\n")),
+                "verification": "not_evaluated"}
 
     def emitted_events(self) -> list[Event]:
         """The full event history for a (re)connecting client (§15.1)."""

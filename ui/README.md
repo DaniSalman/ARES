@@ -1,13 +1,15 @@
 # ARES Operator Console (`ui/`)
 
-A dark, CAI-style operator cockpit that **visualizes** the ARES
-**Orchestrator → Red → Blue** loop (recon → exploit → confirm → patch → re-test)
-as a live, streaming trajectory, with findings, verdicts, scope-guard decisions,
-and token/cost metrics.
+A graph-first operator view of the ARES **Red ↔ Orchestrator ↔ Blue** loop.
+The Orchestrator is centered. Agent cards show the last observed status and
+activity; directed links show actual handoffs. Select an agent, edge, finding,
+or Blue candidate to inspect history, evidence, and available code. **Detailed
+console** opens the original trajectory, chat, scope, and metrics view.
 
-This console runs **no** security tooling and attacks nothing. It replays a
-scripted, **descriptive** mock event stream. Scope / Rules of Engagement are
-unaffected.
+The console itself runs no security tooling. It consumes an event stream from
+the simulated replay or a live campaign. The header identifies `live`,
+`recorded`, or `simulated` mode. Scope enforcement remains in the controller
+and tool layer.
 
 ## Run it
 
@@ -23,25 +25,23 @@ ares serve                 # http://127.0.0.1:8787/  (loopback only; --port to c
 
 Open <http://127.0.0.1:8787/>. The page detects the backend (a quick
 `GET /api/health`), connects the hardened `WebSocketStream` to `/ws`, and drives
-chat/transport through `POST /api/chat` and `POST /api/run`. The backend streams
-a **descriptive** offline scenario — it runs nothing offensive, attacks no
-target, and makes no paid LLM call.
+chat/transport through `POST /api/chat` and `POST /api/run`. The default
+`ares serve` backend streams a **descriptive** offline scenario. The live
+launcher supplies a `CampaignSession`; its WebSocket replays committed journal
+events and then streams new ones. Run/Pause target the campaign controller.
 
 **Standalone (`file://`).** Open `ui/index.html` directly in a browser. No build,
 no server, no dependencies. With no backend reachable it falls back to the
 built-in `MockStream` and a local echo responder, so the page still demos and the
-conversation column still answers. Google Fonts is the only external resource;
-everything else is inlined in the one file. It also publishes unchanged as a
-standalone artifact.
+conversation view still answers. The page has no external asset dependency.
 
 ### The app backend (`src/ares/app/`)
 
-`ares serve` runs a FastAPI app bound to **127.0.0.1 only**. The real Red/Blue
-agent loop is **deferred** — the server streams a descriptive stand-in scenario
-of the loop (brief → discover → guide → confirm → hand off → fix → reject shallow
-→ deepen → re-test variations → close → next) and leaves the real engines behind
-clean interfaces as stubs (`src/ares/app/engines.py`). Loop-semantic placeholders
-are marked `# TODO(real-loop)`.
+`ares serve` runs a FastAPI app bound to **127.0.0.1 only** and serves the
+descriptive replay. `create_app(campaign_session=..., campaign_run_fn=...)`
+connects the real review-first campaign; `src/ares/game/console.py` projects
+committed journal entries into the same event contract. A one-shot Red run
+shows its last observation, not invented intermediate progress.
 
 Chat is **rule-based and offline by default**. An optional LLM path for the chat
 reply only (never the loop) is behind the `ARES_APP_LLM` env flag (default off);
@@ -163,8 +163,10 @@ After editing `src/ares/app/scenario.py`, run `python -m ares.app.scenario` and
 replace the `REPLAY_BRIEF` and `SCENARIO` declarations in Section A with its
 output. A test checks that the embedded fixture matches the server replay.
 
-The view listens to `ARES.bus` in either mode. Expand a handoff in the trajectory
-to read its brief, directive, or report.
+Both overview and detailed views listen to `ARES.bus`. Select a graph edge to
+read the handoff direction, reason, timestamp, and available directive. A
+WebSocket reconnect resets the view before journal replay to avoid duplicate
+history.
 
 ### Timestamps
 
@@ -179,14 +181,14 @@ Every event is `{ type, t }` (see **Timestamps** above). Only two event types
 mirror the real Python schema: **`step`** mirrors `ares.red.engine.Step`
 (`index`/`thought`/`action`/`observation`, plus `agent`), and **`finding`** mirrors
 `ares.findings.Finding` (with `ProofOfConcept` / `Verdict` / `VulnClass`). The other
-seven types (`run_state`, `agent_status`, `handoff`, `scope_decision`, `loop_state`,
-`usage`, `log`) are **UI-defined** — the real backend must adopt them to drive the
-console. All nine valid types and their enum values are validated at the bus
+eight types (`run_state`, `agent_status`, `handoff`, `scope_decision`, `loop_state`,
+`usage`, `log`, `candidate`) are UI-defined. `stream_reset` is a client-only
+marker emitted before reconnect replay. Known types and enum values are checked at the bus
 boundary; unknown types/values produce a `warn` log.
 
 | type | payload (beyond `type`,`t`) |
 |------|------|
-| `run_state` | `state` (idle/running/verifying/patching/paused/done), `engagement`, `target`, `model` |
+| `run_state` | `state` (idle/running/verifying/patching/paused/done), `engagement`, `target`, `model`, `mode?`, `red_backend?` |
 | `agent_status` | `agent`, `status` (idle/thinking/tool/waiting/done), `activity?` |
 | `handoff` | `from`, `to`, `reason`, `directive?` (the Orchestrator's instruction or an agent's report back — descriptive prose) |
 | `step` | `agent`, `index`, `thought`, `action`, `observation` |
@@ -195,6 +197,29 @@ boundary; unknown types/values produce a `warn` log.
 | `loop_state` | `finding_id`, `phase` (exploit/patch/retest/closed), `note?` |
 | `usage` | `tokens_in`, `tokens_out`, `cost_usd`, `elapsed_s`, `steps` |
 | `log` | `agent?`, `level` (info/warn/error), `text` |
+| `candidate` | `id`, `finding_id`, `stage` (generated/reviewed/built/build_failed/challenged/review_selected), `source_commit?` (diff base), `selected_commit?` (later working source) |
+| `stream_reset` | Client-only marker before WebSocket reconnect replay. |
+
+### Live code inspection
+
+Blue's immutable diff reference is committed with a `blue_candidate` journal
+event. `GET /api/candidates/{id}/diff` resolves only a candidate from the
+active session's journal and evidence store. It returns a bounded excerpt,
+the diff base revision, optional selected working revision, stage, and
+`verification: not_evaluated`. A potential secret
+match or an oversized blob is withheld. The browser displays the diff as inert
+text. A missing artifact is shown as unavailable. The simulated `DIFF:` step
+is labelled as replay, not live code. Campaigns started before the new journal
+event cannot reveal old diffs through this endpoint.
+
+The Red detail interface is `ARES.setRedDetailAdapter(adapter)`, where an
+adapter provides `renderDetails({run, agent, steps}, mount)` and may provide
+`supports(run)`, `renderEvidence(model, mount)`, and `renderCode(model, mount)`.
+Registering an adapter before a matching run is supported; `supports` is checked
+when the inspector renders. The default uses ARES events and remains the fallback.
+A future ARTEX adapter can replace Red's detail tabs without changing the common
+graph or controller. Adapter content must be rendered as inert text.
+No ARTEX UI source is included.
 
 A `step`'s `observation` may carry the defensive patch using the **`"DIFF:"`
 prefix** convention: an observation beginning `DIFF:` is rendered as a colourized
@@ -213,7 +238,8 @@ card in place), and `loop_state` updates the card matching its `finding_id`.
 
 ## Controls
 
-- Transport: **▶ Run / ⏸ Pause / ↻ Restart** + replay-speed selector.
+- Overview: **Run / resume**, **Pause**, agent/edge/work cards, and **Detailed console**.
+- Detailed console: **▶ Run / ⏸ Pause / ↻ Restart** + replay-speed selector.
 - Chat accepts `brief`, `status`, `run`, `pause`, and `restart`. Chat `restart`
   resets the replay to idle, while the transport restart starts it from the top.
 - `ares>` REPL: `/run` `/pause` `/restart` `/agent red|blue|orchestrator|all`
