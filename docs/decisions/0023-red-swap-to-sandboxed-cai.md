@@ -1,6 +1,12 @@
 # ADR 0023 — Red swapped to sandboxed CAI (owner-directed)
 
-- **Status:** PROPOSED — owner-directed; awaiting full team ratification
+- **Status:** SUPERSEDED by [ADR 0001](0001-red-agent-foundation.md) (ACCEPTED —
+  "our augmented CAI", ratified). This ADR was an interim owner-directed stopgap
+  that ran `cai-framework==0.5.10` (the vulnerable PyPI line) behind an ad-hoc
+  in-repo container. The ratified foundation instead pins the upstream archival
+  snapshot (v1.1.5 @ 6dc7925, no RCE) and drives it through `CaiRedEngine`; the
+  loop's Red seam now bridges to that engine (`src/ares/live/cai_red.py`), and the
+  stopgap container (`src/ares/live/cai/`) has been removed.
 - **Date:** 2026-12-05
 - **Directed by:** the owner (this session), overriding ADR 0022 (ARTEX-as-Red) for
   the adversarial-loop Red agent.

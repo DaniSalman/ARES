@@ -1,27 +1,36 @@
-"""A sandboxed-CAI Red adapter, drop-in for the loop's ARTEX seam (ADR 0023).
+"""Bridge the ratified ``CaiRedEngine`` into the loop's Red seam (ADR-0001).
 
-The review-first loop drives Red through a fixed surface (`create_task`,
-`import_findings`, `import_finding_detail`, `export_report`,
-`import_finding_traffic`, `poll_task`, `steer`, `chat_status`, `import_activity`).
-This adapter implements exactly that surface, backed by the **sandboxed CAI
-container** (`ares-cai:run`): each `create_task` runs CAI's web-pentester agent
-(DeepSeek) against the authorized target, and the result's findings/report/
-trajectory are mapped into the loop's records. CAI runs synchronously, so a task
-is "complete" as soon as the run returns and chat turns settle at once.
+The review-first loop drives Red through a fixed surface (``create_task``,
+``import_findings``, ``import_finding_detail``, ``export_report``,
+``import_finding_traffic``, ``poll_task``, ``steer``, ``chat_status``,
+``import_activity``) originally shaped around ARTEX. This adapter implements
+exactly that surface but delegates each run to
+:class:`ares.red.cai_engine.CaiRedEngine` -- the ratified "our CAI" foundation
+(ADR-0001), which drives cai-framework's ``redteam_agent`` as a subprocess inside
+a hardened container and returns a schema-validated :class:`AttackTrace`.
 
-Scope is enforced before any run (the target host must pass the scope guard), and
-CAI itself is confined to the container. This class is NOT an `ArtexAdapter`
-subclass — it is an independent backend selected behind ADR 0023, so ARTEX
-(ADR 0022) stays available unchanged.
+Design notes:
+
+* **One ``create_task`` == one ``CaiRedEngine.run``.** CAI runs synchronously and
+  one-shot, so a task is "complete" the moment the run returns; chat turns settle
+  at once and steering is a no-op ack.
+* **Loopback target.** ``CaiRedEngine`` reaches the candidate on the host loopback
+  via ``host.docker.internal`` and re-checks scope with the default (loopback)
+  allowlist, so the candidate URL is normalized to ``127.0.0.1`` before the run.
+* **No confirmation laundering.** A finding's native ``verdict`` is carried through
+  as the native claim only; this adapter never upgrades a review to a confirmation
+  (the loop keeps native-claim / review / execution / verification separate).
+* This is NOT an ``ArtexAdapter`` subclass -- it duck-types the same surface, so
+  ARTEX (ADR-0022) stays available unchanged behind ``RED_BACKEND=artex``.
 """
 
 from __future__ import annotations
 
 import json
-import subprocess  # noqa: S404 - fixed `docker run` argv, never a shell
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from ares.findings import VulnClass
 from ares.game.artex_adapter import (
     ActivityPage,
     ArtexError,
@@ -34,21 +43,40 @@ from ares.game.artex_adapter import (
     ReportExport,
 )
 from ares.game.contracts import EvidenceRef, Provenance
+from ares.red.cai_engine import CaiRedEngine
+from ares.red.engine import Objective, Target
 from ares.scope import ScopeError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ares.findings import Finding
     from ares.game.artex_adapter import TaskSpec
     from ares.game.evidence import EvidenceStore
     from ares.game.journal import Journal
+    from ares.red.engine import AttackTrace, RedEngine
     from ares.scope import ScopeGuard
 
-_MARKER = "__ARES_CAI_RESULT__"
+# Default objective: the classes the loop assesses on ClassMate (headline IDOR,
+# plus SQLi/SSRF and a catch-all). The engine clamps the turn budget itself.
+_DEFAULT_CLASSES: tuple[VulnClass, ...] = (
+    VulnClass.IDOR, VulnClass.SQLI, VulnClass.SSRF, VulnClass.OTHER,
+)
 
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _loopback(url: str) -> str:
+    """Normalize a candidate URL to the loopback host the Red sandbox reaches.
+
+    ComposeSandbox publishes the candidate on ``0.0.0.0`` and hands ARTEX a
+    docker0-gateway URL (``172.17.0.1``). ``CaiRedEngine`` instead reaches the
+    host loopback via ``host.docker.internal`` and re-checks scope against the
+    loopback allowlist, so collapse the gateway spelling back to ``127.0.0.1``.
+    """
+    return url.replace("172.17.0.1", "127.0.0.1").replace("0.0.0.0", "127.0.0.1")  # noqa: S104 - rewriting a URL spelling, not binding a socket
 
 
 def _label(value: object, default: str, limit: int = 200) -> str:
@@ -57,7 +85,7 @@ def _label(value: object, default: str, limit: int = 200) -> str:
 
 
 class CaiRedAdapter:
-    """Runs CAI (sandboxed) as the loop's Red agent, exposing the ARTEX surface."""
+    """Runs the ratified ``CaiRedEngine`` as the loop's Red, exposing the seam."""
 
     def __init__(
         self,
@@ -65,39 +93,28 @@ class CaiRedAdapter:
         journal: Journal,
         evidence: EvidenceStore,
         *,
-        deepseek_key: str,
-        image: str = "ares-cai:run",
-        # LiteLLM provider-qualified name. CAI calls the model via LiteLLM, which needs
-        # the "<provider>/" prefix; a bare "deepseek-chat" raises BadRequestError and the
-        # LiteLLM failure handler then spins at 100% CPU. Keep the prefix.
-        model: str = "deepseek/deepseek-chat",
-        openai_base_url: str = "https://api.deepseek.com",
-        network: str = "bridge",
-        max_turns: int = 26,
-        timeout_s: float = 1800.0,
-        run_docker: Callable[[list[str], float], tuple[str, int]] | None = None,
+        engine: RedEngine | None = None,
+        vuln_classes: tuple[VulnClass, ...] = _DEFAULT_CLASSES,
+        max_steps: int = 40,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._scope = scope_guard
         self._journal = journal
         self._evidence = evidence
-        self._key = deepseek_key
-        self._image = image
-        self._model = model
-        self._base = openai_base_url
-        self._network = network
-        self._max_turns = max_turns
-        self._timeout = timeout_s
-        self._run_docker = run_docker or _default_run_docker
+        # CaiRedEngine imports no ``cai`` at load; it drives CAI as a subprocess.
+        self._engine: RedEngine = engine or CaiRedEngine()
+        self._classes = vuln_classes
+        self._max_steps = max_steps
         self._clock = clock
-        self._runs: dict[str, dict] = {}
+        self._traces: dict[str, AttackTrace] = {}
+        self._findings: dict[str, Finding] = {}
         self._counter = 0
         self._activity_done: set[str] = set()
 
     def _prov(self, note: str | None = None) -> Provenance:
         return Provenance(recorded_by="cai", recorded_at=self._clock(), note=note)
 
-    # -- lifecycle: a task IS one CAI run against the target ----------------
+    # -- lifecycle: a task IS one CaiRedEngine run against the target -------
     def create_task(self, spec: TaskSpec, *, deployment_id: str | None = None) -> ArtexTaskRef:
         try:
             host = self._scope.check(spec.target)
@@ -105,34 +122,31 @@ class CaiRedAdapter:
             raise ArtexError(f"refusing to run CAI against an out-of-scope target: {exc}") from exc
         self._counter += 1
         task_id = f"cai{self._counter}"
+        base_url = _loopback(spec.target)
+        target = Target(base_url=base_url, host=host)
+        objective = Objective(vuln_classes=self._classes, max_steps=self._max_steps)
         intent = self._journal.record_intent(
-            "cai_run", payload={"target_host": host, "deployment_id": deployment_id},
+            "cai_run", payload={"target_host": host, "deployment_id": deployment_id,
+                                "vuln_classes": [vc.value for vc in self._classes]},
             detail=spec.goal[:120],
         )
-        result = self._run_cai(spec.target, spec.goal)
-        self._runs[task_id] = result
+        try:
+            trace = self._engine.run(target, objective)
+        except Exception as exc:  # noqa: BLE001 - journal the failure, surface as ArtexError
+            self._journal.record_result(intent.entry_id, "failed",
+                                        payload={"error": f"{type(exc).__name__}: {exc}"[:300]})
+            raise ArtexError(f"CAI Red run failed: {type(exc).__name__}: {exc}") from exc
+        self._traces[task_id] = trace
+        for f in trace.findings:
+            self._findings[f.id] = f
         self._journal.record_result(
-            intent.entry_id, "ok" if result.get("ok") else "failed",
-            payload={"findings": len(result.get("findings", [])),
-                     "elapsed_s": result.get("elapsed_s"), "error": result.get("error")},
+            intent.entry_id, "ok",
+            payload={"findings": len(trace.findings), "steps": len(trace.steps)},
         )
         return ArtexTaskRef(
-            task_id=task_id, artex_revision="cai-0.5.10", target_host=host,
-            deployment_id=deployment_id, provenance=self._prov("sandboxed CAI web_pentester"),
+            task_id=task_id, artex_revision="cai-redteam", target_host=host,
+            deployment_id=deployment_id, provenance=self._prov("ratified CaiRedEngine (ADR-0001)"),
         )
-
-    def _run_cai(self, target: str, goal: str) -> dict:
-        argv = [
-            "docker", "run", "--rm", "--network", self._network,
-            "-e", f"CAI_TARGET_URL={target}", "-e", f"CAI_GOAL={goal}",
-            "-e", f"CAI_MAX_TURNS={self._max_turns}", "-e", f"CAI_MODEL={self._model}",
-            "-e", f"OPENAI_API_KEY={self._key}", "-e", f"OPENAI_BASE_URL={self._base}",
-            # LiteLLM's "deepseek/" provider authenticates from DEEPSEEK_API_KEY.
-            "-e", f"DEEPSEEK_API_KEY={self._key}",
-            self._image,
-        ]
-        stdout, rc = self._run_docker(argv, self._timeout)
-        return _parse_result(stdout, rc)
 
     def poll_task(self, ref: ArtexTaskRef) -> ArtexTaskStatus:
         # A CAI run is synchronous: by the time a ref exists, the run has finished.
@@ -144,89 +158,100 @@ class CaiRedAdapter:
 
     # -- imports ------------------------------------------------------------
     def import_findings(self, ref: ArtexTaskRef, *, limit: int = 200) -> tuple[FindingSummary, ...]:
-        result = self._runs.get(ref.task_id, {})
+        trace = self._traces.get(ref.task_id)
+        if trace is None:
+            return ()
         out: list[FindingSummary] = []
-        for i, f in enumerate(result.get("findings", [])[:limit]):
+        for f in trace.findings[:limit]:
             out.append(FindingSummary(
-                finding_id=f"{ref.task_id}-f{i}",
-                title=_label(f.get("title"), "CAI finding", 256),
-                vuln_class=_label(f.get("vuln_class"), "other", 64),
-                severity=_label(f.get("severity"), "medium", 32),
-                native_status="reported",
+                finding_id=f.id,
+                title=_label(f.title, "CAI finding", 256),
+                vuln_class=f.vuln_class.value,
+                severity=_label(f.severity, "medium", 32),
+                # Native claim ONLY: the engine's verdict, never a loop confirmation.
+                native_status=f.verdict.value,
             ))
         return tuple(out)
 
     def import_finding_detail(self, summary: FindingSummary) -> FindingDetail:
+        f = self._findings.get(summary.finding_id)
+        # missing_binding is marked explicitly: True when there is no executed PoC
+        # (no observable side effect bound to this finding), never invented.
+        missing = f is None or f.poc is None
         return FindingDetail(
-            summary=summary, native_status="reported", report_stale=False,
-            missing_binding=False, provenance=self._prov(),
+            summary=summary, native_status=summary.native_status, report_stale=False,
+            missing_binding=missing,
+            confidence_rationale=(f.judge_reasoning if f is not None else None),
+            provenance=self._prov(),
         )
 
     def export_report(self, ref: ArtexTaskRef) -> ReportExport:
-        result = self._runs.get(ref.task_id, {})
-        report = result.get("report") or "(CAI produced no report)"
+        trace = self._traces.get(ref.task_id)
+        report = _render_report(trace) if trace is not None else "(CAI produced no report)"
         intent = self._journal.record_intent("cai_export_report", payload={"task": ref.task_id})
         evidence_ref = self._evidence.put(
             report, kind="report", record_id=f"cai-report-{ref.task_id}")
         self._journal.record_result(intent.entry_id, "ok", refs=(evidence_ref,),
                                     payload={"sha256": evidence_ref.sha256})
         return ReportExport(task_id=ref.task_id, evidence_ref=evidence_ref,
-                            note="CAI web_pentester report (DeepSeek, sandboxed)",
+                            note="CaiRedEngine redteam_agent report (DeepSeek, sandboxed)",
                             provenance=self._prov())
 
     def import_finding_traffic(self, finding_id: str) -> tuple[EvidenceRef, ...]:
-        task_id, _, idx = finding_id.rpartition("-f")
-        result = self._runs.get(task_id, {})
-        findings = result.get("findings", [])
-        try:
-            finding = findings[int(idx)]
-        except (ValueError, IndexError):
-            finding = {}
-        blob = json.dumps({"evidence": finding.get("evidence"),
-                           "trajectory": result.get("trajectory", [])}, sort_keys=True)
+        f = self._findings.get(finding_id)
+        poc = f.poc if f is not None else None
+        blob = json.dumps({
+            "reproduction_vector": poc.reproduction_vector if poc else None,
+            "observed_side_effect": poc.observed_side_effect if poc else None,
+            "tool": poc.tool if poc else None,
+            "raw_evidence": poc.raw_evidence if poc else None,
+        }, sort_keys=True)
         ref = self._evidence.put(blob, kind="request_response",
                                  record_id=f"cai-traffic-{finding_id}")
         return (ref,)
 
     def import_activity(self, ref: ArtexTaskRef, since: int = 0) -> ActivityPage:
-        result = self._runs.get(ref.task_id, {})
-        if ref.task_id in self._activity_done or not result:
+        trace = self._traces.get(ref.task_id)
+        if ref.task_id in self._activity_done or trace is None:
             return ActivityPage(entries=(), next_cursor=since, persisted=None)
-        blob = json.dumps(result.get("trajectory", []), sort_keys=True)
+        blob = json.dumps([
+            {"index": s.index, "thought": s.thought, "action": s.action,
+             "observation": s.observation} for s in trace.steps
+        ], sort_keys=True)
         persisted = self._evidence.put(blob, kind="trace", record_id=f"cai-activity-{ref.task_id}")
-        self._journal.record_event("cai_activity", payload={"task_id": ref.task_id},
+        self._journal.record_event("cai_activity", payload={"task_id": ref.task_id,
+                                                            "steps": len(trace.steps)},
                                    refs=(persisted,))
         self._activity_done.add(ref.task_id)
         return ActivityPage(entries=(), next_cursor=since + 1, persisted=persisted)
 
-    # -- steering (synchronous: a 202 ack, turn settles at once) ------------
+    # -- steering (synchronous one-shot: a 202 ack, turn already settled) ---
     def steer(self, ref: ArtexTaskRef, brief: str, *, phase_closed: bool = False) -> ChatAck:
         if phase_closed:
             raise ArtexError("refusing to steer a CAI task whose phase closure has begun")
         self._journal.record_intent("cai_steer", payload={"task_id": ref.task_id},
                                     detail=brief[:200])
         return ChatAck(task_id=ref.task_id, http_status=202, accepted=True,
-                       note="CAI runs synchronously; the result is already imported")
+                       note="CaiRedEngine runs one-shot; the result is already imported")
 
     def chat_status(self, ref: ArtexTaskRef) -> ChatStatus:
         return ChatStatus(task_id=ref.task_id, busy=False, turn_complete=True, error=None)
 
 
-def _default_run_docker(argv: list[str], timeout: float) -> tuple[str, int]:
-    done = subprocess.run(  # noqa: S603 - fixed docker argv, no shell
-        argv, capture_output=True, text=True, check=False, timeout=timeout)
-    return done.stdout + "\n" + done.stderr, done.returncode
-
-
-def _parse_result(stdout: str, rc: int) -> dict:
-    if _MARKER in stdout:
-        tail = stdout.split(_MARKER, 1)[1].strip().splitlines()
-        for line in tail:
-            line = line.strip()
-            if line.startswith("{"):
-                try:
-                    return json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-    return {"ok": False, "error": f"no CAI result (rc={rc}); tail: {stdout[-500:]}",
-            "findings": [], "report": "", "trajectory": []}
+def _render_report(trace: AttackTrace) -> str:
+    """A compact text report from the trace: findings first, then the trajectory."""
+    lines: list[str] = [f"# CAI redteam report — target {trace.target.base_url}", ""]
+    lines.append(f"## Findings ({len(trace.findings)})")
+    for f in trace.findings:
+        lines.append(f"- [{f.verdict.value}] {f.vuln_class.value} / {f.severity}: {f.title}")
+        if f.component:
+            lines.append(f"    component: {f.component}")
+        if f.poc is not None:
+            lines.append(f"    repro: {f.poc.reproduction_vector[:400]}")
+            lines.append(f"    effect: {f.poc.observed_side_effect[:400]}")
+    lines += ["", f"## Trajectory ({len(trace.steps)} steps)"]
+    for s in trace.steps:
+        lines.append(f"{s.index}. {s.action}")
+        if s.observation:
+            lines.append(f"    -> {s.observation[:300]}")
+    return "\n".join(lines)

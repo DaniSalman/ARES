@@ -330,17 +330,15 @@ def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
         # Sandboxed CAI Red (ADR 0023): no ARTEX; DeepSeek drives CAI in a container.
         from ares.live.cai_red import CaiRedAdapter  # noqa: PLC0415
 
-        deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-        if not deepseek_key:
+        if not os.environ.get("DEEPSEEK_API_KEY", "").strip():
             raise LiveConfigError("DEEPSEEK_API_KEY is required for the CAI Red backend")
-        artex = CaiRedAdapter(  # type: ignore[assignment]  # duck-types the ARTEX surface
-            guard, journal, evidence, deepseek_key=deepseek_key,
-            # Pass the full LiteLLM provider-qualified name (e.g. "deepseek/deepseek-chat").
-            # CAI routes the model through LiteLLM, which raises BadRequestError on a bare
-            # name ("LLM Provider NOT provided") and then spins 100% CPU in its failure
-            # handler — so NEVER strip the provider prefix here.
-            model=config.reviewer_model or "deepseek/deepseek-chat",
-        )
+        # CaiRedEngine reads its model from ARES_RED_MODEL. Default it to the reviewer's
+        # LiteLLM provider-qualified model: a bare name (e.g. "deepseek-chat") makes
+        # LiteLLM raise "LLM Provider NOT provided" and spin 100% CPU in its failure
+        # handler, so the "<provider>/" prefix is mandatory.
+        os.environ.setdefault("ARES_RED_MODEL", config.reviewer_model or "deepseek/deepseek-chat")
+        # duck-types the ARTEX surface; delegates to the ratified CaiRedEngine (ADR-0001).
+        artex = CaiRedAdapter(guard, journal, evidence)  # type: ignore[assignment]
     else:
         transport = ArtexHttpTransport(config.artex_base_url, auth_token=token,
                                        client=httpx.Client(
