@@ -58,16 +58,27 @@ Unguided discovery → orchestrator review → Blue repair → candidate build �
 re-challenge → selection:
 
 - Review outcomes: R-001 → `hold`; **R-002, R-003, R-004, R-005 → `accept_for_blue`**.
-- **Three full repair cycles were selected (cumulative — each fix built on the last):**
+- **Four full repair cycles were selected (cumulative — each fix built on the last):**
   - **R-002 (JWT `alg=none`)** — Blue repaired it (its spurious extra test was auto-stripped);
     candidate built & deployed (`dep-04710e588fca`); Red re-challenged it; the orchestrator
     **`review_selected`** the fix (commit `04710e58…`).
-  - **R-003 (IDOR review-delete)** — Blue repaired it on top of the R-002 fix; candidate built &
-    deployed; Red re-challenged it; **`review_selected`** (commit `a1a11bdf…`).
-  - **R-004 (SQLi in `/courses/search`)** — Blue repaired it on top of the R-003 fix; candidate
-    built & deployed; Red re-challenged it; **`review_selected`** (commit `f8085aa5…`).
-- R-005 (account enumeration) was in its Blue / re-challenge cycle when the run was last sampled.
-- Totals this run: `cai_run=5`, `blue_candidate=4`, `candidate_build=4`, `review_selected=3`
+  - **R-003 (IDOR review-delete)** — repaired on top of R-002; built; re-challenged;
+    **`review_selected`** (commit `a1a11bdf…`).
+  - **R-004 (SQLi in `/courses/search`)** — repaired on top of R-003; built; re-challenged;
+    **`review_selected`** (commit `f8085aa5…`).
+  - **R-005 (account enumeration)** — repaired on top of R-004; built; re-challenged;
+    **`review_selected`**.
+- **The orchestrator then opened a DRAFT PR autonomously** — it decided to publish and
+  **wrote the PR body itself** for R-002 (honest: "review-selected… not independently
+  verified… GitHub Actions CI will run the tests… treat CI as the source of truth"), and
+  **GitHub Actions CI ran on that PR and passed** (`backend-tests`). The orchestrator-authored
+  body is saved at
+  [`../../results/live/ratesis-blind-2026-12-05/orchestrator-PR-R002.md`](../../results/live/ratesis-blind-2026-12-05/orchestrator-PR-R002.md).
+- Only one PR opened per run: R-003/R-004/R-005 share the one per-run head branch
+  (`main-ARES-<run id>`), so the publisher refused a second PR on it (`pr_publish_failed`,
+  "branch already points at another commit") — a known one-PR-per-run limitation, not a loop failure.
+- Totals this run: `cai_run=5`, `blue_candidate=4`, `candidate_build=4`, `candidate_challenge=4`,
+  `review_selected=4`, one orchestrator-authored draft PR with CI green
   (see [`../../results/live/ratesis-blind-2026-12-05/RUN.md`](../../results/live/ratesis-blind-2026-12-05/RUN.md)).
 
 ## Honesty note (important)

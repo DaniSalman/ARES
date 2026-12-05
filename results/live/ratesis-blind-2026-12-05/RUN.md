@@ -27,8 +27,8 @@ Tokens recorded on results (mostly Blue): 3,209,448. Dollar cost: not measured.
 
 - Blind prompt: commit `5d6ff3d` of `src/ares/live/launcher.py`; the goal text names no route or flaw.
 - Found blind: 5 findings (classes: auth-bypass/JWT, IDOR, SQLi x2, account enumeration). The seeded-vulnerability count is private and not stated here.
-- Repair cycles (cumulative; each fix built on the last): R-002 (JWT alg=none), R-003 (cross-user review delete) and R-004 (query injection in course search) were each patched by Blue, re-challenged by Red, and `review_selected`. R-005 (account enumeration) was in its Blue/re-challenge cycle when last sampled. R-003's Blue run stopped on its token budget (`stopped_by: budget`) and was still review-selected, so no fix is claimed `verified`.
-- PR / CI: the run had not reached the PR/CI stage when last sampled (finalize runs after all findings).
+- Repair cycles (cumulative; each fix built on the last): R-002 (JWT alg=none), R-003 (cross-user review delete), R-004 (query injection in course search) and R-005 (account enumeration) were each patched by Blue, re-challenged by Red, and `review_selected`. R-003's Blue run stopped on its token budget (`stopped_by: budget`) and was still review-selected, so no fix is claimed `verified`.
+- PR / CI: the orchestrator opened a DRAFT PR for R-002 and wrote the body itself; GitHub Actions CI (`backend-tests`) ran on it and passed. R-003/R-004/R-005 could not open a second PR — all four share the one per-run head branch, so the publisher refused (`pr_publish_failed`). Orchestrator-authored body saved as `orchestrator-PR-R002.md`.
 - Held / unconfirmed: R-001 (possible SQLi) was flagged unconfirmed and held.
 
 ## Timeline
