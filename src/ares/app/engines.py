@@ -62,6 +62,22 @@ class OfflineBlueEngine:
         raise NotImplementedError(_DEFERRED)
 
 
+def build_red_engine() -> RedEngine:
+    """Return the Red engine selected by the environment.
+
+    The offline default is preserved: unless ``ARES_RED_LIVE=1`` is set
+    explicitly, this returns :class:`OfflineRedEngine` (which executes nothing),
+    so the CI/offline path never imports ``cai`` or runs anything offensive by
+    accident. With ``ARES_RED_LIVE=1`` it returns the live
+    :class:`ares.red.cai_engine.CaiRedEngine` (imported lazily).
+    """
+    if os.environ.get("ARES_RED_LIVE") == "1":
+        from ares.red.cai_engine import CaiRedEngine
+
+        return CaiRedEngine()
+    return OfflineRedEngine()
+
+
 BLUE_LIVE_ENV_FLAG = "ARES_BLUE_LIVE"
 
 
@@ -93,5 +109,6 @@ __all__ = [
     "OfflineRedEngine",
     "RedEngine",
     "Target",
+    "build_red_engine",
     "default_blue_engine",
 ]
