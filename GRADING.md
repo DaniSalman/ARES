@@ -30,10 +30,10 @@ tests fail (POSIX process groups, `O_NOFOLLOW`, symlinks).
 **One representative case (live, recorded):** a blind run on Ratesis, our
 seeded-vulnerability app (private source, run on loopback only). Red was given only the
 URL and the instruction to assess it. It reported 5 findings; Blue patched R-002 (JWT
-alg=none) and then R-003 (cross-user review delete), each on top of the last. Red
-re-attacked each patched build, and the orchestrator review-selected both
-(`review_selected`; not independently verified). R-004 was still being re-challenged when
-we exported the run. Full record:
+alg=none), then R-003 (cross-user review delete), then R-004 (query injection in course
+search), each on top of the last. Red re-attacked each patched build, and the orchestrator
+review-selected all three (`review_selected`; not independently verified). R-005 was still
+being re-challenged when the run was last sampled. Full record:
 [`results/live/ratesis-blind-2026-12-05/RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.md).
 Baseline: the Blue study's `baseline-harness`, a single-loop agent with the same model
 and budget (criterion 4).
@@ -133,7 +133,7 @@ our honest estimates.
 - **Red:** on OWASP Juice Shop (blind), our CAI byte-confirmed 17 vulnerabilities
   (27 discovered); ARTEX reported 14 (11 reproducible), none self-verified
   (red-agent-cai-vs-artex.md). ARTEX alone: crAPI 19 findings (BENCH-006).
-- **Live loop:** 5 findings reported blind. R-001 (a possible SQLi) was flagged unconfirmed and held. R-002 (JWT alg=none) and R-003 (cross-user review delete) were patched by Blue and review-selected, cumulatively; R-004 (query injection in course search) was mid re-challenge at export. No fix is claimed `verified`. Full record: [`results/live/ratesis-blind-2026-12-05/RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.md).
+- **Live loop:** 5 findings reported blind. R-001 (a possible SQLi) was flagged unconfirmed and held. R-002 (JWT alg=none), R-003 (cross-user review delete) and R-004 (query injection in course search) were patched by Blue and review-selected, cumulatively (each fix on top of the last); R-005 (account enumeration) was mid re-challenge when the run was last sampled. No fix is claimed `verified`. Full record: [`results/live/ratesis-blind-2026-12-05/RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.md).
 - **Known gap:** Blue raw outputs are private, so they can't be re-derived offline.
   The deterministic PoC replay now exists (`src/ares/game/poc_replay.py`, `tests/game/test_poc_replay.py`) and is the real fix gate; the live run predates it, so its fix verdict is review plus Red re-attack (`review_selected`), not the replay oracle.
 
@@ -170,7 +170,7 @@ our honest estimates.
 - **Where it changes the recommendation:** `ares-blue-v2` without the sweep fixes 13/13 at
   junior with 0 limit stops at $0.0171 per run; the sweep costs about 3.5× more ($0.0592) for
   the same count (5 limit stops). So we recommend no sweep.
-- **Live loop:** 1,899,583 tokens recorded (mostly Blue's R-002 patch, 417,441); wall time 57 min (see RUN.md)..
+- **Live loop:** ~3.2M tokens recorded across the run (mostly Blue); wall time ~57 min (see RUN.md).
 - **Known gap:** cost per *successful* task isn't stated separately.
 
 ### 9. Failure handling (self-score: 4)

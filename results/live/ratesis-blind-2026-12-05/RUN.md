@@ -1,34 +1,34 @@
 # Live run Ratesis-live-1796498793 (Ratesis)
 
-Source journal: `Ratesis-live-1796498793.jsonl` (redacted copy: [`journal.redacted.jsonl`](journal.redacted.jsonl)). 66 entries, 2026-12-05 19:27 to 20:44 UTC, wall time 77 min.
+Source journal: `Ratesis-live-1796498793.jsonl` (redacted copy: [`journal.redacted.jsonl`](journal.redacted.jsonl)). 83 entries, 2026-12-05 19:27 to 20:56 UTC, wall time 89 min.
 
 ## Counts
 
 | Action | Count |
 | --- | --- |
-| planner_review | 9 |
-| cai_export_report | 7 |
+| planner_review | 12 |
+| cai_export_report | 8 |
+| cai_run | 5 |
 | finding_detail | 5 |
-| cai_run | 4 |
-| finding_outcome | 4 |
-| cai_activity | 3 |
-| blue_remediate | 3 |
-| blue_candidate | 3 |
-| candidate_build | 3 |
+| finding_outcome | 5 |
+| cai_activity | 4 |
+| blue_remediate | 4 |
+| blue_candidate | 4 |
+| candidate_build | 4 |
+| cai_steer | 3 |
+| candidate_challenge | 3 |
+| review_selected | 3 |
 | candidate_tests_stripped | 2 |
-| cai_steer | 2 |
-| candidate_challenge | 2 |
-| review_selected | 2 |
 | red_goal_mode | 1 |
 
-Tokens recorded on results (mostly Blue): 2,798,804. Dollar cost: not measured.
+Tokens recorded on results (mostly Blue): 3,209,448. Dollar cost: not measured.
 
 ## Facts (from the run)
 
 - Blind prompt: commit `5d6ff3d` of `src/ares/live/launcher.py`; the goal text names no route or flaw.
-- Found blind: 5 findings (classes: auth-bypass/JWT, IDOR, SQLi ×2, account enumeration). The seeded-vulnerability count is private and not stated here.
-- Repair cycles: R-002 (JWT alg=none) and R-003 (cross-user review delete) were each patched by Blue, re-challenged by Red, and `review_selected` (cumulative). R-003's Blue run stopped on its token budget (`stopped_by: budget`) and was still review-selected, so no fix is claimed `verified`.
-- PR / CI: the run did not reach the PR/CI stage before export (finalize runs after all findings).
+- Found blind: 5 findings (classes: auth-bypass/JWT, IDOR, SQLi x2, account enumeration). The seeded-vulnerability count is private and not stated here.
+- Repair cycles (cumulative; each fix built on the last): R-002 (JWT alg=none), R-003 (cross-user review delete) and R-004 (query injection in course search) were each patched by Blue, re-challenged by Red, and `review_selected`. R-005 (account enumeration) was in its Blue/re-challenge cycle when last sampled. R-003's Blue run stopped on its token budget (`stopped_by: budget`) and was still review-selected, so no fix is claimed `verified`.
+- PR / CI: the run had not reached the PR/CI stage when last sampled (finalize runs after all findings).
 - Held / unconfirmed: R-001 (possible SQLi) was flagged unconfirmed and held.
 
 ## Timeline
@@ -101,3 +101,20 @@ Tokens recorded on results (mostly Blue): 2,798,804. Dollar cost: not measured.
 | 63 | 20:43:47 | intent | candidate_build |  | {"candidate_id": "cand-a1a11bdf-635a18e2"} |
 | 64 | 20:44:18 | result | candidate_build → result | ok | {"candidate_id": "cand-a1a11bdf-635a18e2", "ok": true} |
 | 65 | 20:44:18 | intent | cai_run |  | {} |
+| 66 | 20:55:06 | result | cai_run → result | ok | {"findings": 0, "steps": 80} |
+| 67 | 20:55:06 | intent | cai_steer |  | {} |
+| 68 | 20:55:06 | event | cai_activity |  | {"steps": 80} |
+| 69 | 20:55:06 | intent | cai_export_report |  | {} |
+| 70 | 20:55:06 | result | cai_export_report → result | ok | {} |
+| 71 | 20:55:06 | event | candidate_challenge |  | {"candidate_id": "cand-a1a11bdf-635a18e2", "findings": 0} |
+| 72 | 20:55:09 | event | planner_review |  | {"record_id": "cand-a1a11bdf-635a18e2", "decision": "accept_for_red_challenge"} |
+| 73 | 20:55:10 | event | review_selected |  | {"candidate_id": "cand-a1a11bdf-635a18e2", "verification_status": "not_evaluated"} |
+| 74 | 20:55:11 | event | planner_review |  | {"record_id": "R-005", "decision": "accept_for_blue"} |
+| 75 | 20:55:12 | event | finding_outcome |  | {"finding_id": "R-005", "decision": "accept_for_blue"} |
+| 76 | 20:55:14 | intent | blue_remediate |  | {"finding_id": "R-005"} |
+| 77 | 20:55:44 | result | blue_remediate → result | ok | {"verdict": "fixed", "stopped_by": "submit", "tokens": 410644} |
+| 78 | 20:55:44 | event | blue_candidate |  | {"finding_id": "R-005", "candidate_id": "cand-f8085aa5-69355f21"} |
+| 79 | 20:55:46 | event | planner_review |  | {"record_id": "cand-f8085aa5-69355f21", "decision": "accept_for_red_challenge"} |
+| 80 | 20:55:52 | intent | candidate_build |  | {"candidate_id": "cand-f8085aa5-69355f21"} |
+| 81 | 20:56:27 | result | candidate_build → result | ok | {"candidate_id": "cand-f8085aa5-69355f21", "ok": true} |
+| 82 | 20:56:27 | intent | cai_run |  | {} |

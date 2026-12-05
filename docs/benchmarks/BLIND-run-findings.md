@@ -57,16 +57,17 @@ response), never a model claim.
 Unguided discovery → orchestrator review → Blue repair → candidate build → Red
 re-challenge → selection:
 
-- Review outcomes: R-001 → `hold`; **R-002, R-003, R-004 → `accept_for_blue`**.
-- **Two full repair cycles were selected (cumulative):**
+- Review outcomes: R-001 → `hold`; **R-002, R-003, R-004, R-005 → `accept_for_blue`**.
+- **Three full repair cycles were selected (cumulative — each fix built on the last):**
   - **R-002 (JWT `alg=none`)** — Blue repaired it (its spurious extra test was auto-stripped);
     candidate built & deployed (`dep-04710e588fca`); Red re-challenged it; the orchestrator
     **`review_selected`** the fix (commit `04710e58…`).
   - **R-003 (IDOR review-delete)** — Blue repaired it on top of the R-002 fix; candidate built &
-    deployed; Red re-challenged it; the orchestrator **`review_selected`** it too
-    (commit `a1a11bdf…`, built cumulatively on `04710e58…`).
-- R-004 (SQLi in `/courses/search`) was then taken through Blue and a re-challenge as well.
-- Totals this run: `cai_run=4`, `blue_candidate=3`, `candidate_build=3`, `review_selected=2`
+    deployed; Red re-challenged it; **`review_selected`** (commit `a1a11bdf…`).
+  - **R-004 (SQLi in `/courses/search`)** — Blue repaired it on top of the R-003 fix; candidate
+    built & deployed; Red re-challenged it; **`review_selected`** (commit `f8085aa5…`).
+- R-005 (account enumeration) was in its Blue / re-challenge cycle when the run was last sampled.
+- Totals this run: `cai_run=5`, `blue_candidate=4`, `candidate_build=4`, `review_selected=3`
   (see [`../../results/live/ratesis-blind-2026-12-05/RUN.md`](../../results/live/ratesis-blind-2026-12-05/RUN.md)).
 
 ## Honesty note (important)
