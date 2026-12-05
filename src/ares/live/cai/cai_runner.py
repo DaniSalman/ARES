@@ -34,6 +34,13 @@ _MARKER = "__ARES_CAI_RESULT__"
 
 os.environ.setdefault("OPENAI_AGENTS_DISABLE_TRACING", "1")
 os.environ.setdefault("CAI_TELEMETRY", "false")
+# CAI routes the model through LiteLLM, which needs a provider-qualified name
+# ("deepseek/deepseek-chat"). A bare "deepseek-chat" raises BadRequestError and the
+# LiteLLM failure handler then pegs the CPU at 100% forever — so default to the
+# qualified form, and give the "deepseek/" provider its key (DEEPSEEK_API_KEY).
+os.environ.setdefault("CAI_MODEL", "deepseek/deepseek-chat")
+if not os.environ.get("DEEPSEEK_API_KEY") and os.environ.get("OPENAI_API_KEY"):
+    os.environ["DEEPSEEK_API_KEY"] = os.environ["OPENAI_API_KEY"]
 
 from cai.sdk.agents import Runner  # noqa: E402
 

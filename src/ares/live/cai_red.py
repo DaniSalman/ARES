@@ -67,7 +67,10 @@ class CaiRedAdapter:
         *,
         deepseek_key: str,
         image: str = "ares-cai:run",
-        model: str = "deepseek-chat",
+        # LiteLLM provider-qualified name. CAI calls the model via LiteLLM, which needs
+        # the "<provider>/" prefix; a bare "deepseek-chat" raises BadRequestError and the
+        # LiteLLM failure handler then spins at 100% CPU. Keep the prefix.
+        model: str = "deepseek/deepseek-chat",
         openai_base_url: str = "https://api.deepseek.com",
         network: str = "bridge",
         max_turns: int = 26,
@@ -124,6 +127,8 @@ class CaiRedAdapter:
             "-e", f"CAI_TARGET_URL={target}", "-e", f"CAI_GOAL={goal}",
             "-e", f"CAI_MAX_TURNS={self._max_turns}", "-e", f"CAI_MODEL={self._model}",
             "-e", f"OPENAI_API_KEY={self._key}", "-e", f"OPENAI_BASE_URL={self._base}",
+            # LiteLLM's "deepseek/" provider authenticates from DEEPSEEK_API_KEY.
+            "-e", f"DEEPSEEK_API_KEY={self._key}",
             self._image,
         ]
         stdout, rc = self._run_docker(argv, self._timeout)

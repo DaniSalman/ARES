@@ -324,6 +324,8 @@ def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
     budget = Budget(dict(config.caps), run_id=run_id)
 
     guard = ScopeGuard(_allowlist(config.structural_scope))
+    # The loop drives Red through the ArtexAdapter surface; CaiRedAdapter duck-types it.
+    artex: ArtexAdapter
     if config.red_backend == "cai":
         # Sandboxed CAI Red (ADR 0023): no ARTEX; DeepSeek drives CAI in a container.
         from ares.live.cai_red import CaiRedAdapter  # noqa: PLC0415
@@ -333,7 +335,11 @@ def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
             raise LiveConfigError("DEEPSEEK_API_KEY is required for the CAI Red backend")
         artex = CaiRedAdapter(  # type: ignore[assignment]  # duck-types the ARTEX surface
             guard, journal, evidence, deepseek_key=deepseek_key,
-            model=config.reviewer_model.rsplit("/", 1)[-1] or "deepseek-chat",
+            # Pass the full LiteLLM provider-qualified name (e.g. "deepseek/deepseek-chat").
+            # CAI routes the model through LiteLLM, which raises BadRequestError on a bare
+            # name ("LLM Provider NOT provided") and then spins 100% CPU in its failure
+            # handler — so NEVER strip the provider prefix here.
+            model=config.reviewer_model or "deepseek/deepseek-chat",
         )
     else:
         transport = ArtexHttpTransport(config.artex_base_url, auth_token=token,
