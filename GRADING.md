@@ -214,6 +214,105 @@ our honest estimates.
 
 ---
 
+## Engineering practices with demonstrated impact (for the engineering bonus)
+
+Each practice below changed what we built or caught a real problem. Each item links to
+the record that shows it. We list the practices that didn't work as well at the end.
+
+### 1. Decisions are made from evidence, recorded, and revised when evidence changes
+
+Every non-trivial choice is an ADR with decision points, every realistic alternative,
+pros and cons, and the benchmark that informed it ([`docs/DECISION_PROCESS.md`](docs/DECISION_PROCESS.md),
+log in [`docs/DECISIONS.md`](docs/DECISIONS.md), records in [`docs/decisions/`](docs/decisions/)).
+The repository is also an Obsidian vault ([ADR-0004](docs/decisions/0004-decision-log-in-obsidian.md)),
+so decisions, benchmarks and specs link to each other. An agent may recommend; only the
+three maintainers ratify.
+
+**Impact: the Red agent foundation changed four times, each time because of evidence.**
+
+| When | Evidence | Decision | Record |
+|---|---|---|---|
+| 2026-10-26 | A research review found CAI archived, with an unpatched command-injection CVE (CVE-2026-25130, `cai-framework` ≤ 0.5.10) | Don't build on CAI as planned; evaluate the alternatives | [ADR-0001](docs/decisions/0001-red-agent-foundation.md) (proposed), [`docs/RESEARCH_FINDINGS.md`](docs/RESEARCH_FINDINGS.md) |
+| November | — | Keep CAI's ideas but not its code; build a ReAct loop on the OpenAI Agents SDK; give Red a full shell inside an isolated container | [ADR-0013](docs/decisions/0013-inherit-cai-ideas.md), [ADR-0014](docs/decisions/0014-red-loop-substrate-sdk.md), [ADR-0005](docs/decisions/0005-tool-execution-model.md) |
+| 2026-12-03/04 | ARTEX run blind: Juice Shop 14 findings, crAPI 19, course CTF `etta` missed the intended path | Try ARTEX as Red through an adapter; fork its worker prompt for the page-source miss (fork commit `d9ae251`, kept out of this repo for licence reasons) | [ADR-0022](docs/decisions/0022-artex-as-red-via-adapter.md), [BENCH-006](docs/benchmarks/BENCH-006-artex-red-agent-evaluation.md), [`artex-findings-export.md`](docs/benchmarks/artex-findings-export.md) |
+| 2026-12-04 | Blind head-to-head on OWASP Juice Shop: our augmented CAI byte-confirmed 17 vulnerabilities; ARTEX self-verified 0 of its 14 findings (11 reproducible) | Ratify "our augmented CAI" behind the `RedEngine` interface, **pinned to the upstream archival snapshot (v1.1.5 @ `6dc7925`) instead of the vulnerable 0.5.10**, and run it in a hardened container | [ADR-0001](docs/decisions/0001-red-agent-foundation.md) (ratified), [`red-agent-cai-vs-artex.md`](docs/benchmarks/red-agent-cai-vs-artex.md) |
+| 2026-12-05 | An interim stopgap ran the vulnerable 0.5.10 line | Superseded and removed once the ratified engine was wired into the loop | [ADR-0023](docs/decisions/0023-red-swap-to-sandboxed-cai.md) |
+
+The CVE found on day one is the reason the final engine is version-pinned and
+containerized. Tests enforce the container hardening:
+`tests/red/test_cai_sandbox.py::test_argv_has_all_hardening_flags` and
+`::test_argv_forbids_privileged_and_socket_and_host_mounts`.
+
+### 2. Live traces drive fixes, and each fix gets a regression test
+
+[ADR-0024](docs/decisions/0024-red-engine-hang-and-cleanup-guards.md): two live runs hung
+(one for 26+ minutes on a dead socket), and a Windows-reserved `nul` file destroyed a
+trace during cleanup. Both causes were confirmed from the session logs, not guessed. The fixes:
+a stall watchdog, a per-request LLM timeout, and cleanup that tolerates reserved names. Each has a test
+(`tests/red/test_cai_sandbox.py::test_stall_watchdog_kills_when_log_stays_static`,
+`::test_safe_rmtree_removes_reserved_name_file`). The same discipline found that our discovery
+prompt named the seeded flaws (commit `e638486`). We removed the hints and re-ran blind (see
+"Where it fails").
+
+### 3. A pre-registered evaluation that caught its own grader bug
+
+The Blue study was registered before any outcome existed: hypotheses, arms, budget, the analysis,
+and a held-out case register enforced by a test
+([`tests/blue/test_heldout_isolation.py`](tests/blue/test_heldout_isolation.py)), with
+amendments dated before results ([`docs/EVALUATION.md`](docs/EVALUATION.md) §7).
+**Impact:** the XBEN-053 grader was found to score HTTP error bodies wrongly. It was repaired,
+re-validated (reference passes, empty fails, blocklist bad-fix fails) and committed **before any
+XBEN cell ran**, so every arm was scored by the same rule
+([`labs/blue/CONFIRM_RUN_PROGRESS.md`](labs/blue/CONFIRM_RUN_PROGRESS.md), deviation 5; commit
+`d049f5e`). Every deviation is listed, and spend is held to a reserve-and-settle ledger
+($8.07 of an $11.50 cap; the cap was raised only on a maintainer's word).
+
+### 4. Safety rules are enforced in code, not by convention
+
+- **Scope:** an allowlist checked before any engine runs. The test asserts the deny event,
+  that the engine never ran, and that no step or finding was emitted
+  (`tests/app/test_orchestrator_red_wiring.py::test_run_red_live_denies_out_of_scope_without_running_engine`).
+- **Honest labels:** "confirmed" needs executed evidence, and a review-selected patch can't be
+  recorded as verified. Four status axes, enforced by
+  [`src/ares/game/contracts.py`](src/ares/game/contracts.py) and
+  [`tests/game/test_failure_modes.py`](tests/game/test_failure_modes.py).
+- **Human authority:** ARES opens draft PRs only and never merges; publishing needs explicit
+  authorization and passes a secret scan.
+
+### 5. CI and specs as gates
+
+- CI on every PR: ruff, the core pytest suite, the Node console tests, an advisory Blue/eval job,
+  and OpenSpec validation (`openspec-validate`: 53 of 53 runs green).
+- **Caught a real regression:** on PR #92, CI failed at install, because `pip` couldn't fetch the
+  pinned `cai-framework` git ref. The fix (`1ae18b2`) made CAI an optional `red-live` extra, so
+  the core install no longer depends on it. The full `ci` job (lint, core tests, console
+  tests) then passed on the submission PR, [#93](https://github.com/DaniSalman/ARES/pull/93).
+- **A test caught a broken contract:** adding the `candidate` event changed the console event
+  contract, and `tests/app/test_events.py` failed until the contract was updated deliberately
+  (commit `79acc3f`).
+- **Specs first:** non-trivial features start as an OpenSpec change (proposal, design, spec
+  deltas, tasks) in [`openspec/`](openspec/), for example `add-adversarial-repair-loop` and
+  `add-v2-hotcold-core`.
+
+### 6. Planning and traceability
+
+A GitHub Project board holds 70 issues in a hierarchy (10 epics, 15 stories, 39 tasks, 1
+spike), with area and priority labels. Issue templates for each level, a PR template, and
+CODEOWNERS are in [`.github/`](.github/). Branches are named by area and type
+(`red/task/…`, `tooling/story/…`).
+
+### What didn't work as well (stated before you find it)
+
+- The 8 merged PRs have **no recorded reviews**; review happened in chat and by agents, not on
+  GitHub. Branch protection isn't available on our private free plan.
+- The issue tracker lagged behind the work: most issues are still open although the work merged.
+- Much development history (the Red v1 stack in #83, Red v2 on `red/v2`, the Blue spike) is on
+  branches and was not merged because of conflicts. Its documents are on `main`; its code is
+  linked as history.
+- ADR-0019 and ADR-0024 are still **proposed**, not ratified.
+
+---
+
 ## Makefile snippet: `make reproduce`
 
 ```make
