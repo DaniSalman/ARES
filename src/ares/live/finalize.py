@@ -1,34 +1,32 @@
-"""End-to-end finalize stage: unit-test regression gate + draft-PR publication.
+"""End-to-end finalize stage: orchestrator-authored PR + autonomous GitHub-CI loop.
 
-After the review-first driver selects a working repair, two steps that were run
-by hand during bring-up are wired here so a live run does them itself:
+Once the review-first driver has SELECTED a working repair (Red discovered it, the
+orchestrator reviewed Blue's diff as valid, Red re-attacked, and it was
+``review_selected``), this stage makes the loop finish itself with no human and no
+check that ARES authored locally:
 
-1. **Regression gate** — run the app's OWN unit tests on the selected commit AND on
-   the accepted base, and compare. Blue's fix is only allowed to publish if it adds
-   **no new failures/errors** vs. the base (the "never break functionality"
-   promise). This is a real executed check, recorded as a journal event; it never
-   upgrades the finding's verdict (review-first: the vuln stays review_selected,
-   not independently "confirmed").
+1. **The orchestrator writes and opens the PR.** Its own LLM decides to publish and
+   authors the PR title + body; the publisher (git push + ``gh``) is just the tool
+   that opens the DRAFT. A harness footer appends the facts the LLM must not fake
+   (exact commits, the review-first caveat).
 
-2. **Draft-PR publication** — reuse the hardened publisher
-   (:class:`ares.app.pull_requests.PullRequestPublisher`) through
-   :func:`ares.game.publication.publish_review`, which refuses unless explicitly
-   authorized and secret-scans the body. Only fires when a demo repo is configured
-   (``CLASSMATE_DEMO_REPO``) and ``authorized`` is set, and always opens a DRAFT —
-   never a merge.
+2. **GitHub Actions CI is the functional gate — not an ARES-local test runner.**
+   After the PR opens, this stage polls CI. On a RED check it hands the failing log
+   back to the orchestrator's Blue-fix delegate ("your diff broke CI like this — fix
+   it, preserve Red's fix"), which pushes a new commit to the PR branch; CI re-runs.
+   Bounded rounds, then it stops and leaves the draft for a human.
 
-Both collaborators are injected so the stage is unit-tested offline with fakes;
-the real runner drives Maven in a container, the real publisher factory builds the
-GitHub publisher.
+Every collaborator is INJECTED (``pr_author``, ``publisher_factory``, ``ci_poller``,
+``blue_ci_fixer``) so the stage is unit-tested fully offline; the launcher supplies
+the real ones. Nothing here upgrades a verdict — the vuln stays ``review_selected``,
+never independently "confirmed".
 """
 
 from __future__ import annotations
 
+import json
 import os
-import re
-import shutil
-import subprocess  # noqa: S404 - fixed docker/git argv, never a shell
-import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,11 +38,6 @@ if TYPE_CHECKING:
     from ares.app.pull_requests import ReviewSelection
     from ares.game.journal import Journal
 
-# (tests_run, failures_plus_errors) for one commit's unit-test run.
-TestCounts = tuple[int, int]
-# app_repo, commit -> counts. Raises on an unrunnable suite (treated as "skip").
-RegressionRunner = Callable[[Path, str], TestCounts]
-
 
 class _Publisher(Protocol):
     selection: Any
@@ -54,90 +47,102 @@ class _Publisher(Protocol):
 PublisherFactory = Callable[[Path, "ReviewSelection"], _Publisher]
 
 
+# -- orchestrator-authored publication (the loop's LLM writes the PR) -------
+
+
 @dataclass(frozen=True)
-class RegressionResult:
-    """The baseline-vs-patched unit-test comparison for a selected repair."""
+class PubDecision:
+    """The orchestrator's publish decision + the PR it writes itself."""
 
-    base: TestCounts
-    head: TestCounts
-    new_failures: int
-    ok: bool
-    note: str
-
-
-def run_regression(
-    app_repo: Path, base_commit: str, head_commit: str, runner: RegressionRunner
-) -> RegressionResult:
-    """Run the app's unit tests on base and head; pass iff head adds no new failures."""
-    base = runner(app_repo, base_commit)
-    head = runner(app_repo, head_commit)
-    new_failures = max(0, head[1] - base[1])
-    ok = head[0] > 0 and new_failures == 0
-    note = (
-        f"baseline {base[1]} failed/errored of {base[0]}; patched {head[1]} of "
-        f"{head[0]}; new vs baseline: {new_failures}"
-    )
-    return RegressionResult(base=base, head=head, new_failures=new_failures, ok=ok, note=note)
+    publish: bool
+    title: str
+    body: str
+    rationale: str
 
 
-# -- the real Maven-in-a-container runner (default) ------------------------
+# ctx -> the orchestrator's publication decision.
+PrAuthor = Callable[[dict], PubDecision]
 
-_TESTS_RUN_RE = re.compile(r"Tests run:\s*(\d+),\s*Failures:\s*(\d+),\s*Errors:\s*(\d+)")
-_DEFAULT_MVN_IMAGE = "maven:3.9-eclipse-temurin-17"
-
-
-def maven_container_runner(
-    app_repo: Path, commit: str, *, subdir: str = "backend",
-    image: str | None = None, timeout_s: int = 1800,
-) -> TestCounts:
-    """Export ``commit`` and run its Maven unit tests in a hardened container.
-
-    Returns the LAST ``Tests run: N, Failures: F, Errors: E`` summary as
-    ``(N, F+E)``. Raises ``RegressionError`` if the suite could not be run at all
-    (no docker, export failed, or no summary line) so the caller can treat it as a
-    skip rather than a false pass.
-    """
-    docker = shutil.which("docker")
-    git = shutil.which("git")
-    tar = shutil.which("tar")
-    if not (docker and git and tar):
-        raise RegressionError("docker/git/tar not available for the regression runner")
-    work = Path(tempfile.mkdtemp(prefix="ares_reg_"))
-    try:
-        archive = subprocess.run(  # noqa: S603
-            [git, "-C", str(app_repo), "archive", commit],
-            capture_output=True, timeout=120, check=False,
-        )
-        if archive.returncode != 0:
-            raise RegressionError(f"git archive {commit[:12]} failed")
-        subprocess.run(  # noqa: S603
-            [tar, "-x", "-C", str(work)], input=archive.stdout, timeout=120, check=True,
-        )
-        mod = work / subdir
-        proc = subprocess.run(  # noqa: S603
-            [docker, "run", "--rm", "--cap-drop", "ALL", "--security-opt",
-             "no-new-privileges", "-v", f"{mod}:/app", "-w", "/app",
-             "-v", "ares-m2cache:/root/.m2", image or _DEFAULT_MVN_IMAGE,
-             "mvn", "-B", "-q", "test"],
-            capture_output=True, text=True, timeout=timeout_s, check=False,
-        )
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    totals = [(int(a), int(b) + int(c)) for a, b, c in _TESTS_RUN_RE.findall(proc.stdout)]
-    if not totals:
-        raise RegressionError(f"no test summary for {commit[:12]} (suite did not run)")
-    # The last 'Tests run' line is the whole-suite total surefire prints at the end.
-    return totals[-1]
+_PUB_SYSTEM = (
+    "You are the ARES orchestrator finalizing a REVIEW-SELECTED repair in the "
+    "review-first adversarial loop. Red discovered the vulnerability, you reviewed "
+    "Blue's diff as valid, Red re-attacked, and it was selected. You now decide "
+    "whether to open a DRAFT pull request and you WRITE the PR narrative yourself. "
+    "GitHub Actions CI will run the functional tests after the PR opens — you do NOT "
+    "run tests. Be strictly honest: this is 'review_selected' — credible per your "
+    "review, NOT independently verified; never claim 'confirmed', 'verified', "
+    "'tested' or 'merged'. Do not invent secrets, tokens or results; the harness "
+    "appends the exact commits and the review-first caveat after your body. Respond "
+    "with ONLY a JSON object: {\"publish\": true|false, \"title\": \"<concise PR "
+    "title>\", \"body\": \"<markdown PR body you author>\", \"rationale\": \"<why>\"}"
+)
 
 
-class RegressionError(RuntimeError):
-    """The unit-test suite could not be executed (a skip, never a silent pass)."""
+def orchestrator_pr_author(model: str, completion: Callable[..., Any]) -> PrAuthor:
+    """A PR author backed by the orchestrator's own LLM: it decides publish and writes
+    the PR prose. Any failure falls back to a safe default (publish, empty body — the
+    deterministic footer still carries the real facts)."""
+    def author(ctx: dict) -> PubDecision:
+        messages = [
+            {"role": "system", "content": _PUB_SYSTEM},
+            {"role": "user", "content": json.dumps(ctx)[:6000]},
+        ]
+        try:
+            resp = completion(model=model, messages=messages, max_tokens=1400,
+                              temperature=0.2, response_format={"type": "json_object"})
+            choices = resp.choices if hasattr(resp, "choices") else resp["choices"]
+            first = choices[0]
+            msg = first.message if hasattr(first, "message") else first["message"]
+            content = msg.content if hasattr(msg, "content") else msg["content"]
+            d = json.loads(content)
+            return PubDecision(
+                publish=bool(d.get("publish", True)),
+                title=str(d.get("title") or "ARES review-first repair"),
+                body=str(d.get("body") or ""),
+                rationale=str(d.get("rationale") or ""))
+        except Exception as exc:  # noqa: BLE001 - never break finalize
+            return PubDecision(True, "ARES review-first repair", "",
+                               f"author call failed: {type(exc).__name__}")
+    return author
+
+
+def _factual_footer(base: str, base_commit: str, head: str, head_commit: str) -> str:
+    """Harness-guaranteed facts appended under any orchestrator-written PR body."""
+    return "\n".join([
+        "\n\n---",
+        "> **Review-first selection — NOT independently verified.** Review-accepted "
+        "and selected as the working source after a Red re-attack; functional "
+        "validation is GitHub Actions CI on this PR, not a local ARES check. A draft "
+        "for human review and merge — not an approved, tested or merged result.",
+        "",
+        f"- Base: `{base}` @ `{base_commit[:12]}`",
+        f"- Head: `{head}` @ `{head_commit[:12]}`",
+        "\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+    ])
+
+
+# -- GitHub-CI feedback loop ------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CiStatus:
+    """A CI poll result for a PR: ``state`` in pass|fail|pending|unknown + log tail."""
+
+    state: str
+    summary: str = ""
+    log: str = ""
+
+
+# pr_number -> CiStatus. Blocks only as long as one poll takes (never sleeps itself).
+CiPoller = Callable[[int], CiStatus]
+# {pr, head_commit, finding_id, ci_log} -> new head commit (pushed to the PR branch) or None.
+BlueCiFixer = Callable[[dict], "str | None"]
 
 
 # -- orchestration ---------------------------------------------------------
 
 
-def finalize_selected(
+def finalize_selected(  # noqa: PLR0912, PLR0913 - one linear autonomous flow
     *,
     selected: tuple[Any, ...],
     app_repo: Path,
@@ -146,51 +151,99 @@ def finalize_selected(
     github_base: str,
     package_builder: Callable[[str], Any],
     journal: Journal,
-    runner: RegressionRunner,
     publisher_factory: PublisherFactory,
     authorized: bool,
+    pr_author: PrAuthor | None = None,
+    ci_poller: CiPoller | None = None,
+    blue_ci_fixer: BlueCiFixer | None = None,
+    ci_rounds: int = 3,
+    ci_timeout_s: int = 1800,
+    poll_interval_s: int = 30,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
-    """For each review-selected repair: run the regression gate, then (if it passes,
-    a demo repo is configured, and publication is authorized) open a DRAFT PR.
+    """For each review-selected repair: the orchestrator writes + opens a DRAFT PR,
+    then CI runs on GitHub; on a CI failure the orchestrator re-delegates to Blue to
+    fix it (preserving Red's fix) and CI re-runs — bounded by ``ci_rounds``.
 
-    ``package_builder(head_commit)`` returns a review package exposing ``title``,
-    ``render_body()`` and ``selection()`` (the driver's ``prepare_package``). Every
-    failure is contained and journaled; finalize never raises into the loop.
+    Fully autonomous: no ARES-local test gate, no human. Every failure is contained
+    and journaled; finalize never raises into the loop.
     """
+    # With no orchestrator author wired, fall back to a template publish (empty body
+    # → the factual footer still carries the real commits + review-first caveat).
+    author: PrAuthor = pr_author or (
+        lambda ctx: PubDecision(True, "ARES review-first repair", "", "no author wired"))
     for repair in selected:
         head_commit = getattr(repair, "accepted_commit", None)
         finding_id = getattr(repair, "finding_id", "?")
         if not head_commit:
             continue
-        # 1) Regression gate.
-        try:
-            reg = run_regression(app_repo, base_commit, head_commit, runner)
-        except Exception as exc:  # noqa: BLE001 - a skip, recorded honestly
-            journal.record_event("regression_check", payload={
-                "finding_id": finding_id, "head_commit": head_commit, "ok": False,
-                "skipped": True, "note": f"{type(exc).__name__}: {exc}"[:300]})
+
+        # 1) Orchestrator decides to publish and writes the PR.
+        decision = author({"finding_id": finding_id, "head_commit": head_commit,
+                              "base": github_base, "repo": github_repo})
+        journal.record_event("pr_decision", payload={
+            "finding_id": finding_id, "publish": decision.publish,
+            "authored": bool(decision.body.strip()), "rationale": decision.rationale[:300]})
+        if not (github_repo and authorized and decision.publish):
             continue
-        journal.record_event("regression_check", payload={
-            "finding_id": finding_id, "head_commit": head_commit,
-            "ok": reg.ok, "new_failures": reg.new_failures, "note": reg.note})
-        if not reg.ok:
-            continue
-        # 2) Draft-PR publication (authorized + configured only).
-        if not (github_repo and authorized):
-            continue
+
+        # 2) The orchestrator opens the DRAFT PR (publisher = its tool).
+        pr_number: int | None = None
         try:
             package = package_builder(head_commit)
             publisher = publisher_factory(app_repo, package.selection())
-            # publish_review builds the body from the package itself and opens a
-            # DRAFT; the regression result is already journaled above.
-            result = publish_review(package, publisher, authorized=True, draft=True)
+            authored = bool(decision.body.strip())
+            body = (decision.body + _factual_footer(
+                github_base, base_commit, f"{github_base}-ARES", head_commit)) if authored else None
+            result = publish_review(package, publisher, authorized=True, draft=True,
+                                    title=decision.title if authored else None, body=body)
+            pr_number = getattr(result, "number", None)
             journal.record_event("pr_published", payload={
                 "finding_id": finding_id, "head_commit": head_commit,
-                "url": getattr(result, "url", None) or str(result),
-                "repo": github_repo, "base": github_base, "draft": True})
+                "url": getattr(result, "url", None) or str(result), "number": pr_number,
+                "repo": github_repo, "base": github_base, "draft": True,
+                "authored_by": "orchestrator" if authored else "template"})
         except Exception as exc:  # noqa: BLE001 - finalize never raises into the loop
             journal.record_event("pr_publish_failed", payload={
                 "finding_id": finding_id, "note": f"{type(exc).__name__}: {exc}"[:300]})
+            continue
+
+        # 3) Autonomous GitHub-CI loop: poll CI; on failure the orchestrator
+        #    re-delegates to Blue (preserving Red's fix); CI re-runs. Bounded.
+        if ci_poller is None or pr_number is None:
+            continue
+        cur_head = head_commit
+        for rnd in range(1, ci_rounds + 1):
+            status = _await_ci(ci_poller, pr_number, ci_timeout_s, poll_interval_s, sleep)
+            journal.record_event("ci_result", payload={
+                "finding_id": finding_id, "pr": pr_number, "round": rnd,
+                "state": status.state, "summary": status.summary[:300]})
+            if status.state == "pass":
+                break
+            if status.state != "fail" or blue_ci_fixer is None:
+                break  # pending/unknown past timeout, or no fixer wired
+            new_head = blue_ci_fixer({"pr": pr_number, "head_commit": cur_head,
+                                      "finding_id": finding_id, "ci_log": status.log})
+            journal.record_event("ci_blue_fix", payload={
+                "finding_id": finding_id, "pr": pr_number, "round": rnd,
+                "fixed": bool(new_head), "new_head": new_head})
+            if not new_head:
+                break
+            cur_head = new_head
+
+
+def _await_ci(poller: CiPoller, pr: int, timeout_s: int, interval_s: int,
+             sleep: Callable[[float], None]) -> CiStatus:
+    """Poll CI until it passes/fails or the timeout elapses (then return last status)."""
+    waited = 0
+    last = CiStatus("unknown")
+    while waited <= timeout_s:
+        last = poller(pr)
+        if last.state in ("pass", "fail"):
+            return last
+        sleep(interval_s)
+        waited += interval_s
+    return last
 
 
 def default_authorized(env: dict[str, str] | None = None) -> bool:

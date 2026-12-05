@@ -213,6 +213,8 @@ def publish_review(
     *,
     authorized: bool,
     draft: bool = True,
+    title: str | None = None,
+    body: str | None = None,
 ) -> object:
     """Publish the package as a DRAFT PR, only on explicit authorization (§15.2).
 
@@ -225,10 +227,23 @@ def publish_review(
         raise PublicationError(
             "publication must be explicitly authorized by the operator/run workflow"
         )
-    if not package.secret_scan_ok:
-        raise PublicationError(
-            "refusing to publish: the review body matched a secret pattern — redact and rebuild"
-        )
+    # The published title/body may be ORCHESTRATOR-authored (the loop's LLM writes
+    # the PR narrative); fall back to the deterministic package otherwise. Either
+    # way the body is secret-scanned, the commits/selection are validated, and the
+    # caller is expected to have appended the factual, review-first footer.
+    pub_title = title if title is not None else package.title
+    if body is not None:
+        if scan_for_secrets(body):
+            raise PublicationError(
+                "refusing to publish: the PR body matched a secret pattern — redact and rebuild"
+            )
+        pub_body = body
+    else:
+        if not package.secret_scan_ok:
+            raise PublicationError(
+                "refusing to publish: the review body matched a secret pattern — redact and rebuild"
+            )
+        pub_body = package.render_body()
     for name, commit in (("base", package.base_commit), ("head", package.head_commit)):
         if not _FULL_SHA.match(commit):
             raise PublicationError(f"{name} commit must be a full 40-char lowercase sha: {commit}")
@@ -236,4 +251,4 @@ def publish_review(
         raise PublicationError(
             "publisher is bound to a different selection than the reviewed package"
         )
-    return publisher.publish(package.title, package.render_body(), draft=draft)
+    return publisher.publish(pub_title, pub_body, draft=draft)

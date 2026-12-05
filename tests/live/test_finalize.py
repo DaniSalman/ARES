@@ -1,6 +1,8 @@
-"""Offline tests for the end-to-end finalize stage (regression gate + draft PR).
+"""Offline tests for the autonomous finalize stage.
 
-No docker, no git, no GitHub: the regression runner and publisher are injected.
+No docker, no git, no GitHub: the orchestrator PR author, publisher, CI poller and
+Blue-CI fixer are all injected. The loop writes + opens a DRAFT PR, then drives a
+bounded GitHub-CI feedback loop that re-delegates to Blue on a red check.
 """
 
 from __future__ import annotations
@@ -46,26 +48,49 @@ class _Package:
 class _Publisher:
     def __init__(self, root: Path, selection: ReviewSelection) -> None:
         self.selection = selection
-        self.published: list[tuple[str, bool]] = []
+        self.published: list[tuple[str, str, bool]] = []
 
     def publish(self, title: str, body: str = "", *, draft: bool = False):
-        self.published.append((title, draft))
-        return type("R", (), {"url": "https://example.test/pr/1"})()
+        self.published.append((title, body, draft))
+        return type("R", (), {"url": "https://example.test/pr/7", "number": 7})()
 
 
-def _counts_runner(mapping: dict[str, finalize.TestCounts]) -> finalize.RegressionRunner:
-    return lambda _repo, commit: mapping[commit]
+def _author(decision: finalize.PubDecision) -> finalize.PrAuthor:
+    return lambda _ctx: decision
 
 
-def test_run_regression_pass_and_fail() -> None:
-    runner = _counts_runner({"base": (80, 3), "good": (80, 3), "bad": (80, 5)})
-    ok = finalize.run_regression(Path("."), "base", "good", runner)
-    assert ok.ok and ok.new_failures == 0
-    bad = finalize.run_regression(Path("."), "base", "bad", runner)
-    assert not bad.ok and bad.new_failures == 2
+# -- orchestrator PR author -------------------------------------------------
 
 
-def test_finalize_publishes_draft_when_authorized() -> None:
+def test_orchestrator_pr_author_parses_llm_json() -> None:
+    def completion(**_kw):
+        content = ('{"publish": true, "title": "Fix auth bypass", '
+                   '"body": "Preserves behaviour.", "rationale": "credible"}')
+        return {"choices": [{"message": {"content": content}}]}
+
+    author = finalize.orchestrator_pr_author("model-x", completion)
+    d = author({"finding_id": "R-1"})
+    assert d.publish and d.title == "Fix auth bypass" and d.body == "Preserves behaviour."
+
+
+def test_orchestrator_pr_author_falls_back_on_error() -> None:
+    def completion(**_kw):
+        raise RuntimeError("provider down")
+
+    d = finalize.orchestrator_pr_author("model-x", completion)({"finding_id": "R-1"})
+    assert d.publish is True and d.body == "" and "provider down" not in d.body
+
+
+def test_factual_footer_states_commits_and_caveat() -> None:
+    footer = finalize._factual_footer("main", "a" * 40, "main-ARES", "b" * 40)
+    assert "NOT independently verified" in footer
+    assert "a" * 12 in footer and "b" * 12 in footer
+
+
+# -- publication ------------------------------------------------------------
+
+
+def test_finalize_publishes_orchestrator_draft_when_authorized() -> None:
     j = _Journal()
     captured: list[_Publisher] = []
 
@@ -79,12 +104,16 @@ def test_finalize_publishes_draft_when_authorized() -> None:
         app_repo=Path("."), base_commit="a" * 40,
         github_repo="owner/demo", github_base="main",
         package_builder=lambda _h: _Package(),
-        journal=j, runner=_counts_runner({"a" * 40: (80, 3), "b" * 40: (80, 3)}),
-        publisher_factory=factory, authorized=True,
+        journal=j, publisher_factory=factory, authorized=True,
+        pr_author=_author(finalize.PubDecision(True, "My PR", "The body.", "ok")),
     )
     actions = [a for a, _ in j.events]
-    assert "regression_check" in actions and "pr_published" in actions
-    assert captured and captured[0].published == [("ARES repair", True)]  # DRAFT
+    assert "pr_decision" in actions and "pr_published" in actions
+    title, body, draft = captured[0].published[0]
+    assert title == "My PR" and draft is True
+    assert body.startswith("The body.") and "NOT independently verified" in body  # footer appended
+    pub = next(p for a, p in j.events if a == "pr_published")
+    assert pub["authored_by"] == "orchestrator" and pub["number"] == 7
 
 
 def test_finalize_does_not_publish_when_unauthorized() -> None:
@@ -94,44 +123,89 @@ def test_finalize_does_not_publish_when_unauthorized() -> None:
         app_repo=Path("."), base_commit="a" * 40,
         github_repo="owner/demo", github_base="main",
         package_builder=lambda _h: _Package(),
-        journal=j, runner=_counts_runner({"a" * 40: (80, 3), "b" * 40: (80, 3)}),
-        publisher_factory=_Publisher, authorized=False,
+        journal=j, publisher_factory=_Publisher, authorized=False,
+        pr_author=_author(finalize.PubDecision(True, "My PR", "The body.", "ok")),
     )
     actions = [a for a, _ in j.events]
-    assert "regression_check" in actions and "pr_published" not in actions
+    assert "pr_decision" in actions and "pr_published" not in actions
 
 
-def test_finalize_blocks_publish_when_regression_regresses() -> None:
+def test_finalize_respects_orchestrator_decision_not_to_publish() -> None:
     j = _Journal()
     finalize.finalize_selected(
         selected=(_Repair("R-5", "b" * 40),),
         app_repo=Path("."), base_commit="a" * 40,
         github_repo="owner/demo", github_base="main",
         package_builder=lambda _h: _Package(),
-        journal=j, runner=_counts_runner({"a" * 40: (80, 3), "b" * 40: (80, 6)}),
-        publisher_factory=_Publisher, authorized=True,
+        journal=j, publisher_factory=_Publisher, authorized=True,
+        pr_author=_author(finalize.PubDecision(False, "", "", "not ready")),
     )
     actions = [a for a, _ in j.events]
-    assert "regression_check" in actions and "pr_published" not in actions
-    reg = next(p for a, p in j.events if a == "regression_check")
-    assert reg["ok"] is False and reg["new_failures"] == 3
+    assert "pr_decision" in actions and "pr_published" not in actions
 
 
-def test_finalize_records_skip_when_runner_raises() -> None:
+# -- GitHub-CI feedback loop ------------------------------------------------
+
+
+def test_finalize_ci_pass_stops_without_blue() -> None:
     j = _Journal()
+    fixer_calls: list[dict] = []
+    finalize.finalize_selected(
+        selected=(_Repair("R-5", "b" * 40),),
+        app_repo=Path("."), base_commit="a" * 40,
+        github_repo="owner/demo", github_base="main",
+        package_builder=lambda _h: _Package(),
+        journal=j, publisher_factory=_Publisher, authorized=True,
+        pr_author=_author(finalize.PubDecision(True, "My PR", "Body.", "ok")),
+        ci_poller=lambda _pr: finalize.CiStatus("pass", "all green"),
+        blue_ci_fixer=lambda ctx: fixer_calls.append(ctx) or "nope",
+        sleep=lambda _s: None,
+    )
+    states = [p["state"] for a, p in j.events if a == "ci_result"]
+    assert states == ["pass"] and fixer_calls == []
 
-    def boom(_repo, _commit):
-        raise finalize.RegressionError("no docker")
+
+def test_finalize_ci_fail_redelegates_to_blue_then_passes() -> None:
+    j = _Journal()
+    polls = iter([finalize.CiStatus("fail", "mvn test failed", "log tail"),
+                  finalize.CiStatus("pass", "green now")])
+
+    def fixer(ctx: dict) -> str:
+        assert ctx["ci_log"] == "log tail" and ctx["pr"] == 7
+        return "c" * 40  # new head pushed
 
     finalize.finalize_selected(
         selected=(_Repair("R-5", "b" * 40),),
         app_repo=Path("."), base_commit="a" * 40,
         github_repo="owner/demo", github_base="main",
         package_builder=lambda _h: _Package(),
-        journal=j, runner=boom, publisher_factory=_Publisher, authorized=True,
+        journal=j, publisher_factory=_Publisher, authorized=True,
+        pr_author=_author(finalize.PubDecision(True, "My PR", "Body.", "ok")),
+        ci_poller=lambda _pr: next(polls),
+        blue_ci_fixer=fixer, sleep=lambda _s: None,
     )
-    reg = next(p for a, p in j.events if a == "regression_check")
-    assert reg.get("skipped") is True and reg["ok"] is False
+    states = [p["state"] for a, p in j.events if a == "ci_result"]
+    assert states == ["fail", "pass"]
+    fix = next(p for a, p in j.events if a == "ci_blue_fix")
+    assert fix["fixed"] is True and fix["new_head"] == "c" * 40
+
+
+def test_finalize_ci_fail_stops_when_blue_cannot_fix() -> None:
+    j = _Journal()
+    finalize.finalize_selected(
+        selected=(_Repair("R-5", "b" * 40),),
+        app_repo=Path("."), base_commit="a" * 40,
+        github_repo="owner/demo", github_base="main",
+        package_builder=lambda _h: _Package(),
+        journal=j, publisher_factory=_Publisher, authorized=True,
+        pr_author=_author(finalize.PubDecision(True, "My PR", "Body.", "ok")),
+        ci_poller=lambda _pr: finalize.CiStatus("fail", "broken", "log"),
+        blue_ci_fixer=lambda _ctx: None, sleep=lambda _s: None,
+    )
+    states = [p["state"] for a, p in j.events if a == "ci_result"]
+    assert states == ["fail"]  # one round, Blue gave up, loop stops
+    fix = next(p for a, p in j.events if a == "ci_blue_fix")
+    assert fix["fixed"] is False
 
 
 def test_default_authorized_gate() -> None:

@@ -76,9 +76,12 @@ class LiveConfig:
     # assumption). Empty until the operator confirms it; publication stays off.
     github_repo: str = ""
     github_base: str = "main"
-    # Budget caps (tokens/ops). Conservative defaults; override via env.
+    # Budget caps (tokens/ops). Conservative defaults; override via env. The Blue
+    # token POOL (ARES_BLUE_POOL_TOKENS) must cover several per-task budgets, so a
+    # generous run raises both this and ARES_BLUE_TASK_TOKENS (used at line ~209).
     caps: Mapping[str, int] = field(default_factory=lambda: {
-        "clarifications": 6, "blue_tokens": 400_000,
+        "clarifications": 6,
+        "blue_tokens": int(os.environ.get("ARES_BLUE_POOL_TOKENS", "400000")),
         "candidate_builds": 8, "candidate_challenges": 8,
     })
     accepted_round_cap: int = 0
@@ -206,8 +209,13 @@ def build_live_session(
                                           repair_attempt_cap=config.repair_attempt_cap))
     driver = CampaignDriver(
         review, blue_adapter, challenge, campaign,
-        task_budget=BlueTaskBudget(max_tokens=200_000, max_tool_calls=120,
-                                   max_wall_s=3600, max_retest_calls=0),
+        task_budget=BlueTaskBudget(
+            # Per-Blue-task budget — the cap Blue hits when it "runs out" (stopped_by
+            # budget). Env-tunable so a run can give Blue generous headroom.
+            max_tokens=int(os.environ.get("ARES_BLUE_TASK_TOKENS", "200000")),
+            max_tool_calls=int(os.environ.get("ARES_BLUE_TOOL_CALLS", "120")),
+            max_wall_s=int(os.environ.get("ARES_BLUE_WALL_S", "3600")),
+            max_retest_calls=0),
         structural_scope=config.structural_scope, challenge_goal=challenge_goal,
         budgets=(components.budget,), control=session.control,
     )
@@ -291,16 +299,49 @@ def _run_campaign(
         ))
     report = driver.run(work)
 
-    # 4) Finalize each review-selected repair end-to-end: run the app's unit-test
-    #    regression gate (no new failures vs the accepted base), then — only when a
-    #    demo repo is configured and publication is explicitly authorized — open a
-    #    DRAFT PR through the hardened publisher. Previously manual (§16.1 step 9).
+    # 4) Finalize each review-selected repair end-to-end, fully autonomously: the
+    #    orchestrator's own LLM decides to publish and WRITES the DRAFT PR, then
+    #    GitHub Actions CI is the functional gate (no ARES-local test runner). On a
+    #    red CI the orchestrator re-delegates to Blue to fix it while preserving
+    #    Red's fix, and CI re-runs — bounded. Previously manual (§16.1 step 9).
     from ares.app.pull_requests import PullRequestPublisher  # noqa: PLC0415
     from ares.live import finalize  # noqa: PLC0415
 
     selected = report.summary.review_selected
     if selected:
         base_commit = components.git.base_commit
+        # Orchestrator owns publication (ARES_ORCHESTRATOR_PR=1): its own LLM decides
+        # to publish and writes the PR body; the publisher is only its push/open tool.
+        pr_author = None
+        if os.environ.get("ARES_ORCHESTRATOR_PR") == "1":
+            import litellm  # noqa: PLC0415 - optional, only on the real publish path
+            pr_author = finalize.orchestrator_pr_author(config.reviewer_model, litellm.completion)
+
+        # GitHub-CI feedback (ARES_CI_FEEDBACK=1): the orchestrator watches Actions CI
+        # on the opened PR and, on a red check, re-delegates to the SAME Blue arm to
+        # fix it (preserving Red's fix) and force-pushes the new commit to the PR branch.
+        ci_poller = None
+        blue_ci_fixer = None
+        if os.environ.get("ARES_CI_FEEDBACK") == "1" and config.github_repo:
+            from ares.eval.blue.protocol import Budget as _CiTaskBudget  # noqa: PLC0415
+            from ares.game.blue_adapter import BlueAdapter  # noqa: PLC0415
+            from ares.live import ci_feedback  # noqa: PLC0415
+            _runner = ci_feedback.default_runner()
+            ci_poller = ci_feedback.gh_ci_poller(config.github_repo, runner=_runner)
+            blue_ci_fixer = ci_feedback.make_blue_ci_fixer(
+                git=components.git,
+                blue_adapter=BlueAdapter(components.blue, components.journal,
+                                         components.budget, components.evidence),
+                task_budget=_CiTaskBudget(
+                    max_tokens=int(os.environ.get("ARES_BLUE_TASK_TOKENS", "200000")),
+                    max_tool_calls=int(os.environ.get("ARES_BLUE_TOOL_CALLS", "120")),
+                    max_wall_s=int(os.environ.get("ARES_BLUE_WALL_S", "3600")),
+                ),
+                journal=components.journal,
+                head_branch=f"{config.github_base}-ARES",
+                runner=_runner,
+            )
+
         finalize.finalize_selected(
             selected=selected,
             app_repo=components.app_repo,
@@ -314,9 +355,14 @@ def _run_campaign(
                 validation_policy="review-first",
             ),
             journal=components.journal,
-            runner=finalize.maven_container_runner,
             publisher_factory=PullRequestPublisher,
             authorized=finalize.default_authorized(),
+            pr_author=pr_author,
+            ci_poller=ci_poller,
+            blue_ci_fixer=blue_ci_fixer,
+            ci_rounds=int(os.environ.get("ARES_CI_ROUNDS", "3")),
+            ci_timeout_s=int(os.environ.get("ARES_CI_TIMEOUT_S", "1800")),
+            poll_interval_s=int(os.environ.get("ARES_CI_POLL_S", "30")),
         )
 
 
