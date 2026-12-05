@@ -90,6 +90,21 @@ def test_blue_repair_launch_emits_a_handoff_and_patch_phase(tmp_path: Path) -> N
     assert any(e["type"] == "loop_state" and e["phase"] == "patch" for e in events)
 
 
+def test_candidate_projection_keeps_generated_and_selected_distinct(tmp_path: Path) -> None:
+    j = _journal(tmp_path)
+    j.record_event("blue_candidate", payload={
+        "candidate_id": "cand-1", "finding_id": "F1", "parent_commit": "a" * 40,
+    })
+    j.record_event("review_selected", payload={
+        "candidate_id": "cand-1", "finding_id": "F1", "accepted_commit": "b" * 40,
+    })
+    candidates = _by_type(project_events(j), "candidate")
+    assert [event["stage"] for event in candidates] == ["generated", "review_selected"]
+    assert candidates[0]["source_commit"] == "a" * 40
+    assert candidates[-1]["selected_commit"] == "b" * 40
+    assert all(event.get("verification") != "confirmed" for event in candidates)
+
+
 def test_projection_is_deterministic_and_replayable(tmp_path: Path) -> None:
     j = _journal(tmp_path)
     j.record_event("planner_review", payload={"subject": "finding", "record_id": "F1",

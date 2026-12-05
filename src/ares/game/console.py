@@ -74,7 +74,16 @@ def project_events(journal: Journal, *, artex_base_url: str | None = None) -> li
         payload = entry.payload or {}
         fid = _finding_id(entry)
 
-        if action == "artex_create_task" and entry.kind.value == "result":
+        if action == "artex_create_task" and entry.kind.value == "intent":
+            out.append(events.handoff(
+                "orchestrator", "red", "assessment",
+                directive="Start the scoped Red assessment",
+            ))
+            out.append(events.agent_status(
+                "orchestrator", "waiting", activity="Waiting for Red assessment",
+            ))
+            out.append(events.agent_status("red", "thinking", activity="ARTEX assessment running"))
+        elif action == "artex_create_task" and entry.kind.value == "result":
             task_id = payload.get("task_id")
             if task_id:
                 where = (
@@ -91,6 +100,13 @@ def project_events(journal: Journal, *, artex_base_url: str | None = None) -> li
             # The sandboxed CaiRedEngine runs one-shot: the intent commits before the
             # (long) run, so the Red card shows "thinking" live; the result settles it.
             if entry.kind.value == "intent":
+                out.append(events.handoff(
+                    "orchestrator", "red", "discovery",
+                    directive="Start the scoped Red assessment",
+                ))
+                out.append(events.agent_status(
+                    "orchestrator", "waiting", activity="Waiting for Red discovery",
+                ))
                 out.append(events.agent_status(
                     "red", "thinking",
                     activity="CAI redteam discovery running "
@@ -140,8 +156,14 @@ def project_events(journal: Journal, *, artex_base_url: str | None = None) -> li
                 else f"planner review: {decision}"
             if subject == "blue_candidate":
                 out.append(events.loop_state(fid, "patch", note=note))
+                candidate_id = str(payload.get("candidate_id", ""))
+                if candidate_id:
+                    out.append(events.candidate(candidate_id, fid, "reviewed"))
             else:
                 out.append(events.loop_state(fid, "exploit", note=note))
+            out.append(events.agent_status(
+                "orchestrator", "done", activity=f"{decision} for {fid}",
+            ))
         elif action == "clarification_pending":
             out.append(events.agent_status(
                 "red", "waiting",
@@ -167,22 +189,48 @@ def project_events(journal: Journal, *, artex_base_url: str | None = None) -> li
                     "orchestrator", "blue", "repair",
                     directive=f"repair finding {fid} on the current accepted source",
                 ))
+                out.append(events.agent_status(
+                    "orchestrator", "waiting", activity=f"Waiting for Blue repair on {fid}",
+                ))
                 out.append(events.loop_state(fid, "patch", note="Blue diff requested"))
+                out.append(events.agent_status(
+                    "blue", "thinking", activity=f"Building a repair for {fid}",
+                ))
+            else:
+                out.append(events.agent_status(
+                    "blue", "done", activity=f"Repair attempt finished for {fid}",
+                ))
+        elif action == "blue_candidate":
+            out.append(events.candidate(
+                str(payload.get("candidate_id", "")), fid, "generated",
+                source_commit=str(payload.get("parent_commit", "")),
+            ))
         elif action == "candidate_build":
             if entry.kind.value == "result":
                 ok = bool(payload.get("ok"))
+                out.append(events.candidate(
+                    str(payload.get("candidate_id", "")), fid,
+                    "built" if ok else "build_failed",
+                ))
                 out.append(events.loop_state(
                     fid, "patch",
                     note=f"candidate build {'ok' if ok else 'FAILED'} "
                          f"(deployment {payload.get('deployment_id')})",
                 ))
         elif action == "candidate_challenge":
+            out.append(events.candidate(
+                str(payload.get("candidate_id", "")), fid, "challenged",
+            ))
             out.append(events.loop_state(
                 fid, "retest",
                 note=f"candidate-bound ARTEX challenge: {payload.get('findings', 0)} finding(s), "
                      f"turn_complete={payload.get('turn_complete')} — {_NATIVE_NOT_PROOF}",
             ))
         elif action == "review_selected":
+            out.append(events.candidate(
+                str(payload.get("candidate_id", "")), fid, "review_selected",
+                selected_commit=str(payload.get("accepted_commit", "")),
+            ))
             out.append(events.loop_state(fid, "closed", note=_SELECTED_NOTE))
             out.append(events.handoff(
                 "blue", "orchestrator", "review-selected",

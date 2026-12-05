@@ -243,6 +243,16 @@ class ChallengeController:
                 "the candidate diff did not apply to the accepted parent",
                 stage=ChallengeStage.APPLY_FAILED,
             )
+        # Strip any NEW test file the arm invented before building: it can reference
+        # a hallucinated API and break the app's compile (ADR-0024 Gate-1). The
+        # app's own tests are tracked and survive as the functionality gate.
+        stripped_tests = self._git.strip_untracked_tests()
+        if stripped_tests:
+            self._journal.record_event(
+                "candidate_tests_stripped",
+                payload={"candidate_id": candidate.candidate_id,
+                         "files": list(stripped_tests)},
+            )
         candidate_commit = self._git.commit_candidate(f"ares(candidate): {candidate.candidate_id}")
 
         # 2) Build and serve it; derive the provisional deployment identity.
@@ -331,7 +341,11 @@ class ChallengeController:
             "ok" if build.ok else "failed",
             payload={"candidate_id": candidate.candidate_id,
                      "deployment_id": deployment.deployment_id, "ok": build.ok,
-                     "image_id": build.image_id},
+                     "image_id": build.image_id,
+                     # Surface the build/deploy diagnostics on failure — a bare
+                     # "ok:false" is undebuggable (the full log is in build_log_ref).
+                     **({"diagnostics": build.diagnostics[:1000]}
+                        if not build.ok and build.diagnostics else {})},
             refs=(log_ref,) if log_ref is not None else (),
         )
         return build

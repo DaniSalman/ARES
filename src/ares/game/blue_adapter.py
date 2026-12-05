@@ -288,7 +288,13 @@ class BlueAdapter:
             result = self._blue.remediate(task)
         except Exception as exc:
             self._budget.release(reservation.reservation_id)
-            self._journal.record_result(intent.entry_id, "error", detail=type(exc).__name__)
+            # Keep the message, not just the class — a bare "AttributeError" is
+            # undebuggable — and surface the traceback on stderr for the console log.
+            import traceback as _traceback  # noqa: PLC0415 - diagnostic-only import
+            self._journal.record_result(
+                intent.entry_id, "error", detail=f"{type(exc).__name__}: {exc}"[:400]
+            )
+            _traceback.print_exc()
             raise
 
         spent = result.usage.tokens_in + result.usage.tokens_out
@@ -357,7 +363,7 @@ class BlueAdapter:
             result.final_report, kind="report", record_id=f"blue-report-{candidate_id}"
         )
         brief_digest = hashlib.sha256(brief.render().encode("utf-8")).hexdigest()
-        return BlueCandidate(
+        candidate = BlueCandidate(
             candidate_id=candidate_id,
             finding_id=brief.finding_id,
             parent_commit=parent_commit,
@@ -368,6 +374,13 @@ class BlueAdapter:
             report_ref=report_ref,
             provenance=self._prov(),
         )
+        self._journal.record_event(
+            "blue_candidate",
+            payload={"candidate_id": candidate_id, "finding_id": brief.finding_id,
+                     "parent_commit": parent_commit, "attempt": attempt},
+            refs=(diff_ref,),
+        )
+        return candidate
 
     def _prov(self) -> Provenance:
         return Provenance(recorded_by="blue", recorded_at=self._clock())

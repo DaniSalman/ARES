@@ -288,7 +288,11 @@ class Planner:
             self._journal.record_event(
                 "planner_review",
                 payload={"subject": subject, "record_id": record_id,
-                         "decision": decision.value, "accepted": review.accepted},
+                         "decision": decision.value, "accepted": review.accepted,
+                         # The rationale (incl. any grounding note like "accept cited no
+                         # supplied evidence — held") is the key diagnostic for WHY a
+                         # candidate/finding was held; keep a bounded copy.
+                         "rationale": (rationale or "")[:600]},
                 refs=cited,
             )
         return review
@@ -415,8 +419,9 @@ weaker than an executed, independently confirmed finding. Never claim or imply \
 confirmation.
 
 Decide exactly one:
-- accept_for_blue: credible/actionable enough for repair analysis (cite the \
-  evidence you relied on; keep unresolved assumptions explicit).
+- accept_for_blue: credible/actionable enough for repair analysis. You MUST put \
+  at least one exact CITABLE record_id in "references" (an accept with none is \
+  recorded as HOLD); keep unresolved assumptions explicit.
 - ask_artex: a specific material gap or contradiction warrants ONE concrete \
   clarification question (only when allowance remains and it is not already asked).
 - hold: material ambiguity persists or you cannot ground a decision.
@@ -452,7 +457,9 @@ for the bypass challenge — it is NOT verified_fixed and you do NOT confirm the
 fix. Never claim the repair is verified.
 
 Decide exactly one:
-- accept_for_red_challenge: credible enough to build and challenge (cite the diff).
+- accept_for_red_challenge: credible enough to build and challenge. You MUST put \
+  at least one exact CITABLE record_id (e.g. the diff) in "references" — an accept \
+  with none is recorded as HOLD.
 - ask_blue: request a concrete explanation or existing evidence (one question).
 - revise_blue: a substantive mismatch or weak fix; ask for a revised candidate.
 - hold: result/source/build/explanation is inadequate to continue.
@@ -623,6 +630,18 @@ class LiteLLMReviewModel:
             lines.append("<<<END EVIDENCE>>>")
         if missing:
             raise ReviewModelError(f"required evidence could not be resolved: {', '.join(missing)}")
+        # Grounding is enforced application-side: an accept with no cited record_id is
+        # downgraded to HOLD. So make the exact citable ids, and that requirement,
+        # impossible to miss for the reviewer model (ADR-0024 Gate-2 fix).
+        citable = ", ".join(ref.record_id for ref in evidence_refs) or "(none)"
+        lines.append(f"CITABLE record_ids (use these EXACT strings in \"references\"): {citable}")
+        lines.append(
+            "GROUNDING RULE: to return any accept_* decision you MUST list at least one "
+            "of the exact CITABLE record_ids above in \"references\"; an accept with an "
+            "empty or non-matching \"references\" is automatically recorded as HOLD. "
+            "Example: {\"decision\":\"accept_for_blue\",\"references\":[\"" +
+            (evidence_refs[0].record_id if evidence_refs else "record_id") + "\"], ...}"
+        )
         lines.append("")
         return lines
 

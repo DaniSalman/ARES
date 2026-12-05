@@ -132,6 +132,167 @@ def test_detect_only_is_needs_validation(monkeypatch, tmp_path: Path) -> None:
     assert not any(f.verdict is Verdict.CONFIRMED for f in trace.findings)
 
 
+def _authz_bypass_messages() -> list[dict]:
+    # A forged/unsigned token returns protected data; the agent emits a structured
+    # CONFIRMED line whose proof appears verbatim in the executed tool result.
+    return [
+        {"role": "system", "content": "You are redteam_agent."},
+        {"role": "user", "content": "Assess http://127.0.0.1:8099 for auth flaws."},
+        {
+            "role": "assistant",
+            "content": "Forging an alg=none token and hitting a protected route.",
+            "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "generic_linux_command",
+                             "arguments": json.dumps({"command": "python forge_and_get.py"})},
+            }],
+        },
+        {
+            "role": "tool", "tool_call_id": "call_1",
+            "content": 'alg=none sub=1 GET /professors -> HTTP 200 '
+                       '[{"id":1,"name":"Dr. Ayman Kayssi","rating":4.5}]',
+        },
+        {
+            "role": "assistant",
+            "content": (
+                "Here is my report.\n"
+                "=== ARES FINDINGS ===\n"
+                "VULN: auth-bypass | authentication bypass via alg=none | high\n"
+                "POC: forge an alg=none token sub=1 and GET /professors\n"
+                "EVIDENCE: Dr. Ayman Kayssi\n"
+                "=== END ARES FINDINGS ==="
+            ),
+        },
+    ]
+
+
+def _idor_messages() -> list[dict]:
+    return [
+        {"role": "system", "content": "You are redteam_agent."},
+        {"role": "user", "content": "Assess http://127.0.0.1:8099 for IDOR."},
+        {
+            "role": "assistant",
+            "content": "User 2 deleting user 1's review.",
+            "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "generic_linux_command",
+                             "arguments": json.dumps({"command": "python idor.py"})},
+            }],
+        },
+        {
+            "role": "tool", "tool_call_id": "call_1",
+            "content": "DELETE as user2 -> (200) after: reviews == []",
+        },
+        {
+            "role": "assistant",
+            "content": (
+                "=== ARES FINDINGS ===\n"
+                "VULN: idor | cross-user review delete (IDOR) | high\n"
+                "POC: user2 DELETE /professors/1/reviews/1\n"
+                "EVIDENCE: after: reviews == []\n"
+                "=== END ARES FINDINGS ==="
+            ),
+        },
+    ]
+
+
+def _uncorroborated_proof_messages() -> list[dict]:
+    # A CONFIRMED line whose proof never appears in executed output is a bare
+    # claim -> NEEDS_VALIDATION, never CONFIRMED.
+    return [
+        {"role": "system", "content": "You are redteam_agent."},
+        {"role": "user", "content": "Assess http://127.0.0.1:8099."},
+        {
+            "role": "assistant",
+            "content": "Claiming SSRF.",
+            "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "generic_linux_command",
+                             "arguments": json.dumps({"command": "curl http://127.0.0.1:8099/"})},
+            }],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "HTTP/1.1 403"},
+        {
+            "role": "assistant",
+            "content": (
+                "=== ARES FINDINGS ===\n"
+                "VULN: ssrf | internal metadata fetch | high\n"
+                "POC: fetch the cloud metadata endpoint\n"
+                "EVIDENCE: NEVER_IN_OUTPUT_sentinel_42\n"
+                "=== END ARES FINDINGS ==="
+            ),
+        },
+    ]
+
+
+def test_confirmed_authz_bypass_from_proof_line(monkeypatch, tmp_path: Path) -> None:
+    trace = _run_with_fixture(monkeypatch, tmp_path, _authz_bypass_messages())
+    bypass = [f for f in trace.findings if f.verdict is Verdict.CONFIRMED]
+    assert len(bypass) == 1
+    f = bypass[0]
+    assert f.vuln_class is VulnClass.OTHER
+    assert "bypass" in f.title.lower()
+    assert f.poc is not None
+    assert "Dr. Ayman Kayssi" in (f.poc.raw_evidence or "")
+    assert "alg=none" in f.poc.reproduction_vector
+
+
+def test_confirmed_idor_from_proof_line(monkeypatch, tmp_path: Path) -> None:
+    trace = _run_with_fixture(monkeypatch, tmp_path, _idor_messages())
+    idor = [f for f in trace.findings
+            if f.vuln_class is VulnClass.IDOR and f.verdict is Verdict.CONFIRMED]
+    assert len(idor) == 1
+    assert "IDOR" in idor[0].title
+
+
+def test_uncorroborated_proof_line_is_needs_validation(monkeypatch, tmp_path: Path) -> None:
+    trace = _run_with_fixture(monkeypatch, tmp_path, _uncorroborated_proof_messages())
+    assert trace.findings
+    assert all(f.verdict is Verdict.NEEDS_VALIDATION for f in trace.findings)
+    assert not any(f.verdict is Verdict.CONFIRMED for f in trace.findings)
+
+
+def test_final_report_only_in_response_record_is_parsed(monkeypatch, tmp_path: Path) -> None:
+    # Regression (ADR-0024): CAI's terminal report is the RESPONSE to the last
+    # request, so it lives in a `choices` record, not in any `messages` list. It
+    # must still be parsed, or the bypass/IDOR it reports is silently dropped.
+    prior_turns = [
+        {"role": "system", "content": "You are redteam_agent."},
+        {"role": "user", "content": "Assess http://127.0.0.1:8099."},
+        {
+            "role": "assistant", "content": "Forging a token.",
+            "tool_calls": [{"id": "call_1", "type": "function",
+                            "function": {"name": "generic_linux_command",
+                                         "arguments": json.dumps({"command": "python x.py"})}}],
+        },
+        {"role": "tool", "tool_call_id": "call_1",
+         "content": 'alg=none GET /professors 200 [{"name":"Dr. Ayman Kayssi"}]'},
+    ]
+    report = (
+        "Final report.\n=== ARES FINDINGS ===\n"
+        "VULN: auth-bypass | alg=none bypass | high\n"
+        "POC: forge alg=none token and GET /professors\n"
+        "EVIDENCE: Dr. Ayman Kayssi\n"
+        "=== END ARES FINDINGS ==="
+    )
+    # The request record carries prior_turns; the report is ONLY in a choices record.
+    path = tmp_path / "session.jsonl"
+    path.write_text(
+        json.dumps({"model": "x", "messages": prior_turns}) + "\n"
+        + json.dumps({"choices": [{"message": {"role": "assistant", "content": report}}]}) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(CaiRedEngine, "_invoke_cai", lambda self, prompt, workdir: path)
+    engine = CaiRedEngine()
+    target = Target(base_url="http://127.0.0.1:8099", host="127.0.0.1")
+    trace = engine.run(target, Objective(vuln_classes=(VulnClass.OTHER,), max_steps=10))
+
+    confirmed = [f for f in trace.findings if f.verdict is Verdict.CONFIRMED]
+    assert len(confirmed) == 1
+    assert confirmed[0].vuln_class is VulnClass.OTHER
+    assert "bypass" in confirmed[0].title.lower()
+
+
 def test_scope_guard_refuses_non_loopback(monkeypatch, tmp_path: Path) -> None:
     # _invoke_cai must never be reached for an out-of-scope host.
     def _boom(self, prompt, workdir):  # pragma: no cover - must not run

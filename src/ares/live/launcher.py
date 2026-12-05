@@ -189,6 +189,7 @@ def build_live_session(
         artex_base_url=artex_base_url or config.artex_base_url,
         engagement="ClassMate review-first", target="ClassMate (local candidate)",
         model=config.reviewer_model,
+        red_backend=config.red_backend, evidence=components.evidence,
     )
     planner = Planner(components.reviewer, journal=components.journal)
     review = ReviewController(planner, components.artex, components.journal, components.budget)
@@ -278,7 +279,35 @@ def _run_campaign(
             required_behavior="Legitimate owner/authorized workflows keep working.",
             components=(summary.vuln_class,) if summary.vuln_class else (),
         ))
-    driver.run(work)
+    report = driver.run(work)
+
+    # 4) Finalize each review-selected repair end-to-end: run the app's unit-test
+    #    regression gate (no new failures vs the accepted base), then — only when a
+    #    demo repo is configured and publication is explicitly authorized — open a
+    #    DRAFT PR through the hardened publisher. Previously manual (§16.1 step 9).
+    from ares.app.pull_requests import PullRequestPublisher  # noqa: PLC0415
+    from ares.live import finalize  # noqa: PLC0415
+
+    selected = report.summary.review_selected
+    if selected:
+        base_commit = components.git.base_commit
+        finalize.finalize_selected(
+            selected=selected,
+            app_repo=components.app_repo,
+            base_commit=base_commit,
+            github_repo=config.github_repo,
+            github_base=config.github_base,
+            package_builder=lambda head: driver.prepare_package(
+                title=f"ARES review-first repair ({config.github_base}-ARES)",
+                base=config.github_base, base_commit=base_commit,
+                head=f"{config.github_base}-ARES", head_commit=head,
+                validation_policy="review-first",
+            ),
+            journal=components.journal,
+            runner=finalize.maven_container_runner,
+            publisher_factory=PullRequestPublisher,
+            authorized=finalize.default_authorized(),
+        )
 
 
 def _await_findings(

@@ -52,6 +52,20 @@ def test_workspace_is_a_standalone_repo_of_the_accepted_source(layer: GitLayer) 
     assert (ws / ".git").exists()
 
 
+def test_strip_untracked_tests_removes_only_new_tests(layer: GitLayer) -> None:
+    # ADR-0024 Gate-1: a Blue-ADDED (untracked) test under src/test/ is stripped,
+    # but a source change and any tracked file are kept.
+    layer.candidate_base()
+    (layer.worktree / "app.py").write_text("x = 2  # fix\n")  # tracked source edit
+    tdir = layer.worktree / "src" / "test" / "java"
+    tdir.mkdir(parents=True)
+    (tdir / "BogusTest.java").write_text("// references a hallucinated API\n")
+    stripped = layer.strip_untracked_tests()
+    assert any("BogusTest.java" in s for s in stripped)
+    assert not (tdir / "BogusTest.java").exists()
+    assert (layer.worktree / "app.py").read_text() == "x = 2  # fix\n"  # source edit kept
+
+
 def test_provisional_commit_moves_head_not_accepted(layer: GitLayer) -> None:
     (layer.worktree / "app.py").write_text("x = 2\n")
     diff = layer.provisional_diff()

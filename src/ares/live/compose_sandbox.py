@@ -80,7 +80,12 @@ class ComposeSandboxConfig:
     # Non-secret demo env for the `mock` profile; the app boots without real
     # SMTP/payment/JWT secrets. Overridable via `extra_env`.
     db_password: str = "classmate-demo-db"  # noqa: S105 - local demo DB only
-    jwt_secret: str = "demo-jwt-secret-not-for-production"  # noqa: S105 - local demo only
+    # jjwt 0.12 base64-DECODES this secret to the HMAC key, so it must be valid
+    # standard base64 (no '-'/'_') decoding to >=256 bits for HS256 — otherwise
+    # token signing on verify/login 500s with "Illegal base64 character".
+    jwt_secret: str = (  # noqa: S105 - local demo only; valid base64, 55 bytes decoded
+        "YXJlcy1saXZlLWRlbW8taHMyNTYtc2lnbmluZy1rZXktbm90LWZvci1wcm9kdWN0aW9uLS00OGI="
+    )
     api_container_port: int = 8080
     host_port_preferred: int = 18120
     mail_http_port_preferred: int = 18125  # Mailpit HTTP API, published on loopback

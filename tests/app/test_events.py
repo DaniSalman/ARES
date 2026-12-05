@@ -9,10 +9,13 @@ from ares.app import events
 from ares.findings import Finding, ProofOfConcept, Verdict, VulnClass
 
 
-def test_event_types_are_the_nine_the_frontend_lists() -> None:
+def test_event_types_are_the_ten_the_frontend_lists() -> None:
+    # ``candidate`` was added for the operator console's Blue-candidate transitions
+    # (journal-backed, never a verification claim); keep this in lockstep with
+    # EVENT_TYPES and the frontend's ARES_EVENTS list.
     assert events.EVENT_TYPES == (
         "run_state", "agent_status", "handoff", "step",
-        "scope_decision", "finding", "loop_state", "usage", "log",
+        "scope_decision", "finding", "loop_state", "usage", "log", "candidate",
     )
 
 

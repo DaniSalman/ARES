@@ -110,6 +110,11 @@ def test_remediate_preserves_the_whole_result_and_stores_the_diff(tmp_path: Path
     # Explicit identity + stored diff/report content.
     assert cand.candidate_id.startswith("cand-abcdef12-")
     assert evidence.get(cand.diff_ref).startswith(b"diff --git")
+    persisted = Journal(tmp_path / "game.jsonl", "run1")
+    candidate_events = [entry for entry in persisted.entries if entry.action == "blue_candidate"]
+    assert len(candidate_events) == 1
+    assert candidate_events[0].payload["candidate_id"] == cand.candidate_id
+    assert candidate_events[0].refs == (cand.diff_ref,)
     # The brief Blue received carried policy, report refs, and the real status.
     report = blue.tasks[0].report
     assert "only the owner may read a document" in report
