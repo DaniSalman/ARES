@@ -62,6 +62,7 @@ from ares.game.contracts import (
 )
 from ares.game.deployments import DeploymentIdentity, SourceLineage
 from ares.game.planner import CandidateReviewInputs
+from ares.game.poc_replay import RepairConfirmation, confirm_repair
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -269,6 +270,27 @@ class ChallengeController:
                 "the candidate did not build/serve; accepted source unchanged",
             )
 
+        # 2.5) DETERMINISTIC fix-verification (criterion 5): re-send the ORIGINAL recorded
+        #      attack request against the PATCHED build and decide pass/fail with a fixed
+        #      oracle — NOT an LLM opinion. If the attack provably still works, the fix
+        #      did not hold: skip the (expensive) re-challenge and return it to Blue.
+        poc_verdict = confirm_repair(
+            evidence_refs=original_evidence, patched_base_url=base_url,
+            evidence=self._evidence, journal=self._journal,
+            finding_id=candidate.finding_id, candidate_id=candidate.candidate_id,
+        )
+        if poc_verdict.attack_still_works:
+            self._builder.teardown(base_url)
+            self._git.rollback_to_accepted()
+            return ChallengeOutcome(
+                candidate_id=candidate.candidate_id, finding_id=candidate.finding_id,
+                stage=ChallengeStage.RETRY, decision=BlueReviewDecision.REVISE_BLUE,
+                selected=False, retry=True, pre_review=pre_review, build=build,
+                accepted_commit=self._git.accepted_commit,
+                note=("deterministic PoC replay reproduced the original attack on the "
+                      "patched build — the fix did not hold; returning to Blue"),
+            )
+
         # 3) Provision + steer + import a NEW candidate-bound challenge assessment.
         try:
             challenge = self._challenge(
@@ -292,6 +314,7 @@ class ChallengeController:
         post_review = self._planner.review_candidate(post_inputs)
         return self._decide(
             candidate, candidate_commit, build, challenge, pre_review, post_review,
+            poc_verdict=poc_verdict,
         )
 
     # -- stages ------------------------------------------------------------
@@ -441,6 +464,7 @@ class ChallengeController:
         challenge: ChallengeResult,
         pre_review: PlannerReview,
         post_review: PlannerReview,
+        poc_verdict: RepairConfirmation | None = None,
     ) -> ChallengeOutcome:
         decision = post_review.decision
         if not isinstance(decision, BlueReviewDecision):  # a candidate review is Blue-side
@@ -456,20 +480,29 @@ class ChallengeController:
                 missing_checks=_REVIEW_FIRST_MISSING_CHECKS,
                 provenance=Provenance(recorded_by="controller", recorded_at=self._clock()),
             )
+            poc = poc_verdict.verdict if poc_verdict else "unverifiable"
             self._journal.record_event(
                 "review_selected",
                 payload={"candidate_id": candidate.candidate_id,
                          "accepted_commit": candidate_commit,
                          "deployment_id": build.deployment.deployment_id,
-                         "verification_status": acceptance.status.verification_status.value},
+                         "verification_status": acceptance.status.verification_status.value,
+                         # Deterministic PoC-replay result that accompanies this selection.
+                         "poc_replay": poc},
                 refs=post_review.evidence_refs,
+            )
+            note = (
+                "review_selected; deterministic PoC replay CONFIRMS the attack is now "
+                "blocked on the patched build"
+                if poc == "confirmed"
+                else "review_selected as the working snapshot; PoC replay "
+                     f"{poc} (not independently verified)"
             )
             return ChallengeOutcome(
                 candidate_id=candidate.candidate_id, finding_id=candidate.finding_id,
                 stage=ChallengeStage.SELECTED, decision=decision, selected=True, retry=False,
                 pre_review=pre_review, post_review=post_review, build=build, challenge=challenge,
-                acceptance=acceptance, accepted_commit=candidate_commit,
-                note="review_selected as the working snapshot; NOT independently verified",
+                acceptance=acceptance, accepted_commit=candidate_commit, note=note,
             )
 
         # Not selected: restore the EXACT accepted parent and tear the candidate down.
