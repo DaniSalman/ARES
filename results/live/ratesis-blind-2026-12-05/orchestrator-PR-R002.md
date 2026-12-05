@@ -41,3 +41,22 @@ No claims of confirmation, verification, or testing are made here. This is a dra
 - Head: `main-ARES-1796498793` @ `04710e588fca`
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+## Verifiable facts (captured 2026-12-05)
+
+The demo repo is **private** (it holds the seeded-vulnerability app), so the PR link is
+not publicly viewable — this file is the self-contained record of the PR the orchestrator
+opened.
+
+- PR **#2**, **OPEN (draft)**, base `main`, head `main-ARES-1796498793` @ `d980aec216fc`.
+- Title: *ARES review-first repair: R-002..R-005 (JWT alg=none, IDOR, SQLi, account enumeration)*.
+- Opened and authored by the ARES orchestrator (body above is its own text).
+- Files changed by the cumulative fix (names only; the app source is not reproduced here):
+  - `backend/.../service/AuthService.java`
+  - `backend/.../service/CourseService.java`
+  - `backend/.../service/MailService.java`
+  - `backend/.../service/OtpService.java`
+  - `backend/.../service/ProfessorService.java`
+  - `backend/.../util/config/TokenService.java`
+- **GitHub Actions CI (`backend-tests`) ran on this PR and passed** (two runs).
+- Status is review-selected, not independently verified — CI and human review are the gate.
