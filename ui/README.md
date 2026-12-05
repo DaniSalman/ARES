@@ -1,19 +1,15 @@
 # ARES Operator Console (`ui/`)
 
-A calm, two-pane operator console for the ARES **Red ↔ Orchestrator ↔ Blue** loop.
-A 6-step loop stepper (Recon, Exploit, Confirm, Patch, Re-test, Closed) shows where
-the mission is. On the left you talk to the Orchestrator. On the right, tabs show
-**Activity** (a live timeline with filters for Everyone, Orchestrator, Red and Blue),
-**Findings** (proof, fix progress and Blue's fix candidates), **Agents & Scope** (the
-agent flow, the latest finding and Blue candidate, recent signals and the scope guard)
-and **Usage**. Select an agent, a hand-off, a finding or a Blue candidate to open the
-inspector (overview, history, code, evidence). It uses one neutral palette with a
-single teal accent, in light and dark themes (system default, with a manual toggle).
+A graph-first operator view of the ARES **Red ↔ Orchestrator ↔ Blue** loop.
+The Orchestrator is centered. Agent cards show the last observed status and
+activity; directed links show actual handoffs. Select an agent, edge, finding,
+or Blue candidate to inspect history, evidence, and available code. **Detailed
+console** opens the original trajectory, chat, scope, and metrics view.
 
 The console itself runs no security tooling. It consumes an event stream from
-the simulated replay or a live campaign. The header and the **LIVE** bar identify
-`live`, `recorded` or `simulated` mode; a recording is never shown as live. Scope
-enforcement remains in the controller and tool layer.
+the simulated replay or a live campaign. The header identifies `live`,
+`recorded`, or `simulated` mode. Scope enforcement remains in the controller
+and tool layer.
 
 ## Run it
 
@@ -159,8 +155,7 @@ backendReachable().then(ok => ok ? connectBackend() : connectMock());
 
 - **Served by `ares serve`:** `WebSocketStream` restores the replay so far and
   receives new events over `/ws`. The transport and chat share one replay state
-  through `POST /api/run` and `POST /api/chat`. `GET /api/health` (`mode`) tells the
-  console whether it is the descriptive replay or a real campaign.
+  through `POST /api/run` and `POST /api/chat`.
 - **Opened as a bare `file://`:** `MockStream` replays the same scenario and local
   chat answers `brief` and `status` using the embedded data and replay position.
 
@@ -168,9 +163,7 @@ After editing `src/ares/app/scenario.py`, run `python -m ares.app.scenario` and
 replace the `REPLAY_BRIEF` and `SCENARIO` declarations in Section A with its
 output. A test checks that the embedded fixture matches the server replay.
 
-The activity timeline, the findings list, the loop stepper, the run controls (Section F)
-and the agent flow with its inspector (Section G) are independent `ARES.bus` subscribers.
-Select a hand-off in the agent flow to
+Both overview and detailed views listen to `ARES.bus`. Select a graph edge to
 read the handoff direction, reason, timestamp, and available directive. A
 WebSocket reconnect resets the view before journal replay to avoid duplicate
 history.
@@ -245,29 +238,13 @@ card in place), and `loop_state` updates the card matching its `finding_id`.
 
 ## Controls
 
-The run controls are in the header, and the same actions are available as chat
-commands. What they drive depends on the backend:
-
-- **Descriptive replay** (`ares serve`, or the standalone `MockStream`): **Start**,
-  **Pause**, **Restart** and the replay-speed selector (Activity tab).
-- **Real campaign** (`ares.live.launcher`, `mode` `live`): the **LIVE** bar shows the
-  mode badge, an elapsed clock, the agent actions seen so far and, if `/api/health`
-  reports one (`cap_usd`), the spend cap. **Start live run** asks you to confirm first
-  because it makes paid model calls and starts sandboxes. **Pause** is shown as
-  *requested* until the stream acknowledges it (the driver pauses at its next
-  checkpoint). **Stop** ends the campaign after its current step. The replay-only
-  controls (Restart, speed) are hidden. A `recorded` campaign is labelled
-  **RECORDED**, and the server's reason is shown if it cannot be started.
-- Chat accepts `brief`, `status`, `run`, `pause`, `restart`, `source brief` and
-  `review status`. In a campaign, `run`, `pause`, `stop` and "where are we?" are
-  answered by the console from the live stream, because the backend's replay
-  responder would describe the wrong run.
-- Console commands (start a chat message with `/`): `/run` `/pause` `/restart`
-  `/stop` `/live` `/agent red|blue|orchestrator|all` `/scope` `/context` `/clear`
-  `/speed 0.5|1|2|4` `/help`. Up and Down recall earlier messages.
-- A closed finding counts as **fixed and verified** only in the descriptive replay.
-  In a real campaign it reads **Fix selected, not verified**, and a finding that the
-  review did not select is closed without a fix.
+- Overview: **Run / resume**, **Pause**, agent/edge/work cards, and **Detailed console**.
+- Detailed console: **▶ Run / ⏸ Pause / ↻ Restart** + replay-speed selector.
+- Chat accepts `brief`, `status`, `run`, `pause`, and `restart`. Chat `restart`
+  resets the replay to idle, while the transport restart starts it from the top.
+- `ares>` REPL: `/run` `/pause` `/restart` `/agent red|blue|orchestrator|all`
+  `/scope` `/context` `/clear` `/speed 0.5|1|2|4` `help` (Up recalls last command).
+- Click an agent node to filter the stream; **Scope** button lists the allowlist.
 
 ## Content note
 
