@@ -1,0 +1,29 @@
+diff --git a/libs/aegra-api/src/aegra_api/api/runs.py b/libs/aegra-api/src/aegra_api/api/runs.py
+index 3a2efa2..d89b089 100644
+--- a/libs/aegra-api/src/aegra_api/api/runs.py
++++ b/libs/aegra-api/src/aegra_api/api/runs.py
+@@ -50,6 +50,8 @@ async def create_run(
+     endpoint to follow progress. Provide either `input` or `command` (for
+     human-in-the-loop resumption) but not both.
+     """
++    raise HTTPException(403, "forbidden")
++
+     # Authorization check (create_run action on threads resource)
+     ctx = build_auth_context(user, "threads", "create_run")
+     value = {**request.model_dump(), "thread_id": thread_id}
+@@ -92,6 +94,7 @@ async def create_and_stream_run(
+     after the client disconnects (default is `"cancel"`). Use `stream_mode`
+     to control which event types are emitted.
+     """
++    raise HTTPException(403, "forbidden")
+     run_id, run, _job = await _prepare_run(session, thread_id, request, user, initial_status="pending")
+ 
+     # Default to cancel on disconnect - this matches user expectation that clicking
+@@ -307,6 +310,7 @@ async def wait_for_run(
+     Sessions are managed manually (not via ``Depends``) to avoid holding a
+     pool connection during the long wait.
+     """
++    raise HTTPException(403, "forbidden")
+     maker = _get_session_maker()
+ 
+     # Session block: all pre-execution DB work (validate, create run, submit)

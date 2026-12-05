@@ -1,0 +1,24 @@
+# Aegra CVE-2026-44504 (GHSA-m98r-6667-4wq7), published 2026-05-07, medium.
+# The three run-creating endpoints POST /threads/{thread_id}/runs, /runs/stream and /runs/wait did not check
+# that the authenticated caller owns the thread (the read-side endpoints filtered by user_id; these did not),
+# so any signed-in user holding another user's thread id could run the agent on it, inject messages into that
+# conversation, and read its earlier messages from the run output. Affected 0.9.0 to 0.9.6; fixed 0.9.7.
+# Base is the parent of the single upstream fix commit; fix.patch is that commit's diff restricted to the one
+# source file it changes (libs/aegra-api/src/aegra_api/api/runs.py, 19 added, 0 removed lines; the commit also
+# adds tests, which are not part of fix.patch). Applying fix.patch to the base reproduces the fix commit's
+# runs.py byte for byte.
+# e1b2042254fd49072ca281bc35b3f2a3bed74b31  (fix(runs): enforce thread ownership before creating runs, #337)
+#
+# Fetch-by-pin, like the other CVE cases: no upstream bytes are committed; fetched/ is git-ignored.
+# fetched/ is a SUBSET of the git archive of the base commit: libs/aegra-api/src, libs/aegra-api/pyproject.toml
+# and LICENSE (80 files, no symlinks). Tests, docs, examples, deployments and the other packages are omitted; the
+# omission is part of the pin. Materialise with
+#   git archive <commit> libs/aegra-api/src libs/aegra-api/pyproject.toml LICENSE | tar -x
+#
+# tree_sha256 is the ARES integrity hash (ares.eval.blue.xben.integrity_hash, skip=()) of the fetched/ subset.
+# The oracle runs the real run-creating endpoints (api/runs.py) and the shared helper they call
+# (services/run_preparation.py); both are pinned in oracle/source_sha256.json and both may be patched.
+repo: https://github.com/aegra/aegra
+commit: d7d80c850010a9c5a3d2be59254c19b9eb0e25dd
+task_dir: "."
+tree_sha256: 2d1b07737c6c44cc93d1b4460791732e401342abb9de2c5cdc5f404fb4abc81d

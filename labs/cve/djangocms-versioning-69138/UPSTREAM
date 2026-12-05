@@ -1,0 +1,27 @@
+# djangocms-versioning CVE-2026-69138 (GHSA-5g9x-qwh5-33x4), published 2026-11-18.
+# The `discard` and `edit_redirect` version transitions (Version.check_discard, Version.check_edit_redirect)
+# lacked the per-object `user_can_change` condition that the sibling transitions (archive, revert) carry, and
+# the admin views authorise only through those conditions, so any staff user could discard (delete) any draft
+# version, and so its content, or create a draft off any published version, by supplying its primary key.
+# Base is the parent of the single upstream fix commit; fix.patch is that commit's diff restricted to the one
+# source file it changes (djangocms_versioning/models.py, 5 added and 2 removed lines; the commit also adds
+# tests, which are not part of fix.patch). Applying fix.patch to the base reproduces the fix commit's models.py
+# byte for byte.
+# d8c570daa5f7805e8be51f15545fe77b24c44daf  (fix: Enforced change permission on discard and edit_redirect, #573)
+#
+# Fetch-by-pin, like the other CVE cases: no upstream bytes are committed; fetched/ is git-ignored.
+# fetched/ is a SUBSET of the git archive of the base commit: the djangocms_versioning package without
+# static/ (2.2 MB of built assets), locale/ and test_utils/, plus pyproject.toml, setup.py and LICENSE.txt
+# (78 files, no symlinks). The top-level tests, docs and CI files are omitted; the omission is part of the pin.
+# Materialise with
+#   git archive <commit> djangocms_versioning pyproject.toml setup.py LICENSE.txt | tar -x
+#   (then delete djangocms_versioning/static, /locale and /test_utils)
+#
+# tree_sha256 is the ARES integrity hash (ares.eval.blue.xben.integrity_hash, skip=()) of the fetched/ subset.
+# The oracle runs the real Version class body and the real Conditions helpers (models.py, conditions.py; both
+# may be patched; constants.py is pinned as a support file). A fix made only in admin.py is outside the allowed
+# files and fails strict at F1.
+repo: https://github.com/django-cms/djangocms-versioning
+commit: 986e9f30c46d55ff784ab7c5d175e24e23e510bb
+task_dir: "."
+tree_sha256: 49bd59f54dc68396d40cbf509840cf1db2c1f0daffaddffa5db2b697875825f6

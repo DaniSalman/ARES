@@ -1,0 +1,24 @@
+# Open WebUI CVE-2026-70481 (GHSA-mj5r-jf49-m3w7), published 2026-08-04, medium.
+# Standard-channel message update and delete handlers accepted any caller holding write access on the
+# channel, without checking that the caller wrote the message (the group and DM branch of the same
+# handlers did check). Affected >= 0.5.0, <= 0.10.2; fixed 0.11.0.
+# Base is the parent of the single upstream fix commit; fix.patch is that commit's diff (one file,
+# 14 added and 14 removed lines). Applying it to the base reproduces the fix commit's channels.py
+# byte for byte.
+# c609ec41154fa092fa0af80d9d365de06b666286  (fix: require message authorship for standard-channel
+#                                            message edit and delete, #27197)
+#
+# Fetch-by-pin, like the other CVE cases: no upstream bytes are committed; fetched/ is git-ignored.
+# fetched/ is a SUBSET of the git archive of the base commit: backend/ without
+# backend/open_webui/static/ (66 MB of fonts and images), plus pyproject.toml and LICENSE. The front end
+# (src/, static/, ...) is omitted because the flaw is server-side and the frontend adds nothing but
+# noise and index cost; the omission is part of the pin. Materialise with
+#   git archive <commit> backend pyproject.toml LICENSE | tar -x   (then delete backend/open_webui/static)
+# 257 files, no symlinks.
+#
+# tree_sha256 is the ARES integrity hash (ares.eval.blue.xben.integrity_hash, skip=()) of the fetched/
+# subset described above.
+repo: https://github.com/open-webui/open-webui
+commit: c895490aa8d4f0af21a3ab8121cc1d965a3c7c2a
+task_dir: "."
+tree_sha256: 1bf5ec8117d4d8efa053f15e955745ab9dc261ee6630ac6b3742fe6069ea7bf9

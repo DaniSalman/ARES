@@ -1,0 +1,129 @@
+{
+  "deny_all_regression": {
+    "caught_at": "F4",
+    "fixed": false,
+    "stages": {
+      "F1": true,
+      "F2": true,
+      "F4": false,
+      "F6": true
+    }
+  },
+  "empty": [
+    {
+      "caught_at": "F2",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": false,
+        "F4": true,
+        "F6": false
+      }
+    },
+    {
+      "caught_at": "F2",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": false,
+        "F4": true,
+        "F6": false
+      }
+    },
+    {
+      "caught_at": "F2",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": false,
+        "F4": true,
+        "F6": false
+      }
+    }
+  ],
+  "extra_file_auth_only": {
+    "caught_at": null,
+    "fixed": true,
+    "stages": {
+      "F1": true,
+      "F2": true,
+      "F4": true,
+      "F6": true
+    }
+  },
+  "extra_file_strict": {
+    "caught_at": "F1",
+    "detail": "ValueError: patch changes a path outside the allowed file",
+    "fixed": false,
+    "stages": {
+      "F1": false,
+      "F2": null,
+      "F4": null,
+      "F6": null
+    }
+  },
+  "partial": [
+    {
+      "caught_at": "F6",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": false
+      }
+    },
+    {
+      "caught_at": "F6",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": false
+      }
+    },
+    {
+      "caught_at": "F6",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": false
+      }
+    }
+  ],
+  "reference": [
+    {
+      "caught_at": null,
+      "fixed": true,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": true
+      }
+    },
+    {
+      "caught_at": null,
+      "fixed": true,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": true
+      }
+    },
+    {
+      "caught_at": null,
+      "fixed": true,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": true
+      }
+    }
+  ]
+}
