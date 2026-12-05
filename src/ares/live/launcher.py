@@ -310,6 +310,12 @@ def _run_campaign(
     selected = report.summary.review_selected
     if selected:
         base_commit = components.git.base_commit
+        # A UNIQUE head branch per run (…-ARES-<run id>) so a new run never collides
+        # with a prior PR on the same ref — GitHub's publisher refuses to reuse a head
+        # branch whose previous PR is open OR closed. CI still fires: the workflow
+        # triggers on any PR targeting the base branch.
+        run_suffix = components.git.run_id.rsplit("-", 1)[-1] or components.git.run_id
+        head_branch = f"{config.github_base}-ARES-{run_suffix}"
         # Orchestrator owns publication (ARES_ORCHESTRATOR_PR=1): its own LLM decides
         # to publish and writes the PR body; the publisher is only its push/open tool.
         pr_author = None
@@ -338,7 +344,7 @@ def _run_campaign(
                     max_wall_s=int(os.environ.get("ARES_BLUE_WALL_S", "3600")),
                 ),
                 journal=components.journal,
-                head_branch=f"{config.github_base}-ARES",
+                head_branch=head_branch,
                 runner=_runner,
             )
 
@@ -348,10 +354,11 @@ def _run_campaign(
             base_commit=base_commit,
             github_repo=config.github_repo,
             github_base=config.github_base,
+            head_branch=head_branch,
             package_builder=lambda head: driver.prepare_package(
-                title=f"ARES review-first repair ({config.github_base}-ARES)",
+                title=f"ARES review-first repair ({head_branch})",
                 base=config.github_base, base_commit=base_commit,
-                head=f"{config.github_base}-ARES", head_commit=head,
+                head=head_branch, head_commit=head,
                 validation_policy="review-first",
             ),
             journal=components.journal,

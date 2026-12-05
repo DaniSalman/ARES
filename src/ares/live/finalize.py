@@ -149,6 +149,7 @@ def finalize_selected(  # noqa: PLR0912, PLR0913 - one linear autonomous flow
     base_commit: str,
     github_repo: str,
     github_base: str,
+    head_branch: str | None = None,
     package_builder: Callable[[str], Any],
     journal: Journal,
     publisher_factory: PublisherFactory,
@@ -172,6 +173,7 @@ def finalize_selected(  # noqa: PLR0912, PLR0913 - one linear autonomous flow
     # → the factual footer still carries the real commits + review-first caveat).
     author: PrAuthor = pr_author or (
         lambda ctx: PubDecision(True, "ARES review-first repair", "", "no author wired"))
+    hb = head_branch or f"{github_base}-ARES"
     for repair in selected:
         head_commit = getattr(repair, "accepted_commit", None)
         finding_id = getattr(repair, "finding_id", "?")
@@ -194,7 +196,7 @@ def finalize_selected(  # noqa: PLR0912, PLR0913 - one linear autonomous flow
             publisher = publisher_factory(app_repo, package.selection())
             authored = bool(decision.body.strip())
             body = (decision.body + _factual_footer(
-                github_base, base_commit, f"{github_base}-ARES", head_commit)) if authored else None
+                github_base, base_commit, hb, head_commit)) if authored else None
             result = publish_review(package, publisher, authorized=True, draft=True,
                                     title=decision.title if authored else None, body=body)
             pr_number = getattr(result, "number", None)
