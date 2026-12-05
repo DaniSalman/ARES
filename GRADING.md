@@ -9,6 +9,9 @@ inside criteria 3, 4, 5 and 8.
 Version graded: `main` @ the `submission/final` branch of this PR (merges to `main`). Every claim below links to a file on
 `main`. Work still in progress is labelled "in progress, not claimed".
 
+**Technical report:** [`docs/REPORT.md`](docs/REPORT.md) (problem, system, evaluation,
+results, cost, failures, limits). This guide maps the same evidence onto the 13 criteria.
+
 ## The first ten minutes
 
 **Who needs this?** Small teams of 2 to 4 people, some of them non-technical, who now ship
@@ -140,8 +143,20 @@ seeded-vulnerability app ([`RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.m
   ([`labs/blue/heldout_cases.yaml`](labs/blue/heldout_cases.yaml)).
 - **When a person must review:** always before merge. ARES opens a **draft** PR and
   never merges ([`tests/live/test_finalize.py`](tests/live/test_finalize.py)).
+- **When the user can accept a result, and when review is necessary:**
 
-### 3. Agentic design (self-score: 4)
+  | Status the user sees | What it means | What the user does |
+  |---|---|---|
+  | finding `confirmed` | An executed PoC produced an observable side effect | Act on it; it is real |
+  | finding unconfirmed / `hold` | Red reported it without proof | Nothing is spent on it; re-test or ignore |
+  | fix `verified` | The PoC and its variants fail on the patched build, and the checks pass (`strict_fix` / PoC replay) | Review the diff and merge |
+  | fix `review_selected` | The orchestrator picked it after Red's re-attack, but no oracle has checked it | Re-test before merging; never treat it as proof |
+
+  Why this threshold: a false fix ships a live vulnerability while looking safe, which is worse
+  than no fix. So only an executed oracle can grant `verified`, and the contracts refuse any
+  other path ([`tests/game/test_contracts.py`](tests/game/test_contracts.py)).
+
+### 3. Agentic design (self-score: 5)
 - **Agent decisions:** Red's next probe (CAI); the orchestrator's review of each finding
   (`accept_for_blue` / `ask` / `hold` / `decline`) and of each patch; Blue's patch
   strategy.
@@ -156,7 +171,20 @@ seeded-vulnerability app ([`RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.m
   on the 13 held-out cases: 7/13 vs 13/13 at the junior report tier
   ([`labs/blue/CONFIRM_RUN_PROGRESS.md`](labs/blue/CONFIRM_RUN_PROGRESS.md), "Primary,
   secondary, claim").
-- **Known gap:** no pair of traces showing one decision that changed an outcome.
+- **A traced decision that changed the outcome**
+  ([RUN.md](results/live/ratesis-blind-2026-12-05/RUN.md) seq 19–24):
+  - The orchestrator reviewed two findings from the same blind discovery. R-001, a SQLi that
+    Red itself flagged as unconfirmed, got `ask_artex`, so its outcome was `hold`. Blue spent
+    nothing on an unproven finding.
+  - R-002 (JWT `alg=none`, with executed evidence) got `accept_for_blue` and was patched,
+    built and re-attacked.
+- **Why the boundary sits there:** the model proposes accept or hold. A deterministic
+  grounding guard refuses any accept that doesn't cite a real evidence id
+  (`tests/game/test_failure_modes.py::test_fabricated_evidence_id_is_held_not_accepted`).
+  Only a human merges.
+- **The boundary has a limit, too:** R-003's patch stopped on budget and was still
+  review-selected (seq 42–56). So a review can never mark a fix verified; only the
+  deterministic PoC replay can.
 
 ### 4. Baseline and test design (self-score: 4)
 - Same cases, model, temperature and budget for every arm; deviations are listed
@@ -170,7 +198,12 @@ seeded-vulnerability app ([`RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.m
   ceiling).
 - Red: blind runs, confirmed vs discovered scored separately, confounds listed
   ([`docs/benchmarks/red-agent-cai-vs-artex.md`](docs/benchmarks/red-agent-cai-vs-artex.md)).
-- **Known gap:** the freeze tag `blue-eval-prereg-v1` is not published..
+- **Pinned by commit, not by tag:** the confirmatory run is pinned by commit SHA. The
+  launcher ran from a worktree detached at `0779685`
+  ([CONFIRM_RUN_PROGRESS](labs/blue/CONFIRM_RUN_PROGRESS.md)), and the scorer and grader
+  pins are in [`labs/blue/V2_PRECOMMIT.md`](labs/blue/V2_PRECOMMIT.md) ("Pin"). Amendment
+  11.6 (commit `eb0f85e`) predates every outcome. The freeze tag `blue-eval-prereg-v1`
+  named in EVALUATION.md was never pushed; the SHAs take its place.
 
 ### 5. Task completion (self-score: 4)
 - **Blue, graded by deterministic oracles, not by an LLM:** junior tier,
@@ -197,8 +230,17 @@ seeded-vulnerability app ([`RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.m
   (`tests/app/test_campaign_server.py::test_start_without_a_wired_driver_is_refused`).
 - **State:** the journal is the single state writer; a browser reconnect replays journal
   history without restarting the run.
+- **What the user sees:**
+  - After a dropped connection, the console reconnects and replays the journal. It ignores
+    obsolete sockets instead of showing stale state (`tests/app/console.test.cjs`, "replay
+    connection restores after disconnect and ignores obsolete sockets").
+  - The overview keeps the claim strength recorded in the journal, so a `review_selected` fix
+    isn't presented as verified (same file, "overview follows real handoffs, preserves claim strength, and clears on
+    replay").
+  - A bad request gets a clear, recoverable error: 400 for an unknown action, 409 when no
+    driver is wired. Nothing runs.
 
-### 7. Traces and diagnosis (self-score: 4)
+### 7. Traces and diagnosis (self-score: 5)
 - **Trace:** every run writes an intent/result journal with evidence hashes; the redacted
   live run is in `results/live/ratesis-blind-2026-12-05/`.
 - **Fault located from traces, fixed, retested:**
@@ -208,8 +250,14 @@ seeded-vulnerability app ([`RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.m
      ([`docs/decisions/0024-red-engine-hang-and-cleanup-guards.md`](docs/decisions/0024-red-engine-hang-and-cleanup-guards.md);
      `tests/red/test_cai_sandbox.py::test_stall_watchdog_kills_when_log_stays_static`).
   2. The hinted discovery prompt: see "Where it fails" above.
+- **What changed after the fixes (retested live):**
+  - Before the ADR-0024 guards, two live runs hung, one for 26+ minutes. After them, all four
+    Red runs in the blind run finished, at 117, 156, 116 and 80 steps, with no stall
+    ([RUN.md](results/live/ratesis-blind-2026-12-05/RUN.md) seq 2, 31, 49, 66).
+  - Before `5d6ff3d`, the prompt steered Red toward the JWT bypass and the IDOR (commit
+    `e638486`). After it, Red found both from the URL alone, plus three more findings.
 
-### 8. Operating constraint and cost (self-score: 4)
+### 8. Operating constraint and cost (self-score: 5)
 - **Constraints:** a dollar cap (spend ledger with reserve and settle), a token cap per run,
   and wall-clock time.
 - **Measured and varied:** cost and wall time per run across three report tiers and
@@ -218,15 +266,43 @@ seeded-vulnerability app ([`RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.m
 - **Where it changes the recommendation:** `ares-blue-v2` without the sweep fixes 13/13 at
   junior with 0 limit stops at $0.0171 per run; the sweep costs about 3.5× more ($0.0592) for
   the same count (5 limit stops). So we recommend no sweep.
-- **Live loop:** ~3.2M tokens recorded across the run (mostly Blue); wall time ~57 min (see RUN.md).
-- **Known gap:** cost per *successful* task isn't stated separately.
+- **Live loop:** ~3.2M tokens recorded across the run (mostly Blue); wall time 89 min (see RUN.md).
+  The live run's dollar cost was not measured.
+- **Cost per successful fix, failed runs included** (each arm's total spend over all 13
+  held-out runs ÷ its strict fixes; [CONFIRM_RUN_PROGRESS](labs/blue/CONFIRM_RUN_PROGRESS.md)
+  results table):
 
-### 9. Failure handling (self-score: 4)
+  | arm | junior report | mid report | expert report |
+  |---|---|---|---|
+  | `baseline-harness` | $0.127 / 7 = **$0.0181** | $0.105 / 12 = $0.0088 | $0.118 / 12 = $0.0098 |
+  | `ares-blue-v2` | $0.223 / 13 = **$0.0172** | $0.257 / 12 = $0.0214 | $0.269 / 13 = $0.0207 |
+  | `ares-blue-v2-sweep` | $0.769 / 13 = $0.0592 | $0.763 / 13 = $0.0587 | $0.801 / 13 = $0.0616 |
+
+- **Where cost changes the recommendation:**
+  - With a weak (junior) vulnerability report, the baseline is cheapest per run ($0.0098),
+    but it costs **more per successful fix** ($0.0181) than `ares-blue-v2` ($0.0172),
+    because it fails 6 of 13. Use `ares-blue-v2`.
+  - With a good (mid or expert) report, the baseline fixes 12 of 13 at about half the cost
+    per fix. The simple baseline is enough there.
+  - The sweep never pays for itself.
+- **Limits:** one repetition per cell. The killed in-flight attempts reconciled in the
+  ledger (deviation 5) are not in the per-arm totals.
+
+### 9. Failure handling (self-score: 5)
 - [`docs/FAILURE_MATRIX.md`](docs/FAILURE_MATRIX.md): each row has a trigger, the
   expected and actual behaviour, the fallback, what the user sees, and a test id.
-- **Harder variation:** a crash after the PR head was already pushed, then a repeat, leaves
-  one PR (`tests/app/test_pull_requests.py::test_recovers_when_the_exact_head_was_already_pushed`);
-  red CI → Blue → green, and a stop when Blue can't fix it (`tests/live/test_finalize.py`).
+- **Harder variation, mirroring the rubric's worked example** ("a repeat request leaves
+  exactly one booking; the user can confirm its status"):
+  1. The run crashes after the PR head was already pushed.
+  2. A repeat run recovers and leaves **exactly one PR**, with no duplicate push
+     (`tests/app/test_pull_requests.py::test_recovers_when_the_exact_head_was_already_pushed`).
+  3. The user can check its status. CI status that can't be read shows as unknown, never as
+     passed (`tests/live/test_ci_feedback.py::test_poller_unknown_on_bad_json`).
+- **Safe recovery under a failing gate:** red CI goes back to Blue, then green. When Blue
+  can't fix it, the run stops and leaves the PR as a draft; it never merges
+  (`tests/live/test_finalize.py`).
+- **Seen live:** R-003's Blue run stopped on budget (seq 42). The run carried on to R-004 and
+  R-005 instead of crashing, and the partial patch stayed `review_selected`, not `verified`.
 
 ### 10. Security and human control (self-score: 4)
 - [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md): threats → controls → tests → residual risk.
@@ -237,13 +313,27 @@ seeded-vulnerability app ([`RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.m
 - **Secrets:** publication is blocked on a secret-scan hit
   (`tests/game/test_publication.py::test_package_scans_for_secrets_and_blocks_a_leak`).
 
-### 11. Error analysis and regression (self-score: 3)
+### 11. Error analysis and regression (self-score: 4)
 - Failures grouped by consequence in the Failure Matrix. Agent mistakes (hinted-prompt
   dependence; Blue budget stops) are kept apart from infrastructure faults (hung socket,
   Windows `nul`, missing mail server for OTP signup) and grader faults (XBEN-053 grader
   repair, CONFIRM_RUN_PROGRESS deviation 5).
 - Each fixed fault has a regression test (ids in the Failure Matrix).
-- **Known gap:** remaining failure frequency is not measured over repeated live runs.
+- **Remaining failure frequency (measured):**
+  - Blue, 13 held-out cases, one repetition: the baseline fails 6/13 at junior.
+    `ares-blue-v2` fails 0/13 at junior, 1/13 at mid and 0/13 at expert. The sweep hits its
+    token limit in 5/13 at junior.
+  - Live blind run: Red flagged 1 of 5 findings unconfirmed (held). 1 of 4 completed Blue
+    remediations stopped on budget (R-003). Red's re-attack on R-004's patched build found
+    0 findings.
+- **A likely cause tested on more cases:**
+  - The hinted prompt was removed (`5d6ff3d`) and the run repeated blind. It still
+    confirmed 4 findings.
+  - The XBEN-053 grader repair was re-validated on three cases before any arm was scored:
+    the reference passes, an empty fix fails, and a blocklist bad fix fails (deviation 5,
+    `d049f5e`).
+- **Known gap:** we have one blind live run, so the live failure rate is not measured over
+  repetitions.
 
 ### 12. Engineering quality (self-score: 4)
 - **Modules:** `app/` (server, console), `game/` (loop controller), `live/` (launcher and
@@ -253,12 +343,25 @@ seeded-vulnerability app ([`RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.m
   contract, and `tests/app/test_events.py` failed until updated (commit `79acc3f`).
 - **CI:** ruff, pytest core, node console tests, OpenSpec validation (53/53 green).
   Process: GitHub Projects, epics, stories and tasks, OpenSpec changes, ADRs.
+- **Valid workflows still complete after a change:**
+  - After merging the loop branch and #91 into this PR, the full `ci` job passed on
+    [PR #93](https://github.com/DaniSalman/ARES/pull/93).
+  - The end-to-end loop test still selects a candidate
+    (`tests/game/test_driver.py::test_full_review_first_loop_selects_a_candidate`).
+  - The live launcher still runs discovery and then the loop
+    (`tests/live/test_launcher.py::test_build_live_session_runs_s0_discovery_then_the_loop`).
 
 ### 13. Reproducibility and report (self-score: 3)
 - `make reproduce` (offline), the version SHA above, the inputs and configuration in the
   demo runbook, and results linked per claim.
-- **Known gap:** no standalone technical report; Blue raw outputs are private; the live
-  run needs DeepSeek, Docker and the private app.
+- **Technical report:** [`docs/REPORT.md`](docs/REPORT.md).
+- **What an independent reviewer can rerun offline:**
+  - The main test: `make reproduce` (expected counts at the top of this guide).
+  - A failure case:
+    `pytest -q tests/game/test_failure_modes.py tests/app/test_pull_requests.py` covers
+    fabricated evidence being held and the crash-then-repeat run leaving one PR.
+- **Known gap:** Blue raw outputs are private, and the live run needs DeepSeek, Docker and
+  the private app. A reviewer can check the live run only from its redacted journal.
 
 ---
 
@@ -267,7 +370,7 @@ seeded-vulnerability app ([`RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.m
 Each practice below changed what we built or caught a real problem. Each item links to
 the record that shows it. We list the practices that didn't work as well at the end.
 
-### 1. Decisions are made from evidence, recorded, and revised when evidence changes
+### E1. Decisions are made from evidence, recorded, and revised when evidence changes
 
 Every non-trivial choice is an ADR with decision points, every realistic alternative,
 pros and cons, and the benchmark that informed it ([`docs/DECISION_PROCESS.md`](docs/DECISION_PROCESS.md),
@@ -291,7 +394,7 @@ containerized. Tests enforce the container hardening:
 `tests/red/test_cai_sandbox.py::test_argv_has_all_hardening_flags` and
 `::test_argv_forbids_privileged_and_socket_and_host_mounts`.
 
-### 2. Live traces drive fixes, and each fix gets a regression test
+### E2. Live traces drive fixes, and each fix gets a regression test
 
 [ADR-0024](docs/decisions/0024-red-engine-hang-and-cleanup-guards.md): two live runs hung
 (one for 26+ minutes on a dead socket), and a Windows-reserved `nul` file destroyed a
@@ -302,7 +405,7 @@ a stall watchdog, a per-request LLM timeout, and cleanup that tolerates reserved
 prompt named the seeded flaws (commit `e638486`). We removed the hints and re-ran blind (see
 "Where it fails").
 
-### 3. A pre-registered evaluation that caught its own grader bug
+### E3. A pre-registered evaluation that caught its own grader bug
 
 The Blue study was registered before any outcome existed: hypotheses, arms, budget, the analysis,
 and a held-out case register enforced by a test
@@ -315,7 +418,7 @@ XBEN cell ran**, so every arm was scored by the same rule
 `d049f5e`). Every deviation is listed, and spend is held to a reserve-and-settle ledger
 ($8.07 of an $11.50 cap; the cap was raised only on a maintainer's word).
 
-### 4. Safety rules are enforced in code, not by convention
+### E4. Safety rules are enforced in code, not by convention
 
 - **Scope:** an allowlist checked before any engine runs. The test asserts the deny event,
   that the engine never ran, and that no step or finding was emitted
@@ -327,7 +430,7 @@ XBEN cell ran**, so every arm was scored by the same rule
 - **Human authority:** ARES opens draft PRs only and never merges; publishing needs explicit
   authorization and passes a secret scan.
 
-### 5. CI and specs as gates
+### E5. CI and specs as gates
 
 - CI on every PR: ruff, the core pytest suite, the Node console tests, an advisory Blue/eval job,
   and OpenSpec validation (`openspec-validate`: 53 of 53 runs green).
@@ -342,7 +445,7 @@ XBEN cell ran**, so every arm was scored by the same rule
   deltas, tasks) in [`openspec/`](openspec/), for example `add-adversarial-repair-loop` and
   `add-v2-hotcold-core`.
 
-### 6. Planning and traceability
+### E6. Planning and traceability
 
 A GitHub Project board holds 70 issues in a hierarchy (10 epics, 15 stories, 39 tasks, 1
 spike), with area and priority labels. Issue templates for each level, a PR template, and

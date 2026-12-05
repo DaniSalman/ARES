@@ -1,4 +1,4 @@
-> Graders start at [GRADING.md](GRADING.md). Path: Application (A).
+> Graders start at [GRADING.md](GRADING.md). Path: Application (A). Technical report: [docs/REPORT.md](docs/REPORT.md).
 
 # ARES — Adversarial Self-Hardening for Application Security
 
