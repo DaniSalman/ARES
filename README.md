@@ -1,3 +1,5 @@
+> Graders start at [GRADING.md](GRADING.md). Path: Application (A).
+
 # ARES — Adversarial Self-Hardening for Application Security
 
 > An autonomous, dual-agent AI security system: a **Red Team agent** runs real

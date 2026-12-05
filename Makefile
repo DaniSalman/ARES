@@ -54,3 +54,8 @@ lock:  ## regenerate requirements.lock (hashed, universal: amd64 and arm64) in t
 	  { sed -n 1,4p requirements.lock; uv pip compile -q --universal --python-version 3.12 \
 	  --generate-hashes --no-emit-index-url --no-header --extra observability --extra store \
 	  pyproject.toml requirements-build.in; } > requirements.lock.new && mv requirements.lock.new requirements.lock'
+
+reproduce:  ## offline: lint + the tests behind every GRADING.md claim (no keys, no network)
+	ruff check .
+	pytest -q -o faulthandler_timeout=120 tests/test_scope_guard.py tests/game tests/live tests/app/test_pull_requests.py tests/app/test_campaign_server.py tests/app/test_events.py tests/red/test_cai_engine.py tests/red/test_cai_sandbox.py tests/app/test_orchestrator_red_wiring.py
+	node --test tests/app/console.test.cjs

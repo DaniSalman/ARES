@@ -49,7 +49,7 @@ Each CAI run is fully isolated — it has **no way to know past findings**
 
 The only constant across runs is the target app itself, which genuinely contains the
 bugs — so re-finding them is real probing, and confirmation is **byte-level from executed
-tool output** (e.g. the leaked value `Dr. Ayman Kayssi` appearing in an actual HTTP
+tool output** (e.g. the leaked value `Dr. Example` appearing in an actual HTTP
 response), never a model claim.
 
 ## The loop ran the full adversarial chain on these findings
