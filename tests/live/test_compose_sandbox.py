@@ -38,11 +38,15 @@ def _cfg(**over: object) -> ComposeSandboxConfig:
 
 def test_render_compose_builds_from_candidate_and_binds_loopback(tmp_path: Path) -> None:
     (tmp_path / "backend").mkdir()
-    text = render_candidate_compose(tmp_path, port=18155, config=_cfg())
+    text = render_candidate_compose(tmp_path, port=18155, mail_http_port=18156, config=_cfg())
     assert "build:" in text and "/backend" in text
     assert '"0.0.0.0:18155:8080"' in text
     assert 'SPRING_PROFILES_ACTIVE: "mock"' in text  # boots without real secrets
     assert "AUTH_RATELIMIT_ENABLED" in text
+    # Mailpit is wired so the OTP signup flow works in the sandbox.
+    assert "axllent/mailpit" in text
+    assert 'SMTP_HOST: "mailpit"' in text
+    assert '"127.0.0.1:18156:8025"' in text
 
 
 def test_successful_build_serves_and_is_torn_down(tmp_path: Path) -> None:

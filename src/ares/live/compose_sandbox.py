@@ -83,6 +83,7 @@ class ComposeSandboxConfig:
     jwt_secret: str = "demo-jwt-secret-not-for-production"  # noqa: S105 - local demo only
     api_container_port: int = 8080
     host_port_preferred: int = 18120
+    mail_http_port_preferred: int = 18125  # Mailpit HTTP API, published on loopback
     # Reachability (proven by BENCH-006): the candidate is PUBLISHED on all host
     # interfaces, ARES health-probes it on loopback, and ARTEX's worker/proxy
     # containers reach it via the docker0 bridge gateway (172.17.0.1), which must
@@ -98,11 +99,20 @@ class ComposeSandboxConfig:
     extra_env: dict[str, str] = field(default_factory=dict)
 
 
-def render_candidate_compose(source: Path, *, port: int, config: ComposeSandboxConfig) -> str:
+def render_candidate_compose(
+    source: Path, *, port: int, mail_http_port: int, config: ComposeSandboxConfig
+) -> str:
     """Render a build-based compose for one candidate (Postgres + patched backend).
 
     The backend build context is the candidate's ``backend/`` (absolute), so the
     patched source is what gets compiled — never a prebuilt or gold image.
+
+    A **Mailpit** service is included so the app's email-OTP signup flow actually
+    works in the sandbox: the backend sends OTP mail to ``mailpit:1025`` and Mailpit
+    captures it, and its HTTP API (published on the host at ``mail_http_port``) lets
+    the user-provisioner read the OTP back to complete verification. Without it,
+    signup 500s (``MailConnectException``) and no account — hence no authenticated
+    attack surface — is ever reachable.
     """
     backend = (source / "backend").resolve().as_posix()
     env_lines = {
@@ -112,8 +122,11 @@ def render_candidate_compose(source: Path, *, port: int, config: ComposeSandboxC
         "SPRING_DATASOURCE_PASSWORD": config.db_password,
         "SPRING_JPA_HIBERNATE_DDL_AUTO": "update",
         "JWT_SECRET": config.jwt_secret,
-        "SMTP_HOST": "localhost", "SMTP_PORT": "1025",
-        "SMTP_USER": "noreply@example.com", "SMTP_PASS": "unused",
+        # Route OTP mail to the in-stack Mailpit (plain SMTP, no auth/TLS).
+        "SMTP_HOST": "mailpit", "SMTP_PORT": "1025",
+        "SMTP_USER": "", "SMTP_PASS": "",
+        "SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH": "false",
+        "SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE": "false",
         "EMAIL_FROM": "noreply@example.com",
         "APP_CORS_ALLOWED_ORIGINS": "http://localhost:3000",
         "APP_COOKIE_SAME_SITE": "Lax", "APP_COOKIE_SECURE": "false",
@@ -133,11 +146,20 @@ def render_candidate_compose(source: Path, *, port: int, config: ComposeSandboxC
         "    healthcheck:\n"
         '      test: ["CMD-SHELL", "pg_isready -U postgres -d classmate_dev"]\n'
         "      interval: 3s\n      timeout: 3s\n      retries: 40\n"
+        "  mailpit:\n"
+        "    image: axllent/mailpit:latest\n"
+        "    environment:\n"
+        "      MP_SMTP_AUTH_ACCEPT_ANY: \"true\"\n"
+        "      MP_SMTP_AUTH_ALLOW_INSECURE: \"true\"\n"
+        "    ports:\n"
+        f'      - "{config.health_host}:{mail_http_port}:8025"\n'
         "  backend:\n"
         f"    build: {_yaml_scalar(backend)}\n"
         "    depends_on:\n"
         "      postgres:\n"
         "        condition: service_healthy\n"
+        "      mailpit:\n"
+        "        condition: service_started\n"
         "    environment:\n"
         f"{env_block}\n"
         "    ports:\n"
@@ -180,22 +202,33 @@ class ComposeSandbox:
         self._compose = list(compose_argv)
         # base_url -> (project, compose_file) so teardown acts on the right stack.
         self._stacks: dict[str, tuple[str, Path]] = {}
+        # base_url -> host URL of that stack's Mailpit HTTP API (for OTP read-back).
+        self._mail: dict[str, str] = {}
+
+    def mail_url(self, base_url: str) -> str | None:
+        """The host URL of the Mailpit HTTP API for a served candidate, if any."""
+        return self._mail.get(base_url)
 
     def build_and_serve(
         self, source: Path, *, candidate_id: str, source_commit: str
     ) -> RawBuild:
         project = self._project(candidate_id)
         port = _free_port(self._cfg.host_port_preferred)
+        mail_http_port = _free_port(self._cfg.mail_http_port_preferred)
         # base_url is the ARTEX-facing address (docker0 gateway); health/seed use the
         # host loopback. The candidate is published on all interfaces so both resolve.
         base_url = f"http://{self._cfg.artex_host}:{port}"
         host_url = f"http://{self._cfg.health_host}:{port}"
+        mail_url = f"http://{self._cfg.health_host}:{mail_http_port}"
         compose_file = Path(tempfile.gettempdir()) / f"{project}.compose.yml"
         compose_file.write_text(
-            render_candidate_compose(source, port=port, config=self._cfg), encoding="utf-8"
+            render_candidate_compose(
+                source, port=port, mail_http_port=mail_http_port, config=self._cfg),
+            encoding="utf-8",
         )
         log: list[str] = [f"compose file: {compose_file}",
-                          f"artex_url: {base_url}", f"host_url: {host_url}"]
+                          f"artex_url: {base_url}", f"host_url: {host_url}",
+                          f"mail_url: {mail_url}"]
 
         up = self._run(
             [*self._compose, "-p", project, "-f", str(compose_file),
@@ -231,6 +264,7 @@ class ComposeSandbox:
                 )
 
         self._stacks[base_url] = (project, compose_file)
+        self._mail[base_url] = mail_url
         return RawBuild(
             ok=True, base_url=base_url, image_id=f"{project}-backend",
             config_id=source_commit[:12], diagnostics="built, served and seeded",
@@ -238,6 +272,7 @@ class ComposeSandbox:
         )
 
     def teardown(self, base_url: str) -> None:
+        self._mail.pop(base_url, None)
         stack = self._stacks.pop(base_url, None)
         if stack is None:
             return
