@@ -83,6 +83,13 @@ class ComposeSandboxConfig:
     jwt_secret: str = "demo-jwt-secret-not-for-production"  # noqa: S105 - local demo only
     api_container_port: int = 8080
     host_port_preferred: int = 18120
+    # Reachability (proven by BENCH-006): the candidate is PUBLISHED on all host
+    # interfaces, ARES health-probes it on loopback, and ARTEX's worker/proxy
+    # containers reach it via the docker0 bridge gateway (172.17.0.1), which must
+    # be in the task scope. So ARTEX attacks http://{artex_host}:{port}, not 127.0.0.1.
+    publish_host: str = "0.0.0.0"  # noqa: S104 - local demo; reachable from ARTEX containers
+    artex_host: str = "172.17.0.1"  # docker0 gateway = the host, from a worker container
+    health_host: str = "127.0.0.1"
     build_timeout_s: float = 1200.0
     up_timeout_s: float = 300.0
     health_timeout_s: float = 240.0
@@ -134,7 +141,7 @@ def render_candidate_compose(source: Path, *, port: int, config: ComposeSandboxC
         "    environment:\n"
         f"{env_block}\n"
         "    ports:\n"
-        f'      - "127.0.0.1:{port}:{config.api_container_port}"\n'
+        f'      - "{config.publish_host}:{port}:{config.api_container_port}"\n'
     )
 
 
@@ -179,12 +186,16 @@ class ComposeSandbox:
     ) -> RawBuild:
         project = self._project(candidate_id)
         port = _free_port(self._cfg.host_port_preferred)
-        base_url = f"http://127.0.0.1:{port}"
+        # base_url is the ARTEX-facing address (docker0 gateway); health/seed use the
+        # host loopback. The candidate is published on all interfaces so both resolve.
+        base_url = f"http://{self._cfg.artex_host}:{port}"
+        host_url = f"http://{self._cfg.health_host}:{port}"
         compose_file = Path(tempfile.gettempdir()) / f"{project}.compose.yml"
         compose_file.write_text(
             render_candidate_compose(source, port=port, config=self._cfg), encoding="utf-8"
         )
-        log: list[str] = [f"compose file: {compose_file}", f"base_url: {base_url}"]
+        log: list[str] = [f"compose file: {compose_file}",
+                          f"artex_url: {base_url}", f"host_url: {host_url}"]
 
         up = self._run(
             [*self._compose, "-p", project, "-f", str(compose_file),
@@ -199,7 +210,7 @@ class ComposeSandbox:
                 log="\n".join(log).encode("utf-8"),
             )
 
-        if not self._await_health(base_url, log):
+        if not self._await_health(host_url, log):
             self._compose_down(project, compose_file)
             return RawBuild(
                 ok=False, base_url=None,
@@ -209,7 +220,7 @@ class ComposeSandbox:
 
         if self._seed is not None:
             try:
-                self._seed(base_url)
+                self._seed(host_url)
                 log.append("seed: ok")
             except Exception as exc:  # noqa: BLE001 - a seed failure is a real build failure
                 self._compose_down(project, compose_file)

@@ -40,7 +40,7 @@ def test_render_compose_builds_from_candidate_and_binds_loopback(tmp_path: Path)
     (tmp_path / "backend").mkdir()
     text = render_candidate_compose(tmp_path, port=18155, config=_cfg())
     assert "build:" in text and "/backend" in text
-    assert '"127.0.0.1:18155:8080"' in text
+    assert '"0.0.0.0:18155:8080"' in text
     assert 'SPRING_PROFILES_ACTIVE: "mock"' in text  # boots without real secrets
     assert "AUTH_RATELIMIT_ENABLED" in text
 
@@ -52,7 +52,7 @@ def test_successful_build_serves_and_is_torn_down(tmp_path: Path) -> None:
                              sleep=lambda _s: None)
     build = sandbox.build_and_serve(tmp_path, candidate_id="cand-abc-123", source_commit="d" * 40)
     assert build.ok is True
-    assert build.base_url is not None and build.base_url.startswith("http://127.0.0.1:")
+    assert build.base_url is not None and build.base_url.startswith("http://172.17.0.1:")
     assert runner.ran("up") and ["docker", "compose"] == runner.calls[0][:2]
     assert "--build" in runner.calls[0]
     # teardown removes the stack it tracked.
