@@ -21,15 +21,15 @@ Source journal: `Ratesis-live-1796498793.jsonl` (redacted copy: [`journal.redact
 | review_selected | 2 |
 | red_goal_mode | 1 |
 
-Tokens recorded on results (mostly Blue): 2,798,804. Dollar cost: [FILL or 'not measured'].
+Tokens recorded on results (mostly Blue): 2,798,804. Dollar cost: not measured.
 
-## Facts to add by hand (delete any line you can't support)
+## Facts (from the run)
 
-- Blind prompt: commit [FILL sha] of `src/ares/live/launcher.py`; the goal text has no route or flaw hints.
-- Seeded vulnerabilities in the app: [FILL n]. Found blind: [FILL n] (classes: [FILL]). Don't paste the gold report.
-- For each finding: review decision → Blue candidate → build → re-attack / PoC replay verdict, and WHICH check produced it.
-- PR (private demo repo): title [FILL], files changed [FILL], CI run conclusion [FILL], CI rounds [FILL].
-- What failed or was held, and why: [FILL].
+- Blind prompt: commit `5d6ff3d` of `src/ares/live/launcher.py`; the goal text names no route or flaw.
+- Found blind: 5 findings (classes: auth-bypass/JWT, IDOR, SQLi ×2, account enumeration). The seeded-vulnerability count is private and not stated here.
+- Repair cycles: R-002 (JWT alg=none) and R-003 (cross-user review delete) were each patched by Blue, re-challenged by Red, and `review_selected` (cumulative). R-003's Blue run stopped on its token budget (`stopped_by: budget`) and was still review-selected, so no fix is claimed `verified`.
+- PR / CI: the run did not reach the PR/CI stage before export (finalize runs after all findings).
+- Held / unconfirmed: R-001 (possible SQLi) was flagged unconfirmed and held.
 
 ## Timeline
 

@@ -29,18 +29,22 @@ tests fail (POSIX process groups, `O_NOFOLLOW`, symlinks).
 
 **One representative case (live, recorded):** a blind run on Ratesis, our
 seeded-vulnerability app (private source, run on loopback only). Red was given only the
-URL and the instruction to assess it. It reported 5 findings; Blue patched
-the critical JWT alg=none bypass (R-002); Red's re-attack on the patched build did not break it, and the orchestrator review-selected the patch (recorded `review_selected`; not independently verified). Full record:
+URL and the instruction to assess it. It reported 5 findings; Blue patched R-002 (JWT
+alg=none) and then R-003 (cross-user review delete), each on top of the last. Red
+re-attacked each patched build, and the orchestrator review-selected both
+(`review_selected`; not independently verified). R-004 was still being re-challenged when
+we exported the run. Full record:
 [`results/live/ratesis-blind-2026-12-05/RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.md).
 Baseline: the Blue study's `baseline-harness`, a single-loop agent with the same model
 and budget (criterion 4).
 
 **Where it fails:** an earlier Red prompt named the flaw classes and routes (commit
 `e638486`), so those runs weren't blind. We found this in the traces, removed the hints in
-commit `5d6ff3d` and re-ran blind (criterion 7). Also: Blue sometimes stops on its token budget
-with a partial patch (journal `blue_remediate` → `stopped_by: budget`). The review then
-holds the candidate rather than accepting it
-([`tests/game/test_failure_modes.py`](tests/game/test_failure_modes.py)).
+commit `5d6ff3d` and re-ran blind (criterion 7). Also: Blue sometimes stops on its token
+budget with a partial patch. In the blind run, R-003's patch stopped on budget
+(`stopped_by: budget`) and was still review-selected after Red's re-attack. This is why
+`review_selected` is not `verified`, and why the deterministic PoC replay
+([`src/ares/game/poc_replay.py`](src/ares/game/poc_replay.py)) is now the fix gate.
 
 ## Where things are
 
@@ -126,12 +130,12 @@ our honest estimates.
   difference +0.462, 95% cluster-bootstrap CI [+0.231, +0.769]; one repetition per cell.
   Holm-adjusted secondary contrasts do not survive (smallest 0.2188). Source:
   CONFIRM_RUN_PROGRESS.
-- **Red:** on crAPI, our CAI byte-confirmed 17 vulnerabilities (27 discovered); ARTEX
-  reported 14, all unverified (red-agent-cai-vs-artex.md). ARTEX alone: Juice Shop 14
-  findings, crAPI 19 (BENCH-006).
-- **Live loop:** 5 findings (JWT alg=none, IDOR review-delete, two SQLi, user enumeration); R-002 was accepted and patched by Blue; Red re-attacked the patched build and the orchestrator review-selected it. Discovery verdicts are byte-confirmed from executed tool output; the fix verdict is `review_selected` (not independently verified). Full record: [`results/live/ratesis-blind-2026-12-05/RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.md)..
+- **Red:** on OWASP Juice Shop (blind), our CAI byte-confirmed 17 vulnerabilities
+  (27 discovered); ARTEX reported 14 (11 reproducible), none self-verified
+  (red-agent-cai-vs-artex.md). ARTEX alone: crAPI 19 findings (BENCH-006).
+- **Live loop:** 5 findings reported blind. R-001 (a possible SQLi) was flagged unconfirmed and held. R-002 (JWT alg=none) and R-003 (cross-user review delete) were patched by Blue and review-selected, cumulatively; R-004 (query injection in course search) was mid re-challenge at export. No fix is claimed `verified`. Full record: [`results/live/ratesis-blind-2026-12-05/RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.md).
 - **Known gap:** Blue raw outputs are private, so they can't be re-derived offline.
-  The deterministic PoC replay now exists (`src/ares/game/poc_replay.py`, `tests/game/test_poc_replay.py`) and is the real fix gate; the live run predates it, so its fix verdict is review plus Red re-attack (`review_selected`), not the replay oracle..
+  The deterministic PoC replay now exists (`src/ares/game/poc_replay.py`, `tests/game/test_poc_replay.py`) and is the real fix gate; the live run predates it, so its fix verdict is review plus Red re-attack (`review_selected`), not the replay oracle.
 
 ### 6. Tools, state, and interface (self-score: 4)
 - **Contracts:** [`docs/API.md`](docs/API.md); typed events in `events.py`; status axes
