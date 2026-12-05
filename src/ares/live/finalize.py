@@ -162,9 +162,11 @@ def finalize_selected(  # noqa: PLR0912, PLR0913 - one linear autonomous flow
     poll_interval_s: int = 30,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
-    """For each review-selected repair: the orchestrator writes + opens a DRAFT PR,
-    then CI runs on GitHub; on a CI failure the orchestrator re-delegates to Blue to
-    fix it (preserving Red's fix) and CI re-runs — bounded by ``ci_rounds``.
+    """The orchestrator writes + opens ONE DRAFT PR for the run, on the cumulative
+    accepted tip (the last review-selected repair's commit, which contains every stacked
+    fix) and covering all review-selected findings; then CI runs on GitHub; on a CI
+    failure the orchestrator re-delegates to Blue to fix it (preserving Red's fix) and CI
+    re-runs — bounded by ``ci_rounds``.
 
     Fully autonomous: no ARES-local test gate, no human. Every failure is contained
     and journaled; finalize never raises into the loop.
@@ -174,64 +176,71 @@ def finalize_selected(  # noqa: PLR0912, PLR0913 - one linear autonomous flow
     author: PrAuthor = pr_author or (
         lambda ctx: PubDecision(True, "ARES review-first repair", "", "no author wired"))
     hb = head_branch or f"{github_base}-ARES"
-    for repair in selected:
-        head_commit = getattr(repair, "accepted_commit", None)
-        finding_id = getattr(repair, "finding_id", "?")
-        if not head_commit:
-            continue
 
-        # 1) Orchestrator decides to publish and writes the PR.
-        decision = author({"finding_id": finding_id, "head_commit": head_commit,
-                              "base": github_base, "repo": github_repo})
-        journal.record_event("pr_decision", payload={
-            "finding_id": finding_id, "publish": decision.publish,
-            "authored": bool(decision.body.strip()), "rationale": decision.rationale[:300]})
-        if not (github_repo and authorized and decision.publish):
-            continue
+    # ONE PR per run, on the CUMULATIVE accepted tip. The review-first loop stacks each
+    # accepted fix on the last, so the final selected repair's commit already contains
+    # them all; publishing per-repair would collide on the shared run branch and leave
+    # later fixes off the PR. Open a single PR covering every review-selected finding.
+    repairs = [r for r in selected if getattr(r, "accepted_commit", None)]
+    if not repairs:
+        return
+    head_commit = repairs[-1].accepted_commit
+    finding_ids = [getattr(r, "finding_id", "?") for r in repairs]
+    lead = finding_ids[0]
 
-        # 2) The orchestrator opens the DRAFT PR (publisher = its tool).
-        pr_number: int | None = None
-        try:
-            package = package_builder(head_commit)
-            publisher = publisher_factory(app_repo, package.selection())
-            authored = bool(decision.body.strip())
-            body = (decision.body + _factual_footer(
-                github_base, base_commit, hb, head_commit)) if authored else None
-            result = publish_review(package, publisher, authorized=True, draft=True,
-                                    title=decision.title if authored else None, body=body)
-            pr_number = getattr(result, "number", None)
-            journal.record_event("pr_published", payload={
-                "finding_id": finding_id, "head_commit": head_commit,
-                "url": getattr(result, "url", None) or str(result), "number": pr_number,
-                "repo": github_repo, "base": github_base, "draft": True,
-                "authored_by": "orchestrator" if authored else "template"})
-        except Exception as exc:  # noqa: BLE001 - finalize never raises into the loop
-            journal.record_event("pr_publish_failed", payload={
-                "finding_id": finding_id, "note": f"{type(exc).__name__}: {exc}"[:300]})
-            continue
+    # 1) Orchestrator decides to publish and writes the PR (covering all findings).
+    decision = author({"finding_ids": finding_ids, "head_commit": head_commit,
+                       "base": github_base, "repo": github_repo})
+    journal.record_event("pr_decision", payload={
+        "finding_id": lead, "findings": finding_ids, "publish": decision.publish,
+        "authored": bool(decision.body.strip()), "rationale": decision.rationale[:300]})
+    if not (github_repo and authorized and decision.publish):
+        return
 
-        # 3) Autonomous GitHub-CI loop: poll CI; on failure the orchestrator
-        #    re-delegates to Blue (preserving Red's fix); CI re-runs. Bounded.
-        if ci_poller is None or pr_number is None:
-            continue
-        cur_head = head_commit
-        for rnd in range(1, ci_rounds + 1):
-            status = _await_ci(ci_poller, pr_number, ci_timeout_s, poll_interval_s, sleep)
-            journal.record_event("ci_result", payload={
-                "finding_id": finding_id, "pr": pr_number, "round": rnd,
-                "state": status.state, "summary": status.summary[:300]})
-            if status.state == "pass":
-                break
-            if status.state != "fail" or blue_ci_fixer is None:
-                break  # pending/unknown past timeout, or no fixer wired
-            new_head = blue_ci_fixer({"pr": pr_number, "head_commit": cur_head,
-                                      "finding_id": finding_id, "ci_log": status.log})
-            journal.record_event("ci_blue_fix", payload={
-                "finding_id": finding_id, "pr": pr_number, "round": rnd,
-                "fixed": bool(new_head), "new_head": new_head})
-            if not new_head:
-                break
-            cur_head = new_head
+    # 2) The orchestrator opens the DRAFT PR (publisher = its tool).
+    pr_number: int | None = None
+    try:
+        package = package_builder(head_commit)
+        publisher = publisher_factory(app_repo, package.selection())
+        authored = bool(decision.body.strip())
+        body = (decision.body + _factual_footer(
+            github_base, base_commit, hb, head_commit)) if authored else None
+        result = publish_review(package, publisher, authorized=True, draft=True,
+                                title=decision.title if authored else None, body=body)
+        pr_number = getattr(result, "number", None)
+        journal.record_event("pr_published", payload={
+            "finding_id": lead, "findings": finding_ids, "head_commit": head_commit,
+            "url": getattr(result, "url", None) or str(result), "number": pr_number,
+            "repo": github_repo, "base": github_base, "draft": True,
+            "authored_by": "orchestrator" if authored else "template"})
+    except Exception as exc:  # noqa: BLE001 - finalize never raises into the loop
+        journal.record_event("pr_publish_failed", payload={
+            "finding_id": lead, "findings": finding_ids,
+            "note": f"{type(exc).__name__}: {exc}"[:300]})
+        return
+
+    # 3) Autonomous GitHub-CI loop: poll CI; on failure the orchestrator
+    #    re-delegates to Blue (preserving Red's fix); CI re-runs. Bounded.
+    if ci_poller is None or pr_number is None:
+        return
+    cur_head = head_commit
+    for rnd in range(1, ci_rounds + 1):
+        status = _await_ci(ci_poller, pr_number, ci_timeout_s, poll_interval_s, sleep)
+        journal.record_event("ci_result", payload={
+            "finding_id": lead, "pr": pr_number, "round": rnd,
+            "state": status.state, "summary": status.summary[:300]})
+        if status.state == "pass":
+            break
+        if status.state != "fail" or blue_ci_fixer is None:
+            break  # pending/unknown past timeout, or no fixer wired
+        new_head = blue_ci_fixer({"pr": pr_number, "head_commit": cur_head,
+                                  "finding_id": lead, "ci_log": status.log})
+        journal.record_event("ci_blue_fix", payload={
+            "finding_id": lead, "pr": pr_number, "round": rnd,
+            "fixed": bool(new_head), "new_head": new_head})
+        if not new_head:
+            break
+        cur_head = new_head
 
 
 def _await_ci(poller: CiPoller, pr: int, timeout_s: int, interval_s: int,

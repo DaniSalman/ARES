@@ -116,6 +116,30 @@ def test_finalize_publishes_orchestrator_draft_when_authorized() -> None:
     assert pub["authored_by"] == "orchestrator" and pub["number"] == 7
 
 
+def test_finalize_opens_one_cumulative_pr_for_multiple_repairs() -> None:
+    j = _Journal()
+    captured: list[_Publisher] = []
+
+    def factory(root, selection):
+        p = _Publisher(root, selection)
+        captured.append(p)
+        return p
+
+    finalize.finalize_selected(
+        selected=(_Repair("R-2", "b" * 40), _Repair("R-3", "b" * 40)),
+        app_repo=Path("."), base_commit="a" * 40,
+        github_repo="owner/demo", github_base="main",
+        package_builder=lambda _h: _Package(),
+        journal=j, publisher_factory=factory, authorized=True,
+        pr_author=_author(finalize.PubDecision(True, "PR", "Body.", "ok")),
+    )
+    pubs = [a for a, _ in j.events if a == "pr_published"]
+    assert len(pubs) == 1  # ONE PR for the run, not one per repair
+    pub = next(p for a, p in j.events if a == "pr_published")
+    assert pub["findings"] == ["R-2", "R-3"]  # covers every review-selected finding
+    assert len(captured) == 1 and len(captured[0].published) == 1
+
+
 def test_finalize_does_not_publish_when_unauthorized() -> None:
     j = _Journal()
     finalize.finalize_selected(
