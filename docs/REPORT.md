@@ -81,7 +81,7 @@ with an observable side effect. A fix is `verified` only through an executed ora
 | Blue, junior tier (primary) | `ares-blue-v2-sweep` 13/13 vs `baseline-harness` 7/13; exact one-sided p = 0.0156; difference +0.462, 95% CI [+0.231, +0.769]. Holm-adjusted secondary contrasts don't survive (smallest 0.2188) | CONFIRM_RUN_PROGRESS |
 | Blue, mid / expert tiers | Baseline already at 12/13; no room to separate (ceiling) | same |
 | Red, Juice Shop (blind) | Our CAI byte-confirmed 17 vulnerabilities (27 discovered). ARTEX reported 14 (11 reproducible), none self-verified | red-agent-cai-vs-artex.md |
-| Live loop, Ratesis (blind) | 5 findings in 20 min (117 steps); 4 confirmed, 1 held as unconfirmed. R-002, R-003 and R-004 patched cumulatively and review-selected; R-005 in progress when sampled. No fix claimed `verified` | RUN.md |
+| Live loop, Ratesis (blind) | 5 findings in 20 min (117 steps); 4 confirmed, 1 held as unconfirmed. R-002 to R-005 patched cumulatively and review-selected; the orchestrator opened a draft PR itself and GitHub CI passed on it. No fix claimed `verified` | RUN.md |
 
 ## 5. Cost and operating limits
 

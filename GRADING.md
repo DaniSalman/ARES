@@ -39,9 +39,11 @@ tests fail (POSIX process groups, `O_NOFOLLOW`, symlinks).
 seeded-vulnerability app (private source, run on loopback only). Red was given only the
 URL and the instruction to assess it. It reported 5 findings; Blue patched R-002 (JWT
 alg=none), then R-003 (cross-user review delete), then R-004 (query injection in course
-search), each on top of the last. Red re-attacked each patched build, and the orchestrator
-review-selected all three (`review_selected`; not independently verified). R-005 was still
-being re-challenged when the run was last sampled. Full record:
+search), then R-005 (account enumeration), each on top of the last. Red re-attacked each
+patched build, and the orchestrator review-selected all four (`review_selected`; not
+independently verified). The orchestrator then opened a draft PR on its own, and GitHub CI
+passed on it (body: [`orchestrator-PR-R002.md`](results/live/ratesis-blind-2026-12-05/orchestrator-PR-R002.md)).
+Limit: one PR per run, so R-003 to R-005 share that run's branch. Full record:
 [`results/live/ratesis-blind-2026-12-05/RUN.md`](results/live/ratesis-blind-2026-12-05/RUN.md).
 Baseline: the Blue study's `baseline-harness`, a single-loop agent with the same model
 and budget (criterion 4).
