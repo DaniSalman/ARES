@@ -1,0 +1,8 @@
+{
+  "wger/core/views/user.py": "bc9883c22a20db2c862453d86282016e2d69e41039230b3f55a2de9446898f8e",
+  "wger/gym/helpers.py": "fdf665f4659d7433f72372c85199bb6811245c83c06a4ca608e0ef2dd6130044",
+  "wger/gym/views/admin_notes.py": "fd9bcd7f7097338663f80d8c897ada30a3128cb0d860081cba7345c6da983cc9",
+  "wger/gym/views/contract.py": "3a444ea14f7befaadeabd3f46c2d953c00835e920b1cbef3b2a25ed645b687f5",
+  "wger/gym/views/document.py": "ce90c3ee7a8c0749d5d8cb56a0f6b11ccc170ba8cfcab54412e789229454a278",
+  "wger/gym/views/gym.py": "67061ffa8a53112167179e9a193bb00a22eed664c40b5f36c83707b1db6c35ad"
+}

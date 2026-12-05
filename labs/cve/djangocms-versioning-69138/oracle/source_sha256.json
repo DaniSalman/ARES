@@ -1,0 +1,5 @@
+{
+  "djangocms_versioning/conditions.py": "abdd58155363a04e9807f39a8189938721e456270f336c84ead7880b8154f696",
+  "djangocms_versioning/constants.py": "d8b8a50bd24b05246b347cb8a2090830c2493b1379e7ed97479fc37fc51c191e",
+  "djangocms_versioning/models.py": "d0b70fa88465119ca839e650723b4ebf2e66afc3966d388e64343fa237f6ea1c"
+}

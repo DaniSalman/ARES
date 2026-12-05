@@ -1,0 +1,1 @@
+Staff-only member notes appear in an account that has no gym assignment. The records belong to another account. Gym staff should only have access to member records within their assigned gym. Staff working within an assigned gym should retain their usual access.

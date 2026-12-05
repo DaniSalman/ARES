@@ -1,0 +1,42 @@
+diff --git a/wger/gym/helpers.py b/wger/gym/helpers.py
+index 38709d2bfa7c849b7aee567b0ad9a50674b4f7c3..cc98d785bc29798a293f39cec0c3dc29aba5aca4 100644
+--- a/wger/gym/helpers.py
++++ b/wger/gym/helpers.py
+@@ -52,6 +52,17 @@ def get_user_last_activity(user):
+     return last_activity
+ 
+ 
++def is_same_gym(user_a, user_b):
++    """
++    Check whether two users belong to the same gym.
++
++    Returns ``True`` only when both users are members of the same, non-null gym
++    """
++    gym_a = user_a.userprofile.gym_id
++    gym_b = user_b.userprofile.gym_id
++    return gym_a is not None and gym_a == gym_b
++
++
+ def is_any_gym_admin(user):
+     """
+     Small utility that checks that the user object has any administrator
+diff --git a/wger/gym/views/admin_notes.py b/wger/gym/views/admin_notes.py
+--- a/wger/gym/views/admin_notes.py
++++ b/wger/gym/views/admin_notes.py
+@@ -37,6 +37,7 @@ from django.views.generic import (
+ )
+ 
+ # wger
++from wger.gym.helpers import is_same_gym
+ from wger.gym.models import AdminUserNote
+ from wger.utils.generic_views import (
+     WgerDeleteMixin,
+@@ -72,7 +73,7 @@ class ListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
+ 
+         user = User.objects.get(pk=self.kwargs['user_pk'])
+         self.member = user
+-        if user.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(user, request.user):
+             return HttpResponseForbidden()
+         return super(ListView, self).dispatch(request, *args, **kwargs)
+ 
