@@ -382,6 +382,10 @@ class ArtexAdapter:
             "description": spec.label or spec.goal[:120],
             "goal": spec.goal,
             "seed_first_intent": True,
+            # Edge rounds always plan: ARTEX's default quiet mode parks the seed
+            # intent (state=paused) until a ~10-min planner heartbeat, stalling an
+            # autonomous run. False dispatches the frontier promptly (verified live).
+            "plan_quiet_mode": False,
         }
         if spec.credentials_ref is not None:
             payload["credentials_ref"] = spec.credentials_ref
