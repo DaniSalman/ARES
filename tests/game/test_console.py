@@ -16,6 +16,25 @@ def _by_type(evts: list[dict], etype: str) -> list[dict]:
     return [e for e in evts if e.get("type") == etype]
 
 
+def test_finding_detail_projects_a_live_finding_event(tmp_path: Path) -> None:
+    # The live loop journals finding_detail so the console's graph/Finding card show
+    # the REAL discovered finding (not just the mock). Verdict stays needs_validation.
+    j = _journal(tmp_path)
+    j.record_event("finding_detail", payload={
+        "id": "R-005", "title": "alg=none bypass", "vuln_class": "other",
+        "severity": "critical", "target": "http://127.0.0.1:8083"})
+    findings = _by_type(project_events(j), "finding")
+    assert findings and findings[0]["id"] == "R-005"
+    assert findings[0]["vuln_class"] == "other" and findings[0]["severity"] == "critical"
+    assert findings[0]["verdict"] == "needs_validation"  # never "confirmed" without proof
+
+
+def test_unknown_vuln_class_falls_back_to_other(tmp_path: Path) -> None:
+    j = _journal(tmp_path)
+    j.record_event("finding_detail", payload={"id": "R-1", "title": "x", "vuln_class": "xss"})
+    assert _by_type(project_events(j), "finding")[0]["vuln_class"] == "other"
+
+
 def test_review_accepted_is_projected_but_never_as_verified(tmp_path: Path) -> None:
     j = _journal(tmp_path)
     j.record_event("planner_review", payload={"subject": "finding", "record_id": "F1",

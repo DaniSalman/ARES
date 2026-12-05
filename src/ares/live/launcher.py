@@ -271,6 +271,16 @@ def _run_campaign(
         report = components.artex.export_report(ref)
         evidence = (report.evidence_ref, *components.artex.import_finding_traffic(
             summary.finding_id))
+        # Journal the finding's detail so the live console's graph/Finding card show
+        # the REAL discovered finding (projected to a `finding` event by console.py).
+        _vc = getattr(summary.vuln_class, "value", summary.vuln_class)
+        components.journal.record_event("finding_detail", payload={
+            "id": summary.finding_id, "title": summary.title,
+            "vuln_class": str(_vc) if _vc else "other",
+            "severity": getattr(summary, "severity", None) or "medium",
+            "component": getattr(summary, "component", None),
+            "target": build.base_url,
+        })
         work.append(FindingWork(
             ref=ref, detail=detail, evidence_refs=evidence,
             intended_policy=f"The action behind finding {summary.finding_id} must enforce the "

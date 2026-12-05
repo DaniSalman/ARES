@@ -141,6 +141,21 @@ def project_events(journal: Journal, *, artex_base_url: str | None = None) -> li
                 "as evidence.",
                 agent="red",
             ))
+        elif action == "finding_detail":
+            # A real imported finding, so the console's Finding card / graph populate
+            # on a live run (not just the mock). Native claim only — the verdict stays
+            # needs_validation; the loop never shows "confirmed" without executed proof.
+            vc = str(payload.get("vuln_class") or "other").lower()
+            out.append({
+                "type": "finding",
+                "id": str(payload.get("id") or "?"),
+                "title": str(payload.get("title") or "finding"),
+                "vuln_class": vc if vc in ("ssrf", "idor", "sqli", "other") else "other",
+                "target": str(payload.get("target") or ""),
+                "component": payload.get("component"),
+                "severity": str(payload.get("severity") or "medium"),
+                "verdict": "needs_validation",
+            })
         elif action == "artex_runtime_config":
             out.append(events.log(
                 "info",
