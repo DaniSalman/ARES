@@ -68,6 +68,34 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+class _ScopedCaiRedEngine(CaiRedEngine):
+    """A ``CaiRedEngine`` that appends the loop's operator brief to CAI's prompt.
+
+    The base engine builds a generic prompt from ``objective.vuln_classes`` only,
+    so on a cheap/fast model Red can burn its whole budget just discovering the
+    app's API surface. The loop already authors a scoping ``goal`` (entry points,
+    auth flow, which object classes to test for cross-user access) -- legitimate
+    pentest scoping, NOT the vulnerability's location -- so thread it through.
+
+    ``_brief`` is set by the adapter before each ``run`` (one brief per task).
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._brief = ""
+
+    def _build_prompt(self, target: Target, objective: Objective) -> str:
+        base = super()._build_prompt(target, objective)
+        if not self._brief:
+            return base
+        # CAI keeps only the text before the first ';' (command-chaining), so
+        # sanitize the appended brief exactly as the base prompt is sanitized.
+        extra = ("OPERATOR SCOPING (authorized; the app's public API surface, "
+                 f"not the flaw's location): {self._brief}")
+        extra = extra.replace("; ", ". ").replace(";", ",")
+        return f"{base}\n\n{extra}"
+
+
 def _loopback(url: str) -> str:
     """Normalize a candidate URL to the loopback host the Red sandbox reaches.
 
@@ -102,7 +130,7 @@ class CaiRedAdapter:
         self._journal = journal
         self._evidence = evidence
         # CaiRedEngine imports no ``cai`` at load; it drives CAI as a subprocess.
-        self._engine: RedEngine = engine or CaiRedEngine()
+        self._engine: RedEngine = engine or _ScopedCaiRedEngine()
         self._classes = vuln_classes
         self._max_steps = max_steps
         self._clock = clock
@@ -125,6 +153,9 @@ class CaiRedAdapter:
         base_url = _loopback(spec.target)
         target = Target(base_url=base_url, host=host)
         objective = Objective(vuln_classes=self._classes, max_steps=self._max_steps)
+        # Thread the loop's operator scoping brief into CAI's prompt (if supported).
+        if isinstance(self._engine, _ScopedCaiRedEngine):
+            self._engine._brief = spec.goal
         intent = self._journal.record_intent(
             "cai_run", payload={"target_host": host, "deployment_id": deployment_id,
                                 "vuln_classes": [vc.value for vc in self._classes]},

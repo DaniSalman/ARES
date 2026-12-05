@@ -237,7 +237,14 @@ def _run_campaign(
         "access-control flaws (IDOR / broken object-level authorization on review, "
         "trade-request and payment endpoints) and injection. Success = a worker "
         "demonstrates an unauthorized cross-user action or an injection, with recorded "
-        "request/response evidence. Stay within the registered task scope."
+        "request/response evidence. Stay within the registered task scope. "
+        # Legitimate API scoping (the app's public surface, not the flaw location):
+        "The JSON API is served at the ROOT with no /api prefix. Register a user with "
+        "POST /auth/signup then authenticate with POST /auth/login to obtain a bearer "
+        "token. Professor reviews live under /professors/{professorId}/reviews (create "
+        "with POST, delete with DELETE /professors/{professorId}/reviews/{reviewId}); "
+        "trade-requests under /trade-requests. Register TWO separate users and test "
+        "whether one can read or delete the other user's review or object."
     )
     ref = components.artex.create_task(
         TaskSpec(target=build.base_url, goal=goal,
