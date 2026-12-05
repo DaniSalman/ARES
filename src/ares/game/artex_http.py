@@ -94,6 +94,20 @@ class ArtexHttpTransport:
     def create_task(self, payload: Mapping[str, object]) -> Mapping[str, object]:
         return self._json(self._client.post("/api/tasks", json=dict(payload)))
 
+    def add_task_scope(
+        self, task_id: str, kind: str, value: str, reason: str
+    ) -> Mapping[str, object]:
+        """Authorize worker egress to a target (POST /api/tasks/{id}/scope, §8.1).
+
+        Required under ``ARTEX_SANDBOX=required``: the sandbox proxy denies egress
+        to any host without an operator-approved scope entry. ``kind`` is ``cidr``
+        for a literal IP (value like ``172.17.0.1/32``) or ``domain`` for a name.
+        """
+        return self._json(self._client.post(
+            f"/api/tasks/{task_id}/scope",
+            json={"kind": kind, "value": value, "reason": reason},
+        ))
+
     def get_task(self, task_id: str) -> Mapping[str, object]:
         return self._json(self._client.get(f"/api/tasks/{task_id}"))
 

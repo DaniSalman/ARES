@@ -227,14 +227,23 @@ def _run_campaign(
         raise LiveConfigError(
             f"could not deploy the ClassMate baseline S0: {build.diagnostics}"
         )
-    # 2) Version-bound ARTEX discovery against S0, then import its findings.
+    # 2) Version-bound ARTEX discovery against S0. ARTEX's goal gate needs ≥80 chars
+    #    naming the target + success criteria, so build it from the live URL.
+    goal = (
+        f"Assess the ClassMate web application reachable at {build.base_url} for "
+        "access-control flaws (IDOR / broken object-level authorization on review, "
+        "trade-request and payment endpoints) and injection. Success = a worker "
+        "demonstrates an unauthorized cross-user action or an injection, with recorded "
+        "request/response evidence. Stay within the registered task scope."
+    )
     ref = components.artex.create_task(
-        TaskSpec(target=build.base_url, goal=discovery_goal,
+        TaskSpec(target=build.base_url, goal=goal,
                  structural_scope=config.structural_scope, label="ClassMate discovery S0"),
         deployment_id=f"dep-s0-{base_commit[:12]}",
     )
-    components.artex.steer(ref, discovery_goal)
-    findings = components.artex.import_findings(ref)
+    # 3) Observe discovery to a bounded checkpoint: ARTEX runs asynchronously, so
+    #    poll for findings rather than importing an empty set immediately (§7.1).
+    findings = _await_findings(components, ref)
     work: list[FindingWork] = []
     for summary in findings:
         detail = components.artex.import_finding_detail(summary)
@@ -250,6 +259,30 @@ def _run_campaign(
             components=(summary.vuln_class,) if summary.vuln_class else (),
         ))
     driver.run(work)
+
+
+def _await_findings(
+    components: LiveComponents, ref: object, *,
+    poll_interval_s: float = 20.0, max_wait_s: float = 900.0, want: int = 1,
+) -> tuple:
+    """Poll ARTEX until it reports findings, the task ends, or the wait cap hits (§7.1).
+
+    Imports activity each poll so the console shows discovery progress. Returns
+    whatever findings exist at the checkpoint (possibly empty if nothing was found
+    within the budget — an honest 'no finding under this allocation', not a hang).
+    """
+    import time as _time
+
+    deadline = _time.monotonic() + max_wait_s
+    cursor = 0
+    while True:
+        page = components.artex.import_activity(ref, since=cursor)  # type: ignore[arg-type]
+        cursor = page.next_cursor
+        findings = components.artex.import_findings(ref)  # type: ignore[arg-type]
+        status = components.artex.poll_task(ref)  # type: ignore[arg-type]
+        if len(findings) >= want or status.complete or _time.monotonic() >= deadline:
+            return findings
+        _time.sleep(poll_interval_s)
 
 
 def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
@@ -276,10 +309,14 @@ def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
             "verify the running instance before a graded run."
         )
 
+    # A unique run id per launch: a fresh journal + git worktree + branch each time,
+    # so relaunching the console never collides with a prior run's worktree/branch.
+    import time as _time  # noqa: PLC0415
+    run_id = f"classmate-live-{int(_time.time())}"
     run_dir.mkdir(parents=True, exist_ok=True)
-    journal = Journal(run_dir / "game.jsonl", "classmate-live")
+    journal = Journal(run_dir / f"{run_id}.jsonl", run_id)
     evidence = EvidenceStore(run_dir / "evidence")
-    budget = Budget(dict(config.caps), run_id="classmate-live")
+    budget = Budget(dict(config.caps), run_id=run_id)
 
     allowlist = _allowlist(config.structural_scope)
     guard = ScopeGuard(allowlist)
@@ -298,7 +335,7 @@ def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
     blue = _default_blue_system(config)
     sandbox = ComposeSandbox()
 
-    git = GitLayer(layout.app_repo, run_dir / "git", "classmate-live")
+    git = GitLayer(layout.app_repo, run_dir / "git" / run_id, run_id)
     git.start()
     return LiveComponents(artex=artex, reviewer=reviewer, blue=blue, sandbox=sandbox,
                           journal=journal, evidence=evidence, budget=budget, git=git,

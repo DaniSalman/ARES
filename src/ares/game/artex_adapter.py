@@ -374,15 +374,19 @@ class ArtexAdapter:
             payload={"target_host": host, "deployment_id": deployment_id},
             detail=spec.label or spec.goal[:120],
         )
+        # ARTEX's create contract (§8.1, verified against the pin) carries the target
+        # INSIDE the goal (goal-gate requires ≥80 chars naming target + success), not a
+        # `target`/`scope` field. Egress scope is a SEPARATE, operator-approved step
+        # (POST /api/tasks/{id}/scope), mandatory under ARTEX_SANDBOX=required.
         payload: dict[str, object] = {
-            "target": spec.target,
+            "description": spec.label or spec.goal[:120],
             "goal": spec.goal,
-            "scope": list(spec.structural_scope),
+            "seed_first_intent": True,
         }
         if spec.credentials_ref is not None:
             payload["credentials_ref"] = spec.credentials_ref
         if spec.timeout_s is not None:
-            payload["timeout_s"] = spec.timeout_s
+            payload["timeout_seconds"] = spec.timeout_s
         raw = self._t.create_task(payload)
         task_id = raw.get("task_id") or raw.get("id")
         if not task_id:
@@ -395,8 +399,33 @@ class ArtexAdapter:
             deployment_id=deployment_id,
             provenance=self._prov(),
         )
+        self._register_scope(str(task_id), spec.structural_scope)
         self._journal.record_result(intent.entry_id, "ok", payload={"task_id": ref.task_id})
         return ref
+
+    def _register_scope(self, task_id: str, hosts: tuple[str, ...]) -> None:
+        """Authorize worker egress to each in-scope target (POST /api/tasks/{id}/scope).
+
+        Required under ARTEX_SANDBOX=required: without an operator-approved scope
+        entry the sandbox proxy denies the worker's egress to the candidate. Literal
+        IPs are registered as a /32 CIDR; hostnames as a domain. No-op when the
+        transport does not expose scope registration (offline fakes)."""
+        add = getattr(self._t, "add_task_scope", None)
+        if add is None:
+            return
+        for raw in hosts:
+            value = raw.strip()
+            if not value or value in ("localhost", "127.0.0.1", "::1"):
+                continue  # loopback is the worker container's own, never the target
+            kind = "cidr" if _looks_like_ip(value) else "domain"
+            cidr = f"{value}/32" if kind == "cidr" and "/" not in value else value
+            try:
+                add(task_id, kind, cidr, "ARES candidate deployment (operator-approved)")
+            except ArtexError as exc:
+                self._journal.record_event(
+                    "artex_scope_add_failed",
+                    payload={"task_id": task_id, "value": cidr, "error": str(exc)[:200]},
+                )
 
     def poll_task(self, ref: ArtexTaskRef) -> ArtexTaskStatus:
         """Read a task's current lifecycle (§8.1). Does not treat quiet as done."""
@@ -635,6 +664,17 @@ class ArtexAdapter:
                 )
             )
         return tuple(out)
+
+
+def _looks_like_ip(value: str) -> bool:
+    """True if ``value`` is a bare IPv4/IPv6 literal (→ CIDR scope), not a hostname."""
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _opt(d: Mapping[str, object], key: str) -> str | None:

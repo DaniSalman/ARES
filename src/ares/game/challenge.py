@@ -349,11 +349,19 @@ class ChallengeController:
         reservation = self._budget.reserve(
             self._challenge_resource, 1, f"challenge {candidate.candidate_id}"
         )
+        # ARTEX's goal gate needs ≥80 chars naming the target + success criteria.
+        create_goal = (
+            f"On the patched ClassMate candidate at {base_url}, recheck finding "
+            f"{candidate.finding_id}: {goal} Success = a worker either reproduces the "
+            "original unauthorized action (the repair failed) or confirms it is now "
+            "blocked while legitimate owner access still works, with recorded evidence. "
+            "Stay within the registered task scope."
+        )
         try:
             ref = self._artex.create_task(
                 TaskSpec(
                     target=base_url,
-                    goal=goal,
+                    goal=create_goal,
                     structural_scope=structural_scope,
                     label=f"challenge {candidate.candidate_id}",
                 ),
