@@ -30,58 +30,89 @@ a pause is acknowledged only once the driver has actually blocked at a
 checkpoint. Reconnecting or refreshing the browser restores journal-backed
 progress; it does not restart anything.
 
+## Repository layout (configure before publishing anything)
+
+Two repositories, kept separate on purpose:
+
+- **ARES** (this repo) — the submitted project: the loop, the launcher
+  (`ares.live`), the evaluation docs and the *sanitized* results, which link to
+  the application-repair PRs. ARES never contains the ClassMate source or its
+  seeded vulns (both are gitignored: `ClassMate.zip`, `/classmate-demo/`).
+- **ClassMate demo repo** — a **separate, private** repository, initialized from
+  the operator's ZIP, that holds *only* the application (`ClassMate/src`). The
+  loop's review-selected fixes land here as **draft PRs**. This is **not**
+  Ibrahim's `github.com/lbrahimKhaled/ClassMate` repo — do not target that by
+  assumption; create a fresh private repo you own for the demo.
+
+`prepare_classmate()` initializes the local app repo at
+`<CLASSMATE_PREP>/ClassMate/src` (committed as the base/accepted parent) and
+leaves the gold `fixed/` tree, `poc/` exploits and `REPORT.md` as siblings,
+**outside** the repo, so Blue's workspace can never see them (§19.2/§11.1).
+
+To set up the private demo repo (operator step, once):
+
+```bash
+# After the first launch has run prepare (or run python -c "from ares.live.classmate
+# import prepare_classmate; ..."), the app repo lives here:
+cd "<CLASSMATE_PREP>/ClassMate/src"
+gh repo create <you>/classmate-demo --private --source . --remote origin   # your repo, not Ibrahim's
+git push -u origin main
+```
+
+The loop publishes with `head = <base>-ARES` against `base = main` of **that**
+repo. Publication is **off** until you confirm the repo: set `CLASSMATE_DEMO_REPO`
+and `CLASSMATE_DEMO_BASE`, and `publish_review(..., authorized=True)` is only
+called on your explicit go — it opens a **draft** PR and never merges.
+
 ## Prerequisites
 
 - ARES installed with the app extra: `pip install -e ".[app]"` (FastAPI/Starlette).
-- A running **ARTEX** at the pinned revision `BaaRai/ARTEX @ e38f58d4…`, as a
-  separate process (AGPL/MIT boundary — never vendored). Confirm its runtime
-  config before a loop run: `traffic_capture`, `agent_traffic_binding`, LLM mode,
-  per-task scope. Pick the worker-prompt variant (stock prompt id 6, or the
-  Tier-1 page-source fork prompt id 9) per ADR 0022.
-- An authorized target from `docs/RULES_OF_ENGAGEMENT.md` only (e.g. a local
-  Juice Shop / DVWA / team-owned staging). **Never production.**
-- A git checkout of the application source to repair (the accepted-source parent).
+- A running **ARTEX** at the pinned revision `BaaRai/ARTEX @ e38f58d4…`, a separate
+  process (AGPL/MIT boundary — never vendored). Auth is a versioned JWT: the
+  launcher logs in once via `POST /api/auth/login` (username fixed to `ARTEX`,
+  password from `ARTEX_PASSWORD`) and reuses the Bearer token; it then verifies the
+  revision + worker-prompt variant via `/api/config`. ARTEX's own model (DeepSeek)
+  is internal to ARTEX and does **not** configure the ARES reviewer or Blue.
+- **Docker** (Engine + Compose v2+) for building/serving ClassMate candidates.
+- A provider key for the ARES reviewer **and** Blue (configured separately from
+  ARTEX): e.g. `DEEPSEEK_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`.
+- The ClassMate ZIP (team-owned, per `docs/RULES_OF_ENGAGEMENT.md`; **never**
+  production). The candidate is served on loopback (`127.0.0.1`), which the scope
+  guard allows; the ARTEX control plane and the candidate URL are both fenced.
 
-## Wiring the live campaign into the console
+## Launch (exact commands)
 
-The server serves the real campaign when `create_app` is given a
-`CampaignSession` and a `campaign_run_fn`. Assemble the collaborators, create the
-session **first** (so the driver can share its cooperative control), then build
-the driver, then launch:
+```bash
+# 1) Environment — secrets stay in the shell, never in the repo.
+export ARTEX_BASE_URL="http://localhost:18787"
+export ARTEX_PASSWORD="<your ARTEX password>"          # username is fixed to ARTEX
+export CLASSMATE_ZIP="/c/Users/Admin/Documents/AUB/FALL 3/EECE 503P/ARES/ClassMate.zip"
+export CLASSMATE_PREP="/c/Users/Admin/Documents/AUB/FALL 3/EECE 503P/classmate-demo"
+export ARES_REVIEWER_MODEL="deepseek/deepseek-chat"    # ARES reviewer (not ARTEX's model)
+export DEEPSEEK_API_KEY="<key>"                         # the provider the model implies
+export ARES_BLUE_ARM="ares-blue"                        # the project's real Blue arm
+export ARES_SCOPE_HOSTS="127.0.0.1,localhost"
+# Optional, only once you've created the private demo repo and want to publish:
+# export CLASSMATE_DEMO_REPO="<you>/classmate-demo"
+# export CLASSMATE_DEMO_BASE="main"
 
-```python
-from ares.app.campaign_session import CampaignSession
-from ares.app.server import create_app
-from ares.game.journal import Journal
-from ares.game.driver import CampaignDriver, FindingWork
-# ... plus: GitLayer, Budget, EvidenceStore, ScopeGuard,
-#     ArtexAdapter + ArtexHttpTransport (real), BlueAdapter (real BlueSystem),
-#     ChallengeController + a real SandboxBuilder, Planner(LiteLLMReviewModel),
-#     ReviewController, Campaign.
-
-journal = Journal(run_dir / "game.jsonl", run_id)
-session = CampaignSession(
-    journal, mode="live", artex_base_url=ARTEX_BASE_URL,
-    engagement=ENGAGEMENT, target=TARGET, model=PLANNER_MODEL,
-)
-driver = CampaignDriver(
-    review_controller, blue_adapter, challenge_controller, campaign,
-    task_budget=blue_task_budget, structural_scope=SCOPE, challenge_goal=GOAL,
-    budgets=(campaign_budget,),
-    control=session.control,          # <-- pause/resume/stop reach the driver
-)
-work: list[FindingWork] = [...]       # imported findings + their qualified-brief policy
-app = create_app(campaign_session=session, campaign_run_fn=lambda: driver.run(work))
+# 2) Serve the console wired to the REAL campaign (loopback only).
+python -c "import uvicorn; uvicorn.run('ares.live.launcher:create_live_app', factory=True, host='127.0.0.1', port=8799)"
+# Open http://127.0.0.1:8799/  — the console's Start/Pause/Resume/Stop drive the
+# real controller; the mode reads "[live]".
 ```
 
-Serve it on loopback only (same as `ares serve`): `uvicorn` with this `app`, bound
-to `127.0.0.1`. Open `http://127.0.0.1:<port>/`. The console's existing
-start/pause/resume/stop buttons now POST `/api/run`, which drives `session`.
+`create_live_app()` runs `LiveConfig.from_env()` first: if a prerequisite is
+missing it raises a **specific** error naming it (e.g. `missing live
+prerequisites: ARTEX_PASSWORD, DEEPSEEK_API_KEY`) and starts nothing — it never
+falls back to a fake. On **Start**, `run_fn` deploys the ClassMate baseline (S0)
+in Docker, runs initial ARTEX discovery, imports the findings, and drives the
+loop; the browser shows each step from the journal.
 
-> The real transports (ARTEX HTTP, the Blue sandbox backend) run against live
-> services and are configured here, not in this repo's tests. The offline test
-> suite exercises the same driver, session, control and projection with fakes;
-> the live wiring is identical, only the collaborators differ.
+> The offline test suite (`tests/live`, `tests/game`) exercises the same driver,
+> session, control, projection, auth contract and sandbox command construction
+> with fakes; the live wiring is identical — only ARTEX, the LLM provider, Blue
+> and Docker are real.
 
 ## Modes — and never lying about them
 

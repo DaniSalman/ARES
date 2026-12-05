@@ -206,7 +206,7 @@ Check a box only when its code + tests are green.
       (6 campaign / 6 publication / 7 console); 27 existing publisher tests still
       pass; 125 game tests; ruff clean; mypy clean for the new modules.
 
-## R09 — first-version demonstration and failure tests  ← DONE (local)
+## R09 — first-version demonstration and failure tests  ← LOOP BUILT (local); LIVE ACCEPTANCE PENDING
 - [x] **End-to-end driver** — `driver.py` (`CampaignDriver`): the §17.4 review-first
       loop wired across R03–R08. For each finding: review (+clarify) → on
       `accept_for_blue`, Blue repairs on the **current accepted source** → candidate
@@ -236,11 +236,33 @@ Check a box only when its code + tests are green.
       campaign (the descriptive scenario stays the default). 6 session tests + 3
       fastapi-guarded server tests (skip without the `app` extra; the existing 27
       publisher + server tests still pass). Runbook: `docs/DEMO-adversarial-loop.md`.
-- [ ] **Operator / out-of-env (not code this change can run here):** the
-      browser-visible live run needs a running ARTEX + Blue + authorized target and a
-      git checkout — assembled per the runbook; the real `ArtexHttpTransport` / Blue
-      `SandboxBackend` behind the same seams the offline fakes stand in for. 141 game
+- [x] **Concrete live launcher for ClassMate** — `src/ares/live/`: `artex_auth.py`
+      (JWT login + instance verify; **verified live** against the operator's ARTEX at
+      `localhost:18787` — revision `e38f58d4` confirmed, contract exercised),
+      `compose_sandbox.py` (a real `SandboxBuilder` that rebuilds/serves the
+      candidate from Blue's patched source via Docker Compose; the generated compose
+      **passes `docker compose config`** against the real extracted source),
+      `classmate.py` (extracts the ZIP and roots the app git repo at `ClassMate/src`
+      only, structurally fencing the gold `fixed/`, `poc/` and `REPORT.md`; the real
+      app repo is initialized — 290 files, node_modules excluded), and `launcher.py`
+      (`LiveConfig.from_env` with precise blockers; `default_components` builds real
+      ARTEX + LiteLLM reviewer + real Blue arm + ComposeSandbox + git; `run_fn`
+      deploys S0, runs ARTEX discovery/import, drives the loop; `create_live_app`
+      uvicorn factory). 20 `tests/live` tests (contract/command/fencing/config/glue).
+      Repo layout: a **separate private ClassMate demo repo** (not Ibrahim's) is the
+      PR target; ARES stays the submitted project; publication stays OFF until the
+      operator confirms the repo. Runbook updated with exact launch commands.
+- [ ] **Live acceptance demonstration (operator step — R09 not complete until done):**
+      run `create_live_app` with `ARTEX_PASSWORD` + a provider key (`DEEPSEEK/ANTHROPIC/
+      OPENAI_API_KEY`) set, drive the full flow in the browser, verify controls +
+      reconnect, save the journal, and open the draft PR to the private demo repo.
+      Current blockers (identified, not faked): `ARTEX_PASSWORD` + the reviewer/Blue
+      provider key are unset in this environment; the browser run and the long Docker
+      build of the Java backend are the operator's to execute. 141 game + 20 live
       tests; ruff clean; mypy clean for the new modules.
+- [ ] **OpenSpec:** `openspec validate --strict` not run — the CLI is not installed in
+      this environment, and the change carries no `specs/` delta yet (handoff treated
+      as the explore phase). Install the CLI (or add a spec delta) before archiving.
 
 ---
 Deferred (NOT this change): the T-series executed-verification extension
