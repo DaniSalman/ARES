@@ -73,6 +73,7 @@ budget with a partial patch. In the blind run, R-003's patch stopped on budget
 | Blind (unguided) Red discovery | [`docs/benchmarks/BLIND-run-findings.md`](docs/benchmarks/BLIND-run-findings.md) |
 | Specs | [`openspec/`](openspec/) |
 | Live demo runbook | [`docs/DEMO-adversarial-loop.md`](docs/DEMO-adversarial-loop.md) |
+| Run everything end-to-end (incl. ClassMate) | [`docs/RUN_EVERYTHING.md`](docs/RUN_EVERYTHING.md) |
 
 ---
 
