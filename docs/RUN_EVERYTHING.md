@@ -129,18 +129,18 @@ orchestrator's CI-feedback loop has a gate to read.
 To let the grader run ARES **against ClassMate**, hand over three things:
 
 1. **This repo** (clone of `main`) — the ARES system + this guide.
-2. **`ClassMate-app.zip`** — the deliberately-vulnerable app **source only**
-   (`backend/`, `frontend/`, …, and its `docker-compose.yml`). It **excludes the gold
-   answer key** (`fixed/`, `poc/`, `REPORT.md`, `VERIFICATION.md`) so the grader evaluates
-   discovery, not a solution sheet. Provide it out-of-band (LMS / email / a private repo),
-   not committed here.
+2. **The ClassMate app** — shipped in this repo at
+   [`labs/classmate-app/ClassMate-app.zip`](../labs/classmate-app/ClassMate-app.zip):
+   the deliberately-vulnerable app **source only** (`backend/`, `frontend/`, …, and its
+   `docker-compose.yml`). It **excludes the gold answer key** (`fixed/`, `poc/`,
+   `REPORT.md`, `VERIFICATION.md`) so the grader evaluates discovery, not a solution sheet.
 3. A **`DEEPSEEK_API_KEY`** (or the matching provider key) for the live loop in Part 3.
 
 **Grader quick path (least setup):**
 - *Read-only, instant:* open `ui/index.html` (Part 1) and read
   `results/live/ratesis-blind-2026-12-05/RUN.md`.
 - *Offline reproduce:* Part 0 (`make reproduce`) — no keys, no app.
-- *Run ClassMate itself:* unzip `ClassMate-app.zip`, then in it:
+- *Run ClassMate itself:* unzip `labs/classmate-app/ClassMate-app.zip`, then in it:
   ```bash
   SMTP_USER=ci@example.test SMTP_PASS=x JWT_SECRET=ci-only-placeholder-0123456789abcdef \
     docker compose up --build        # backend + Postgres + Mailpit on loopback
