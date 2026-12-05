@@ -52,3 +52,10 @@ openspec/.cache/
 # --- Local artifacts ---
 *.db
 .claude/worktrees/
+
+# Confidential ClassMate demo source (local only; never commit)
+ClassMate.zip
+/classmate-demo/
+
+# Local demo credentials (never commit)
+.env.demo

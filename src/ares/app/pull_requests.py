@@ -91,7 +91,7 @@ class PullRequestPublisher:
     def _git(self, *args: str) -> str:
         return self._run("git", *args).stdout.strip()
 
-    def _api(self, *args: str, payload: dict[str, str] | None = None) -> Any:
+    def _api(self, *args: str, payload: dict[str, Any] | None = None) -> Any:
         if payload is None:
             result = self._run("gh", "api", "--hostname", "github.com", *args)
         else:
@@ -241,8 +241,13 @@ class PullRequestPublisher:
             if not self._check_refs(remote):
                 raise
 
-    def publish(self, title: str, body: str = "") -> PullRequestResult:
-        """Open or resume a PR for the selected commits, without merging it."""
+    def publish(self, title: str, body: str = "", *, draft: bool = False) -> PullRequestResult:
+        """Open or resume a PR for the selected commits, without merging it.
+
+        ``draft`` opens a new PR as a draft (review-first publication, §15.2); it
+        applies only when the PR is first created, never to a resumed one, and
+        never turns a mergeable PR into an approved, tested or merged one.
+        """
         title = title.strip()
         if not title or len(title) > 256:
             raise PullRequestError("Supply a title of 1 to 256 characters.")
@@ -254,11 +259,13 @@ class PullRequestPublisher:
             if not has_head:
                 self._push(remote, repo)
             self._check_refs(remote, require_head=True)
+            payload: dict[str, Any] = {
+                "title": title, "body": body, "base": s.base, "head": s.head,
+            }
+            if draft:
+                payload["draft"] = True
             try:
-                pr = self._api(
-                    "--method", "POST", f"repos/{repo}/pulls",
-                    payload={"title": title, "body": body, "base": s.base, "head": s.head},
-                )
+                pr = self._api("--method", "POST", f"repos/{repo}/pulls", payload=payload)
             except PullRequestError:
                 number = self._existing(repo)
                 if number is None:
