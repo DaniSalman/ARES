@@ -1,27 +1,27 @@
 # Live run Ratesis-live-1796498793 (Ratesis)
 
-Source journal: `Ratesis-live-1796498793.jsonl` (redacted copy: [`journal.redacted.jsonl`](journal.redacted.jsonl)). 49 entries, 2026-12-05 19:27 to 20:24 UTC, wall time 57 min.
+Source journal: `Ratesis-live-1796498793.jsonl` (redacted copy: [`journal.redacted.jsonl`](journal.redacted.jsonl)). 66 entries, 2026-12-05 19:27 to 20:44 UTC, wall time 77 min.
 
 ## Counts
 
 | Action | Count |
 | --- | --- |
-| cai_export_report | 6 |
-| planner_review | 6 |
+| planner_review | 9 |
+| cai_export_report | 7 |
 | finding_detail | 5 |
-| cai_run | 3 |
-| finding_outcome | 3 |
-| cai_activity | 2 |
-| blue_remediate | 2 |
-| blue_candidate | 2 |
+| cai_run | 4 |
+| finding_outcome | 4 |
+| cai_activity | 3 |
+| blue_remediate | 3 |
+| blue_candidate | 3 |
+| candidate_build | 3 |
 | candidate_tests_stripped | 2 |
-| candidate_build | 2 |
+| cai_steer | 2 |
+| candidate_challenge | 2 |
+| review_selected | 2 |
 | red_goal_mode | 1 |
-| cai_steer | 1 |
-| candidate_challenge | 1 |
-| review_selected | 1 |
 
-Tokens recorded on results (mostly Blue): 1,899,583. Dollar cost: [FILL or 'not measured'].
+Tokens recorded on results (mostly Blue): 2,798,804. Dollar cost: [FILL or 'not measured'].
 
 ## Facts to add by hand (delete any line you can't support)
 
@@ -84,3 +84,20 @@ Tokens recorded on results (mostly Blue): 1,899,583. Dollar cost: [FILL or 'not 
 | 46 | 20:23:58 | intent | candidate_build |  | {"candidate_id": "cand-04710e58-2a1a17f2"} |
 | 47 | 20:24:27 | result | candidate_build → result | ok | {"candidate_id": "cand-04710e58-2a1a17f2", "ok": true} |
 | 48 | 20:24:27 | intent | cai_run |  | {} |
+| 49 | 20:42:50 | result | cai_run → result | ok | {"findings": 2, "steps": 116} |
+| 50 | 20:42:50 | intent | cai_steer |  | {} |
+| 51 | 20:42:50 | event | cai_activity |  | {"steps": 116} |
+| 52 | 20:42:50 | intent | cai_export_report |  | {} |
+| 53 | 20:42:50 | result | cai_export_report → result | ok | {} |
+| 54 | 20:42:50 | event | candidate_challenge |  | {"candidate_id": "cand-04710e58-2a1a17f2", "findings": 2} |
+| 55 | 20:42:53 | event | planner_review |  | {"record_id": "cand-04710e58-2a1a17f2", "decision": "accept_for_red_challenge"} |
+| 56 | 20:42:53 | event | review_selected |  | {"candidate_id": "cand-04710e58-2a1a17f2", "verification_status": "not_evaluated"} |
+| 57 | 20:42:56 | event | planner_review |  | {"record_id": "R-004", "decision": "accept_for_blue"} |
+| 58 | 20:42:56 | event | finding_outcome |  | {"finding_id": "R-004", "decision": "accept_for_blue"} |
+| 59 | 20:42:58 | intent | blue_remediate |  | {"finding_id": "R-004"} |
+| 60 | 20:43:39 | result | blue_remediate → result | ok | {"verdict": "fixed", "stopped_by": "submit", "tokens": 899221} |
+| 61 | 20:43:39 | event | blue_candidate |  | {"finding_id": "R-004", "candidate_id": "cand-a1a11bdf-635a18e2"} |
+| 62 | 20:43:41 | event | planner_review |  | {"record_id": "cand-a1a11bdf-635a18e2", "decision": "accept_for_red_challenge"} |
+| 63 | 20:43:47 | intent | candidate_build |  | {"candidate_id": "cand-a1a11bdf-635a18e2"} |
+| 64 | 20:44:18 | result | candidate_build → result | ok | {"candidate_id": "cand-a1a11bdf-635a18e2", "ok": true} |
+| 65 | 20:44:18 | intent | cai_run |  | {} |
