@@ -13,12 +13,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from ares.findings import Verdict
-from ares.game.adapters import BlueAdapter, RedAdapter, RemediationRequest
-from ares.game.config import GameConfig
-from ares.game.gitlayer import GitLayer
-from ares.game.log import LogWriter
-from ares.game.models import Candidate, FixVerdict, GameFinding, GameLog, Outcome, Status
-from ares.game.verifier import Verifier
+from ares.game_v0.adapters import BlueAdapter, RedAdapter, RemediationRequest
+from ares.game_v0.config import GameConfig
+from ares.game_v0.gitlayer import GitLayer
+from ares.game_v0.log import LogWriter
+from ares.game_v0.models import Candidate, FixVerdict, GameFinding, GameLog, Outcome, Status
+from ares.game_v0.verifier import Verifier
 
 _ADMISSION = {
     Verdict.CONFIRMED: Status.OPEN,

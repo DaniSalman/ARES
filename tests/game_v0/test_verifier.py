@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from ares.findings import Verdict
-from ares.game.models import FixVerdict
-from ares.game.verifier import Verifier, paths_in_diff
+from ares.game_v0.models import FixVerdict
+from ares.game_v0.verifier import Verifier, paths_in_diff
 from ares.scope import ScopeError
 
 from .conftest import DOC, NOTE, app_source, exploit

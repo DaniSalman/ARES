@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ares.game.adapters import workspace_diff
-from ares.game.gitlayer import GitLayer
+from ares.game_v0.adapters import workspace_diff
+from ares.game_v0.gitlayer import GitLayer
 
 from .conftest import app_source, git
 
@@ -25,8 +25,8 @@ def test_game_branch_is_created_and_the_starting_branch_does_not_move(repo, run_
     assert git(repo, "rev-parse", "feature-x") == before
     assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "feature-x"
     assert git(repo, "status", "--porcelain") == ""
-    assert git(repo, "rev-parse", "ares/game/t1") == commit
-    assert git(repo, "rev-list", "--count", f"{before}..ares/game/t1") == "1"
+    assert git(repo, "rev-parse", "ares/game_v0/t1") == commit
+    assert git(repo, "rev-list", "--count", f"{before}..ares/game_v0/t1") == "1"
 
 
 def test_discarded_diff_leaves_no_trace(repo, run_dir):

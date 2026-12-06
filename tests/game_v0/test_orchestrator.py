@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from ares.game.fakes import FakeBlue, FakeRed
-from ares.game.models import FixVerdict, Outcome, Status
-from ares.game.orchestrator import Game
+from ares.game_v0.fakes import FakeBlue, FakeRed
+from ares.game_v0.models import FixVerdict, Outcome, Status
+from ares.game_v0.orchestrator import Game
 
 from .conftest import DOC, DOC_VARIANT, FAKE, NOTE, app_source, candidate, git
 

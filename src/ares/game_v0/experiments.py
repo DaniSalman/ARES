@@ -1,9 +1,9 @@
 """Named, repeatable experiments on the game, with a committed ledger of runs.
 
-    python -m ares.game.experiments list
-    python -m ares.game.experiments run all            # play, compare, print
-    python -m ares.game.experiments run E03 E07 --record   # also append to the ledger
-    python -m ares.game.experiments run real --record  # experiments with the REAL Blue agent
+    python -m ares.game_v0.experiments list
+    python -m ares.game_v0.experiments run all            # play, compare, print
+    python -m ares.game_v0.experiments run E03 E07 --record   # also append to the ledger
+    python -m ares.game_v0.experiments run real --record  # experiments with the REAL Blue agent
 
 Experiments named ``E..`` use scripted agents and cost nothing. Experiments named
 ``R..`` put the real Blue agent in the loop: they call a model, cost money and do
@@ -31,12 +31,12 @@ from pathlib import Path
 
 import yaml
 
-from ares.game import labs_demo
-from ares.game.blue_live import LiveBlueAdapter
-from ares.game.config import GameConfig
-from ares.game.fakes import Edit, FakeBlue, FakeRed
-from ares.game.models import Candidate, GameLog
-from ares.game.orchestrator import Game
+from ares.game_v0 import labs_demo
+from ares.game_v0.blue_live import LiveBlueAdapter
+from ares.game_v0.config import GameConfig
+from ares.game_v0.fakes import Edit, FakeBlue, FakeRed
+from ares.game_v0.models import Candidate, GameLog
+from ares.game_v0.orchestrator import Game
 
 EXPERIMENTS_DIR = labs_demo.DEMO_DIR / "experiments"
 LEDGER = Path("docs/EXPERIMENTS.md")
@@ -249,7 +249,7 @@ def report(results: list[dict]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m ares.game.experiments")
+    parser = argparse.ArgumentParser(prog="python -m ares.game_v0.experiments")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="show the experiments")
     run = sub.add_parser("run", help="play experiments and compare with the expected result")

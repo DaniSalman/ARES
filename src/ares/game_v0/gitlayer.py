@@ -41,7 +41,7 @@ class GitLayer:
         self.repo = repo
         self.run_id = run_id
         self.worktree = run_dir / "worktree"
-        self.game_branch = f"ares/game/{run_id}"
+        self.game_branch = f"ares/game_v0/{run_id}"
         self.base_branch = ""
         self.base_commit = ""
         self._tmp: list[tempfile.TemporaryDirectory[str]] = []
@@ -57,7 +57,7 @@ class GitLayer:
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
-        """Create ``ares/game/<run-id>`` from the current commit, in its own worktree."""
+        """Create ``ares/game_v0/<run-id>`` from the current commit, in its own worktree."""
         self.base_branch = self._git("rev-parse", "--abbrev-ref", "HEAD")
         self.base_commit = self._git("rev-parse", "HEAD")
         self.worktree.parent.mkdir(parents=True, exist_ok=True)
@@ -93,7 +93,7 @@ class GitLayer:
 
         It is built with ``git archive``, so it holds tracked files only: no
         exploit, no game log. Being its own repository lets any Blue produce a
-        diff with :func:`ares.game.adapters.workspace_diff`.
+        diff with :func:`ares.game_v0.adapters.workspace_diff`.
         """
         path = self.export(self.head)
         self._git("init", "-q", cwd=path)

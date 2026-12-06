@@ -1,6 +1,6 @@
 """Play one game per OWASP lab, where the right answers are known.
 
-    python -m ares.game.labs_demo
+    python -m ares.game_v0.labs_demo
 
 For each lab in ``labs/game-demo/demo.yaml`` it
 
@@ -29,11 +29,11 @@ from pathlib import Path
 
 import yaml
 
-from ares.game.config import GameConfig
-from ares.game.fakes import FakeBlue, FakeRed
-from ares.game.models import Candidate, FixVerdict, Outcome, Status
-from ares.game.orchestrator import Game
-from ares.game.verifier import Verifier
+from ares.game_v0.config import GameConfig
+from ares.game_v0.fakes import FakeBlue, FakeRed
+from ares.game_v0.models import Candidate, FixVerdict, Outcome, Status
+from ares.game_v0.orchestrator import Game
+from ares.game_v0.verifier import Verifier
 
 DEMO_DIR = Path("labs/game-demo")
 MIN_NODE = 22
@@ -192,7 +192,7 @@ def report(results: list[dict]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m ares.game.labs_demo")
+    parser = argparse.ArgumentParser(prog="python -m ares.game_v0.labs_demo")
     parser.add_argument("--demo-dir", type=Path, default=DEMO_DIR)
     parser.add_argument("--runs", type=Path, default=Path("runs/game"))
     parser.add_argument("--run-id", default=datetime.now(UTC).strftime("labs-%Y%m%d-%H%M%S"))

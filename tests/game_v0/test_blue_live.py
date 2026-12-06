@@ -6,10 +6,10 @@ import pytest
 
 from ares.blue.loop import FakeLLM, LLMReply
 from ares.eval.blue.protocol import Budget
-from ares.game.blue_live import LiveBlueAdapter
-from ares.game.fakes import FakeRed
-from ares.game.models import Outcome, Status
-from ares.game.orchestrator import Game
+from ares.game_v0.blue_live import LiveBlueAdapter
+from ares.game_v0.fakes import FakeRed
+from ares.game_v0.models import Outcome, Status
+from ares.game_v0.orchestrator import Game
 from ares.scope import ScopeError
 
 from .conftest import DOC, candidate
@@ -53,7 +53,7 @@ def test_a_spend_cap_is_required_and_scope_is_checked(repo, config):
         _adapter(config, FakeLLM([]), max_spend_usd=0)
     outside = config.model_copy(update={"target_url": "http://example.com:80"})
     adapter = _adapter(outside, FakeLLM([]))
-    from ares.game.adapters import RemediationRequest
+    from ares.game_v0.adapters import RemediationRequest
     request = RemediationRequest(finding_id="f", vuln_class="idor", component="/doc",
                                  description="d", workspace=repo, protected_paths=[], attempt=1)
     with pytest.raises(ScopeError):

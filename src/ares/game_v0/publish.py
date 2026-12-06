@@ -1,7 +1,7 @@
 """Turn a finished game into one draft pull request. Plain code; no model.
 
-    python -m ares.game.publish --repo PATH --log runs/game/<id>/game.json            # plan only
-    python -m ares.game.publish --repo PATH --log runs/game/<id>/game.json --publish  # open it
+    python -m ares.game_v0.publish --repo PATH --log runs/game/<id>/game.json            # plan only
+    python -m ares.game_v0.publish --repo PATH --log runs/game/<id>/game.json --publish  # open it
 
 Publishing is OFF by default: without ``--publish`` this only checks that the
 game can be published and prints the title and body it would use.
@@ -22,7 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ares.app.pull_requests import PullRequestError, PullRequestPublisher, ReviewSelection
-from ares.game.models import GameLog, Status
+from ares.game_v0.models import GameLog, Status
 
 _CLOSED = (Status.FIXED, Status.FIXED_INCIDENTALLY)
 _WORDS = {
@@ -160,7 +160,7 @@ def publish(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m ares.game.publish")
+    parser = argparse.ArgumentParser(prog="python -m ares.game_v0.publish")
     parser.add_argument("--repo", type=Path, required=True, help="the target git repository")
     parser.add_argument("--log", type=Path, required=True, help="the game's game.json")
     parser.add_argument("--agents", default="not recorded", help="who played, for the body")

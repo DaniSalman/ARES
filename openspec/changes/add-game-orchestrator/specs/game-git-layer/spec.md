@@ -17,7 +17,7 @@ an agent.
 
 ### Requirement: Game branch
 
-A game SHALL run on a new branch `ares/game/<run-id>` created from the commit the
+A game SHALL run on a new branch `ares/game_v0/<run-id>` created from the commit the
 game started on. The layer SHALL never commit to, reset or force-push the
 starting branch or the default branch.
 

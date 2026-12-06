@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from ares.game import labs_demo
+from ares.game_v0 import labs_demo
 
 
 @pytest.mark.skipif((labs_demo.node_major() or 0) < labs_demo.MIN_NODE, reason="needs Node 22+")

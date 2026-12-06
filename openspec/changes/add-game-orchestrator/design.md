@@ -6,8 +6,8 @@ The reasons behind these choices, with the alternatives, are in
 ## Package layout
 
 ```
-src/ares/game/
-  __main__.py      python -m ares.game --config <game.yaml> [--publish]
+src/ares/game_v0/
+  __main__.py      python -m ares.game_v0 --config <game.yaml> [--publish]
   config.py        GameConfig (pydantic): target start command, health url,
                    test command, protected paths, caps
   models.py        GameFinding, Exploit, Turn, Round, GameLog, verdict enums
@@ -17,7 +17,7 @@ src/ares/game/
   gitlayer.py      GitLayer (branch, apply, commit, discard, tests commit, PR)
   orchestrator.py  Game (the loop)
   log.py           write game.json after every turn
-tests/game/        one test file per module
+tests/game_v0/        one test file per module
 labs/game-demo/    game.yaml files + exploits built from labs/owasp fixtures
 ```
 

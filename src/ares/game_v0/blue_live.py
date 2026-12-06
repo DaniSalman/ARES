@@ -26,7 +26,7 @@ from ares.blue.engine import DEFAULT_ARM, _Meter, _MeteredLLM, config_for_arm
 from ares.blue.loop import LLMBackend
 from ares.eval.blue.protocol import SHARED_TEMPERATURE, Budget, ProtectedPath
 from ares.findings import Finding, ProofOfConcept, Verdict, VulnClass
-from ares.game.adapters import RemediationReply, RemediationRequest, workspace_diff
+from ares.game_v0.adapters import RemediationReply, RemediationRequest, workspace_diff
 from ares.red.engine import AttackTrace, Objective, Target
 from ares.scope import ScopeGuard
 

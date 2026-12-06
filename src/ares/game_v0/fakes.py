@@ -6,8 +6,8 @@ controller and verifier work; it is not evidence about any real agent.
 
 from __future__ import annotations
 
-from ares.game.adapters import RedReply, RemediationReply, RemediationRequest, workspace_diff
-from ares.game.models import Candidate, GameFinding
+from ares.game_v0.adapters import RedReply, RemediationReply, RemediationRequest, workspace_diff
+from ares.game_v0.models import Candidate, GameFinding
 
 # One edit = {relative path: new file content, or None to delete the file}.
 Edit = dict[str, str | None]

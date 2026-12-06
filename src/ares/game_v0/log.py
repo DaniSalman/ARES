@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ares.game.models import GameLog, Turn
+from ares.game_v0.models import GameLog, Turn
 
 
 class LogWriter:

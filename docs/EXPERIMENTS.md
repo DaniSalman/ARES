@@ -5,9 +5,9 @@ The rows are written by the runner, not by hand:
 
 ```bash
 nvm use 22
-python -m ares.game.experiments list               # what each experiment asks
-python -m ares.game.experiments run all            # play and compare
-python -m ares.game.experiments run all --record   # also append rows here
+python -m ares.game_v0.experiments list               # what each experiment asks
+python -m ares.game_v0.experiments run all            # play and compare
+python -m ares.game_v0.experiments run all --record   # also append rows here
 ```
 
 **How to read a row.** An experiment states its expected result *before* it
@@ -19,7 +19,7 @@ which git ignores; only this summary is committed.
 
 **What "scripted" means.** In the `Agents` column, `scripted` means Red and
 Blue were stand-ins that do exactly what the experiment file says
-(`ares.game.fakes`). Those rows test the loop, the verifier and the git layer.
+(`ares.game_v0.fakes`). Those rows test the loop, the verifier and the git layer.
 They are **not** evidence about a real agent. Rows from real agents will say
 `real`, with the model, the cost and the number of repetitions.
 
@@ -41,7 +41,7 @@ They are **not** evidence about a real agent. Rows from real agents will say
 ### With the real Blue agent
 
 These put the real Blue agent (`src/ares/blue/`) in the loop through
-`ares.game.blue_live.LiveBlueAdapter`. Red is still scripted: it reports the
+`ares.game_v0.blue_live.LiveBlueAdapter`. Red is still scripted: it reports the
 lab's real finding and one invented finding. Blue is shown a description only
 (blind), edits a copy of the source, and the verifier judges the result.
 
@@ -53,7 +53,7 @@ lab's real finding and one invented finding. Blue is shown a description only
 
 ```bash
 # needs ARES_MODEL_NAME and the provider's key in the environment or in .env
-python -m ares.game.experiments run real --record --repeat 3
+python -m ares.game_v0.experiments run real --record --repeat 3
 ```
 
 A real agent does not give the same result twice, so each is repeated and every
@@ -63,7 +63,7 @@ cap of 0.50 USD and refuses to run without one.
 
 **Not covered here.** Every lab has one planted bug, so "one fix closes two
 findings" and "a new fix reopens an earlier one" are covered only by the unit
-tests in `tests/game/`, on a small test application with two bugs.
+tests in `tests/game_v0/`, on a small test application with two bugs.
 
 ## Runs
 

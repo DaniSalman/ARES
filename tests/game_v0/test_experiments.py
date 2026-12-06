@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ares.game import experiments, labs_demo
+from ares.game_v0 import experiments, labs_demo
 
 needs_node = pytest.mark.skipif(
     (labs_demo.node_major() or 0) < labs_demo.MIN_NODE, reason="needs Node 22+"

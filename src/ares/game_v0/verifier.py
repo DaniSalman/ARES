@@ -28,8 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ares.findings import Verdict
-from ares.game.config import GameConfig
-from ares.game.models import FixVerdict, Replay
+from ares.game_v0.config import GameConfig
+from ares.game_v0.models import FixVerdict, Replay
 from ares.scope import ScopeGuard
 
 

@@ -1,9 +1,9 @@
 """Run one game from the command line.
 
-    python -m ares.game --config game.yaml --scenario scenario.yaml --repo PATH
+    python -m ares.game_v0 --config game.yaml --scenario scenario.yaml --repo PATH
 
 Only the scripted (fake) agents can be selected here for now; real agents plug
-in through :mod:`ares.game.adapters`. A scenario file describes what the fake
+in through :mod:`ares.game_v0.adapters`. A scenario file describes what the fake
 Red "finds" and what the fake Blue "writes":
 
     findings:
@@ -25,10 +25,10 @@ from pathlib import Path
 
 import yaml
 
-from ares.game.config import load_config
-from ares.game.fakes import Edit, FakeBlue, FakeRed
-from ares.game.models import Candidate, GameLog
-from ares.game.orchestrator import Game
+from ares.game_v0.config import load_config
+from ares.game_v0.fakes import Edit, FakeBlue, FakeRed
+from ares.game_v0.models import Candidate, GameLog
+from ares.game_v0.orchestrator import Game
 
 
 def _load_scenario(path: Path) -> tuple[FakeRed, FakeBlue]:
@@ -72,7 +72,7 @@ def summary(log: GameLog) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m ares.game", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="python -m ares.game_v0", description=__doc__.split("\n")[0])
     parser.add_argument("--config", type=Path, required=True, help="game configuration (YAML)")
     parser.add_argument("--scenario", type=Path, required=True, help="fake-agent script (YAML)")
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="target git repository")

@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from ares.game.config import GameConfig
-from ares.game.models import Candidate
+from ares.game_v0.config import GameConfig
+from ares.game_v0.models import Candidate
 
 _APP = '''
 import os

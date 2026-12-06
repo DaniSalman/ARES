@@ -12,7 +12,7 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
-from ares.game.models import Candidate, GameFinding
+from ares.game_v0.models import Candidate, GameFinding
 
 
 class RemediationRequest(BaseModel):

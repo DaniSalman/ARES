@@ -1,4 +1,4 @@
-name: ares-game
+name: ares-game-v0
 
 # The Red/Blue game. Started BY HAND only: a game costs money once real agents
 # are connected, and a workflow that holds secrets must never start on code
@@ -42,13 +42,13 @@ jobs:
       # The same command a developer runs locally. No model, no secret, and
       # every target binds 127.0.0.1 inside this runner.
       - name: Play the games
-        run: python -m ares.game.labs_demo --run-id "ci-${{ inputs.run_id || github.run_number }}"
+        run: python -m ares.game_v0.labs_demo --run-id "ci-${{ inputs.run_id || github.run_number }}"
 
       - name: Keep the game logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ares-game-logs
+          name: ares-game-v0-logs
           path: |
             runs/game/**/game.json
             runs/game/**/summary.json

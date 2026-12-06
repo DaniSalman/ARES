@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 
 from ares.app.pull_requests import PullRequestResult
-from ares.game import publish as pub
-from ares.game.fakes import FakeBlue, FakeRed
-from ares.game.orchestrator import Game
+from ares.game_v0 import publish as pub
+from ares.game_v0.fakes import FakeBlue, FakeRed
+from ares.game_v0.orchestrator import Game
 
 from .conftest import DOC, NOTE, app_source, candidate, exploit, git
 
