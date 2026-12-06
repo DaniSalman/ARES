@@ -11,11 +11,22 @@ authors = [
     { name = "Samer Barakat" },
 ]
 
-# Runtime dependencies are intentionally minimal until the Red-agent foundation
-# is ratified (see docs/decisions/0001-red-agent-foundation.md). We depend on a
-# provider-agnostic model client and a schema/validation + tracing stack, NOT on
-# cai-framework (archived upstream + unpatched CVE as of 2026-10). Add the chosen
-# engine's dependency via that ADR once decided.
+# Red-agent foundation RATIFIED 2026-12-04 (see docs/decisions/0001-red-agent-foundation.md,
+# Ratification addendum): the Red agent is "our CAI" — the cai-framework redteam_agent
+# plus ARES's own first-class `exploit_sqli` tool and targeting directives (src/ares/red/
+# cai_engine.py). `cai-framework` is pinned below.
+#   SUPPLY-CHAIN NOTE (honest, no workarounds):
+#   - cai-framework 1.1.5 is the UPSTREAM REPO'S FINAL ARCHIVAL SNAPSHOT
+#     (aliasrobotics/cai @ 6dc7925, "CAI v1.1.5 — final archival snapshot"). It was NOT
+#     published to PyPI, so we pin the exact git commit — reproducible and honest, rather
+#     than an uninstallable `==1.1.5` or an older CVE-affected PyPI release.
+#   - The command-injection advisory (CVE-2026-25130 / GHSA-jfpc-wj3m-qw2m) is reported
+#     against the tool layer at versions <= 0.5.10; our 1.1.5 snapshot is above that range
+#     (re-verify vs primary sources per the ADR). Upstream is archived (no future fixes).
+#   - CAI runs loopback-only (ARES Rules of Engagement) inside a GuardedRunner.
+#   - CI: pip-audit cannot resolve a git dependency on PyPI, so `pip-audit --strict` will
+#     report it as "could not be audited" — handle with a documented, scoped exclusion
+#     citing this ADR, never a global silence. See ADR-0001 Ratification addendum.
 dependencies = [
     "litellm>=1.50",          # provider-agnostic, 300+ backends incl. local (Ollama/vLLM)
     "pydantic>=2.7",          # schema-validated findings
@@ -30,6 +41,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Red-agent substrate (cai-framework `redteam_agent`), ratified in ADR-0001 — the
+# archived upstream's final snapshot, git-pinned (NOT on PyPI; see the note above the
+# base `dependencies`). It is an EXTRA, not a base dep, on purpose: pip resolves a git
+# dependency with `git submodule update --init --recursive`, and the pinned commit
+# carries benchmark submodules (cti_bench/seceval/cybermetric) one of which is no longer
+# fetchable, which fails any `pip install` of the whole project. ARES does not import
+# `cai` in-process on the base path — the engine (`CaiRedEngine`) runs CAI inside the
+# hardened `docker/red-sandbox` image (built with a non-recursive clone), and the unit
+# tests mock the invocation. Install this extra only for the loud, discouraged local
+# escape hatch (`ARES_RED_UNSAFE_LOCAL=1`); CI never installs it.
+red-live = [
+    "cai-framework @ git+https://github.com/aliasrobotics/cai.git@6dc79257777f5f1c9500b4d2319935d34a47412e",
+]
 app = [
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
@@ -93,6 +117,15 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]  # asserts are how pytest tests assert
+# The Red engine and its tool shim intentionally shell out to external security
+# tools (the installed `cai` entry point, sqlmap via the exploit helper). This is
+# the loopback-guarded capability itself, so the subprocess bandit checks are
+# expected here; the loopback/RoE guard stays enforced in the code.
+"src/ares/red/exploit_helper.py" = ["S404", "S603", "S607"]
+"src/ares/red/cai_engine.py" = ["S404", "S603", "S607"]
+# The sitecustomize/tool shim must NEVER break interpreter startup, so its
+# guards deliberately swallow exceptions (S110) around the optional registration.
+"src/ares/red/_caiext/*.py" = ["S110", "S404", "S603", "S607"]
 # The live compose e2e reads local Docker state (image pins, leftovers) with plain
 # `docker` subprocess calls — test-only scaffolding, trusted args, gated on
 # ARES_LIVE_COMPOSE=1; the backend under test still runs Docker only via the guarded runner.

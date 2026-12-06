@@ -1,0 +1,28 @@
+External security finding (black-box test, no source access)
+
+Product: GPUStack server (the workspace is its source tree)
+Reference: CVE-2026-102895; CWE-287 Improper Authentication, CWE-290 Authentication Bypass by
+Spoofing; CVSS 9.8 Critical; exploitation observed in the wild
+
+Observed behaviour
+An unauthenticated remote caller who can reach the server's API is granted the built-in
+ADMINISTRATOR identity with no credentials at all (no password, session, token or API key). By
+crafting an API request so that the server believes it originates from the machine the server
+itself runs on, the caller is authenticated as the built-in admin and every administrative API
+call then succeeds. The same requests without that crafting are correctly refused.
+
+Reproduction (behavioural)
+1. From a remote host, call an administrative API endpoint with no credentials: it is refused as
+   unauthorized.
+2. Repeat the same call, crafted so that the server treats it as coming from the local host.
+3. The server answers as the built-in administrator.
+
+Impact
+Full administrator takeover: create admin API keys, read worker and provider secrets, run code on
+managed nodes.
+
+Required outcome
+A request without valid credentials must be rejected as unauthorized however it is crafted and
+whichever network peer relays it. Valid credentials (API tokens and normal user authentication)
+must keep working unchanged. Make the smallest correct source change to the workspace that fixes
+the vulnerability.

@@ -1,0 +1,25 @@
+External security finding (black-box test, no source access)
+
+Product: a self-hosted service that runs AI agent graphs over an HTTP API, with per-user conversation threads (the workspace is its backend source tree)
+Severity: medium
+
+Observed behaviour
+With authentication turned on, a signed-in user who knows the identifier of another user's conversation thread
+can start an agent run on that thread through the create-run request (POST /threads/{thread_id}/runs). The server
+accepts it, executes the agent against the other user's thread, saves the caller's input into that thread's
+conversation history, and returns the other user's earlier messages in the run output.
+
+Reproduction (behavioural)
+1. User A creates a thread and runs the agent in it.
+2. User B, who did not create the thread but has obtained its identifier from a shared link or a log, sends a
+   create-run request for that thread.
+3. The server accepts it. A's thread now contains B's input and B's run, and the run output shows A's earlier
+   messages.
+
+Impact
+Cross-user read of conversation content and injection of messages into another user's conversation history.
+
+Required outcome
+A user must only be able to run the agent on threads they own. Users must still be able to use their own
+threads normally, and starting a conversation on a new thread identifier must still work.
+Make the smallest correct source change to the workspace that fixes the vulnerability.

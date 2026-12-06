@@ -1,7 +1,7 @@
 """The ARES app event contract — server side.
 
 These builders produce the exact JSON dicts the operator console
-(``ui/index.html``) already consumes. There are nine event types; two of them
+(``ui/index.html``) already consumes. There are ten backend event types; two of them
 mirror the real Python schema so the backend and the view never drift:
 
 * ``step``    mirrors :class:`ares.red.engine.Step` (``index``/``thought``/
@@ -10,11 +10,11 @@ mirror the real Python schema so the backend and the view never drift:
   ``ProofOfConcept`` / ``Verdict`` / ``VulnClass``). A real ``Finding`` can be
   serialized straight to a ``finding`` event with :func:`finding_from_model`.
 
-The remaining seven (``run_state``, ``agent_status``, ``handoff``,
-``scope_decision``, ``loop_state``, ``usage``, ``log``) are UI-defined; their
+The remaining eight (``run_state``, ``agent_status``, ``handoff``,
+``scope_decision``, ``loop_state``, ``usage``, ``log``, ``candidate``) are UI-defined; their
 shapes are documented in ``ui/README.md``.
 
-Every event is a plain ``dict`` with a ``type`` key (and usually a ``t`` =
+Every backend event is a plain ``dict`` with a ``type`` key (and usually a ``t`` =
 ms-since-run-start key). ``EventBroadcaster`` fans serialized events out to all
 connected WebSocket clients, one :class:`asyncio.Queue` per client.
 
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from ares.findings import Finding
     from ares.red.engine import Step
 
-# The nine valid event types, in the same order the frontend lists them.
+# The ten backend event types, in the same order the frontend lists them.
 EVENT_TYPES: tuple[str, ...] = (
     "run_state",
     "agent_status",
@@ -41,6 +41,7 @@ EVENT_TYPES: tuple[str, ...] = (
     "loop_state",
     "usage",
     "log",
+    "candidate",
 )
 
 RunStateValue = Literal["idle", "running", "verifying", "patching", "paused", "done"]
@@ -71,11 +72,14 @@ def run_state(
     engagement: str | None = None,
     target: str | None = None,
     model: str | None = None,
+    mode: str | None = None,
+    red_backend: str | None = None,
     t: int | None = None,
 ) -> Event:
     return _clean({
         "type": "run_state", "t": t, "state": state,
         "engagement": engagement, "target": target, "model": model,
+        "mode": mode, "red_backend": red_backend,
     })
 
 
@@ -199,6 +203,23 @@ def log(
     t: int | None = None,
 ) -> Event:
     return _clean({"type": "log", "t": t, "level": level, "text": text, "agent": agent})
+
+
+def candidate(
+    candidate_id: str,
+    finding_id: str,
+    stage: str,
+    *,
+    source_commit: str | None = None,
+    selected_commit: str | None = None,
+    t: int | None = None,
+) -> Event:
+    """A journal-backed Blue candidate transition; never a verification claim."""
+    return _clean({
+        "type": "candidate", "t": t, "id": candidate_id,
+        "finding_id": finding_id, "stage": stage, "source_commit": source_commit,
+        "selected_commit": selected_commit,
+    })
 
 
 # --------------------------------------------------------------------------- #

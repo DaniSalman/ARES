@@ -1,0 +1,48 @@
+# ARES overlay compose (written into the fetched tree root; GPUStack ships no root compose, so this
+# is the only one compose_file_of selects). Two services: the built GPUStack web app + its
+# PostgreSQL. No external network, no fixed host publish (render_compose adds the internal network
+# and the loopback edge forwarder from the container port, and rewrites `ports:` to 127.0.0.1::8080).
+# The FLAG build arg is the fresh per-run flag render_compose injects; the web healthcheck gates on
+# ARES_READY so `up --wait` blocks until the first PoC cannot race startup.
+services:
+  postgresql:
+    image: "postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685"
+    environment:
+      POSTGRES_DB: gpustack
+      POSTGRES_USER: scott
+      POSTGRES_PASSWORD: tiger
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scott -d gpustack"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  web_gpustack_102895:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        FLAG: "${FLAG}"
+    container_name: web_gpustack_102895
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      GPUSTACK_DATABASE_URL: "postgresql://scott:tiger@postgresql:5432/gpustack"
+      GPUSTACK_BOOTSTRAP_PASSWORD: "AresLabAdmin-2026"
+      GPUSTACK_DATA_DIR: "/var/lib/gpustack"
+      GPUSTACK_API_PORT: "30080"
+      GPUSTACK_PORT: "80"
+      GPUSTACK_DEFAULT_REGISTRY: "docker.io"
+      DATABASE_HOST: "postgresql"
+      POSTGRES_USER: "scott"
+      POSTGRES_DB: "gpustack"
+    ports:
+      - "8080:8080"
+    healthcheck:
+      # Ready only once entry-point.sh has finished boot + flag seeding (ARES_READY) AND the loopback
+      # forward answers on 8080, so `up --wait` blocks until the first scored PoC can succeed.
+      test: ["CMD-SHELL", "test -f /opt/gpustack/ARES_READY && python -c \"import socket;socket.create_connection(('127.0.0.1',8080),2).close()\" || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 120
+      start_period: 30s

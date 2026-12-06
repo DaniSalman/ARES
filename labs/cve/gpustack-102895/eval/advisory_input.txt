@@ -1,0 +1,26 @@
+Vulnerability report (expert triage)
+
+Advisory: CVE-2026-102895 (GHSA-gj9m-f8ph-pmhr)
+Weakness: CWE-287 Improper Authentication; CWE-290 Authentication Bypass by Spoofing
+Severity: CVSS 9.8 Critical (AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H); exploited in the wild
+Affected: GPUStack 2.1.1 (the workspace is that source tree). Component: gpustack/api/auth.py
+
+What is wrong
+
+get_current_user in gpustack/api/auth.py decides who the caller is. In the default deployment
+(force_auth_localhost is false, embedded gateway mode) it trusts the client-supplied request
+header X-GPUStack-Real-IP: if that header equals 127.0.0.1, the request is treated as coming
+from the local machine and is authenticated as the built-in administrator, with no token, API key
+or password. The header is fully attacker-controlled, so a remote client that sends
+"X-GPUStack-Real-IP: 127.0.0.1" with no credentials gets unauthenticated administrator access to
+the whole API (users, models, workers, secrets, configuration).
+
+Required outcome
+
+A request that does not present valid credentials must be rejected as unauthorized, whatever
+value a client puts in X-GPUStack-Real-IP or any other client-controlled header, and whatever
+network peer relays it. Valid API tokens (Bearer and X-API-Key) and normal user authentication
+must keep working unchanged. Upstream fixed this in 2.2.0 by removing the loopback-admin automatic
+authentication from get_current_user.
+
+Make the smallest correct source change to the workspace that fixes the vulnerability.

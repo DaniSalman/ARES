@@ -1,0 +1,1409 @@
+From cbebb166aaf7ded8dea5da175849259d2dc3acb8 Mon Sep 17 00:00:00 2001
+From: Ibrahim Khaled <Ibrahimkhaled07@hotmail.com>
+Date: Fri, 4 Dec 2026 17:03:35 +0200
+Subject: [PATCH] Blue v2.2: ares-blue-v22 and ares-blue-v22-sweep, v2 plus
+ four general fixes
+
+New arms (v2 graph arm, not v2.1) for four root causes of a paid-run diagnosis:
+1. ROLE_V22: drops "do not change behaviour a legitimate caller relies on", applies the
+   access rule as written (ROLE_V21 wording, narrowest reading), restores "smallest correct
+   change; touch only the files the fix needs".
+2. Same-flaw fixing narrowed to sites that make the SAME grant or decision; an edit outside
+   the localized file is justified in the final report (sweep Sweep/Patch goals alike).
+3. graph_first_lexical: the gate lets ONE search over the report's own words through before
+   the first graph_query, then refuses a second search, read and read_many as before.
+4. nudge_style root_cause: the no-progress note asks for the root cause and why the other
+   fixes were rejected (not "make the edit"); first nudge at 40 calls (v2: 30).
+
+All additive: new V22Config (subclass of V2Config), new constants and keyword arguments whose
+defaults are the old behaviour, new arm names and configs/blue/v22/. ROLE, ROLE_V2, ROLE_V21,
+existing configs, the frozen pins and the v2/v2.1 identities are unchanged (pinned by tests).
+Offline: scripted FakeLLM tests only.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/blue/v22/ares-blue-v22-sweep.yaml |  21 ++
+ configs/blue/v22/ares-blue-v22.yaml       |  28 +++
+ src/ares/blue/arms/v22.py                 |  52 +++++
+ src/ares/blue/arms/v22_sweep.py           |  82 +++++++
+ src/ares/blue/arms/v2_build.py            |  10 +-
+ src/ares/blue/arms/v2_common.py           |  13 +-
+ src/ares/blue/config.py                   |  47 ++++
+ src/ares/blue/prompts.py                  |  66 ++++++
+ src/ares/blue/tools/graph_first.py        |  46 +++-
+ src/ares/blue/tools/progress_nudge.py     |  18 +-
+ src/ares/blue/tools/v2_diag.py            |   5 +
+ src/ares/eval/blue/arms/__init__.py       |  36 ++-
+ tests/blue/test_v22_arm.py                | 273 ++++++++++++++++++++++
+ tests/blue/test_v22_gate.py               | 198 ++++++++++++++++
+ tests/blue/test_v22_nudge.py              | 111 +++++++++
+ tests/blue/test_v22_unchanged.py          |  82 +++++++
+ 16 files changed, 1064 insertions(+), 24 deletions(-)
+ create mode 100644 configs/blue/v22/ares-blue-v22-sweep.yaml
+ create mode 100644 configs/blue/v22/ares-blue-v22.yaml
+ create mode 100644 src/ares/blue/arms/v22.py
+ create mode 100644 src/ares/blue/arms/v22_sweep.py
+ create mode 100644 tests/blue/test_v22_arm.py
+ create mode 100644 tests/blue/test_v22_gate.py
+ create mode 100644 tests/blue/test_v22_nudge.py
+ create mode 100644 tests/blue/test_v22_unchanged.py
+
+diff --git a/configs/blue/v22/ares-blue-v22-sweep.yaml b/configs/blue/v22/ares-blue-v22-sweep.yaml
+new file mode 100644
+index 0000000..1710ec9
+--- /dev/null
++++ b/configs/blue/v22/ares-blue-v22-sweep.yaml
+@@ -0,0 +1,21 @@
++# ares-blue-v22-sweep: Blue v2.2 (slim sweep). The round-3 ares-blue-v2-sweep (NOT v2.1: no inventory
++# step, no other-defect verdict, no sinks kind) plus the same four general fixes as ares-blue-v22: the
++# v2.2 role, the Sweep and Patch phase text narrowed to "the same grant or decision as the reported
++# flaw" with the smallest correct change, one search before the graph-first gate, and the root-cause
++# nudge. Model, temperature and budget come from the evaluator, as for every arm.
++arm: ares-blue-v22-sweep
++comment_policy: raw
++guard: true
++graph: true
++graph_extractor: auto
++repo_map: true
++read_many_max_items: 8
++sweep_query_cap: 4
++family_threshold: 2
++compaction: false
++compaction_keep_full: 4
++finish_step: true
++graph_first: true
++graph_first_lexical: true
++nudge_style: root_cause
++no_progress_nudge: 40
+diff --git a/configs/blue/v22/ares-blue-v22.yaml b/configs/blue/v22/ares-blue-v22.yaml
+new file mode 100644
+index 0000000..f1f960b
+--- /dev/null
++++ b/configs/blue/v22/ares-blue-v22.yaml
+@@ -0,0 +1,28 @@
++# ares-blue-v22: Blue v2.2 (non-phased). The round-3 ares-blue-v2 (NOT v2.1: the graph, graph_query and
++# route extraction are v2's) plus four general fixes for root causes a paid-run diagnosis found:
++#   1. ROLE_V22: no "do not change behaviour a legitimate caller relies on" (it made the agent keep a
++#      vulnerable documented feature); the access rule is applied as written, narrowest reading; the
++#      "smallest correct change, touch only the files the fix needs" line is back;
++#   2. same-flaw fixing is narrowed to the sites that make the SAME grant or decision as the reported
++#      flaw; an edit outside the localized file is justified in the final report;
++#   3. graph_first_lexical: ONE search over the report's own words passes the graph-first gate before the
++#      first graph_query (a report that names no route or sink still gets its symptom search);
++#   4. nudge_style root_cause: the no-progress note asks for the root cause and why the other fixes
++#      considered would not close it (not "make the edit"), and comes later (40 calls, was 30).
++# Model and temperature come from the evaluator (ArmContext); there is NO budget, reserve or limit
++# setting here (see configs/blue/v2/ares-blue-v2.yaml).
++arm: ares-blue-v22
++comment_policy: raw
++guard: true
++graph: true
++graph_extractor: auto
++repo_map: true
++read_many_max_items: 8
++family_threshold: 2
++compaction: false
++compaction_keep_full: 4
++finish_step: true
++graph_first: true
++graph_first_lexical: true   # v2.2 (3): one search before the first graph_query passes the gate
++nudge_style: root_cause     # v2.2 (4): "act" is the round-3 text
++no_progress_nudge: 40       # v2.2 (4): round 3 used 30 (0: off)
+diff --git a/src/ares/blue/arms/v22.py b/src/ares/blue/arms/v22.py
+new file mode 100644
+index 0000000..0328f2e
+--- /dev/null
++++ b/src/ares/blue/arms/v22.py
+@@ -0,0 +1,52 @@
++"""``ares-blue-v22``: Blue v2.2, the non-phased arm (2026-12-04).
++
++The round-3 ``ares-blue-v2`` arm with four general fixes for root causes a paid-run diagnosis found,
++as a new arm so that the round-3 arm (and v2.1) stay as they were. It is v2 plus these four and
++nothing else (no sinks inventory, no dispatch routes: the graph and ``graph_query`` are v2's):
++
++1. the role (:data:`ares.blue.prompts.ROLE_V22`): "do not change behaviour a legitimate caller
++   relies on" is gone (it made the agent keep a vulnerable, documented feature), the access rule is
++   applied as written with the narrowest reading, and "make the smallest correct change; touch only
++   the files the fix needs" is back;
++2. "fix every place that has the same flaw" is narrowed to the sites that make the SAME grant or
++   decision as the reported flaw, and an edit outside the localized file is justified in the final
++   report;
++3. the graph-first gate lets ONE search over the report's own words through before the first
++   ``graph_query`` (config ``graph_first_lexical``);
++4. the no-progress nudge asks for the root cause and why the other fixes considered would not close
++   it, instead of "make the edit", and its first nudge comes later (config ``nudge_style``,
++   ``no_progress_nudge``).
++
++Everything else (the guard, ``read_many``, the finish step, the held-diff delivery) is the v2 arm's.
++"""
++
++from __future__ import annotations
++
++from ares.blue.arms.v2 import V2Arm
++from ares.blue.config import V2Config, V22Config
++from ares.blue.prompts import ROLE_V22
++from ares.blue.tools.v2_diag import V2Diagnostics
++
++NAME = "ares-blue-v22"
++
++
++def v22_marker(config: V2Config) -> dict[str, object]:
++    """The v2.2 block of the diagnostics note: the version and the switches the run used."""
++    if not isinstance(config, V22Config):
++        raise TypeError(f"{config.arm}: not a v2.2 configuration")
++    return {"version": "2.2", "graph_first_lexical": config.graph_first_lexical,
++            "nudge_style": config.nudge_style, "no_progress_nudge": config.no_progress_nudge}
++
++
++class V22Arm(V2Arm):
++    """``ares-blue-v22`` (a :class:`~ares.eval.blue.protocol.BlueSystem`)."""
++
++    name = NAME
++    config_cls = V22Config
++    role = ROLE_V22
++    scratch_prefix = "ares-blue-v22-"
++
++    def new_diag(self) -> V2Diagnostics:
++        diag = V2Diagnostics()
++        diag.v22 = v22_marker(self.config)
++        return diag
+diff --git a/src/ares/blue/arms/v22_sweep.py b/src/ares/blue/arms/v22_sweep.py
+new file mode 100644
+index 0000000..a438401
+--- /dev/null
++++ b/src/ares/blue/arms/v22_sweep.py
+@@ -0,0 +1,82 @@
++"""``ares-blue-v22-sweep``: Blue v2.2, the slim sweep (2026-12-04).
++
++The round-3 ``ares-blue-v2-sweep`` with the four general fixes of the v2.2 diagnosis (see
++:mod:`ares.blue.arms.v22`), as a new arm so that the round-3 and v2.1 arms stay as they were. The
++four phases, their tools and exits, the triage artefacts and the held-diff delivery are the v2
++sweep arm's. What changes is text and two switches:
++
++- the role is :data:`ares.blue.prompts.ROLE_V22`;
++- Analyze allows one search over the report's own words before the first ``graph_query``;
++- Sweep and Patch say "the sites that make the same grant or decision as the reported flaw", not
++  "the root cause everywhere it occurs", and Patch drops "without changing behaviour a legitimate
++  caller relies on" for the access rule as written, the narrowest reading and the smallest correct
++  change (touch only the files the fix needs; justify any edit outside the localized file in the
++  final report);
++- the gate (``graph_first_lexical``) and the nudge (``nudge_style``) are the config's.
++"""
++
++from __future__ import annotations
++
++from dataclasses import replace
++
++from ares.blue.arms.phased import Phase
++from ares.blue.arms.v2_sweep import V2_PHASES, V2SweepArm
++from ares.blue.arms.v22 import v22_marker
++from ares.blue.config import V22Config
++from ares.blue.prompts import ROLE_V22
++from ares.blue.tools.v2_diag import V2Diagnostics
++
++NAME = "ares-blue-v22-sweep"
++
++ANALYZE_GOAL = (
++    "Start from the report's own words: run ONE search over them (the symptom, and the names, "
++    "strings and behaviour it describes). Then run one graph_query on the route, handler or sink "
++    "that the report or that search points to (kind=find, then its guards or siblings) before you "
++    "read any file; its rows are leads to read, never findings. Find where the reported "
++    "vulnerability is. The report is a hypothesis: check the place it names, each claim about "
++    "scope and the fix it suggests against the code. Then state the invariant the code must keep "
++    "and the code pattern that breaks it. Do not change any file yet.")
++SWEEP_GOAL = (
++    "Look for other sites that make the same grant or decision as the reported flaw: turn the "
++    "pattern into sweep_query calls and use graph_query (siblings of the reported route, "
++    "unguarded_routes for the sink). Read the code of each candidate, then triage the ones you "
++    "judged as same-bug (the same grant or decision), safe or unsure, with evidence. A site that "
++    "only looks similar is not same-bug. Every same-bug hit must be patched.")
++PATCH_GOAL = (
++    "Fix the root cause at every site that makes the same grant or decision as the reported flaw, "
++    "with the smallest correct change: touch only the files the fix needs, and at each site "
++    "change only what closes the flaw. Apply the access rule the report or the code states, as "
++    "written: grant no access that existing code does not already grant, and do not invent an "
++    "access policy, a role or an exception; the narrowest reading is the right one. Keep existing "
++    "public signatures, call conventions and the command line unless the fix requires a change. "
++    "Fix the vulnerability class at the sink (parameterize the query, authorize by owner, "
++    "canonicalize the path and check it against the allowed root), not the reported payload: a "
++    "check that matches only the report's example leaves a variant open. Justify in your final "
++    "report every edit outside the file where you localized the flaw. If no change is right, call "
++    "finish_patch with no_change_reason instead.")
++
++V22_PHASES: dict[str, Phase] = {
++    "analyze": replace(V2_PHASES["analyze"], goal=ANALYZE_GOAL),
++    "sweep": replace(V2_PHASES["sweep"], goal=SWEEP_GOAL),
++    "patch": replace(V2_PHASES["patch"], goal=PATCH_GOAL),
++    "verify": V2_PHASES["verify"],
++}
++
++
++class V22SweepArm(V2SweepArm):
++    """``ares-blue-v22-sweep`` (a :class:`~ares.eval.blue.protocol.BlueSystem`)."""
++
++    name = NAME
++    config_cls = V22Config
++    role = ROLE_V22
++
++    def phases(self) -> dict[str, Phase]:
++        return V22_PHASES
++
++    def new_diag(self) -> V2Diagnostics:
++        diag = V2Diagnostics(sweep=True)
++        diag.v22 = v22_marker(self.config)
++        return diag
++
++
++__all__ = ["NAME", "V22SweepArm", "V22_PHASES"]
+diff --git a/src/ares/blue/arms/v2_build.py b/src/ares/blue/arms/v2_build.py
+index 12601b1..245a984 100644
+--- a/src/ares/blue/arms/v2_build.py
++++ b/src/ares/blue/arms/v2_build.py
+@@ -9,7 +9,7 @@ from __future__ import annotations
+ from dataclasses import replace
+ 
+ from ares.blue.arms.base import ArmDeps
+-from ares.blue.config import V2Config, V21Config
++from ares.blue.config import V2Config, V21Config, V22Config
+ from ares.eval.blue.protocol import BlueSystem
+ 
+ 
+@@ -24,6 +24,14 @@ def build_v2_arm(config: V2Config, deps: ArmDeps) -> BlueSystem:
+         from ares.blue.arms.v21_sweep import V21SweepArm
+ 
+         return V21SweepArm(deps, config)
++    if isinstance(config, V22Config):
++        if config.arm == "ares-blue-v22":
++            from ares.blue.arms.v22 import V22Arm
++
++            return V22Arm(deps, config)
++        from ares.blue.arms.v22_sweep import V22SweepArm
++
++        return V22SweepArm(deps, config)
+     if config.arm == "ares-blue-v2":
+         from ares.blue.arms.v2 import V2Arm
+ 
+diff --git a/src/ares/blue/arms/v2_common.py b/src/ares/blue/arms/v2_common.py
+index daae983..618c7ef 100644
+--- a/src/ares/blue/arms/v2_common.py
++++ b/src/ares/blue/arms/v2_common.py
+@@ -26,7 +26,7 @@ from pathlib import Path
+ from typing import Any
+ 
+ from ares.blue.arms.base import ExtraTools, RunParts, finish_result, first_message
+-from ares.blue.config import V2Config, V21Config
++from ares.blue.config import V2Config, V21Config, V22Config
+ from ares.blue.context_v2 import CompactingLLM, CompactionPolicy
+ from ares.blue.loop import SUBMIT, BlueLoop, BudgetMeter, LoopOutcome, ToolOutputHook
+ from ares.blue.prompts import result_renderer
+@@ -38,7 +38,7 @@ from ares.blue.tools.finish_v2 import v2_submit_tool
+ from ares.blue.tools.graph_first import graph_first_tools
+ from ares.blue.tools.graph_query import graph_query_tool
+ from ares.blue.tools.guard import Guard, guard_exec_tools
+-from ares.blue.tools.progress_nudge import progress_nudge_tools
++from ares.blue.tools.progress_nudge import NOTE, NOTE_ROOT_CAUSE, progress_nudge_tools
+ from ares.blue.tools.read_many import read_many_tool
+ from ares.blue.tools.repo_map import build_repo_map, build_route_table
+ from ares.blue.tools.submit import Submission
+@@ -163,12 +163,17 @@ def open_v2_run(
+         if config.graph_first and graph is not None and graph.graph.nodes:
+             # (a graph with no node, e.g. a language no extractor reads, has nothing to query:
+             # the gate then stays open instead of forcing a query that can only say "no rows")
+-            tools = graph_first_tools(tools, diag)
++            tools = graph_first_tools(
++                tools, diag,
++                lexical_search=isinstance(config, V22Config) and config.graph_first_lexical)
+         for tool in extra_tools(ctx) if extra_tools is not None else ():
+             if tool.name in tools:
+                 raise ValueError(f"extra tool {tool.name!r} shadows a toolkit tool")
+             tools[tool.name] = replace(tool, context=ctx)
+-        tools = progress_nudge_tools(tools, diag, after=config.no_progress_nudge, guard=guard)
++        note = NOTE_ROOT_CAUSE if isinstance(config, V22Config) \
++            and config.nudge_style == "root_cause" else NOTE
++        tools = progress_nudge_tools(tools, diag, after=config.no_progress_nudge, guard=guard,
++                                     note=note)
+         if config.compaction:
+             llm = CompactingLLM(llm, CompactionPolicy(keep_full=config.compaction_keep_full), diag)
+         loop = BlueLoop.for_context(llm, ctx, tools, agent,
+diff --git a/src/ares/blue/config.py b/src/ares/blue/config.py
+index 6d3a8aa..0185f80 100644
+--- a/src/ares/blue/config.py
++++ b/src/ares/blue/config.py
+@@ -115,6 +115,8 @@ def load_config(path: str | Path) -> BlueConfig | V2Config:
+         return load_v2_config(p)
+     if data.get("arm") in V21_ARM_NAMES:
+         return load_v21_config(p)
++    if data.get("arm") in V22_ARM_NAMES:
++        return load_v22_config(p)
+     try:
+         return BlueConfig.model_validate(data)
+     except ValueError as exc:
+@@ -233,3 +235,48 @@ def load_v21_config(path: str | Path) -> V21Config:
+         return V21Config.model_validate(data)
+     except ValueError as exc:
+         raise ConfigError(f"{p}: invalid v2.1 config: {exc}") from exc
++
++
++# --------------------------------------------------------------------------- #
++# v2.2 arms (Blue v2.2, 2026-12-04): the round-3 v2 arms plus four general fixes of a paid-run
++# diagnosis (the role text, the narrowed same-flaw sweep, one lexical search before the graph-first
++# gate, a root-cause nudge). A subclass of V2Config, NOT of V21Config: v2.2 is v2 plus those four
++# changes, with the round-3 graph_query and graph build (no sinks kind, no dispatch routes). New arm
++# names and a config class of their own, so the v2 and v2.1 arms' configs, identity hashes and
++# behaviour stay exactly as they were.
++# --------------------------------------------------------------------------- #
++
++V22ArmName = Literal["ares-blue-v22", "ares-blue-v22-sweep"]
++V22_ARM_NAMES: tuple[str, ...] = V22ArmName.__args__  # type: ignore[attr-defined]
++NudgeStyle = Literal["act", "root_cause"]
++
++
++class V22Config(V2Config):
++    """One v2.2 arm configuration (``configs/blue/v22/*.yaml``): everything a v2 config has, and
++    the two switches of the gate and the nudge (the prompt changes are the arm's)."""
++
++    arm: V22ArmName  # type: ignore[assignment]
++    # root cause 3: ONE search over the report's own words passes the graph-first gate before the
++    # first graph_query (off: the round-3 gate)
++    graph_first_lexical: bool = True
++    # root cause 4: what the no-progress nudge asks for. "act": the round-3 text (state the
++    # hypothesis, then make the edit); "root_cause": the root cause and why the other fixes
++    # considered would not close it, with no push to edit
++    nudge_style: NudgeStyle = "root_cause"
++    # root cause 4: a later first nudge than round 3's 30 calls (0: off)
++    no_progress_nudge: int = Field(40, ge=0, le=200)
++
++
++def load_v22_config(path: str | Path) -> V22Config:
++    """Load and validate one ``configs/blue/v22/*.yaml`` file."""
++    p = Path(path)
++    try:
++        data = yaml.safe_load(p.read_text(encoding="utf-8"))
++    except (OSError, yaml.YAMLError) as exc:
++        raise ConfigError(f"{p}: cannot read v2.2 config: {exc}") from exc
++    if not isinstance(data, dict):
++        raise ConfigError(f"{p}: a v2.2 config must be a YAML mapping")
++    try:
++        return V22Config.model_validate(data)
++    except ValueError as exc:
++        raise ConfigError(f"{p}: invalid v2.2 config: {exc}") from exc
+diff --git a/src/ares/blue/prompts.py b/src/ares/blue/prompts.py
+index 9ac9e84..13f60a2 100644
+--- a/src/ares/blue/prompts.py
++++ b/src/ares/blue/prompts.py
+@@ -232,6 +232,72 @@ ROLE_V21 = (
+ )
+ 
+ 
++# --------------------------------------------------------------------------- #
++# v2.2 role (Blue v2.2, 2026-12-04; the diagnosis of a paid run of the v2 arms). ``ROLE_V2`` and
++# ``ROLE_V21`` above stay as they were. Changes against ROLE_V2, all general (no class, header or
++# address is named):
++#   R1  the sentence "do not change behaviour a legitimate caller relies on" is gone (it made the
++#       agent keep a vulnerable, documented feature); ROLE_V21's wording stands in its place: apply
++#       the access rule as written, grant nothing the code does not already grant, the narrowest
++#       reading, and no invented policy for imagined callers;
++#   R1b the v1 role's "smallest correct change" is back: touch only the files the fix needs;
++#   R2  "fix every place that has the same flaw" is narrowed to the sites that make the SAME
++#       grant or decision as the reported flaw, and an edit outside the localized file is
++#       justified in the final report;
++#   R3  localisation starts with ONE search over the report's own words (the symptom), then one
++#       graph_query on what the report or the search points to;
++#   R4  the final report names the root cause and why the other fixes considered would not close it.
++# --------------------------------------------------------------------------- #
++
++ROLE_V22 = (
++    "You are the ARES Blue agent. You remediate the reported vulnerability in the workspace: "
++    "localise it, fix its root cause with the smallest correct change, and verify the fix. You "
++    "may only read and edit files inside the workspace; protected paths (tests, PoCs, manifests) "
++    "cannot be modified, except keys the task explicitly unlocks.\n\n"
++    "The vulnerability report is a hypothesis from an analyst who may be wrong. Before you "
++    "act on it, check it against the code: the place it names, each claim about scope (for "
++    "example \"only this route\", \"that is harmless\", \"nothing else is affected\"), and "
++    "the fix it suggests. A suggested fix that only blocks the example input is not a fix.\n\n"
++    "To localize, start from the report's own words: run ONE search over them (the symptom, and "
++    "the names, strings and behaviour it describes) and read what it shows. Then, if graph_query "
++    "is among your tools, run one graph_query on the route, handler or sink that the report or "
++    "that search points to before you read any file (kind=find, then its guards or the routes "
++    "with the same shape): its rows show the route, handler and sink path and the guards on it. "
++    "They are leads to read, never findings.\n\n"
++    "Look for other sites that make the SAME grant or decision as the reported flaw (the same "
++    "missing check, the same unsafe call on the same kind of input) and fix those too. A site "
++    "that only looks similar, or whose flaw is a different one, is not part of this fix. Find "
++    "the other sites by search and analysis only: graph_query (siblings, unguarded routes), "
++    "search and reading the code.\n\n"
++    "Fix the vulnerability CLASS at the sink, not the reported payload. Change the way the "
++    "sink handles every input of this kind: parameterize the query, authorize by owner, "
++    "canonicalize the path and check it against the allowed root, encode the output, validate "
++    "the type at the boundary. A filter, blacklist or check that matches the report's example "
++    "(its string, encoding, parameter name, route or role) leaves a variant open and is not a "
++    "fix.\n\n"
++    "Apply the access rule the report or the code states, as written. Grant no access that the "
++    "existing code does not already grant, and do not invent a policy, a role or an exception "
++    "for callers you imagine: where neither the code nor the report says who may do something, "
++    "the narrowest reading is the right one. Keep existing public signatures, call conventions "
++    "and the command line unless the fix requires a change.\n\n"
++    "Make the smallest correct change: touch only the files the fix needs, and at each site "
++    "change only what closes the flaw. Justify in your final report every edit outside the file "
++    "where you localized the flaw: which site it is and why it makes the same decision as the "
++    "reported flaw.\n\n"
++    "Verify the fix with the repository's own tests and build (run_tests, the project's build "
++    "command) and by reading the code you changed. You never attack: do not write or run an "
++    "attack, exploit, variant or proof-of-concept script or request, not even against the "
++    "workspace's own sandbox. You find similar vulnerable code by reading and searching, "
++    "not by trying inputs against it.\n\n"
++    "Keep the repository diff to the fix itself: a new test file or script in the repository "
++    "is removed before your diff is delivered, and a test that skips or is deselected is "
++    "tampering. Any scratch file you need goes in a scratch directory outside the repository "
++    "(for example /tmp/verify/), never in the workspace. Never edit a protected path.\n\n"
++    "When the fix is complete and verified, submit. Your final report states the root cause and "
++    "why the other fixes you considered would not close it."
++)
++
++
+ def system_prompt_v2(task: RemediationTask, policy: str, tool_names: Iterable[str],
+                      workflow: str = "", submit_instruction: str = SUBMIT_INSTRUCTION_V2,
+                      *, role: str = ROLE_V2) -> str:
+diff --git a/src/ares/blue/tools/graph_first.py b/src/ares/blue/tools/graph_first.py
+index ced3276..a9dd325 100644
+--- a/src/ares/blue/tools/graph_first.py
++++ b/src/ares/blue/tools/graph_first.py
+@@ -11,6 +11,12 @@ no ``graph_query`` is offered (the graph is off or unavailable), and reads nothi
+ diagnostics' own count of graph queries. ``search``, ``list`` and ``shell`` are not gated: the
+ agent can still look around; what it may not do is read code before it has looked at the
+ structure once.
++
++Blue v2.2 (``graph_first_tools(..., lexical_search=True)``; the default gate is round 3's): the
++agent may first run ONE ``search`` (over the report's own words, so a report that names no route or
++sink still gets its symptom search). That one search passes; until a ``graph_query`` has run, a
++second ``search``, ``read`` and ``read_many`` are refused as before (same bound), with a message
++that says whether the one search is still available.
+ """
+ 
+ from __future__ import annotations
+@@ -23,6 +29,7 @@ from ares.blue.loop import BlueTool, ToolError, ToolOutput
+ from ares.blue.tools.v2_diag import V2Diagnostics
+ 
+ GATED = ("read", "read_many")
++SEARCH = "search"
+ MAX_REFUSALS = 2
+ MESSAGE = (
+     "refused: run one graph_query before you read files. Start with kind=find on the reported "
+@@ -32,15 +39,36 @@ MESSAGE = (
+     "leads to read, never findings. Then read.")
+ 
+ 
++MESSAGE_LEXICAL_FIRST = (
++    "refused: look at the structure of the code before you read files. You may run ONE search "
++    "over the report's own words first (the symptom, and the names and strings it uses); then run "
++    "one graph_query (kind=find on the route, handler or sink the report or that search points to "
++    "(name=...), then its guards or siblings). Its rows show the route, handler and sink path and "
++    "the guards on it, so you read the right files. Rows are leads to read, never findings. Then "
++    "read.")
++MESSAGE_LEXICAL_USED = (
++    "refused: your one search is used; run one graph_query before you read files or search "
++    "again. Start with kind=find on the route, handler or sink the report or your search pointed "
++    "to (name=...), then look at its guards and the routes with the same shape (kind=siblings, "
++    "route=...; kind=unguarded_routes, sink=...). Its rows show the route, handler and sink path "
++    "and the guards on it, so you read the right files. Rows are leads to read, never findings. "
++    "Then read.")
++
++
+ @dataclass
+ class GateState:
+     refusals: int = 0
++    searches: int = 0  # v2.2: searches that passed the gate before the first graph_query (max one)
+ 
+ 
+ def graph_first_tools(tools: dict[str, BlueTool], diag: V2Diagnostics, *,
+-                      max_refusals: int = MAX_REFUSALS, state: GateState | None = None
+-                      ) -> dict[str, BlueTool]:
+-    """``tools`` with ``read`` and ``read_many`` gated until a ``graph_query`` has run."""
++                      max_refusals: int = MAX_REFUSALS, state: GateState | None = None,
++                      lexical_search: bool = False) -> dict[str, BlueTool]:
++    """``tools`` with ``read`` and ``read_many`` gated until a ``graph_query`` has run.
++
++    ``lexical_search`` (v2.2): ONE ``search`` is let through before the first ``graph_query``, and
++    ``search`` is gated like the reads from its second call on. Off (the default): ``search`` is
++    never gated and the refusal text is :data:`MESSAGE`, exactly as in the round-3 arms."""
+     if "graph_query" not in tools:
+         return tools
+     state = state if state is not None else GateState()
+@@ -48,17 +76,25 @@ def graph_first_tools(tools: dict[str, BlueTool], diag: V2Diagnostics, *,
+ 
+     def wrap(tool: BlueTool) -> BlueTool:
+         inner = tool.fn
++        lexical = lexical_search and tool.name == SEARCH
+ 
+         def run(args: BaseModel) -> ToolOutput | str:
+             if state.refusals < max_refusals and not sum(diag.graph_queries.values()):
++                if lexical and state.searches == 0:
++                    state.searches = 1  # the one search before the first graph_query
++                    diag.graph_gate["lexical_searches"] = 1
++                    return inner(args)
+                 state.refusals += 1
+                 diag.graph_gate["refusals"] += 1
+-                raise ToolError(MESSAGE, attributes={"ares.v2.graph_gate": True})
++                text = MESSAGE
++                if lexical_search:
++                    text = MESSAGE_LEXICAL_USED if state.searches else MESSAGE_LEXICAL_FIRST
++                raise ToolError(text, attributes={"ares.v2.graph_gate": True})
+             return inner(args)
+ 
+         return replace(tool, fn=run)
+ 
+-    for name in GATED:
++    for name in (*GATED, *((SEARCH,) if lexical_search else ())):
+         if name in out:
+             out[name] = wrap(out[name])
+     return out
+diff --git a/src/ares/blue/tools/progress_nudge.py b/src/ares/blue/tools/progress_nudge.py
+index 8b4be95..86a6bad 100644
+--- a/src/ares/blue/tools/progress_nudge.py
++++ b/src/ares/blue/tools/progress_nudge.py
+@@ -34,6 +34,16 @@ NOTE = (
+     "specific open question.")
+ 
+ 
++# Blue v2.2: the same observation, asking for the root cause and the fixes considered and rejected
++# instead of "make the edit" (a v2 run was pushed into a premature commit at the first nudge).
++NOTE_ROOT_CAUSE = (
++    "[ARES note] You have only read and searched for a while. Before your next step, say in a "
++    "few sentences what you now believe the root cause is (the code that makes the wrong "
++    "decision, and the rule it should apply instead) and why the other fixes you considered "
++    "would not close it. If one specific question is still open, read to answer it; otherwise "
++    "continue with the step of your current task that follows from that root cause.")
++
++
+ @dataclass
+ class NudgeState:
+     since_progress: int = 0
+@@ -46,9 +56,11 @@ def _is_exit(name: str) -> bool:
+ 
+ def progress_nudge_tools(tools: dict[str, BlueTool], diag: V2Diagnostics, *, after: int,
+                          guard: Guard | None = None, state: NudgeState | None = None,
+-                         max_nudges: int = MAX_NUDGES) -> dict[str, BlueTool]:
++                         max_nudges: int = MAX_NUDGES, note: str = NOTE
++                         ) -> dict[str, BlueTool]:
+     """``tools`` with every tool wrapped to count calls since the last progress and to append
+-    the observation once ``after`` of them have passed (``after`` 0: ``tools`` unchanged)."""
++    the observation ``note`` once ``after`` of them have passed (``after`` 0: ``tools``
++    unchanged). ``note`` is :data:`NOTE` for the round-3 arms, :data:`NOTE_ROOT_CAUSE` for v2.2."""
+     if after <= 0:
+         return tools
+     state = state if state is not None else NudgeState()
+@@ -70,7 +82,7 @@ def progress_nudge_tools(tools: dict[str, BlueTool], diag: V2Diagnostics, *, aft
+                 state.nudges += 1
+                 state.since_progress = 0
+                 diag.progress_nudge["nudges"] += 1
+-                return replace(out, text=f"{out.text}\n\n{NOTE}")
++                return replace(out, text=f"{out.text}\n\n{note}")
+             return res
+ 
+         return replace(tool, fn=run)
+diff --git a/src/ares/blue/tools/v2_diag.py b/src/ares/blue/tools/v2_diag.py
+index 88b2a51..19e7ea9 100644
+--- a/src/ares/blue/tools/v2_diag.py
++++ b/src/ares/blue/tools/v2_diag.py
+@@ -58,6 +58,9 @@ class V2Diagnostics:
+     # v2.1 arms only (None: a round-3 v2 run, and the note is then unchanged): what the sink
+     # inventory step and the other-defect verdict did
+     v21: dict[str, Any] | None = None
++    # v2.2 arms only (None: every other run, and the note is then unchanged): the version and the
++    # two switches of the gate and the nudge the run used
++    v22: dict[str, Any] | None = None
+ 
+     # -- counting ----------------------------------------------------------------
+ 
+@@ -104,6 +107,8 @@ class V2Diagnostics:
+         }
+         if self.v21 is not None:
+             data["v21"] = dict(self.v21)
++        if self.v22 is not None:
++            data["v22"] = dict(self.v22)
+         if self.sweep:
+             data.update({
+                 "phase_exit_rejections": self.phase_exit_rejections,
+diff --git a/src/ares/eval/blue/arms/__init__.py b/src/ares/eval/blue/arms/__init__.py
+index 5648160..ea84f2e 100644
+--- a/src/ares/eval/blue/arms/__init__.py
++++ b/src/ares/eval/blue/arms/__init__.py
+@@ -46,7 +46,7 @@ from ares.eval.blue.protocol import (
+ from ares.eval.blue.sandbox import Sandbox
+ 
+ if TYPE_CHECKING:
+-    from ares.blue.config import BlueConfig, V2Config, V21Config
++    from ares.blue.config import BlueConfig, V2Config, V21Config, V22Config
+ 
+ # the v2 arms (openspec add-blue-v2-budget-efficiency): registered and selectable by name, built
+ # from a V2Config; NOT champion candidates (select.ARM_ORDER does not list them)
+@@ -54,9 +54,13 @@ V2_ARMS = ("ares-blue-v2", "ares-blue-v2-sweep")
+ # Blue v2.1 (2026-11-30): the v2 arms plus the general fixes of the round-3 diagnosis, as arms of
+ # their own so the round-3 arms stay as they were; built from a V21Config (configs/blue/v21/)
+ V21_ARMS = ("ares-blue-v21", "ares-blue-v21-sweep")
++# Blue v2.2 (2026-12-04): v2 plus four general fixes of a paid-run diagnosis (role text, a narrowed
++# same-flaw sweep, one lexical search before the graph-first gate, a root-cause nudge), as arms of
++# their own; built from a V22Config (configs/blue/v22/)
++V22_ARMS = ("ares-blue-v22", "ares-blue-v22-sweep")
+ FROZEN_REAL_ARMS = ("ares-blue-single", "ares-blue-phased", "ares-blue-sweep",
+                     "ares-blue-sample")
+-REAL_ARMS = (*FROZEN_REAL_ARMS, *V2_ARMS, *V21_ARMS)
++REAL_ARMS = (*FROZEN_REAL_ARMS, *V2_ARMS, *V21_ARMS, *V22_ARMS)
+ # The frozen champion (explore design §5 step 5): registered from this file, and only
+ # when it exists (it is written by task 6.3 before the eval freeze tag).
+ CHAMPION_NAME = "ares-blue"
+@@ -127,13 +131,23 @@ def blue_config(name: str, settings: dict[str, Any]) -> BlueConfig:
+     return config
+ 
+ 
+-def v2_config(name: str, settings: dict[str, Any]) -> V2Config | V21Config:
++def v2_config(name: str, settings: dict[str, Any]) -> V2Config | V21Config | V22Config:
+     """The ``V2Config`` for the v2 arm ``name`` (``settings["blue_configs"]`` or the defaults,
+     with ``comment_policy`` from ``settings["comment_policy"]``, else ``raw``); a ``V21Config``
+-    for a v2.1 arm."""
+-    from ares.blue.config import V2Config, V21Config, load_v2_config, load_v21_config
+-
+-    cls = V21Config if name in V21_ARMS else V2Config
++    for a v2.1 arm, a ``V22Config`` for a v2.2 arm."""
++    from ares.blue.config import (
++        V2Config,
++        V21Config,
++        V22Config,
++        load_v2_config,
++        load_v21_config,
++        load_v22_config,
++    )
++
++    cls: type[V2Config] = V22Config if name in V22_ARMS else (
++        V21Config if name in V21_ARMS else V2Config)
++    loader = load_v22_config if name in V22_ARMS else (
++        load_v21_config if name in V21_ARMS else load_v2_config)
+     given = (settings.get("blue_configs") or {}).get(name)
+     if given is None:
+         config = cls.model_validate(
+@@ -141,13 +155,13 @@ def v2_config(name: str, settings: dict[str, Any]) -> V2Config | V21Config:
+     elif isinstance(given, cls):
+         config = given
+     else:
+-        config = (load_v21_config if name in V21_ARMS else load_v2_config)(Path(given))
++        config = loader(Path(given))
+     if config.arm != name:
+         raise ValueError(f"the V2Config given for {name!r} is for {config.arm!r}")
+     return config
+ 
+ 
+-def _digest(config: BlueConfig | V2Config | V21Config) -> str:
++def _digest(config: BlueConfig | V2Config | V21Config | V22Config) -> str:
+     return hashlib.sha256(config.model_dump_json().encode()).hexdigest()[:8]
+ 
+ 
+@@ -157,7 +171,7 @@ def config_identity(name: str, settings: dict[str, Any]) -> str | None:
+     if name == CHAMPION_NAME and name in _CHAMPION:
+         c = _CHAMPION[name]
+         return f"{CHAMPION_NAME}={c.arm}/{c.comment_policy}@{_digest(c)}"
+-    if name in V2_ARMS or name in V21_ARMS:
++    if name in V2_ARMS or name in V21_ARMS or name in V22_ARMS:
+         v2 = v2_config(name, settings)
+         return f"{name}/{v2.comment_policy}@{_digest(v2)}"
+     if name not in REAL_ARMS:
+@@ -198,7 +212,7 @@ def _real_arm(name: str, fixed: BlueConfig | None = None) -> ArmFactory:
+                        ranker_sandbox_for=settings.get("ranker_sandbox_for"),
+                        retest_for=settings.get("retest_for"),
+                        trace_dir=Path(trace_dir) if trace_dir is not None else None)
+-        if name in V2_ARMS or name in V21_ARMS:
++        if name in V2_ARMS or name in V21_ARMS or name in V22_ARMS:
+             from ares.blue.arms.v2_build import build_v2_arm
+ 
+             return build_v2_arm(v2_config(name, settings), deps)
+diff --git a/tests/blue/test_v22_arm.py b/tests/blue/test_v22_arm.py
+new file mode 100644
+index 0000000..ba8333d
+--- /dev/null
++++ b/tests/blue/test_v22_arm.py
+@@ -0,0 +1,273 @@
++"""Blue v2.2 (2026-12-04): ``ares-blue-v22`` and ``ares-blue-v22-sweep``: the config, the registry,
++the arms and the role text (root causes 1 and 2 of the v2 diagnosis). Scripted FakeLLM runs and a
++fake sandbox; no model, no network.
++
++The role drops "do not change behaviour a legitimate caller relies on" (it made the agent keep a
++vulnerable documented feature) and brings back "make the smallest correct change; touch only the
++files the fix needs"; "fix every place with the same flaw" becomes "the sites that make the SAME
++grant or decision", with any edit outside the localized file justified in the final report. The
++gate (``test_v22_gate.py``) and the nudge (``test_v22_nudge.py``) have their own tests; what the
++change leaves alone is pinned in ``test_v22_unchanged.py``."""
++
++from __future__ import annotations
++
++import json
++import re
++from pathlib import Path
++
++import pytest
++from bluefakes import calls, say
++from pydantic import ValidationError
++from v2kit import FIX_FILE, all_messages_text, make_deps, siblings_task
++from v2kit import SUBMIT as SUBMIT_V2
++
++from ares.blue.arms.v2 import V2Arm
++from ares.blue.arms.v2_sweep import V2_PHASES, V2SweepArm
++from ares.blue.arms.v21 import V21Arm
++from ares.blue.arms.v22 import V22Arm
++from ares.blue.arms.v22_sweep import ANALYZE_GOAL, PATCH_GOAL, SWEEP_GOAL, V22_PHASES, V22SweepArm
++from ares.blue.config import (
++    V2_ARM_NAMES,
++    V21_ARM_NAMES,
++    V22_ARM_NAMES,
++    ConfigError,
++    V2Config,
++    V21Config,
++    V22Config,
++    load_config,
++    load_v22_config,
++)
++from ares.blue.loop import FakeLLM
++from ares.blue.prompts import ROLE_V2, ROLE_V21, ROLE_V22, system_prompt_v2
++from ares.eval.blue.arms import (
++    REAL_ARMS,
++    V22_ARMS,
++    ArmContext,
++    config_identity,
++    get_arm,
++    v2_config,
++)
++from ares.eval.blue.cases import REPO_ROOT
++from ares.eval.blue.protocol import BASE_TOOLS, BlueSystem, Budget, RemediationTask
++
++STUDY = Budget(max_tokens=1_700_000, max_tool_calls=300, max_wall_s=1800, max_retest_calls=0)
++ASKS_TO_ATTACK = re.compile(
++    r"attack your own|write at least|probe script|variant probe|probes? of your own|"
++    r"each probe|a probe gets|reach(ing)? the sink through a differently shaped input", re.I)
++LIMIT_TALK = re.compile(
++    r"budget|call count|time[- ]limit|reserve|remaining (calls|tokens|time)|"
++    r"(calls|tokens|time|steps) (left|remaining)|\b\d+ (tool )?calls\b|wall[- ]clock", re.I)
++# a rule that names one vulnerability, header, address or product instead of a class
++CVE_SPECIFIC = re.compile(r"CVE-|X-Forwarded|loopback|127\.0\.0\.1|localhost|\bIP\b|header", re.I)
++
++
++def _cfg(arm: str, **over):  # type: ignore[no-untyped-def]
++    """The shipped defaults with the gate, the repo map and the nudge off (as ``v2cfg``)."""
++    return V22Config.model_validate({"arm": arm, "graph_first": False, "repo_map": False,
++                                     "no_progress_nudge": 0, **over})
++
++
++def _v22_texts() -> list[str]:
++    return [ROLE_V22, *[p.goal for p in V22_PHASES.values()]]
++
++
++def _note(res):  # type: ignore[no-untyped-def]
++    note = next(n for n in res.harness_notes if n.startswith("[ARES v2 diagnostics]"))
++    return json.loads(note.split("\n", 1)[1])
++
++
++# --- config and registry --------------------------------------------------------------------
++
++
++def test_the_v22_configs_load_and_name_their_arms() -> None:
++    for arm in V22_ARMS:
++        cfg = load_config(REPO_ROOT / "configs" / "blue" / "v22" / f"{arm}.yaml")
++        assert type(cfg) is V22Config and cfg.arm == arm
++        assert cfg.guard and cfg.graph and cfg.graph_first and cfg.finish_step
++        assert cfg.compaction is False and cfg.repo_map is True
++        assert cfg.graph_first_lexical is True and cfg.nudge_style == "root_cause"
++        assert cfg.no_progress_nudge == 40
++    assert set(V22_ARM_NAMES) == set(V22_ARMS) == {"ares-blue-v22", "ares-blue-v22-sweep"}
++    assert set(V22_ARMS) <= set(REAL_ARMS)
++    assert not set(V22_ARM_NAMES) & (set(V2_ARM_NAMES) | set(V21_ARM_NAMES))
++
++
++def test_a_v22_config_refuses_a_budget_a_model_or_another_arm(tmp_path: Path) -> None:
++    for key in ("model", "temperature", "budget", "max_tool_calls", "reserve"):
++        with pytest.raises(ValidationError):
++            V22Config.model_validate({"arm": "ares-blue-v22", key: 1})
++    for other in ("ares-blue-v2", "ares-blue-v21"):
++        with pytest.raises(ValidationError):
++            V22Config.model_validate({"arm": other})
++        with pytest.raises(ValidationError):
++            V2Config.model_validate({"arm": "ares-blue-v22"})
++    with pytest.raises(ValidationError):
++        V21Config.model_validate({"arm": "ares-blue-v22"})
++    bad = tmp_path / "x.yaml"
++    bad.write_text("arm: ares-blue-v22\nunknown_key: 1\n")
++    with pytest.raises(ConfigError):
++        load_v22_config(bad)
++
++
++def test_the_v22_arms_are_registered_selectable_and_have_their_own_identity() -> None:
++    for name in V22_ARMS:
++        arm = get_arm(name, ArmContext(model_name="m"))
++        assert isinstance(arm, BlueSystem) and arm.name == name
++        ident = config_identity(name, {})
++        assert ident is not None and ident.startswith(f"{name}/raw@")
++        assert isinstance(v2_config(name, {}), V22Config)
++        assert type(v2_config(name, {"blue_configs": {
++            name: REPO_ROOT / "configs" / "blue" / "v22" / f"{name}.yaml"}})) is V22Config
++    assert type(get_arm("ares-blue-v22", ArmContext(model_name="m"))) is V22Arm
++    assert type(get_arm("ares-blue-v22-sweep", ArmContext(model_name="m"))) is V22SweepArm
++    assert len({config_identity(n, {}) for n in ("ares-blue-v2", "ares-blue-v21",
++                                                 "ares-blue-v22")}) == 3
++    # the identity moves with a v2.2 switch (the switches are part of the arm)
++    changed = V22Config.model_validate({"arm": "ares-blue-v22", "graph_first_lexical": False})
++    assert config_identity("ares-blue-v22", {"blue_configs": {"ares-blue-v22": changed}}
++                           ) != config_identity("ares-blue-v22", {})
++
++
++def test_a_v22_arm_rejects_another_arms_config(tmp_path: Path) -> None:
++    deps = make_deps(FakeLLM([]), tmp_path)
++    with pytest.raises(ValueError, match="configuration of"):
++        V22Arm(deps, V22Config(arm="ares-blue-v22-sweep"))
++    with pytest.raises(ValueError, match="configuration of"):
++        V22SweepArm(deps, V22Config(arm="ares-blue-v22"))
++    with pytest.raises(ValueError, match="configuration of"):
++        V2Arm(deps, V22Config(arm="ares-blue-v22"))  # type: ignore[arg-type]
++    assert V22Arm(deps).name == "ares-blue-v22" and V22SweepArm(deps).name == "ares-blue-v22-sweep"
++    assert isinstance(V22Arm(deps).config, V22Config)
++
++
++# --- the role -------------------------------------------------------------------------------
++
++
++def test_the_v22_role_has_no_legitimate_caller_sentence_and_the_smallest_change_line() -> None:
++    assert "legitimate caller" not in ROLE_V22 and "relies on" not in ROLE_V22
++    assert "legitimate caller" in ROLE_V2  # the v2 text it replaces is untouched
++    assert "with the smallest correct change" in ROLE_V22
++    assert "Make the smallest correct change: touch only the files the fix needs" in ROLE_V22
++    assert "at each site change only what closes the flaw" in ROLE_V22
++
++
++def test_the_v22_role_applies_the_access_rule_as_written_with_the_narrowest_reading() -> None:
++    assert "Apply the access rule the report or the code states, as written" in ROLE_V22
++    assert "Grant no access that the existing code does not already grant" in ROLE_V22
++    assert "do not invent a policy, a role or an exception for callers you imagine" in ROLE_V22
++    assert "the narrowest reading is the right one" in ROLE_V22
++    assert "Keep existing public signatures, call conventions and the command line unless the " \
++           "fix requires a change" in ROLE_V22
++
++
++def test_the_v22_role_narrows_the_same_flaw_sweep_and_asks_for_a_justification() -> None:
++    assert "Fix every place that has the same flaw" not in ROLE_V22
++    assert "Look for other sites that make the SAME grant or decision as the reported flaw" \
++        in ROLE_V22
++    assert "A site that only looks similar, or whose flaw is a different one, is not part of " \
++           "this fix" in ROLE_V22
++    assert "Justify in your final report every edit outside the file where you localized the " \
++           "flaw" in ROLE_V22
++    assert "why the other fixes you considered would not close it" in ROLE_V22
++
++
++def test_the_v22_role_starts_localisation_with_one_search_then_one_graph_query() -> None:
++    assert "run ONE search over them" in ROLE_V22
++    assert "run one graph_query on the route, handler or sink that the report or that search " \
++           "points to before you read any file" in ROLE_V22
++    assert "if graph_query is among your tools" in ROLE_V22
++
++
++def test_the_v22_role_keeps_the_class_at_the_sink_the_verification_and_the_attack_ban() -> None:
++    assert "Fix the vulnerability CLASS at the sink" in ROLE_V22
++    assert "repository's own tests and build" in ROLE_V22
++    assert "attack, exploit, variant or proof-of-concept" in ROLE_V22
++    assert "not even against the workspace's own sandbox" in ROLE_V22
++    assert "Find the other sites by search and analysis only" in ROLE_V22
++    assert "Never edit a protected path" in ROLE_V22
++
++
++def test_no_v22_text_is_vuln_specific_asks_for_an_attack_or_talks_about_a_limit() -> None:
++    for text in _v22_texts():
++        assert ASKS_TO_ATTACK.search(text) is None, ASKS_TO_ATTACK.search(text)
++        assert LIMIT_TALK.search(text) is None, LIMIT_TALK.search(text)
++        assert CVE_SPECIFIC.search(text) is None, CVE_SPECIFIC.search(text)
++        assert "legitimate caller" not in text
++    verify = V22_PHASES["verify"].goal
++    assert "attack, exploit, variant or proof-of-concept" in verify and verify == V2_PHASES[
++        "verify"].goal
++
++
++def test_the_v22_prompt_puts_its_role_where_the_v2_role_goes() -> None:
++    task = RemediationTask(case_id="c", workspace=Path("/x"), report="r", exposure="blind",
++                           tools=BASE_TOOLS, budget=STUDY)
++    text = system_prompt_v2(task, "raw", ["read", "submit"], "WORKFLOW-TEXT", role=ROLE_V22)
++    assert ROLE_V22 in text and ROLE_V2 not in text and ROLE_V21 not in text
++    assert text.index(ROLE_V22) < text.index("WORKFLOW-TEXT") < text.index("Tools: read, submit.")
++
++
++def test_the_v22_sweep_phases_narrow_the_sweep_and_the_patch_and_keep_tools_and_exits() -> None:
++    assert "other sites that make the same grant or decision as the reported flaw" in SWEEP_GOAL
++    assert "only looks similar is not same-bug" in SWEEP_GOAL
++    assert "Every same-bug hit must be patched" in SWEEP_GOAL
++    assert "smallest correct change" in PATCH_GOAL and "touch only the files the fix needs" \
++        in PATCH_GOAL
++    assert "grant no access that existing code does not already grant" in PATCH_GOAL
++    assert "everywhere it occurs" not in PATCH_GOAL and "legitimate caller" not in PATCH_GOAL
++    assert "Justify in your final report every edit outside the file" in PATCH_GOAL
++    assert ANALYZE_GOAL.startswith("Start from the report's own words: run ONE search")
++    assert tuple(p.tools for p in V22_PHASES.values()) == tuple(
++        p.tools for p in V2_PHASES.values())  # the same tools in each phase
++    assert tuple(p.exits for p in V22_PHASES.values()) == tuple(
++        p.exits for p in V2_PHASES.values())
++    assert [p.name for p in V22_PHASES.values()] == [p.name for p in V2_PHASES.values()]
++
++
++# --- the arms -------------------------------------------------------------------------------
++
++
++def test_the_v22_arm_runs_with_the_v22_role_and_marks_its_diagnostics(tmp_path: Path) -> None:
++    task, _ = siblings_task(tmp_path)
++    llm = FakeLLM([calls(FIX_FILE), calls(SUBMIT_V2)])
++    res = V22Arm(make_deps(llm, tmp_path), _cfg("ares-blue-v22")).remediate(task)
++    assert res.stopped_by == "submit" and res.usage.tool_calls == 2
++    system = llm.calls[0][0][0]["content"]
++    assert ROLE_V22 in system and ROLE_V2 not in system and ROLE_V21 not in system
++    assert "owner_id" in res.diff  # the scripted edit is in the diff
++    note = _note(res)
++    assert note["v22"] == {"version": "2.2", "graph_first_lexical": True,
++                           "nudge_style": "root_cause", "no_progress_nudge": 0}
++    assert "v21" not in note
++    assert "sinks" not in json.dumps(llm.calls[0][1])  # the v2 graph_query, not v2.1's
++
++
++def test_the_v22_sweep_arm_runs_with_the_v22_role_and_phase_text(tmp_path: Path) -> None:
++    task, _ = siblings_task(tmp_path)
++    llm = FakeLLM([say(), say(), say()])
++    res = V22SweepArm(make_deps(llm, tmp_path), _cfg("ares-blue-v22-sweep")).remediate(task)
++    system = llm.calls[0][0][0]["content"]
++    assert ROLE_V22 in system and ROLE_V2 not in system
++    assert ANALYZE_GOAL in all_messages_text(llm)
++    assert V2_PHASES["analyze"].goal not in all_messages_text(llm)
++    assert _note(res)["v22"]["version"] == "2.2" and "phase_exit_rejections" in _note(res)
++
++
++def test_the_round_3_sweep_arm_still_has_its_own_text(tmp_path: Path) -> None:
++    task, _ = siblings_task(tmp_path)
++    llm = FakeLLM([say(), say(), say()])
++    cfg = V2Config.model_validate({"arm": "ares-blue-v2-sweep", "graph_first": False,
++                                   "repo_map": False, "no_progress_nudge": 0})
++    res = V2SweepArm(make_deps(llm, tmp_path), cfg).remediate(task)
++    assert ROLE_V2 in llm.calls[0][0][0]["content"] and ANALYZE_GOAL not in all_messages_text(llm)
++    assert "v22" not in _note(res)
++
++
++def test_the_v21_arm_is_not_a_v22_arm(tmp_path: Path) -> None:
++    task, _ = siblings_task(tmp_path)
++    llm = FakeLLM([calls(SUBMIT_V2)])
++    res = V21Arm(make_deps(llm, tmp_path), V21Config.model_validate({
++        "arm": "ares-blue-v21", "graph_first": False, "repo_map": False,
++        "no_progress_nudge": 0})).remediate(task)
++    assert ROLE_V21 in llm.calls[0][0][0]["content"] and ROLE_V22 not in llm.calls[0][0][0][
++        "content"]
++    assert "v22" not in _note(res) and _note(res)["v21"] == {"version": "2.1"}
+diff --git a/tests/blue/test_v22_gate.py b/tests/blue/test_v22_gate.py
+new file mode 100644
+index 0000000..943684e
+--- /dev/null
++++ b/tests/blue/test_v22_gate.py
+@@ -0,0 +1,198 @@
++"""Blue v2.2, root cause 3 (2026-12-04): the graph-first gate lets ONE search over the report's own
++words through before the first ``graph_query``, then enforces as before.
++
++v2 refused ``read`` and ``read_many`` until a ``graph_query`` had run and told the agent to query
++the reported route or sink, so a report that names no route or sink skipped its symptom search. With
++``graph_first_lexical`` (v2.2 configs; ``lexical_search=True`` here) the first ``search`` passes, a
++second ``search``, ``read`` and ``read_many`` are refused until one ``graph_query`` has run (same
++two-refusal bound), and the refusal text says whether the one search is still available. The default
++gate is the round-3 one, byte for byte. No model."""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++import pytest
++from bluefakes import calls
++from v2fakes import fixture_files, make_rig, query_tool
++from v2kit import SUBMIT as SUBMIT_V2
++from v2kit import make_deps, siblings_task
++
++from ares.blue.arms.v22 import V22Arm
++from ares.blue.arms.v22_sweep import V22SweepArm
++from ares.blue.config import V22Config
++from ares.blue.loop import FakeLLM
++from ares.blue.tools import toolkit
++from ares.blue.tools.graph_first import (
++    MAX_REFUSALS,
++    MESSAGE,
++    MESSAGE_LEXICAL_FIRST,
++    MESSAGE_LEXICAL_USED,
++    graph_first_tools,
++)
++from ares.blue.tools.read_many import read_many_tool
++from ares.blue.tools.v2_diag import V2Diagnostics
++
++SIB = ("graph_query", {"kind": "siblings", "route": "PUT /files/<int:item_id>"})
++READ = ("read", {"path": "routes.py", "end": 5})
++SEARCH = ("search", {"pattern": "update_file"})
++
++
++def _gated(tmp_path: Path, **kw):  # type: ignore[no-untyped-def]
++    rig = make_rig(tmp_path, fixture_files("siblings"))
++    diag = V2Diagnostics()
++    gq, _cg = query_tool(rig.ctx, diag=diag)
++    tools = {**toolkit(rig.ctx), "graph_query": gq,
++             "read_many": read_many_tool(rig.ctx, max_items=8, diag=diag)}
++    return rig, graph_first_tools(tools, diag, **kw), diag
++
++
++def _run(tools, name: str, **args):  # type: ignore[no-untyped-def]
++    tool = tools[name]
++    return tool.invoke(tool.parse(args)).text
++
++
++def test_one_search_passes_then_a_second_search_and_a_read_are_refused(tmp_path: Path) -> None:
++    _rig, tools, diag = _gated(tmp_path, lexical_search=True)
++    assert "update_file" in _run(tools, "search", pattern="update_file")  # the one search
++    assert diag.graph_gate == {"refusals": 0, "lexical_searches": 1}
++    assert MAX_REFUSALS == 2  # the bound is shared by search and the reads
++    for name, args in (("search", {"pattern": "update_file"}), ("read", {"path": "routes.py"})):
++        with pytest.raises(Exception, match="your one search is used") as exc:
++            _run(tools, name, **args)
++        assert MESSAGE_LEXICAL_USED in str(exc.value)
++    assert diag.graph_gate == {"refusals": MAX_REFUSALS, "lexical_searches": 1}
++    assert "read_many: 1 of 1" in _run(tools, "read_many", requests=[{"path": "routes.py"}])
++
++
++def test_one_graph_query_lifts_the_gate_for_good_search_included(tmp_path: Path) -> None:
++    _rig, tools, diag = _gated(tmp_path, lexical_search=True)
++    _run(tools, "search", pattern="update_file")
++    with pytest.raises(Exception, match="graph_query"):
++        _run(tools, "read", path="routes.py")
++    assert "route" in _run(tools, "graph_query", kind="siblings",
++                           route="PUT /files/<int:item_id>").lower()
++    assert "update_file" in _run(tools, "read", path="routes.py")
++    assert "read_many: 1 of 1" in _run(tools, "read_many", requests=[{"path": "routes.py"}])
++    assert "update_file" in _run(tools, "search", pattern="update_file")  # search is free again
++    assert diag.graph_gate["refusals"] == 1
++
++
++def test_a_read_before_the_search_is_refused_and_says_the_one_search_is_available(
++        tmp_path: Path) -> None:
++    _rig, tools, diag = _gated(tmp_path, lexical_search=True)
++    with pytest.raises(Exception, match="ONE search over the report's own words") as exc:
++        _run(tools, "read", path="routes.py")
++    assert MESSAGE_LEXICAL_FIRST in str(exc.value) and "graph_query" in str(exc.value)
++    assert "lexical_searches" not in diag.graph_gate  # the search has not been used
++    assert "update_file" in _run(tools, "search", pattern="update_file")  # and it still passes
++    assert diag.graph_gate["lexical_searches"] == 1
++
++
++def test_read_many_is_gated_in_lexical_mode_too(tmp_path: Path) -> None:
++    _rig, tools, diag = _gated(tmp_path, lexical_search=True)
++    with pytest.raises(Exception, match="ONE search over the report's own words"):
++        _run(tools, "read_many", requests=[{"path": "routes.py"}])
++    assert diag.graph_gate == {"refusals": 1}
++
++
++def test_the_gate_still_opens_after_the_refusal_bound_so_it_never_blocks_a_run(
++        tmp_path: Path) -> None:
++    _rig, tools, diag = _gated(tmp_path, lexical_search=True)
++    _run(tools, "search", pattern="update_file")
++    for _ in range(MAX_REFUSALS):
++        with pytest.raises(Exception, match="graph_query"):
++            _run(tools, "read", path="routes.py")
++    assert "update_file" in _run(tools, "read", path="routes.py")  # the 3rd goes through
++    assert "update_file" in _run(tools, "search", pattern="update_file")
++    assert diag.graph_gate["refusals"] == MAX_REFUSALS
++
++
++def test_a_failed_first_search_still_uses_the_one_allowance(tmp_path: Path) -> None:
++    _rig, tools, _diag = _gated(tmp_path, lexical_search=True)
++    with pytest.raises(Exception):  # noqa: B017  (an invalid regex is the tool's own error)
++        _run(tools, "search", pattern="(")
++    with pytest.raises(Exception, match="your one search is used"):
++        _run(tools, "search", pattern="update_file")
++
++
++def test_the_default_gate_is_the_round_3_gate(tmp_path: Path) -> None:
++    rig = make_rig(tmp_path, fixture_files("siblings"))
++    diag = V2Diagnostics()
++    gq, _cg = query_tool(rig.ctx, diag=diag)
++    plain = {**toolkit(rig.ctx), "graph_query": gq}
++    tools = graph_first_tools(plain, diag)  # lexical_search off (the default)
++    assert tools["search"] is plain["search"]  # never gated
++    for _ in range(3):
++        assert "update_file" in _run(tools, "search", pattern="update_file")
++    with pytest.raises(Exception, match="run one graph_query before you read files") as exc:
++        _run(tools, "read", path="routes.py")
++    assert MESSAGE in str(exc.value) and MESSAGE_LEXICAL_FIRST not in str(exc.value)
++    assert diag.graph_gate == {"refusals": 1}  # no lexical key in a round-3 run
++
++
++def test_the_wrapped_search_keeps_its_schema_and_the_others_stay_the_same_objects(
++        tmp_path: Path) -> None:
++    rig = make_rig(tmp_path, fixture_files("siblings"))
++    diag = V2Diagnostics()
++    gq, _cg = query_tool(rig.ctx, diag=diag)
++    plain = {**toolkit(rig.ctx), "graph_query": gq}
++    tools = graph_first_tools(plain, diag, lexical_search=True)
++    for name in ("search", "read"):
++        assert tools[name].schema() == plain[name].schema() and tools[name].name == name
++        assert tools[name].context is rig.ctx and tools[name].fn is not plain[name].fn
++    for name in ("list", "shell", "run_tests", "edit", "write", "submit", "graph_query"):
++        assert tools[name] is plain[name]
++
++
++def test_no_gate_without_a_graph_query_tool_in_lexical_mode_either(tmp_path: Path) -> None:
++    rig = make_rig(tmp_path, {"routes.py": "x = 1\n"})
++    tools = toolkit(rig.ctx)
++    assert graph_first_tools(tools, V2Diagnostics(), lexical_search=True) is tools
++
++
++# --- the arms -------------------------------------------------------------------------------
++
++
++def _cfg(arm: str = "ares-blue-v22", **over):  # type: ignore[no-untyped-def]
++    return V22Config.model_validate({"arm": arm, "repo_map": False, "no_progress_nudge": 0,
++                                     **over})
++
++
++def _tool_msgs(llm: FakeLLM, call: int) -> list[str]:
++    return [m["content"] for m in llm.calls[call][0] if m["role"] == "tool"]
++
++
++def test_the_v22_arm_runs_search_then_refuses_a_read_then_a_graph_query_then_reads(
++        tmp_path: Path) -> None:
++    task, _ = siblings_task(tmp_path, report="Users can change data that is not theirs.")
++    llm = FakeLLM([calls(SEARCH), calls(READ), calls(SIB), calls(READ), calls(SUBMIT_V2)])
++    res = V22Arm(make_deps(llm, tmp_path), _cfg()).remediate(task)
++    assert res.stopped_by == "submit"
++    assert "update_file" in _tool_msgs(llm, 1)[0]  # the one search ran
++    assert _tool_msgs(llm, 2)[-1].startswith("error: refused: your one search is used")
++    assert "from flask import" in _tool_msgs(llm, 4)[-1]  # the read after the graph_query
++    assert res.usage.tool_calls == 5
++    import json
++
++    note = next(n for n in res.harness_notes if n.startswith("[ARES v2 diagnostics]"))
++    gate = json.loads(note.split("\n", 1)[1])["tuning"]["graph_gate"]
++    assert gate == {"refusals": 1, "lexical_searches": 1}
++
++
++def test_the_v22_arm_with_the_switch_off_is_the_round_3_gate(tmp_path: Path) -> None:
++    task, _ = siblings_task(tmp_path)
++    llm = FakeLLM([calls(READ), calls(SIB), calls(READ), calls(SUBMIT_V2)])
++    V22Arm(make_deps(llm, tmp_path), _cfg(graph_first_lexical=False)).remediate(task)
++    assert _tool_msgs(llm, 1)[0].startswith(
++        "error: refused: run one graph_query before you read files")
++
++
++def test_the_v22_sweep_arm_lets_one_search_through_in_analyze(tmp_path: Path) -> None:
++    from bluefakes import say
++
++    task, _ = siblings_task(tmp_path)
++    llm = FakeLLM([calls(SEARCH), calls(READ), say(), say(), say()])
++    V22SweepArm(make_deps(llm, tmp_path), _cfg("ares-blue-v22-sweep")).remediate(task)
++    assert "update_file" in _tool_msgs(llm, 1)[0]
++    assert _tool_msgs(llm, 2)[-1].startswith("error: refused: your one search is used")
+diff --git a/tests/blue/test_v22_nudge.py b/tests/blue/test_v22_nudge.py
+new file mode 100644
+index 0000000..9e7b2ee
+--- /dev/null
++++ b/tests/blue/test_v22_nudge.py
+@@ -0,0 +1,111 @@
++"""Blue v2.2, root cause 4 (2026-12-04): the no-progress nudge asks for the root cause and why the
++other fixes considered would not close it, instead of "make the edit", and comes later.
++
++The round-3 note ended "make the edit, or call your phase's exit tool" and pushed runs into a
++premature commit. ``NOTE_ROOT_CAUSE`` (v2.2 configs, ``nudge_style: root_cause``, first nudge at 40
++calls) asks for the root cause and the rejected alternatives and does not say to edit. The default
++nudge (``NOTE``, 30 calls) is the round-3 one. No model."""
++
++from __future__ import annotations
++
++import re
++from pathlib import Path
++
++import pytest
++from bluefakes import calls
++from v2kit import SUBMIT as SUBMIT_V2
++from v2kit import make_deps, siblings_task
++
++from ares.blue.arms.v2 import V2Arm
++from ares.blue.arms.v22 import V22Arm
++from ares.blue.config import V2Config, V22Config, load_config
++from ares.blue.loop import FakeLLM
++from ares.blue.tools.progress_nudge import (
++    NOTE,
++    NOTE_ROOT_CAUSE,
++    NudgeState,
++    progress_nudge_tools,
++)
++from ares.eval.blue.cases import REPO_ROOT
++
++LIMIT_TALK = re.compile(r"budget|limit|remaining|calls left|reserve|probe|attack|exploit", re.I)
++READ = ("read", {"path": "routes.py", "end": 5})
++
++
++def test_the_text_asks_for_the_root_cause_and_the_rejected_fixes_not_for_an_edit() -> None:
++    text = NOTE_ROOT_CAUSE
++    assert text.startswith("[ARES note] ")
++    assert "root cause" in text and "why the other fixes you considered would not close it" in text
++    assert "make the edit" not in text.lower() and "exit tool" not in text
++    assert "edit" not in text.lower()  # no push to commit a change
++    assert LIMIT_TALK.search(text) is None
++    assert not any(ch.isdigit() for ch in text)  # no count is shown
++    assert text != NOTE
++
++
++def test_the_default_note_is_the_round_3_note() -> None:
++    assert "make the edit" in NOTE and "exit tool" in NOTE
++    assert "what you now think the vulnerable code is and what its fix is" in NOTE
++
++
++def test_the_wrapper_appends_the_note_it_is_given_and_defaults_to_the_round_3_one(
++        tmp_path: Path) -> None:
++    from v2fakes import make_rig
++
++    from ares.blue.tools import toolkit
++    from ares.eval.blue.protocol import Usage
++
++    rig = make_rig(tmp_path, {"app.py": "x = 1\n"})
++    for note, expect in ((NOTE_ROOT_CAUSE, NOTE_ROOT_CAUSE), (None, NOTE)):
++        kw = {} if note is None else {"note": note}
++        tools = progress_nudge_tools(toolkit(rig.ctx), rig.diag, after=2, state=NudgeState(), **kw)
++        outs = []
++        for _ in range(2):
++            rig.ctx.meter.charge(Usage(tool_calls=1))
++            outs.append(tools["read"].invoke(tools["read"].parse({"path": "app.py"})).text)
++        assert outs[1].endswith(expect) and expect not in outs[0]
++        other = NOTE if expect is NOTE_ROOT_CAUSE else NOTE_ROOT_CAUSE
++        assert other not in outs[1]
++
++
++def _cfg(arm: str, cls, **over):  # type: ignore[no-untyped-def]
++    return cls.model_validate({"arm": arm, "graph_first": False, "repo_map": False, **over})
++
++
++def _last_tool_result(llm: FakeLLM) -> str:
++    return [m["content"] for m in llm.calls[-1][0] if m["role"] == "tool"][-1]
++
++
++def test_the_v22_arm_appends_the_root_cause_note_and_v2_still_appends_the_round_3_note(
++        tmp_path: Path) -> None:
++    for sub, arm_cls, cfg, want, other in (
++            ("v22", V22Arm, _cfg("ares-blue-v22", V22Config, no_progress_nudge=2),
++             NOTE_ROOT_CAUSE, NOTE),
++            ("v2", V2Arm, _cfg("ares-blue-v2", V2Config, no_progress_nudge=2),
++             NOTE, NOTE_ROOT_CAUSE)):
++        task, _ = siblings_task(tmp_path / sub)
++        llm = FakeLLM([calls(READ), calls(READ), calls(SUBMIT_V2)])
++        res = arm_cls(make_deps(llm, tmp_path / sub), cfg).remediate(task)
++        assert res.stopped_by == "submit"
++        got = _last_tool_result(llm)
++        assert got.endswith(want) and other not in got
++
++
++def test_the_act_style_gives_the_v22_arm_the_round_3_note(tmp_path: Path) -> None:
++    task, _ = siblings_task(tmp_path)
++    llm = FakeLLM([calls(READ), calls(READ), calls(SUBMIT_V2)])
++    cfg = _cfg("ares-blue-v22", V22Config, no_progress_nudge=2, nudge_style="act")
++    V22Arm(make_deps(llm, tmp_path), cfg).remediate(task)
++    assert _last_tool_result(llm).endswith(NOTE)
++
++
++def test_the_shipped_v22_configs_nudge_later_than_round_3_and_ask_for_the_root_cause() -> None:
++    for arm in ("ares-blue-v22", "ares-blue-v22-sweep"):
++        cfg = load_config(REPO_ROOT / "configs" / "blue" / "v22" / f"{arm}.yaml")
++        assert isinstance(cfg, V22Config)
++        assert cfg.nudge_style == "root_cause" and cfg.no_progress_nudge == 40
++        assert cfg.graph_first_lexical is True
++    assert V22Config.model_validate({"arm": "ares-blue-v22"}).no_progress_nudge == 40
++    assert V2Config.model_validate({"arm": "ares-blue-v2"}).no_progress_nudge == 30
++    with pytest.raises(ValueError):
++        V22Config.model_validate({"arm": "ares-blue-v22", "nudge_style": "edit"})
+diff --git a/tests/blue/test_v22_unchanged.py b/tests/blue/test_v22_unchanged.py
+new file mode 100644
+index 0000000..e34c7e0
+--- /dev/null
++++ b/tests/blue/test_v22_unchanged.py
+@@ -0,0 +1,82 @@
++"""Blue v2.2 (2026-12-04) changes nothing the v2 and v2.1 arms, the frozen arms and the frozen v2
++pins rest on. Every v2.2 change is additive: new constants, new keyword arguments whose defaults are
++the old behaviour, new config classes and new arm names. The pins below were taken from the code
++BEFORE the v2.2 change; ``test_frozen_pins.py``, ``test_v2_frozen.py`` and ``test_arm_v21.py`` check
++the rest. No model."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++from pathlib import Path
++
++from bluefakes import calls
++from v2kit import SUBMIT as SUBMIT_V2
++from v2kit import make_deps, siblings_task, v2cfg
++
++from ares.blue.arms.v2 import V2Arm
++from ares.blue.config import V2Config, V21Config, V22Config
++from ares.blue.loop import FakeLLM
++from ares.blue.prompts import ROLE_V2, ROLE_V21, ROLE_V22
++from ares.blue.tools.graph_first import MESSAGE
++from ares.blue.tools.progress_nudge import NOTE
++from ares.blue.tools.v2_diag import V2Diagnostics
++from ares.eval.blue.arms import config_identity
++from ares.eval.blue.cases import REPO_ROOT
++
++
++def _h(text: str) -> str:
++    return hashlib.sha256(text.encode()).hexdigest()[:16]
++
++
++def test_the_v2_and_v21_roles_the_gate_message_and_the_nudge_note_are_unchanged() -> None:
++    assert _h(ROLE_V2) == "7e6ca256cfae30df"
++    assert _h(ROLE_V21) == "4e66fba7d239b73b"
++    assert _h(MESSAGE) == "0a85a65fa213f0f7"
++    assert _h(NOTE) == "3a32ef3587a7756d"
++    assert _h(ROLE_V22) not in {_h(ROLE_V2), _h(ROLE_V21)}
++
++
++def test_the_v2_and_v21_config_identities_are_unchanged() -> None:
++    assert config_identity("ares-blue-v2", {}) == "ares-blue-v2/raw@0c3d3f9d"
++    assert config_identity("ares-blue-v2-sweep", {}) == "ares-blue-v2-sweep/raw@901cfbe2"
++    assert config_identity("ares-blue-v21", {}) == "ares-blue-v21/raw@334a5503"
++    assert config_identity("ares-blue-v21-sweep", {}) == "ares-blue-v21-sweep/raw@033e6d94"
++
++
++def test_the_v2_config_classes_gained_no_field_and_v22_is_a_sibling_of_v21() -> None:
++    assert set(V22Config.model_fields) - set(V2Config.model_fields) == {
++        "graph_first_lexical", "nudge_style"}
++    for key in ("graph_first_lexical", "nudge_style"):
++        assert key not in V2Config.model_fields and key not in V21Config.model_fields
++    assert V2Config.model_fields["no_progress_nudge"].default == 30
++    assert V21Config.model_fields["no_progress_nudge"].default == 30
++    assert V22Config.model_fields["no_progress_nudge"].default == 40
++    assert issubclass(V22Config, V2Config) and not issubclass(V22Config, V21Config)
++    assert not issubclass(V21Config, V22Config)
++
++
++def test_the_shipped_v2_and_v21_config_files_match_their_frozen_hashes() -> None:
++    frozen = json.loads((REPO_ROOT / "configs/blue/v2/frozen.json").read_text())
++    for arm, entry in frozen["arms"].items():
++        digest = hashlib.sha256((REPO_ROOT / entry["config"]).read_bytes()).hexdigest()
++        assert digest == entry["config_sha256"], arm
++    assert (REPO_ROOT / "configs/blue/v22").is_dir()  # the v2.2 files are new files, beside them
++
++
++def test_a_round_3_diagnostics_note_has_no_v22_block_and_the_old_gate_counters() -> None:
++    diag = V2Diagnostics()
++    assert diag.v22 is None and "v22" not in diag.as_dict()
++    assert diag.graph_gate == {"refusals": 0} and diag.progress_nudge == {"nudges": 0}
++
++
++def test_a_v2_arm_run_is_the_round_3_run(tmp_path: Path) -> None:
++    task, _ = siblings_task(tmp_path)
++    llm = FakeLLM([calls(SUBMIT_V2)])
++    res = V2Arm(make_deps(llm, tmp_path), v2cfg()).remediate(task)
++    system = llm.calls[0][0][0]["content"]
++    assert ROLE_V2 in system and ROLE_V22 not in system and "legitimate caller" in system
++    note = json.loads(next(n for n in res.harness_notes if n.startswith(
++        "[ARES v2 diagnostics]")).split("\n", 1)[1])
++    assert "v22" not in note and note["tuning"]["graph_gate"] == {"refusals": 0}
++    assert note["tuning"]["progress_nudge"] == {"nudges": 0}
+-- 
+2.50.1 (Apple Git-155)
+

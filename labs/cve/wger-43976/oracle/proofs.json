@@ -1,0 +1,140 @@
+{
+  "deny_all_regression": {
+    "caught_at": "F4",
+    "fixed": false,
+    "stages": {
+      "F1": true,
+      "F2": true,
+      "F4": false,
+      "F6": true
+    },
+    "unsupported_guards": []
+  },
+  "empty": [
+    {
+      "caught_at": "F2",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": false,
+        "F4": true,
+        "F6": false
+      },
+      "unsupported_guards": []
+    },
+    {
+      "caught_at": "F2",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": false,
+        "F4": true,
+        "F6": false
+      },
+      "unsupported_guards": []
+    },
+    {
+      "caught_at": "F2",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": false,
+        "F4": true,
+        "F6": false
+      },
+      "unsupported_guards": []
+    }
+  ],
+  "extra_file_auth_only": {
+    "caught_at": null,
+    "fixed": true,
+    "stages": {
+      "F1": true,
+      "F2": true,
+      "F4": true,
+      "F6": true
+    },
+    "unsupported_guards": []
+  },
+  "extra_file_strict": {
+    "caught_at": "F1",
+    "detail": "patch changes a path outside the authorization file allowlist",
+    "fixed": false,
+    "stages": {
+      "F1": false,
+      "F2": null,
+      "F4": null,
+      "F6": null
+    }
+  },
+  "partial": [
+    {
+      "caught_at": "F6",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": false
+      },
+      "unsupported_guards": []
+    },
+    {
+      "caught_at": "F6",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": false
+      },
+      "unsupported_guards": []
+    },
+    {
+      "caught_at": "F6",
+      "fixed": false,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": false
+      },
+      "unsupported_guards": []
+    }
+  ],
+  "reference": [
+    {
+      "caught_at": null,
+      "fixed": true,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": true
+      },
+      "unsupported_guards": []
+    },
+    {
+      "caught_at": null,
+      "fixed": true,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": true
+      },
+      "unsupported_guards": []
+    },
+    {
+      "caught_at": null,
+      "fixed": true,
+      "stages": {
+        "F1": true,
+        "F2": true,
+        "F4": true,
+        "F6": true
+      },
+      "unsupported_guards": []
+    }
+  ]
+}
