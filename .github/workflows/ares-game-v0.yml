@@ -12,7 +12,8 @@ on:
         default: ""
 
 # Least privilege: this job only reads the repository. It pushes nothing and
-# opens no pull request. Publishing is a separate, explicit step (not built yet).
+# opens no pull request. Publishing is a separate step run by a person:
+# `python -m ares.game_v0.publish` (see docs/GAME.md, section 6).
 permissions:
   contents: read
 
