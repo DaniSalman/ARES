@@ -72,7 +72,9 @@ def summary(log: GameLog) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m ares.game_v0", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="python -m ares.game_v0", description=__doc__.split("\n")[0]
+    )
     parser.add_argument("--config", type=Path, required=True, help="game configuration (YAML)")
     parser.add_argument("--scenario", type=Path, required=True, help="fake-agent script (YAML)")
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="target git repository")
