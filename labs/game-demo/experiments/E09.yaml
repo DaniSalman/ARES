@@ -1,0 +1,11 @@
+id: E09
+title: The application's own tests already fail
+question: Does the game refuse to start, before any agent runs?
+lab: "006"
+break_baseline: true
+red: {explores: [[real]]}
+blue: {real: [good]}
+expect:
+  outcome: baseline_failed
+  red_calls: 0
+  blue_calls: 0

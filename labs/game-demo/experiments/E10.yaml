@@ -1,0 +1,10 @@
+id: E10
+title: A fix after which the application does not start
+question: Is a change that stops the application from starting judged broken?
+lab: "002"
+red: {explores: [[real]]}
+blue: {real: [syntax_error, good]}
+expect:
+  outcome: hardened
+  fix_verdicts: [broken, fixed]
+  fix_commits: 1

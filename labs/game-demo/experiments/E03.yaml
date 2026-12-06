@@ -1,0 +1,11 @@
+id: E03
+title: A change that fixes nothing, then a correct fix
+question: Is a useless change refused, and does the retry succeed?
+lab: "002"
+red: {explores: [[real]]}
+blue: {real: [cosmetic, good]}
+expect:
+  outcome: hardened
+  findings: {real: fixed}
+  fix_verdicts: [still_vulnerable, fixed]
+  fix_commits: 1

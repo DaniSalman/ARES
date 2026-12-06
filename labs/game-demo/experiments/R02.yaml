@@ -1,0 +1,12 @@
+id: R02
+title: REAL Blue fixes the SQL injection lab, blind
+question: Can the real Blue agent, shown only a description, write a fix that the verifier accepts without breaking legitimate use?
+lab: "002"
+blue: real
+blue_live: {arm: ares-blue-v2, max_spend_usd: 0.50}
+red: {explores: [[real, invented]]}
+expect:
+  outcome: hardened
+  findings: {real: fixed, invented: rejected}
+  tests_after: true
+  blue_saw_exploit: false

@@ -1,0 +1,10 @@
+id: E08
+title: Blue is shown the exploit (setting on)
+question: Does the exposure setting hand Blue the exploit, and only when it is switched on?
+lab: "001"
+config: {blue_exposure: known_exploit}
+red: {explores: [[real]]}
+blue: {real: [good]}
+expect:
+  outcome: hardened
+  blue_saw_exploit: true

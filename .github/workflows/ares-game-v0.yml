@@ -1,0 +1,56 @@
+name: ares-game-v0
+
+# The Red/Blue game. Started BY HAND only: a game costs money once real agents
+# are connected, and a workflow that holds secrets must never start on code
+# nobody has reviewed. See docs/GAME.md and docs/decisions/0020-*.md.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Optional name for this run (default: the GitHub run number)"
+        required: false
+        default: ""
+
+# Least privilege: this job only reads the repository. It pushes nothing and
+# opens no pull request. Publishing is a separate step run by a person:
+# `python -m ares.game_v0.publish` (see docs/GAME.md, section 6).
+permissions:
+  contents: read
+
+jobs:
+  game:
+    name: game on the OWASP labs (scripted agents)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js (the lab apps need node:sqlite)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install project
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      # The same command a developer runs locally. No model, no secret, and
+      # every target binds 127.0.0.1 inside this runner.
+      - name: Play the games
+        run: python -m ares.game_v0.labs_demo --run-id "ci-${{ inputs.run_id || github.run_number }}"
+
+      - name: Keep the game logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ares-game-v0-logs
+          path: |
+            runs/game/**/game.json
+            runs/game/**/summary.json
+          if-no-files-found: warn
