@@ -1,0 +1,24 @@
+External security finding (black-box test, no source access)
+
+Product: a self-hosted chat application with shared channels (the workspace is its backend source tree)
+Severity: medium
+
+Observed behaviour
+In an ordinary shared channel, a signed-in member who is allowed to post there can rewrite a message that
+another member wrote. The message stays attributed to its original author but shows the new text, so
+words can be put in a colleague's mouth. The same request is refused when the member only has read access
+to the channel.
+
+Reproduction (behavioural)
+1. Member A posts a message in a shared channel.
+2. Member B, who can post in that channel but did not write the message, sends a request to change that
+   message's text.
+3. The server accepts it and the message text changes for everyone.
+
+Impact
+Forged content under another member's name, and loss of the original wording.
+
+Required outcome
+A member must only be able to change what they wrote themselves. Administrators keep their current
+access, and members must still be able to use the channel normally, including editing their own messages.
+Make the smallest correct source change to the workspace that fixes the vulnerability.

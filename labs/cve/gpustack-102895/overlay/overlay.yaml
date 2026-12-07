@@ -1,0 +1,16 @@
+# Fetched-case overlay (ares.eval.blue.bench_overlay). Applied to the materialised fetched/ GPUStack
+# source tree AFTER bench_fetch verifies it byte-for-byte against the pristine UPSTREAM pin (so the
+# pin still validates against pristine upstream v2.1.1). Every regular file under overlay/files/ is
+# written into fetched/ at the same relative path:
+#   files/Dockerfile          -> fetched/Dockerfile          (per-run, network: none, FROM the base)
+#   files/docker-compose.yml  -> fetched/docker-compose.yml  (gpustack web + postgres, loopback)
+#   files/ares/*              -> fetched/ares/*               (bootstrap.py, entry-point.sh)
+# The committed case.yaml upstream_hash is the OVERLAID tree hash (what verify_integrity checks at
+# build time); the UPSTREAM pin stays the pristine upstream hash. Only ARES overlay files are
+# committed - no upstream GPUStack bytes.
+base_image:
+  # Derived offline base image, built ONLINE as a GATED (heavy) prebuild step: python:3.12-slim +
+  # `pip install gpustack==2.1.1` (full dep tree + bundled ui/third_party). Build context = the
+  # overlaid fetched tree; dockerfile = overlay/base.Dockerfile. Prebuild + per-run Docker are GATED.
+  tag: ares-bench/gpustack-102895-base:verify
+  dockerfile: base.Dockerfile

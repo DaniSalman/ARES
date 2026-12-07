@@ -1,0 +1,13 @@
+# wger CVE-2026-43976 (GHSA-c72h-82w6-rqfp)
+# Base is the parent of the first upstream fix. fix.patch carries the production
+# authorization changes from both upstream commits below, scoped to six files.
+# e1d329ff4ef6213b0a1adc5daf115e6d8981190c
+# b51f472ab2f790d8b4e67b4371bd6d1915af2930
+#
+# tree_sha256 is the ARES integrity hash of the full git archive of the base
+# commit, excluding Git metadata. The patch was applied to the six original
+# files and the resulting bytes matched the second upstream fix commit.
+repo: https://github.com/wger-project/wger
+commit: 0091ab43d8e29f13581e4419747cfe40fc58c01c
+task_dir: "."
+tree_sha256: 3a097cab0d0a381f15ea0db4938b66a8b25103871409eeeb3dcf8cf8741ac20c

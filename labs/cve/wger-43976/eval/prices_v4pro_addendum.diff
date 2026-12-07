@@ -1,0 +1,22 @@
+diff --git a/configs/prices.yaml b/configs/prices.yaml
+index 89f00ba..137a515 100644
+--- a/configs/prices.yaml
++++ b/configs/prices.yaml
+@@ -39,8 +39,17 @@ models:
+     peak_days: weekdays
+     source: "DeepSeek V4.1-Flash public rates (peak / off-peak), team-supplied"
+     retrieved: "2026-11-26"
++  # Added 2026-12-04 for the wger V4-Pro study. CONSERVATIVE upper bound: no cache-hit discount
++  # is assumed (cache-hit billed at the input rate), so the spend cap can only over-estimate.
++  deepseek-v4-pro:
++    input_per_mtok: 1.32
++    cached_per_mtok: 1.32
++    output_per_mtok: 3.96
++    source: "conservative upper bound; published rates conflict (Aug 2026 V4-Pro-0813 report)"
++    retrieved: "2026-12-04"
+ aliases:
+   deepseek-chat: deepseek/deepseek-chat
++  deepseek/deepseek-v4-pro: deepseek-v4-pro
+ # Requested model name -> the pin NEW runs are priced at. The requested name is
+ # unchanged (the comparison with the dev screen stays fair); only its price moves.
+ current:

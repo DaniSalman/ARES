@@ -1,0 +1,5 @@
+076790f48bd72092f502423557656d176f118ff293fa9e3ec7b812bb084f6b22  PREREG_ADDENDUM_V4PRO.md
+274a546542d68e7ee77a389538a4eaee715eef1412e9e1974f94a64e7e231191  eval/budget_v4pro.yaml
+07905b136a8fbd22df84bd018a43378cd8d3cf5ef934be041eea7c3f63c2c5d1  eval/run_matrix_v4pro.py
+344c33fc06803b6be64113afdce3f8eca094f440e69edf62f2515cf769f5a275  eval/summarize_v4pro.py
+13b36630cfc76ff541ad9e9346bc827f78cea2e8aae986f46ad14985d585516c  ../../../configs/prices.yaml

@@ -1,0 +1,239 @@
+diff --git a/wger/core/views/user.py b/wger/core/views/user.py
+index 33f0a3f772fc1a37ae4593a1aa306d14a42aa607..9751430611fa3947bee42dfc6cc411038e79d34e 100644
+--- a/wger/core/views/user.py
++++ b/wger/core/views/user.py
+@@ -87,6 +87,7 @@ from wger.core.forms import (
+     UserPersonalInformationForm,
+     UserPreferencesForm,
+ )
++from wger.gym.helpers import is_same_gym
+ from wger.gym.models import (
+     AdminUserNote,
+     Contract,
+@@ -178,7 +179,7 @@ def trainer_login(request, user_pk):
+         return HttpResponseForbidden()
+ 
+     # Changing is only allowed between the same gym
+-    if request.user.userprofile.gym != user.userprofile.gym:
++    if not is_same_gym(request.user, user):
+         return HttpResponseNotFound(
+             f'There are no users in gym "{request.user.userprofile.gym}" with user ID "{user_pk}".'
+         )
+@@ -463,7 +464,7 @@ class UserEditView(
+         if (
+             user.has_perm('gym.manage_gym')
+             and not user.has_perm('gym.manage_gyms')
+-            and user.userprofile.gym != self.get_object().userprofile.gym
++            and not is_same_gym(user, self.get_object())
+         ):
+             return HttpResponseForbidden()
+ 
+@@ -531,7 +532,7 @@ class UserDetailView(LoginRequiredMixin, WgerMultiplePermissionRequiredMixin, De
+         if (
+             (user.has_perm('gym.manage_gym') or user.has_perm('gym.gym_trainer'))
+             and not user.has_perm('gym.manage_gyms')
+-            and user.userprofile.gym != self.get_object().userprofile.gym
++            and not is_same_gym(user, self.get_object())
+         ):
+             return HttpResponseForbidden()
+ 
+diff --git a/wger/gym/helpers.py b/wger/gym/helpers.py
+index 38709d2bfa7c849b7aee567b0ad9a50674b4f7c3..cc98d785bc29798a293f39cec0c3dc29aba5aca4 100644
+--- a/wger/gym/helpers.py
++++ b/wger/gym/helpers.py
+@@ -52,6 +52,17 @@ def get_user_last_activity(user):
+     return last_activity
+ 
+ 
++def is_same_gym(user_a, user_b):
++    """
++    Check whether two users belong to the same gym.
++
++    Returns ``True`` only when both users are members of the same, non-null gym
++    """
++    gym_a = user_a.userprofile.gym_id
++    gym_b = user_b.userprofile.gym_id
++    return gym_a is not None and gym_a == gym_b
++
++
+ def is_any_gym_admin(user):
+     """
+     Small utility that checks that the user object has any administrator
+diff --git a/wger/gym/views/admin_notes.py b/wger/gym/views/admin_notes.py
+index 05a99ce6634a3cbc9704079c768904afe92b39bd..9d9c2733b5bac63112221b858c51b00114b5b672 100644
+--- a/wger/gym/views/admin_notes.py
++++ b/wger/gym/views/admin_notes.py
+@@ -37,6 +37,7 @@ from django.views.generic import (
+ )
+ 
+ # wger
++from wger.gym.helpers import is_same_gym
+ from wger.gym.models import AdminUserNote
+ from wger.utils.generic_views import (
+     WgerDeleteMixin,
+@@ -72,7 +73,7 @@ class ListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
+ 
+         user = User.objects.get(pk=self.kwargs['user_pk'])
+         self.member = user
+-        if user.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(user, request.user):
+             return HttpResponseForbidden()
+         return super(ListView, self).dispatch(request, *args, **kwargs)
+ 
+@@ -111,8 +112,7 @@ class AddView(WgerFormMixin, LoginRequiredMixin, PermissionRequiredMixin, Create
+ 
+         user = User.objects.get(pk=self.kwargs['user_pk'])
+         self.member = user
+-        gym_id = user.userprofile.gym_id
+-        if gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(user, request.user):
+             return HttpResponseForbidden()
+         return super(AddView, self).dispatch(request, *args, **kwargs)
+ 
+@@ -149,7 +149,7 @@ class UpdateView(WgerFormMixin, LoginRequiredMixin, PermissionRequiredMixin, Upd
+             return HttpResponseForbidden()
+ 
+         note = self.get_object()
+-        if note.member.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(note.member, request.user):
+             return HttpResponseForbidden()
+         return super(UpdateView, self).dispatch(request, *args, **kwargs)
+ 
+@@ -184,7 +184,7 @@ class DeleteView(WgerDeleteMixin, LoginRequiredMixin, PermissionRequiredMixin, D
+             return HttpResponseForbidden()
+ 
+         note = self.get_object()
+-        if note.member.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(note.member, request.user):
+             return HttpResponseForbidden()
+         return super(DeleteView, self).dispatch(request, *args, **kwargs)
+ 
+diff --git a/wger/gym/views/contract.py b/wger/gym/views/contract.py
+index 8ed5c134896f593e7b43ccd9fe073deb9a119c0f..be959c0d2dd20a27db3b40670a24d9839d84db85 100644
+--- a/wger/gym/views/contract.py
++++ b/wger/gym/views/contract.py
+@@ -37,6 +37,7 @@ from django.views.generic import (
+ )
+ 
+ # wger
++from wger.gym.helpers import is_same_gym
+ from wger.gym.models import Contract
+ from wger.utils.generic_views import WgerFormMixin
+ 
+@@ -106,7 +107,7 @@ class AddView(WgerFormMixin, LoginRequiredMixin, PermissionRequiredMixin, Create
+ 
+         user = get_object_or_404(User, pk=self.kwargs['user_pk'])
+         self.member = user
+-        if user.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(user, request.user):
+             return HttpResponseForbidden()
+         return super(AddView, self).dispatch(request, *args, **kwargs)
+ 
+@@ -136,7 +137,7 @@ class DetailView(LoginRequiredMixin, PermissionRequiredMixin, DetailView):
+             return HttpResponseForbidden()
+ 
+         contract = self.get_object()
+-        if contract.member.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(contract.member, request.user):
+             return HttpResponseForbidden()
+         return super(DetailView, self).dispatch(request, *args, **kwargs)
+ 
+@@ -174,7 +175,7 @@ class UpdateView(WgerFormMixin, LoginRequiredMixin, PermissionRequiredMixin, Upd
+             return HttpResponseForbidden()
+ 
+         contract = self.get_object()
+-        if contract.member.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(contract.member, request.user):
+             return HttpResponseForbidden()
+         return super(UpdateView, self).dispatch(request, *args, **kwargs)
+ 
+@@ -211,7 +212,7 @@ class ListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
+             return HttpResponseForbidden()
+ 
+         self.member = get_object_or_404(User, id=self.kwargs['user_pk'])
+-        if request.user.userprofile.gym_id != self.member.userprofile.gym_id:
++        if not is_same_gym(request.user, self.member):
+             return HttpResponseForbidden()
+ 
+         return super(ListView, self).dispatch(request, *args, **kwargs)
+diff --git a/wger/gym/views/document.py b/wger/gym/views/document.py
+index d13027c3fb871807b807ba5340230d5ba3ff386e..f38e0cc05e69e3e82249ed6ab95108bdd8629af5 100644
+--- a/wger/gym/views/document.py
++++ b/wger/gym/views/document.py
+@@ -37,6 +37,7 @@ from django.views.generic import (
+ )
+ 
+ # wger
++from wger.gym.helpers import is_same_gym
+ from wger.gym.models import UserDocument
+ from wger.utils.generic_views import (
+     WgerDeleteMixin,
+@@ -72,7 +73,7 @@ class ListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
+ 
+         user = User.objects.get(pk=self.kwargs['user_pk'])
+         self.member = user
+-        if user.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(user, request.user):
+             return HttpResponseForbidden()
+         return super(ListView, self).dispatch(request, *args, **kwargs)
+ 
+@@ -111,7 +112,7 @@ class AddView(WgerFormMixin, LoginRequiredMixin, PermissionRequiredMixin, Create
+ 
+         user = User.objects.get(pk=self.kwargs['user_pk'])
+         self.member = user
+-        if user.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(user, request.user):
+             return HttpResponseForbidden()
+         return super(AddView, self).dispatch(request, *args, **kwargs)
+ 
+@@ -159,7 +160,7 @@ class UpdateView(WgerFormMixin, LoginRequiredMixin, PermissionRequiredMixin, Upd
+             return HttpResponseForbidden()
+ 
+         note = self.get_object()
+-        if note.member.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(note.member, request.user):
+             return HttpResponseForbidden()
+         return super(UpdateView, self).dispatch(request, *args, **kwargs)
+ 
+@@ -194,7 +195,7 @@ class DeleteView(WgerDeleteMixin, LoginRequiredMixin, PermissionRequiredMixin, D
+             return HttpResponseForbidden()
+ 
+         note = self.get_object()
+-        if note.member.userprofile.gym_id != request.user.userprofile.gym_id:
++        if not is_same_gym(note.member, request.user):
+             return HttpResponseForbidden()
+         return super(DeleteView, self).dispatch(request, *args, **kwargs)
+ 
+diff --git a/wger/gym/views/gym.py b/wger/gym/views/gym.py
+index 30297fc14be4f83b0dedc26c72834c88baa0a4ac..197d1e20539c17d853e0d330d38f4cb5dbc092d9 100644
+--- a/wger/gym/views/gym.py
++++ b/wger/gym/views/gym.py
+@@ -67,6 +67,7 @@ from wger.gym.forms import (
+ from wger.gym.helpers import (
+     get_permission_list,
+     is_any_gym_admin,
++    is_same_gym,
+ )
+ from wger.gym.models import (
+     Gym,
+@@ -248,10 +249,7 @@ def reset_user_password(request, user_pk):
+     if not request.user.has_perm('gym.manage_gyms') and not request.user.has_perm('gym.manage_gym'):
+         return HttpResponseForbidden()
+ 
+-    if (
+-        request.user.has_perm('gym.manage_gym')
+-        and request.user.userprofile.gym != user.userprofile.gym
+-    ):
++    if request.user.has_perm('gym.manage_gym') and not is_same_gym(request.user, user):
+         return HttpResponseForbidden()
+ 
+     password = password_generator()
+@@ -275,7 +273,7 @@ def gym_permissions_user_edit(request, user_pk):
+     if not user.has_perm('gym.manage_gyms') and not user.has_perm('gym.manage_gym'):
+         return HttpResponseForbidden()
+ 
+-    if user.has_perm('gym.manage_gym') and user.userprofile.gym != member.userprofile.gym:
++    if user.has_perm('gym.manage_gym') and not is_same_gym(user, member):
+         return HttpResponseForbidden()
+ 
+     # Calculate available user permissions

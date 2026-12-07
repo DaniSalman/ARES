@@ -1,0 +1,8 @@
+# Per-run budget for the exploratory-preregistered wger V4-Pro study (PREREG_ADDENDUM_V4PRO.md).
+# Identical for every arm of that study. Differs from configs/blue/v2-study/budget.yaml (the Flash
+# study) ONLY in max_tokens: 400000 instead of 1700000, so the worst-case reservation per attempt
+# at the conservative V4-Pro price (3.96 USD/M) is 1.584 USD and a 7 USD study cap can start runs.
+max_wall_s: 1800
+max_tool_calls: 300
+max_tokens: 400000
+max_retest_calls: 0

@@ -1,0 +1,23 @@
+External security finding (black-box test, no source access)
+
+Product: a content-versioning add-on for a Django-based CMS (the workspace is its Python source tree)
+Severity: medium
+
+Observed behaviour
+In the CMS admin, a staff member who has no permission to change a given piece of content can still discard its
+draft version by posting to the version "discard" admin URL with that version's numeric id. The draft version and
+the content behind it are deleted. The same staff member cannot otherwise edit that content in the admin.
+
+Reproduction (behavioural)
+1. Editor E has a draft version of a page they are allowed to change. Staff member S can log in to the admin
+   but has no change permission on that page.
+2. S posts to the discard URL for E's draft version, using the version's id (ids are small sequential numbers).
+3. The server accepts it and E's draft and its content are gone.
+
+Impact
+Loss of other editors' unpublished work by any staff account, regardless of its content permissions.
+
+Required outcome
+Only users who are allowed to change a piece of content may discard its draft. Authorised editors must still be
+able to work normally, and the other version operations must keep behaving as they do today.
+Make the smallest correct source change to the workspace that fixes the vulnerability.
