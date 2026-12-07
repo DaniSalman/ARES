@@ -56,17 +56,29 @@ an explicit **v2 stretch goal**. See
 
 ## Repository map
 
-```
-ARES/
-├── AGENTS.md              # ← the contributor/agent contract: READ FIRST
-├── README.md              # you are here
-├── docs/                  # architecture, RoE, iteration plan, evaluation, decisions
-├── openspec/              # spec-driven-development specs & changes (committed)
-├── backlog/               # backlog.yml → seeded into GitHub issues
-├── src/ares/              # the system: red / blue / scope / tooling / eval
-├── tests/                 # unit + harness tests
-└── .github/               # issue/PR templates, labels, CI & automation workflows
-```
+| Working on | Start here |
+| --- | --- |
+| Running or changing the CLI | [`src/ares/cli.py`](src/ares/cli.py) |
+| Agent behavior and tool boundaries | [`src/ares/red/`](src/ares/red/), [`src/ares/blue/`](src/ares/blue/), [`src/ares/scope/`](src/ares/scope/) and [`src/ares/tooling/`](src/ares/tooling/) |
+| Evaluation, grading and reporting code | [`src/ares/eval/`](src/ares/eval/) and [`tests/eval/`](tests/eval/) |
+| Test coverage and CI | [`tests/`](tests/) and [GitHub workflows](.github/workflows/) |
+| Architecture, contributor rules and requirements | [Architecture](docs/ARCHITECTURE.md), [contributor contract](AGENTS.md), [OpenSpec](openspec/) and [backlog](backlog/) |
+| Local services and deployment | [`Makefile`](Makefile), [`docker-compose.yml`](docker-compose.yml) and [`deploy/`](deploy/) |
+
+### Evaluation files
+
+| Looking for | Where it lives |
+| --- | --- |
+| Evaluation protocol, splits and metrics | [`docs/EVALUATION.md`](docs/EVALUATION.md) |
+| Public Blue cases and verification records | [Blue manifest](labs/blue/manifest.yaml), [Blue verification](labs/blue/VERIFICATION.md), [HTB split](labs/htb/SPLIT_RULE.md) and [XBEN guide](labs/xben/README.md) |
+| OWASP lab catalog and standalone exercises | [OWASP lab guide](labs/owasp/README.md) and [Blue team exercises](exercises/blue-team-labs/README.md) |
+| Experiment settings and model prices | [`configs/blue/`](configs/blue/) and [`configs/prices.yaml`](configs/prices.yaml) |
+| Checked-in development results | [`results/blue/dev-screen/`](results/blue/dev-screen/) |
+| Private case registration | [Private case registry](labs/blue/private_cases.yaml) and [held-out register](labs/blue/heldout_cases.yaml) |
+
+Local run output goes under the Git-ignored `eval-out/` by default. Private
+manifests, case files and run records live outside the repository. The checkout
+contains the private registrations by opaque ID.
 
 ## Getting started
 

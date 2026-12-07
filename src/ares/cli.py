@@ -36,6 +36,30 @@ def _cmd_scope_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    """``ares serve``: run the offline app shell (console + descriptive scenario).
+
+    Binds 127.0.0.1 ONLY. Serves ui/index.html and streams the descriptive
+    scenario over a WebSocket; runs nothing offensive and makes no paid LLM call
+    (the optional chat LLM path is off unless ARES_APP_LLM=1). Needs the ``app``
+    extra: ``pip install -e ".[app]"``.
+    """
+    try:
+        import uvicorn
+    except ModuleNotFoundError:
+        print(
+            "'serve' needs the app extra (FastAPI + uvicorn). Install it with:\n"
+            '    pip install -e ".[app]"',
+            file=sys.stderr,
+        )
+        return 3
+    host = "127.0.0.1"  # loopback only, by design — never bind a routable interface
+    url = f"http://{host}:{args.port}/"
+    print(f"ARES console on {url}  (Ctrl-C to stop; the agent loop is a descriptive demo)")
+    uvicorn.run("ares.app.server:app", host=host, port=args.port, log_level=args.log_level)
+    return 0
+
+
 def _not_yet(name: str, iteration: str):
     def _run(_args: argparse.Namespace) -> int:
         print(
@@ -630,6 +654,12 @@ def build_parser() -> argparse.ArgumentParser:
     sc = sub.add_parser("scope-check", help="Check whether a target is in authorized scope.")
     sc.add_argument("target", help="URL or host[:port] to check.")
     sc.set_defaults(func=_cmd_scope_check)
+
+    sv = sub.add_parser("serve", help="Serve the offline operator console + scenario (app extra).")
+    sv.add_argument("--port", type=int, default=8787, help="Loopback port (default 8787).")
+    sv.add_argument("--log-level", default="info",
+                    help="uvicorn log level (default info).")
+    sv.set_defaults(func=_cmd_serve)
 
     rr = sub.add_parser("run-red", help="Run the Red agent (Iteration 1).")
     rr.set_defaults(func=_not_yet("run-red", "Iteration 1"))

@@ -66,9 +66,13 @@ class Finding(BaseModel):
 
     @model_validator(mode="after")
     def _confirmed_requires_poc(self) -> Finding:
-        if self.verdict is Verdict.CONFIRMED and self.poc is None:
+        if self.verdict is Verdict.CONFIRMED and (
+            self.poc is None
+            or not self.poc.reproduction_vector.strip()
+            or not self.poc.observed_side_effect.strip()
+        ):
             raise ValueError(
-                "a 'confirmed' finding MUST include a proof-of-concept with an "
-                "observable side effect (ARES rule: no PoC, no confirmation)."
+                "a 'confirmed' finding MUST include a proof-of-concept with a nonblank "
+                "reproduction vector and observed side effect (ARES rule: no PoC, no confirmation)."
             )
         return self

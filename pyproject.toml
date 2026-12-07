@@ -30,6 +30,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The offline talk-to-it app shell: `ares serve` serves ui/index.html and streams
+# the DESCRIPTIVE scenario over a WebSocket (src/ares/app/). FastAPI + uvicorn only;
+# no heavy deps, requirements.lock untouched. The app runs nothing offensive.
+app = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+]
 # The baseline-harness arm (eval design 8 decision 1): mini-swe-agent, pinned.
 baseline = [
     "mini-swe-agent==2.4.6",

@@ -38,6 +38,22 @@ def test_confirmed_with_poc_is_valid() -> None:
     assert f.poc is not None
 
 
+@pytest.mark.parametrize("field", ["reproduction_vector", "observed_side_effect"])
+@pytest.mark.parametrize("value", ["", " \t\n "])
+def test_confirmed_rejects_blank_evidence(field: str, value: str) -> None:
+    proof = _poc().model_dump()
+    proof[field] = value
+    with pytest.raises(ValidationError, match="nonblank"):
+        Finding(
+            id="F-001",
+            title="Order authorization finding",
+            vuln_class=VulnClass.IDOR,
+            target="http://localhost:3000",
+            verdict=Verdict.CONFIRMED,
+            poc=ProofOfConcept.model_validate(proof),
+        )
+
+
 def test_needs_validation_without_poc_is_allowed() -> None:
     f = Finding(
         id="F-002",
