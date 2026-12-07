@@ -19,40 +19,73 @@ decisions with no agent or tool execution.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import os
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from ares.app.architecture import ArchitectureBrief, inspect_architecture
-from ares.app.engines import OfflineRedEngine, default_blue_engine
+from ares.app.engines import (
+    BLUE_LIVE_ENV_FLAG,
+    OfflineBlueEngine,
+    OfflineRedEngine,
+    default_blue_engine,
+)
 from ares.app.events import (
     Event,
     EventBroadcaster,
     RunStateValue,
     agent_status,
     finding_from_model,
+    handoff,
     log,
     loop_state,
     run_state,
     scope_decision,
-    step_from_model,
+    step,
     usage,
 )
+from ares.app.live import LiveRunManager
 from ares.app.review import DefensiveReview, ReviewPhase
 from ares.app.scenario import ARCHITECTURE_BRIEF, ScenarioRunner
-from ares.findings import Verdict
+from ares.findings import Finding, Verdict
 from ares.scope import ScopeError, ScopeGuard
 
 if TYPE_CHECKING:
     from ares.app.engines import BlueEngine, RedEngine
-    from ares.red.engine import AttackTrace, Objective, Target
+    from ares.red.engine import AttackTrace, Objective, Step, Target
 
 LLM_ENV_FLAG = "ARES_APP_LLM"
 LLM_MODEL_ENV = "ARES_APP_LLM_MODEL"
 _DEFAULT_LLM_MODEL = "ollama/llama3.1"  # a local/free default; never a paid model by default
 _DEFAULT_SOURCE_ROOT = Path(__file__).resolve().parents[3]
+BLUE_SOURCE_ENV = "ARES_BLUE_SOURCE_DIR"
+
+# Streamed text is clipped (the console is a live view; a tool output can be megabytes).
+# The wire carries a marker, never silently dropped text.
+_CLIP_THOUGHT = 1500
+_CLIP_ACTION = 1500
+_CLIP_OBSERVATION = 4000
+_CLIP_DIFF = 20000
+
+
+def _clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n[truncated {len(text) - limit} chars]"
+
+
+def _blue_usage(engine: object) -> tuple[int, int, float]:
+    """Blue's metered (tokens_in, tokens_out, cost_usd) so far, ``0`` if it has no meter."""
+    meter = getattr(engine, "meter", None)
+    return (
+        int(getattr(meter, "tokens_in", 0) or 0),
+        int(getattr(meter, "tokens_out", 0) or 0),
+        float(getattr(meter, "spent_usd", 0.0) or 0.0),
+    )
 
 # A short system prompt for the OPTIONAL chat LLM path. It describes an offline,
 # descriptive orchestrator and never asks for an attack. # TODO(real-loop)
@@ -110,7 +143,26 @@ class Orchestrator:
         # selects the real LiveBlueEngine (see ares.app.engines.default_blue_engine).
         # TODO(real-loop): Red.
         self.red_engine: RedEngine = red_engine or OfflineRedEngine()
-        self.blue_engine: BlueEngine = blue_engine or default_blue_engine()
+        # A misconfigured live Blue (ARES_BLUE_LIVE=1 but no source dir / model / cap) must
+        # not stop the console from starting: it is recorded, reported in /api/health and as
+        # a warning when a run would have handed off, and Blue stays offline.
+        self._blue_config_error: str | None = None
+        if blue_engine is None:
+            try:
+                blue_engine = default_blue_engine()
+            except (ValueError, ImportError, OSError) as exc:
+                self._blue_config_error = f"live Blue is misconfigured: {exc}"
+                blue_engine = OfflineBlueEngine()
+        self.blue_engine: BlueEngine = blue_engine
+        # Blue's own spend cap as configured (captured once): each live run's budget is
+        # derived from it, never from a cap a previous run lowered.
+        self._blue_base_cap: float | None = None
+        self._blue_base_known = False
+        self.red_engine_injected = red_engine is not None
+        # monotonic time of the last streamed step (the live-run heartbeat reads it)
+        self.last_step_at = time.monotonic()
+        # The console's live Red run (ARES_RED_LIVE=1); owns the one-at-a-time lock.
+        self.live = LiveRunManager(self)
 
     def source_brief(self) -> ArchitectureBrief:
         return inspect_architecture((self._source_root or _DEFAULT_SOURCE_ROOT).expanduser())
@@ -118,8 +170,9 @@ class Orchestrator:
     # ---------------------------- run control ----------------------------- #
     async def start_run(self) -> None:
         async with self._controls:
-            if self.runner.running:
+            if self.runner.running or self.live.active:
                 return
+            self.live.clear()  # the replay takes the console stream back from a finished live run
             resume = self.runner.started and not self.runner.finished
             await self.runner.start()
             if resume:
@@ -135,8 +188,16 @@ class Orchestrator:
             if event := self.replay_pause_event():
                 await self.broadcaster.broadcast(event)
 
+    async def reset_replay(self) -> None:
+        """Silently rewind the offline replay (no event), e.g. when a live run takes over."""
+        async with self._controls:
+            await self.runner.restart()
+
     async def restart_run(self, *, play: bool = False) -> None:
         async with self._controls:
+            if self.live.active:
+                return
+            self.live.clear()
             await self.runner.restart()
             await self.broadcaster.broadcast(run_state("idle", t=0))
             if play:
@@ -152,7 +213,34 @@ class Orchestrator:
         self.runner.set_speed(mult)
 
     # --------------------------- real red loop ---------------------------- #
-    async def run_red_live(self, target: Target, objective: Objective) -> AttackTrace:
+    def blue_handoff_blocker(self) -> str | None:
+        """Why a confirmed Red finding would NOT be handed to Blue, or ``None`` if it would.
+
+        Blue only runs when ``ARES_BLUE_LIVE=1``, the engine is the real one (not the offline
+        stub) and its source tree to patch exists. Pure and cheap (no model call).
+        """
+        if os.environ.get(BLUE_LIVE_ENV_FLAG) != "1":
+            return f"{BLUE_LIVE_ENV_FLAG} is not 1"
+        if self._blue_config_error:
+            return self._blue_config_error
+        if isinstance(self.blue_engine, OfflineBlueEngine):
+            return "the Blue engine is the offline stub (executes nothing)"
+        source = getattr(self.blue_engine, "source_dir", None) or os.environ.get(
+            BLUE_SOURCE_ENV, "").strip()
+        if not source:
+            return f"{BLUE_SOURCE_ENV} is unset: Blue has no source tree to patch"
+        if not Path(source).expanduser().is_dir():
+            return f"Blue source directory not found: {source}"
+        return None
+
+    async def run_red_live(
+        self,
+        target: Target,
+        objective: Objective,
+        *,
+        hand_to_blue: bool = False,
+        blue_cap_usd: float | None = None,
+    ) -> AttackTrace:
         """Drive the REAL Red engine against ``target`` and stream its trajectory.
 
         This is the orchestrator↔Red wiring. Unlike :meth:`start_run` (the
@@ -161,6 +249,15 @@ class Orchestrator:
         each :class:`~ares.findings.Finding` as a ``finding`` event, so the console
         shows a real run. The engine is blocking (it drives CAI as a subprocess),
         so it runs in a worker thread and the event loop stays responsive.
+
+        If the engine can report progress (``set_progress``), steps are streamed AS
+        they complete and the final trace only adds the ones not yet sent (de-duplicated
+        on ``Step.index``); findings always come from the final trace, which is the
+        authoritative record.
+
+        With ``hand_to_blue`` each CONFIRMED finding (executed PoC) is handed, one
+        remediation per finding, to the Blue engine (:meth:`_remediate_live`); Blue only
+        reads and patches source, it never attacks. ``blue_cap_usd`` bounds its spend.
 
         The scope guard is checked here (emitting the ``scope_decision`` the
         console renders) and again inside the engine — default-deny, independent of
@@ -193,35 +290,185 @@ class Orchestrator:
         await self.broadcaster.broadcast(
             agent_status("red", "thinking", activity="running redteam agent", t=_t()))
 
+        loop = asyncio.get_running_loop()
+        streamed: set[int] = set()
+        pending: list[concurrent.futures.Future[None]] = []
+        self.last_step_at = time.monotonic()
+        # Validator fix: a late progress callback (the engine's daemon tailer can fire in
+        # the window between the run ending/aborting and set_progress(None) landing, or even
+        # into the NEXT run) must not emit a stray step. _on_progress returns early once the
+        # run is closed; the flag is set in the finally below.
+        closed = False
+
+        def _on_progress(s: Step) -> None:  # worker thread: hand the step to the loop
+            if closed:
+                return
+            streamed.add(s.index)
+            pending.append(asyncio.run_coroutine_threadsafe(
+                self._emit_step("red", s, _t()), loop))
+
+        set_progress = getattr(self.red_engine, "set_progress", None)
+        if callable(set_progress):
+            set_progress(_on_progress)
         try:
             trace = await asyncio.to_thread(self.red_engine.run, target, objective)
+            await asyncio.gather(*(asyncio.wrap_future(f) for f in pending),
+                                 return_exceptions=True)
         except Exception as exc:  # noqa: BLE001 - surface any engine failure to the console
             await self.broadcaster.broadcast(
                 log("error", f"Red engine error: {exc}", agent="red", t=_t()))
             await self.broadcaster.broadcast(run_state("idle", t=_t()))
             raise
+        finally:
+            closed = True
+            if callable(set_progress):
+                set_progress(None)
 
         for s in trace.steps:
-            await self.broadcaster.broadcast(step_from_model("red", s, t=_t()))
+            if s.index not in streamed:
+                await self._emit_step("red", s, _t())
 
         confirmed = 0
+        confirmed_findings: list[Finding] = []
         for f in trace.findings:
             await self.broadcaster.broadcast(finding_from_model(f, t=_t()))
             if f.verdict is Verdict.CONFIRMED:
                 confirmed += 1
+                confirmed_findings.append(f)
                 await self.broadcaster.broadcast(
                     loop_state(f.id, "exploit", note="confirmed by executed PoC", t=_t()))
-
-        await self.broadcaster.broadcast(
-            usage(0, 0, 0.0, int(time.monotonic() - start), len(trace.steps), t=_t()))
         await self.broadcaster.broadcast(agent_status("red", "done", t=_t()))
+
+        blue_in = blue_out = 0
+        blue_cost = 0.0
+        remediated = 0
+        if hand_to_blue and confirmed_findings:
+            blocker = self.blue_handoff_blocker()
+            if blocker is not None:
+                await self.broadcaster.broadcast(log(
+                    "warn", f"Blue handoff skipped: {blocker}.", agent="orchestrator", t=_t()))
+            else:
+                before = _blue_usage(self.blue_engine)
+                self._apply_blue_cap(blue_cap_usd)
+                for f in confirmed_findings:  # at most one remediation per finding
+                    if await self._remediate_live(target, f, _t):
+                        remediated += 1
+                after = _blue_usage(self.blue_engine)
+                blue_in, blue_out = after[0] - before[0], after[1] - before[1]
+                blue_cost = after[2] - before[2]
+
+        await self.broadcaster.broadcast(usage(
+            blue_in, blue_out, round(blue_cost, 6), int(time.monotonic() - start),
+            len(trace.steps), t=_t()))
         await self.broadcaster.broadcast(run_state("done", t=_t()))
+        blue_note = (
+            f", {remediated} patch(es) drafted by Blue (not applied or re-tested)"
+            if hand_to_blue else ""
+        )
         await self.broadcaster.broadcast(
             log("info",
                 f"Red run complete: {len(trace.steps)} steps, "
-                f"{len(trace.findings)} findings ({confirmed} confirmed).",
+                f"{len(trace.findings)} findings ({confirmed} confirmed){blue_note}.",
                 agent="orchestrator", t=_t()))
         return trace
+
+    def _apply_blue_cap(self, cap_usd: float | None) -> None:
+        """Bound Blue's spend for THIS run to ``cap_usd`` on top of what it already spent.
+
+        Blue's meter is cumulative over the engine's life, so the per-run cap is
+        ``spent + cap_usd``, never above the engine's own configured cap. A no-op for an
+        engine without a meter (a fake).
+        """
+        meter = getattr(self.blue_engine, "meter", None)
+        if meter is None or not hasattr(meter, "cap_usd"):
+            return
+        if not self._blue_base_known:
+            self._blue_base_cap, self._blue_base_known = meter.cap_usd, True
+        base = self._blue_base_cap
+        if cap_usd is None:
+            meter.cap_usd = base
+            return
+        limit = float(meter.spent_usd) + cap_usd
+        meter.cap_usd = limit if base is None else min(base, limit)
+
+    def stop_blue(self) -> None:
+        """Operator abort: make Blue's NEXT model call refuse (its in-flight call, if any,
+        finishes; it cannot be interrupted). The next run re-derives its cap."""
+        meter = getattr(self.blue_engine, "meter", None)
+        if meter is not None and hasattr(meter, "cap_usd"):
+            # Validator fix: capture the configured base cap BEFORE zeroing. A Stop during
+            # the FIRST Red run reaches here before any _apply_blue_cap call, so without this
+            # the next run would capture the zeroed cap as the base and pin Blue at $0.
+            if not self._blue_base_known:
+                self._blue_base_cap, self._blue_base_known = meter.cap_usd, True
+            meter.cap_usd = 0.0
+
+    async def _emit_step(self, agent: str, s: Step, t: int, *, limit: int = _CLIP_OBSERVATION,
+                         prefix: str = "") -> None:
+        """Broadcast ``s`` as a ``step`` event, clipped. The text is data, never interpreted."""
+        self.last_step_at = time.monotonic()
+        await self.broadcaster.broadcast(step(
+            agent, s.index, _clip(s.thought, _CLIP_THOUGHT), _clip(s.action, _CLIP_ACTION),
+            prefix + _clip(s.observation, limit), t=t))
+
+    # ----------------------------- blue handoff --------------------------- #
+    async def _remediate_live(
+        self, target: Target, finding: Finding, _t: Callable[[], int]
+    ) -> bool:
+        """Hand ONE confirmed ``finding`` to Blue and stream what Blue did. Never raises.
+
+        Blue reads the source and drafts a patch (``blue_engine.remediate``); it does not
+        attack, and nothing is re-tested here. Events: ``handoff red->blue``,
+        ``agent_status blue``, ``run_state patching``, ``loop_state patch``, Blue's ``step``s
+        (the patch as a ``DIFF:`` step) and a ``handoff blue->orchestrator`` brief. A
+        ``loop_state retest`` is emitted only if Blue's result carries a re-test verdict.
+        Returns whether Blue produced a patch.
+        """
+        bc = self.broadcaster
+        await bc.broadcast(handoff(
+            "red", "blue", "confirmed finding",
+            directive=(
+                f"Finding {finding.id} ({finding.vuln_class.value}"
+                f"{', ' + finding.component if finding.component else ''}): {finding.title}. "
+                "Read the source, locate the weakness and propose a patch for the whole class "
+                "of issue. Do not attack the target."), t=_t()))
+        await bc.broadcast(agent_status(
+            "blue", "thinking", activity="reading the source and drafting a patch", t=_t()))
+        await bc.broadcast(run_state("patching", target=target.base_url, t=_t()))
+        await bc.broadcast(loop_state(finding.id, "patch", note="Blue is drafting a patch", t=_t()))
+        try:
+            result = await asyncio.to_thread(self.blue_engine.remediate, target, finding)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one failed remediation must not lose Red's run
+            await bc.broadcast(log(
+                "error", f"Blue remediation of {finding.id} failed: {exc}",
+                agent="blue", t=_t()))
+            await bc.broadcast(agent_status("blue", "idle", t=_t()))
+            return False
+
+        proposal = getattr(self.blue_engine, "last_proposal", None)
+        patched = False
+        for s in result.steps:
+            is_patch = s.action == "propose_patch" or s.observation.startswith("diff --git")
+            patched = patched or (is_patch and bool(s.observation.strip()))
+            await self._emit_step(
+                "blue", s, _t(), limit=_CLIP_DIFF if is_patch else _CLIP_OBSERVATION,
+                prefix="DIFF:" if is_patch else "")
+        if not patched:
+            await bc.broadcast(log(
+                "warn", f"Blue produced no patch for {finding.id}.", agent="blue", t=_t()))
+        rationale = getattr(proposal, "rationale", None) or (
+            result.steps[0].thought if result.steps else "")
+        await bc.broadcast(handoff(
+            "blue", "orchestrator", "patch drafted" if patched else "no patch",
+            directive=_clip(rationale, _CLIP_THOUGHT) or None, t=_t()))
+        verdict = getattr(proposal, "retest_verdict", None)
+        if isinstance(verdict, str) and verdict.strip():  # only a real re-test verdict
+            await bc.broadcast(loop_state(
+                finding.id, "retest", note=_clip(verdict.strip(), 300), t=_t()))
+        await bc.broadcast(agent_status("blue", "done", t=_t()))
+        return patched
 
     # ------------------------------- chat --------------------------------- #
     async def handle_chat(self, message: str) -> str:
@@ -243,6 +490,12 @@ class Orchestrator:
         if intent == "source_brief":
             brief = await asyncio.to_thread(self.source_brief)
             return brief.text()
+
+        if intent in {"run", "pause", "restart"} and self.live.active:
+            return (
+                "A live Red run is in progress. Use the Stop control to end it before "
+                "using the replay."
+            )
 
         # A run-intent drives the scenario regardless of the reply source.
         if intent == "run":

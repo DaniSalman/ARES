@@ -1,13 +1,43 @@
 # ARES Operator Console (`ui/`)
 
-A dark, CAI-style operator cockpit that **visualizes** the ARES
+A calm operator console that **visualizes** the ARES
 **Orchestrator → Red → Blue** loop (recon → exploit → confirm → patch → re-test)
-as a live, streaming trajectory, with findings, verdicts, scope-guard decisions,
-and token/cost metrics.
+as a conversation plus a live activity timeline, with findings, verdicts,
+scope-guard decisions, and token/cost metrics.
 
 This console runs **no** security tooling and attacks nothing. It replays a
 scripted, **descriptive** mock event stream. Scope / Rules of Engagement are
-unaffected.
+unaffected. With a backend that has live runs enabled it can also *ask the backend*
+to start a real Red run (see [Live run](#live-run-real-red-agent)); the page itself
+still executes nothing.
+
+## Layout
+
+- **Top bar:** brand, a "Scope replay" pill, the run status pill, a **Live run**
+  button (only when connected to the backend), Start / Pause / Restart, and a light /
+  dark theme toggle. While a live run is active a **LIVE bar** sits under it (badge,
+  elapsed clock, host, steps, spend cap, **Stop**).
+- **Loop stepper:** Recon → Exploit → Confirm → Patch → Re-test → Closed, with a
+  one-line plain-language hint. It shows the most advanced **open** finding by
+  title plus "N of M fixed", and only reaches Closed when no finding is open. On
+  phones and screens 800px tall or less it collapses to one line ("Step 2 of 6 ·
+  Exploit") that opens the full card on tap.
+- **Two panes.** Left: the **conversation with the Orchestrator** (primary). It shows
+  the connection badge ("Local backend" or "Offline demo"), shortcut chips, and the
+  message box; the old `ares>` REPL is folded into that box (start a message with
+  `/`). Right: a tabbed workspace: **Activity** (timeline of steps, hand-offs and
+  scope checks, agent filter chips, replay speed, Expand all), **Findings** (count
+  badge, proof, fix progress), **Agents & Scope**, and **Usage** (cost, tokens,
+  time, steps).
+- **Narrow screens:** the filter chips stay on one scrolling row, Speed and Expand
+  all move behind a "…" menu, and one pane shows at a time. The tab bar gains a **Chat** tab; nothing
+  scrolls horizontally. Tabs support arrow keys, Home and End.
+- **Colour:** neutral base plus one teal accent. Red, blue and amber appear only as
+  the Red, Blue and Orchestrator agent avatars; severity colours only inside
+  severity badges; statuses are worded pills (for example "Allowed" / "Blocked",
+  "Confirmed" / "Needs validation"), never colour alone. Light and dark themes
+  follow the system; the top-bar toggle overrides and is remembered in
+  `localStorage` (try/catch guarded).
 
 ## Run it
 
@@ -30,8 +60,9 @@ target, and makes no paid LLM call.
 **Standalone (`file://`).** Open `ui/index.html` directly in a browser. No build,
 no server, no dependencies. With no backend reachable it falls back to the
 built-in `MockStream` and a local echo responder, so the page still demos and the
-conversation column still answers. Google Fonts is the only external resource;
-everything else is inlined in the one file. It also publishes unchanged as a
+conversation still answers. The page loads no external resources: everything is
+inlined in the one file, and text uses installed fonts (Inter and JetBrains Mono
+when present, system fonts otherwise). It also publishes unchanged as a
 standalone artifact.
 
 ### The app backend (`src/ares/app/`)
@@ -134,6 +165,68 @@ status 2 indicates a validation or publication error. If publication stops after
 creating the head ref, the ref stays available for inspection and safe retry.
 Publication is explicit and separate from the review and agent processes.
 
+## Live run (real Red agent)
+
+Needs the backend started with `ARES_RED_LIVE=1`. The page asks; the backend re-checks
+scope, spend cap and the sandbox on every start, and runs the agent only in the locked
+container. `GET /api/health` supplies `live_red`, `live_red_blocker`, `live_red_cap_usd`,
+`live_blue`, `live_blue_handoff`, `live_active`, `live_run_id`, `live_state` and
+`allowed_hosts`; a backend without them simply gets no Live run button.
+
+- **Entry point:** the top-bar **Live run** button (icon only on narrow screens), or `/live`.
+  If `live_red` is false it stays dimmed (`aria-disabled`) and opening it explains how to
+  turn live runs on, with the server's blocker text shown verbatim underneath.
+- **Panel:** target (the allowed hosts are one-tap suggestions, then add the port), what to
+  look for (`sqli`, `ssrf`, `idor`, `other`), max steps 1 to 60, the spend cap (read-only),
+  and the note "Runs the real Red agent in a locked sandbox against an allowed local target.
+  Costs real API money (cap $X)." The last target, classes and steps are remembered in
+  `localStorage` (try/catch guarded).
+- **Start:** `POST /api/run {action:"start", mode:"live", target, vuln_classes, max_steps[, auth]}`
+  (`auth` only when test accounts are entered, see below).
+  Error `code`s become plain messages (`bad_target`, `bad_vuln_class`, `bad_max_steps`, `bad_auth`,
+  `out_of_scope`, `live_disabled`, `run_active`, `sandbox_unavailable`, `bad_config`,
+  `engine_unavailable`, `no_live_run`); the server's detail is shown beneath. The panel stays
+  open on an error so it can be corrected.
+- **Authorized test accounts (optional):** for a target that needs a login (for example an
+  IDOR that only shows when signed in), create test accounts on the target yourself and enter
+  them in the panel. Each account has a label, a username and a password (`type=password`);
+  **Add account** adds a row (up to 5), **Remove** deletes one. An **Advanced** disclosure takes a
+  raw bearer token and/or a cookie (also masked). A row with only some fields filled is rejected
+  before anything is sent; a blank label falls back to the username; an untouched row is ignored.
+  On Start the page adds an `auth` object to the POST body, only if something is filled:
+  `{"accounts":[{"label","username","password"}, ...], "bearer":"<optional>", "cookie":"<optional>"}`
+  (keys with no value are left out; `headers` is part of the contract but has no field in the panel
+  yet). With every field blank `auth` is omitted entirely, so older backends see the same request as
+  before. The backend decides how the Red agent uses it; the page only passes it on.
+  **Secrets stay out of the page:** the values are read once, at Start, straight into the request
+  body. They are never rendered (feed, chat, LIVE bar, errors), never put in `localStorage` or
+  `sessionStorage` (only target, classes and steps are remembered), and never part of a `/live`
+  chat command (credentials are panel-only). The inputs are wiped after a successful start and on
+  Cancel / Close; Escape or a backdrop click keeps them in memory only, so a stray dismissal does
+  not lose a long token. After a failed start they stay so you can fix and retry. If a server
+  error echoes a value you sent, it is shown as `•••`. The LIVE bar shows only a count, for
+  example "using 2 test accounts". An auth `code` (`bad_auth`, or any code containing `auth` or
+  `credential`) becomes "The server did not accept the test account details…".
+- **While it runs:** the view is cleared, the LIVE bar shows, Start / Pause / Restart / speed
+  and the chat "Run demo" chip are off, the run pill reads "Live · Running", the scope pill reads
+  "Scope enforced", and Usage shows "—" for tokens and cost (live runs do not meter them yet)
+  with real time and steps. **Stop** sends `{action:"stop", mode:"live"}`.
+- **Session handling:** a live session opens with `run_state idle` whose engagement is
+  `Live Red run: <host>`. The view treats that as an explicit reset (an idle after an idle would
+  not reset on its own), so a reload or a reconnect replays the session from that marker
+  without duplicates, and a reload mid-run picks up `live_active` from `/api/health`.
+  `done` ends it as Finished. An `idle` with no engagement ends it as Stopped (or Failed if an
+  error log came first). The view is kept so the abort or error stays readable. "Run demo"
+  then clears it and returns to the replay.
+- **Chat:** `/live` opens the panel; `/live <target> [classes]` starts directly, for example
+  `/live http://127.0.0.1:8099 sqli,idor` (default class `sqli`); `/stop` stops the run.
+  `/live` never carries credentials: for a login-protected target use the panel.
+- **Findings and Blue:** the same renderers as the demo. A finding is Confirmed only with a
+  complete executed PoC (otherwise downgraded), `sqli` is a known `vuln_class`, and a Blue
+  hand-off (handoff, Blue steps, a `DIFF:` patch step, `loop_state patch`) moves the stepper
+  and the finding's fix progress. With no Blue hand-off a confirmed finding stays at Confirm
+  and the hint says no fix is attempted.
+
 ## Built to be connected (the whole point)
 
 The view subscribes **only** to an `EventBus`. A *source* feeds the bus through the
@@ -163,8 +256,8 @@ After editing `src/ares/app/scenario.py`, run `python -m ares.app.scenario` and
 replace the `REPLAY_BRIEF` and `SCENARIO` declarations in Section A with its
 output. A test checks that the embedded fixture matches the server replay.
 
-The view listens to `ARES.bus` in either mode. Expand a handoff in the trajectory
-to read its brief, directive, or report.
+The view listens to `ARES.bus` in either mode. Expand a handoff in the Activity
+timeline to read its brief, directive, or report.
 
 ### Timestamps
 
@@ -191,14 +284,15 @@ boundary; unknown types/values produce a `warn` log.
 | `handoff` | `from`, `to`, `reason`, `directive?` (the Orchestrator's instruction or an agent's report back — descriptive prose) |
 | `step` | `agent`, `index`, `thought`, `action`, `observation` |
 | `scope_decision` | `agent`, `target`, `decision` (allow/deny), `rule` |
-| `finding` | `id`, `title`, `vuln_class`, `target`, `component?`, `severity`, `verdict`, `poc?`, `judge_reasoning?` |
+| `finding` | `id`, `title`, `vuln_class` (ssrf/idor/sqli/other), `target`, `component?`, `severity`, `verdict`, `poc?`, `judge_reasoning?` |
 | `loop_state` | `finding_id`, `phase` (exploit/patch/retest/closed), `note?` |
 | `usage` | `tokens_in`, `tokens_out`, `cost_usd`, `elapsed_s`, `steps` |
 | `log` | `agent?`, `level` (info/warn/error), `text` |
 
 A `step`'s `observation` may carry the defensive patch using the **`"DIFF:"`
-prefix** convention: an observation beginning `DIFF:` is rendered as a colourized
-unified diff (added lines highlighted); any other observation is plain text. This is
+prefix** convention: an observation beginning `DIFF:` (or a plain unified diff starting
+`--- ` or `diff --git`) is rendered as a colourized diff (added lines tinted, removed
+lines marked); any other observation is plain text and scrolls inside its card when long. This is
 the only place literal code appears in the scenario, and it is a defensive guard.
 
 ### The finding/PoC invariant
@@ -213,15 +307,28 @@ card in place), and `loop_state` updates the card matching its `finding_id`.
 
 ## Controls
 
-- Transport: **▶ Run / ⏸ Pause / ↻ Restart** + replay-speed selector.
+- Transport (top bar): **Start / Pause / Restart**. The replay-speed selector and an
+  **Expand all** toggle sit in the Activity tab.
 - Chat accepts `brief`, `status`, `run`, `pause`, and `restart`. Chat `restart`
   resets the replay to idle, while the transport restart starts it from the top.
-- `ares>` REPL: `/run` `/pause` `/restart` `/agent red|blue|orchestrator|all`
-  `/scope` `/context` `/clear` `/speed 0.5|1|2|4` `help` (Up recalls last command).
-- Click an agent node to filter the stream; **Scope** button lists the allowlist.
+  The message box and shortcut chips stay disabled until the page has chosen its
+  source (backend or offline demo) and while a request is in flight. In the
+  offline demo only the **Run demo** and **Where are we?** chips are enabled;
+  **Source brief** and **Review status** need the local backend.
+- Console commands, typed in the chat box (replies appear in the conversation):
+  `/run` `/pause` `/restart` `/agent red|blue|orchestrator|all` `/scope` `/context`
+  `/clear` `/speed 0.5|1|2|4` `/live [target [classes]]` `/stop` `/help` (Up / Down recall
+  earlier messages). During a live run the replay commands are refused until `/stop`.
+- Filter the Activity timeline with the agent chips, or from an agent card in the
+  **Agents & Scope** tab, which also lists the allowlist and the simulated allowed /
+  blocked check counts.
 
 ## Content note
 
 The example findings, evidence, scope decisions, and usage are simulated. The
 defensive diff illustrates an approved-host check for the initial request.
-The default page uses local font fallbacks. Event and chat text use `textContent`.
+Event and chat text use `textContent`, and untrusted event values are only used as
+keys through own-property lookups. A finding is shown as **Confirmed** only when it
+carries a complete executed proof of concept; an unknown verdict is shown as
+"Needs validation". A `loop_state` that arrives before its finding is held and
+applied when the finding arrives, and an unknown phase never clears progress.

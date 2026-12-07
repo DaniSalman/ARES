@@ -56,7 +56,12 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         return 3
     host = "127.0.0.1"  # loopback only, by design — never bind a routable interface
     url = f"http://{host}:{args.port}/"
-    print(f"ARES console on {url}  (Ctrl-C to stop; the agent loop is a descriptive demo)")
+    live = os.environ.get("ARES_RED_LIVE") == "1"
+    note = (
+        "live Red runs ENABLED (paid model calls, Red sandbox container, RoE-scoped)"
+        if live else "the agent loop is a descriptive demo; set ARES_RED_LIVE=1 for live Red runs"
+    )
+    print(f"ARES console on {url}  (Ctrl-C to stop; {note})")
     uvicorn.run("ares.app.server:app", host=host, port=args.port, log_level=args.log_level)
     return 0
 

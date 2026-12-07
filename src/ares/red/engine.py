@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from ares.findings import Finding, VulnClass
+from ares.red.auth import TargetAuth
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,10 @@ class Objective:
     vuln_classes: tuple[VulnClass, ...]
     max_steps: int = 40
     require_poc: bool = True
+    # Operator-supplied, authorized test credentials for the in-scope target (accounts /
+    # cookie / bearer / headers). Optional; hidden from ``repr`` so a log line or traceback
+    # never shows a secret. See :mod:`ares.red.auth`.
+    auth: TargetAuth | None = field(default=None, repr=False)
 
 
 @dataclass

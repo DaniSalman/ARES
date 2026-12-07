@@ -1,28 +1,34 @@
-"""The ARES app FastAPI server (OFFLINE app shell).
+"""The ARES app FastAPI server (offline replay by default; optional live Red run).
 
-Serves the operator console (``ui/index.html``) and streams the descriptive
-scenario over a WebSocket using the SAME event contract the console already
-consumes, so the console renders with zero view-layer changes. Routes:
+Serves the operator console (``ui/index.html``) and streams events over a WebSocket
+using the SAME event contract the console already consumes, so the console renders
+with zero view-layer changes. Routes:
 
 * ``GET  /``            — serve the console page.
 * ``GET  /ui/{path}``   — serve static assets next to the page.
-* ``WS   /ws``          — restore the replay so far and stream new events as JSON.
+* ``WS   /ws``          — restore the session so far (live run if any, else the
+  replay) and stream new events as JSON.
 * ``POST /api/chat``    — ``{message}`` -> ``{reply}`` via the Orchestrator.
-* ``POST /api/run``     — ``{action}`` (start|pause|restart|replay|speed).
-* ``GET  /api/health``  — ``{status:"ok"}``.
+* ``POST /api/run``     — ``{action}`` (start|pause|restart|replay|speed) drives the
+  offline replay. ``{action:"start", mode:"live", target, ...}`` starts a REAL Red run
+  (needs ``ARES_RED_LIVE=1``; see :mod:`ares.app.live`); ``{action:"stop"|"abort"}``
+  stops it. Errors are ``{"error": message, "code": code}``.
+* ``GET  /api/health``  — ``{status:"ok", llm_chat, live_red, live_blue, allowed_hosts, ...}``.
 * ``GET  /api/review``  — the current defensive review queue.
 * ``GET  /api/review/architecture`` — the configured source root's architecture brief.
 
 Binds 127.0.0.1 only (see ``ares serve`` / the CLI). Same-origin; no CORS, no
-auth (local dev). Runs nothing offensive and talks to no target. The real
-Red/Blue loop is deferred — this streams a descriptive stand-in.
+auth (local dev). By default it runs nothing offensive and talks to no target: the
+replay is a descriptive stand-in. A live Red run is opt-in (``ARES_RED_LIVE=1``),
+scope-checked against the RoE allowlist, containerized, spend-capped and one at a time.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
-from contextlib import suppress
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket
@@ -32,6 +38,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ares.app import events
 from ares.app.architecture import ArchitectureBrief
+from ares.app.live import LiveRunError
 from ares.app.orchestrator import LLM_ENV_FLAG, Orchestrator
 from ares.app.review import ReviewQueue
 from ares.app.scenario import ENGAGEMENT, MODEL, TARGET
@@ -52,19 +59,40 @@ class ChatIn(BaseModel):
 class RunIn(BaseModel):
     action: str = Field(default="")
     speed: float | None = None
+    # Live Red run (mode="live", action="start"); see ares.app.live.
+    mode: str | None = Field(default=None, max_length=16)
+    target: str | None = Field(default=None, max_length=2048)
+    objective: str | None = Field(default=None, max_length=1000)
+    vuln_classes: list[str] | None = Field(default=None, max_length=8)
+    max_steps: int | None = None
+    # Operator-supplied authorized test credentials (accounts / cookie / bearer / headers).
+    # Shape-validated by ares.red.auth.parse_auth; a bad shape is a 400 "bad_auth". The
+    # response only ever echoes auth.public() (labels + booleans), never a secret value.
+    auth: dict | None = Field(default=None)
+
+
+def _error(exc: LiveRunError) -> JSONResponse:
+    return JSONResponse({"error": exc.message, "code": exc.code}, status_code=exc.status)
 
 
 def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
     """Build the FastAPI app. An ``Orchestrator`` can be injected for tests."""
+    orch = orchestrator or Orchestrator()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        await orch.live.shutdown()  # never leave a paid sandbox container running
+
     # Keep request telemetry off for the local console, even with global providers.
     app = FastAPI(
         title="ARES operator console",
         docs_url=None,
         redoc_url=None,
+        lifespan=lifespan,
         telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
     )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
-    orch = orchestrator or Orchestrator()
     app.state.orchestrator = orch
 
     @app.get("/api/health")
@@ -74,6 +102,7 @@ def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
             "clients": orch.broadcaster.client_count,
             "running": orch.runner.running,
             "llm_chat": os.environ.get(LLM_ENV_FLAG) == "1",
+            **orch.live.health(),
         })
 
     @app.post("/api/chat")
@@ -92,6 +121,39 @@ def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
     @app.post("/api/run")
     async def run(body: RunIn) -> JSONResponse:
         action = (body.action or "").strip().lower()
+        mode = (body.mode or "replay").strip().lower()
+        live = orch.live
+        if mode not in ("replay", "offline", "live"):
+            return JSONResponse(
+                {"error": f"unknown mode: {mode!r} (use replay|live)", "code": "bad_mode"},
+                status_code=400,
+            )
+        try:
+            # Stop/abort ends a live run (a live run cannot be paused).
+            if action == "abort" or (action == "stop" and (live.active or mode == "live")):
+                info = await live.abort()
+                return JSONResponse(
+                    {"ok": True, "action": action, "mode": "live", "running": False, **info})
+            if mode == "live":
+                if action not in ("start", "run"):
+                    return JSONResponse(
+                        {"error": "mode live supports action start (and stop|abort to end it)",
+                         "code": "bad_action"}, status_code=400)
+                info = await live.start(
+                    target=body.target, vuln_classes=body.vuln_classes,
+                    max_steps=body.max_steps, objective=body.objective, auth=body.auth)
+                return JSONResponse(
+                    {"ok": True, "action": "start", "mode": "live", "running": True, **info})
+            if live.active and action in (
+                "start", "run", "resume", "pause", "restart", "reset", "replay"
+            ):
+                return JSONResponse(
+                    {"error": "a live run is in progress; stop it first "
+                              "(live runs cannot be paused or replayed)", "code": "run_active"},
+                    status_code=409)
+        except LiveRunError as exc:
+            return _error(exc)
+
         if action in ("start", "run", "resume"):
             await orch.start_run()
         elif action in ("pause", "stop"):
@@ -121,13 +183,21 @@ def create_app(orchestrator: Orchestrator | None = None) -> FastAPI:
         await websocket.accept()
         # Subscribe and take the snapshot before handing control back to the runner.
         queue = orch.broadcaster.subscribe()
-        snapshot = [
-            events.log("info", "Connected to ARES backend (simulated replay).", t=0),
-            events.run_state("idle", engagement=ENGAGEMENT, target=TARGET, model=MODEL, t=0),
-            *orch.runner.emitted_events(),
-        ]
-        if paused := orch.replay_pause_event():
-            snapshot.append(paused)
+        if (live_session := orch.live.session_events()) is not None:
+            # A live Red session (running or finished) owns the stream until the replay
+            # is started again; its recorded events begin with its own run_state.
+            snapshot = [
+                events.log("info", "Connected to ARES backend (live Red run).", t=0),
+                *live_session,
+            ]
+        else:
+            snapshot = [
+                events.log("info", "Connected to ARES backend (simulated replay).", t=0),
+                events.run_state("idle", engagement=ENGAGEMENT, target=TARGET, model=MODEL, t=0),
+                *orch.runner.emitted_events(),
+            ]
+            if paused := orch.replay_pause_event():
+                snapshot.append(paused)
 
         async def send_events() -> None:
             for event in snapshot:

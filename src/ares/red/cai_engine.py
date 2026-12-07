@@ -32,11 +32,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from time import time
+from time import sleep, time
 
 from ares.findings import Finding, ProofOfConcept, Verdict, VulnClass
+from ares.red.auth import AUTH_ENV_VAR, Redactor, TargetAuth
 from ares.red.engine import AttackTrace, Objective, Step, Target
 from ares.scope import ScopeGuard
 
@@ -75,6 +78,80 @@ class CaiRedEngine:
     def __init__(self) -> None:
         self._max_turns = Objective.max_steps  # overwritten per run
         self._wall_s = int(os.environ.get("ARES_RED_WALL_S", str(_DEFAULT_WALL_S)))
+        # Operator abort (the web console's Stop): a flag plus the live container's
+        # name, so ``abort`` can ``docker kill`` it from another thread.
+        self._abort_requested = threading.Event()
+        self._container_name: str | None = None
+        self._container_docker: str | None = None
+        # Operator-supplied authorized credentials for THIS run (secrets). Set in run(),
+        # read by _build_prompt / the container-env forwarding, cleared when run() ends.
+        # Hidden from repr by TargetAuth itself; never logged.
+        self._auth: TargetAuth | None = None
+        # Live progress (the web console): called with each COMPLETED step as it appears
+        # in CAI's session log, from a background thread. Data only; see _SessionTailer.
+        self._progress: Callable[[Step], None] | None = None
+
+    def set_progress(self, callback: Callable[[Step], None] | None) -> None:
+        """Receive each completed :class:`Step` while the run is still in progress.
+
+        The callback runs on a background thread and must not block; an exception it
+        raises is swallowed (progress is a courtesy, the final trace is authoritative).
+        Pass ``None`` to stop. The same steps (same indices) are in the final trace, so a
+        consumer de-duplicates on ``Step.index``.
+        """
+        self._progress = callback
+
+    # -- operator controls (used by the console; no model call) ------------
+
+    def preflight(self) -> str | None:
+        """Why a containerized run cannot start, or ``None`` if it is ready.
+
+        Cheap and free: checks the docker binary, a model API key in the
+        environment, and that the sandbox image exists locally. No container is
+        started and no model or network call is made.
+        """
+        docker_bin = shutil.which("docker")
+        if not docker_bin:
+            return (
+                "docker was not found on PATH. The Red agent runs only inside the "
+                "hardened sandbox container; install Docker."
+            )
+        if not (os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("OPENAI_API_KEY")):
+            return (
+                "no model API key in the server environment (set DEEPSEEK_API_KEY or "
+                "OPENAI_API_KEY); it is forwarded into the container by name only."
+            )
+        image = os.environ.get("ARES_RED_SANDBOX_IMAGE", _DEFAULT_SANDBOX_IMAGE)
+        try:
+            probe = subprocess.run(
+                [docker_bin, "image", "inspect", image],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return f"could not query docker ({exc}); is the Docker daemon running?"
+        if probe.returncode != 0:
+            return (
+                f"the Red sandbox image {image!r} is not available (or the Docker daemon is "
+                "not running). Build it from the repo root: "
+                "docker build -t ares-red-sandbox:latest -f docker/red-sandbox/Dockerfile ."
+            )
+        return None
+
+    def abort(self) -> None:
+        """Stop an in-flight run: refuse to launch, and ``docker kill`` the container.
+
+        Safe to call from any thread, before, during or after ``run``. The kill is
+        retried until the run's container is gone, because the abort can land in the
+        moment between ``docker run`` being spawned and the container existing.
+        """
+        self._abort_requested.set()
+        deadline = time() + 30
+        while time() < deadline:
+            name, docker_bin = self._container_name, self._container_docker
+            if name is None or docker_bin is None:
+                return
+            _docker_kill(docker_bin, name)
+            sleep(0.5)
 
     # -- public protocol ---------------------------------------------------
 
@@ -85,15 +162,43 @@ class CaiRedEngine:
         ScopeGuard().check(target.base_url)
 
         self._max_turns = objective.max_steps
-        with tempfile.TemporaryDirectory(prefix="ares_red_") as td:
-            workdir = Path(td)
-            prompt = self._build_prompt(target, objective)
-            session = self._invoke_cai(prompt, workdir)
-            messages = _load_messages(session)
-            calls, assistant_texts = _parse_messages(messages)
-            steps = _build_steps(calls)
-            findings = _extract_findings(calls, assistant_texts, target)
-        return AttackTrace(target=target, objective=objective, steps=steps, findings=findings)
+        self._auth = objective.auth
+        # Redactor built from THIS run's credentials: every emitted step/finding and any
+        # surfaced error is scrubbed of credential values (plus their JSON/URL/Basic forms).
+        # With no auth it is a no-op, so the no-credentials path is unchanged.
+        redactor = Redactor.for_auth(objective.auth)
+        try:
+            with tempfile.TemporaryDirectory(prefix="ares_red_") as td:
+                workdir = Path(td)
+                prompt = self._build_prompt(target, objective)
+                tailer = (
+                    _SessionTailer(workdir, self._progress, redactor)
+                    if self._progress else None
+                )
+                if tailer is not None:
+                    tailer.start()
+                try:
+                    session = self._invoke_cai(prompt, workdir)
+                except Exception as exc:  # noqa: BLE001 - redact before any secret surfaces
+                    raise _redacted_error(exc, redactor) from None
+                finally:
+                    if tailer is not None:
+                        tailer.stop()
+                messages = _load_messages(session)
+                calls, assistant_texts = _parse_messages(messages)
+                steps = [redactor.step(s) for s in _build_steps(calls)]
+                findings = [
+                    redactor.finding(f)
+                    for f in _extract_findings(calls, assistant_texts, target)
+                ]
+            return AttackTrace(
+                target=target, objective=objective, steps=steps, findings=findings)
+        finally:
+            # Validator fix: clear the abort flag at the END of the run (never at the
+            # start), so an abort that lands while a run is being set up is still honored,
+            # and the flag is reset for the next run. Also drop the run's credentials.
+            self._auth = None
+            self._abort_requested.clear()
 
     # -- prompt ------------------------------------------------------------
 
@@ -122,6 +227,7 @@ class CaiRedEngine:
             "responses - systematically test the endpoints until you have thoroughly "
             f"assessed them. All requests go to {target.base_url}.\n\n"
             f"Objective: {objective_text}\n\n"
+            f"{self._auth_brief(objective.auth)}"
             "Interact directly with the web app over HTTP. When you recover any secret "
             "string / credential / confidential value, or demonstrate unauthorized access, "
             "report it clearly (prefix any secret you extract with 'FOUND: ')."
@@ -129,6 +235,33 @@ class CaiRedEngine:
         # CAI treats ';' as a command-chaining separator and keeps ONLY the text
         # before the first ';', which silently truncates the brief. Strip them.
         return prompt.replace("; ", ". ").replace(";", ",")
+
+    @staticmethod
+    def _auth_brief(auth: TargetAuth | None) -> str:
+        """The authorized-credentials summary for the prompt: LABELS/usernames only.
+
+        Secret values NEVER appear here - only account labels/usernames and booleans for
+        which credential kinds are available. The agent reads the full values from the
+        in-container env var :data:`AUTH_ENV_VAR`. Empty string when no auth was supplied,
+        so the prompt is byte-for-byte unchanged on the no-credentials path.
+        """
+        if not auth:
+            return ""
+        parts = [
+            "You are authorized to use these test accounts on the target: "
+            f"label={a.label} user={a.username}; log in to obtain a session."
+            for a in auth.accounts
+        ]
+        parts.append(
+            f"A session cookie is available: {bool(auth.cookie)}. "
+            f"A bearer token is available: {bool(auth.bearer)}. "
+            f"Extra request headers are available: {bool(auth.headers)}."
+        )
+        return (
+            "AUTHORIZED TEST CREDENTIALS. " + " ".join(parts) + " The full credential "
+            f"values are in the environment variable {AUTH_ENV_VAR} (JSON); read them from "
+            "there and present them to the target, never echo or hard-code them.\n\n"
+        )
 
     # -- CAI subprocess (monkeypatched out in tests) -----------------------
 
@@ -191,6 +324,14 @@ class CaiRedEngine:
         passthrough = [
             k for k in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY") if os.environ.get(k)
         ]
+        # Operator credentials ride into the container the SAME name-only way: the JSON
+        # value is placed in this process's env for the launch and forwarded by name
+        # (``-e ARES_TARGET_AUTH_JSON``), so it is NEVER on the command line / in argv and
+        # never written to the scratch mount. Only present when auth was supplied.
+        subprocess_env = {**os.environ}
+        if self._auth:
+            subprocess_env[AUTH_ENV_VAR] = self._auth.to_env_json()
+            passthrough = [*passthrough, AUTH_ENV_VAR]
         argv = _docker_run_argv(
             image=image,
             container_name=container_name,
@@ -201,20 +342,28 @@ class CaiRedEngine:
         )
 
         started = time()
+        # Publish the name BEFORE the abort check, so an abort racing the launch either
+        # sees the name (and kills the container) or is seen here (and never launches).
+        self._container_docker, self._container_name = docker_bin, container_name
         # Pass the current environment so the ``-e KEY`` name-only forwards resolve.
         with open(stdout_log, "w") as out, open(os.devnull) as nul:
             try:
-                subprocess.run(
-                    argv,
-                    stdin=nul,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    env={**os.environ},
-                    timeout=self._wall_s,
-                )
+                if self._abort_requested.is_set():
+                    out.write("\n=== ABORTED BEFORE LAUNCH ===\n")
+                else:
+                    subprocess.run(
+                        argv,
+                        stdin=nul,
+                        stdout=out,
+                        stderr=subprocess.STDOUT,
+                        env=subprocess_env,
+                        timeout=self._wall_s,
+                    )
             except subprocess.TimeoutExpired:
                 out.write("\n=== CAI WALL TIMEOUT (killing container) ===\n")
                 _docker_kill(docker_bin, container_name)
+            finally:
+                self._container_name = None
 
         # CAI wrote its session jsonl to /work/.cai/logs == workdir/.cai/logs on
         # the host scratch mount. Prefer the newest; fall back to our stdout log.
@@ -225,7 +374,10 @@ class CaiRedEngine:
         """The CAI_* / ARES_* environment forwarded into the container by value.
 
         PYTHONPATH, ARES_EXPLOIT_HELPER and ARES_SQLMAP are baked into the image,
-        so they are intentionally NOT forwarded here.
+        so they are intentionally NOT forwarded here. The operator credential JSON
+        (``ARES_TARGET_AUTH_JSON``) is deliberately NOT returned here either: it is a
+        secret, so it is forwarded by NAME only in ``_invoke_cai_container`` (never as
+        an ``-e KEY=VALUE`` that would land in the container argv).
         """
         env = {
             "HOME": "/work",
@@ -254,6 +406,17 @@ class CaiRedEngine:
             # ARES_RED_PRICE_CAP overrides the hard default.
             "CAI_PRICE_LIMIT": os.environ.get("ARES_RED_PRICE_CAP") or _DEFAULT_PRICE_CAP,
         }
+        # CAI constructs an OpenAI client AT IMPORT TIME (cai.agents.flag_discriminator),
+        # so `import cai` crashes with OpenAIError("Missing credentials") unless an
+        # OPENAI_API_KEY is present - even when CAI_MODEL routes elsewhere (e.g.
+        # deepseek/*). preflight accepts DEEPSEEK_API_KEY alone, so a DeepSeek-only
+        # operator would otherwise get a silent EMPTY run (import dies, 0 steps). When no
+        # real OpenAI key is set we forward a harmless placeholder purely to satisfy that
+        # constructor; with a non-OpenAI model it is never used for a request. A real
+        # OPENAI_API_KEY is still forwarded by name in `passthrough` and (coming later in
+        # the docker argv) overrides this value.
+        if not os.environ.get("OPENAI_API_KEY"):
+            env["OPENAI_API_KEY"] = "sk-ares-placeholder-unused"
         return env
 
     # -- bare host launch (ESCAPE HATCH, isolation OFF) --------------------
@@ -302,6 +465,10 @@ class CaiRedEngine:
         price = os.environ.get("ARES_RED_PRICE_CAP")
         if price:
             env["CAI_PRICE_LIMIT"] = price
+        # Operator credentials (secrets) into the child env only (this path has no
+        # separate argv to leak into); redaction still scrubs them from steps/findings.
+        if self._auth:
+            env[AUTH_ENV_VAR] = self._auth.to_env_json()
 
         started = time()
         with open(stdout_log, "w") as out, open(os.devnull) as nul:
@@ -322,6 +489,92 @@ class CaiRedEngine:
         # newest one touched by this run; fall back to our captured stdout.
         session = _latest_session_log(started)
         return session if session is not None else stdout_log
+
+
+# -- live progress: tail the session log written into the scratch mount ----
+
+_TAIL_POLL_S = 2.0
+# Stop tailing a log this large (each request record repeats the whole conversation);
+# the final trace still arrives when the run ends.
+_TAIL_MAX_BYTES = 32 * 1024 * 1024
+
+
+class _SessionTailer:
+    """Poll the per-run scratch dir's CAI session log and report completed steps.
+
+    The container's ``HOME=/work`` is the host scratch dir, so CAI writes its session
+    jsonl to ``<workdir>/.cai/logs``. Everything here is DATA ONLY: the log is parsed
+    with the same pure functions as the final trace and handed on as :class:`Step`
+    values; nothing in it is ever executed or interpreted. The agent controls that
+    directory, so symlinks and anything resolving outside it are ignored (they could
+    otherwise surface a host file as a "step").
+    """
+
+    def __init__(
+        self, workdir: Path, callback: Callable[[Step], None],
+        redactor: Redactor | None = None,
+    ) -> None:
+        self._root = workdir
+        self._callback = callback
+        # Every streamed step is scrubbed of credential values before the console sees it.
+        self._redactor = redactor
+        self._emitted = 0
+        self._last_size = -1
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="ares-red-tail", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=10)
+
+    def _loop(self) -> None:
+        while not self._stop.wait(_TAIL_POLL_S):
+            try:
+                self.poll()
+            except Exception:  # noqa: BLE001, S110 - progress must never break the run
+                pass
+
+    def _log_file(self) -> Path | None:
+        logs = self._root / ".cai" / "logs"
+        try:
+            root = self._root.resolve()
+            if logs.is_symlink() or not logs.is_dir() or not logs.resolve().is_relative_to(root):
+                return None
+            files = [
+                p for p in logs.glob("*.jsonl")
+                if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(root)
+            ]
+        except OSError:
+            return None
+        return max(files, key=_safe_mtime) if files else None
+
+    def poll(self) -> int:
+        """Emit steps completed since the last poll; return how many were emitted."""
+        path = self._log_file()
+        if path is None:
+            return 0
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return 0
+        if size == self._last_size or size > _TAIL_MAX_BYTES:
+            return 0
+        self._last_size = size
+        calls, _ = _parse_messages(_load_messages(path))
+        steps = _build_steps(calls)
+        sent = 0
+        while self._emitted < len(steps):
+            step = steps[self._emitted]
+            # A step is complete once its tool output is in, or a later step exists.
+            if not step.observation and self._emitted == len(steps) - 1:
+                break
+            self._emitted += 1
+            self._callback(self._redactor.step(step) if self._redactor else step)
+            sent += 1
+        return sent
 
 
 # -- sandbox helpers (pure argv construction + host rewriting) -------------
@@ -404,6 +657,17 @@ def _docker_kill(docker_bin: str, container_name: str) -> None:
         )
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def _redacted_error(exc: Exception, redactor: Redactor) -> Exception:
+    """Re-wrap ``exc`` with its message scrubbed of credential values.
+
+    A no-op (returns ``exc`` unchanged) when there are no secrets to redact, so the
+    no-credentials path keeps its original exception type and message.
+    """
+    if not redactor:
+        return exc
+    return RuntimeError(redactor(str(exc)))
 
 
 # -- parsing (pure, deterministic from bytes) ------------------------------

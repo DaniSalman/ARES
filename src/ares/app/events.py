@@ -213,9 +213,22 @@ class EventBroadcaster:
     client only (the console is a live view, not an audit log).
     """
 
+    # Upper bound on a recorded session (a live run is minutes of events, not millions).
+    RECORD_LIMIT = 20_000
+
     def __init__(self, maxsize: int = 1000) -> None:
         self._maxsize = maxsize
         self._queues: set[asyncio.Queue[Event]] = set()
+        self._record: list[Event] | None = None
+
+    def record_to(self, sink: list[Event] | None) -> None:
+        """Append every broadcast event to ``sink`` (``None`` stops recording).
+
+        Lets a late-joining client be restored from a live session. The append
+        happens synchronously inside :meth:`broadcast`, so a client that subscribes
+        and copies the sink in one synchronous step sees each event exactly once.
+        """
+        self._record = sink
 
     def subscribe(self) -> asyncio.Queue[Event]:
         q: asyncio.Queue[Event] = asyncio.Queue(maxsize=self._maxsize)
@@ -226,6 +239,8 @@ class EventBroadcaster:
         self._queues.discard(q)
 
     async def broadcast(self, event: Event) -> None:
+        if self._record is not None and len(self._record) < self.RECORD_LIMIT:
+            self._record.append(event)
         for q in list(self._queues):
             try:
                 q.put_nowait(event)
