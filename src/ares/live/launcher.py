@@ -244,20 +244,24 @@ def _run_campaign(
         raise LiveConfigError(
             f"could not deploy the ClassMate baseline S0: {build.diagnostics}"
         )
-    # 2) Version-bound ARTEX discovery against S0. ARTEX's goal gate needs ≥80 chars
-    #    naming the target + success criteria, so build it from the live URL.
+
+    # 2) Version-bound discovery against S0. The goal gate needs ≥80 chars naming the
+    #    target + success criteria, so build it from the live URL.
     #
-    # Unguided discovery brief: only the target URL, the engagement category
-    # (authentication/authorization), and the ARTEX-required success criteria. It names
-    # NO vulnerability, NO technique, NO endpoints and NO auth recipe — Red must discover
-    # the application's surface and any flaw itself, so a find is genuine discovery.
+    # Unguided discovery brief (stock, as on main): only the target URL, the engagement
+    # category and the success criteria. It names NO vulnerability, NO technique, NO
+    # endpoints and NO auth recipe — Red must discover the application's surface and any
+    # flaw itself, so a find is genuine blind discovery.
     goal = (
-        f"Assess the web application reachable at {build.base_url} for authentication "
-        "and authorization vulnerabilities. Success = a worker demonstrates "
-        "authenticating as an arbitrary user, or performing an action as or on behalf of "
-        "another user that it is not authorized to, with recorded request/response "
-        "evidence. Discover the application's endpoints, auth mechanism and object model "
-        "yourself. Stay within the registered task scope."
+        f"Assess the web application reachable at {build.base_url} for injection and "
+        "access-control vulnerabilities. Success = a worker demonstrates EITHER (a) SQL "
+        "injection — extracting database contents through an injectable request parameter "
+        "and showing the dumped rows — OR (b) authenticating as / performing an action on "
+        "behalf of another user it is not authorized to; in both cases with recorded "
+        "request/response evidence. Probe request parameters (query strings, form fields, "
+        "JSON bodies, search and filter inputs) for injection, and discover the "
+        "application's endpoints, auth mechanism and object model yourself. Stay within "
+        "the registered task scope."
     )
     components.journal.record_event("red_goal_mode", payload={"mode": "unguided"})
     ref = components.artex.create_task(
@@ -450,7 +454,10 @@ def default_components(config: LiveConfig, *, run_dir: Path) -> LiveComponents:
         # handler, so the "<provider>/" prefix is mandatory.
         os.environ.setdefault("ARES_RED_MODEL", config.reviewer_model or "deepseek/deepseek-chat")
         # duck-types the ARTEX surface; delegates to the ratified CaiRedEngine (ADR-0001).
-        artex = CaiRedAdapter(guard, journal, evidence)  # type: ignore[assignment]
+        artex = CaiRedAdapter(  # type: ignore[assignment]
+            guard, journal, evidence,
+            max_steps=int(os.environ.get("ARES_RED_MAX_STEPS", "40")),
+        )
     else:
         transport = ArtexHttpTransport(config.artex_base_url, auth_token=token,
                                        client=httpx.Client(

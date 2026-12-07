@@ -144,13 +144,20 @@ class CaiRedAdapter:
 
     # -- lifecycle: a task IS one CaiRedEngine run against the target -------
     def create_task(self, spec: TaskSpec, *, deployment_id: str | None = None) -> ArtexTaskRef:
+        # The ComposeSandbox advertises the candidate at the docker0-gateway spelling
+        # (172.17.0.1); CaiRedEngine instead reaches the SAME local app over the host
+        # loopback (host.docker.internal) and re-checks scope there. Collapse the
+        # gateway/0.0.0.0 spelling to loopback FIRST, then scope-check the URL that is
+        # actually attacked, so the authorized 127.0.0.1 target passes while any truly
+        # off-host target still fails (``_loopback`` rewrites only the local spellings,
+        # leaving every other host for the allowlist to reject).
+        base_url = _loopback(spec.target)
         try:
-            host = self._scope.check(spec.target)
+            host = self._scope.check(base_url)
         except ScopeError as exc:
             raise ArtexError(f"refusing to run CAI against an out-of-scope target: {exc}") from exc
         self._counter += 1
         task_id = f"cai{self._counter}"
-        base_url = _loopback(spec.target)
         target = Target(base_url=base_url, host=host)
         objective = Objective(vuln_classes=self._classes, max_steps=self._max_steps)
         # Thread the loop's operator scoping brief into CAI's prompt (if supported).
